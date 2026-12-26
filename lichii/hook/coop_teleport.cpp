@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <utility>
 
 #include "coop_boss.h"
@@ -182,8 +183,64 @@ std::optional<Age> AgeOfScene(std::string_view scene) {
     return std::nullopt;
 }
 
+void LinkHome::Look(std::uint64_t now_us) {
+    const std::uint64_t since = now_us > asked_us_ ? now_us - asked_us_ : 0;
+    ++look_;
+    asked_us_ = now_us;
+    unasked_ = since >= kUnaskedUs;
+    now_us_ += std::min(since, kLookMostUs);
+}
+
+bool LinkHome::Here(std::string_view scene, std::uint64_t address, std::uint32_t id) {
+    if (address == 0 || id == 0) {
+        return false;  // (the known ones are kept: not read for a moment, he is no new Link when he is back)
+    }
+    auto it = std::find_if(seen_.begin(), seen_.end(), [&](const Seen& s) { return s.address == address && s.id == id; });
+    if (it == seen_.end()) {
+        constexpr std::size_t kMost = 8;  // (split screen has 4 at most, and a load's old ones beside the new)
+        if (seen_.size() >= kMost) {
+            seen_.erase(seen_.begin());
+        }
+        Seen s;
+        s.address = address;
+        s.id = id;
+        seen_.push_back(std::move(s));
+        it = std::prev(seen_.end());
+    } else {
+        const bool gone = look_ - it->look > kGoneLooks && now_us_ - it->at_us >= kGoneUs;
+        const bool unasked = it->look != look_ && unasked_;
+        if (gone || unasked) {
+            it->scene.clear();  // he came back: the scene named next is his
+            it->other.clear();
+        }
+    }
+    it->look = look_;
+    it->at_us = now_us_;
+    if (scene.empty()) {
+        it->other.clear();
+        return false;
+    }
+    if (it->scene.empty()) {
+        it->scene = std::string(scene);
+    }
+    if (it->scene == scene) {
+        it->other.clear();
+        return true;
+    }
+    if (it->other != scene) {
+        it->other = std::string(scene);
+        it->other_us = now_us_;
+    }
+    if (now_us_ - it->other_us < kStandsUs) {
+        return false;
+    }
+    it->scene = std::move(it->other);
+    it->other.clear();
+    return true;
+}
+
 void Grounded::Add(const Local& local, std::uint64_t now_us) {
-    if (!local.scene || !local.position || local.event) {
+    if (!local.scene || !local.position || local.event || local.not_here) {
         prev_.reset();
         return;
     }
@@ -219,15 +276,19 @@ Answer AnswerFor(const Local& local, const Grounded& grounded) {
     Answer a;
     if (!local.scene || !local.position || local.event) {
         a.reason = JoinRefuseReason::busy;
+        a.why = !local.scene ? "no scene read" : !local.position ? "no place read" : "an event runs";
         return a;
     }
     if (local.fighting) {
+        a.why = "a boss fight";
         a.reason = JoinRefuseReason::cannot_warp;
         return a;
     }
     const auto at = grounded.Last();
     if (!at || grounded.Scene() != *local.scene) {
         a.reason = JoinRefuseReason::busy;  // not stood still in this scene yet (just loaded, falling)
+        a.why = local.not_here ? "our Link is not this scene's (a load, or no Link)"
+                               : "our Link has not stood still in this scene yet";
         return a;
     }
     a.accept = true;
@@ -641,7 +702,8 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     event_us_ = now_us;
     // teleport-load-0130: never under a game menu (Local::menu): its load would wait for the menu, and the trip be given
     // up meanwhile. Tick asks it at the first frame with no menu.
-    const bool event_now = map_event_ && !local.menu;
+    // warp-held-softlock: nor in another player's hands (Local::in_hands): Tick asks it once our Link is let go.
+    const bool event_now = map_event_ && !local.menu && !local.in_hands;
     event_asks_ = event_now ? 1 : 0;
     if (map_event_ && !event_now) {
         event_us_ = now_us >= kEventAgainUs ? now_us - kEventAgainUs : 0;
@@ -823,7 +885,8 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
             if (local.event) {
                 event_us_ = now_us;
             }
-            if (map_event_ && !local.menu && !local.event && !local.loading_banc && !reserved_ours && !LoadReserved(local) &&
+            if (map_event_ && !local.menu && !local.in_hands && !local.event && !local.loading_banc && !reserved_ours &&
+                !LoadReserved(local) &&
                 now_us - event_us_ >= kEventAgainUs) {
                 if (event_asks_ >= kMaxEventAsks) {
                     phase_ = Phase::idle;
@@ -881,6 +944,69 @@ bool LoadReserved(const Local& local) {
            (!local.scene || *local.reserved_banc != *local.scene);
 }
 
+bool LetGoWanted(const Local& local, bool map_held, bool travelling) {
+    return local.in_hands && (map_held || travelling) && !local.event && !local.menu && !local.loading_banc &&
+           !local.world_held;
+}
+
+// carried-warp-269 (coop_teleport.h).
+bool HeldRefuses(HeldNow held, std::string_view name) {
+    return held == HeldNow::hands || (held == HeldNow::landing && name == kMapChangeEvent);
+}
+
+bool AskerRepeats(std::string_view name) {
+    return name == "DmF_SY_FallDown" || name == "OutOfNoEscapeArea";
+}
+
+const HeldAsk::Arg* HeldAsk::Find(std::string_view arg) const {
+    const auto it = std::find_if(args.begin(), args.end(), [&](const Arg& a) { return a.name == arg; });
+    return it == args.end() ? nullptr : &*it;
+}
+
+bool HeldAsks::Keep(HeldAsk ask, std::string scene, std::uint64_t now_us) {
+    if (kept_.size() >= kMost ||
+        std::any_of(kept_.begin(), kept_.end(), [&](const Kept& k) { return k.ask.name == ask.name; })) {
+        return false;
+    }
+    kept_.push_back({std::move(ask), std::move(scene), now_us, 0});
+    return true;
+}
+
+bool HeldAsks::Taken(std::string_view name) {
+    return std::erase_if(kept_, [&](const Kept& k) { return k.ask.name == name; }) != 0;
+}
+
+HeldAsks::Act HeldAsks::Tick(const Local& local, bool map_change, std::uint64_t now_us) {
+    Act act;
+    if (!local.in_hands) let_go_ = false;
+    std::erase_if(kept_, [&](Kept& k) {
+        if (now_us > k.last_us) {
+            if (!local.world_held && !local.menu) k.waited_us += now_us - k.last_us;
+            k.last_us = now_us;
+        }
+        const char* why = local.loading_banc || (local.scene && *local.scene != k.scene) ? "the map changed"
+                          : k.waited_us >= kMostUs                                      ? "no free frame in 20 s"
+                                                                                        : nullptr;
+        if (why != nullptr) act.dropped.emplace_back(k.ask.name, why);
+        return why != nullptr;
+    });
+    if (kept_.empty() || map_change || !local.scene || !local.link || local.in_hands || local.event || local.menu ||
+        local.world_held || LoadReserved(local)) {
+        return act;
+    }
+    act.ask = std::move(kept_.front().ask);
+    kept_.erase(kept_.begin());
+    return act;
+}
+
+bool LoadUnderway::Tick(bool ours, const Local& local, std::uint64_t now_us) {
+    const bool arriving = local.event && local.reserved_banc && local.scene && *local.reserved_banc == *local.scene;
+    const bool game = local.loading_banc || local.load_pending || LoadReserved(local) || arriving;
+    if (game && !game_) game_us_ = now_us;
+    game_ = game;
+    return ours || (game && now_us - game_us_ < kGameMostUs);
+}
+
 // rca-trial-start-warp-0144 (coop_teleport.h).
 void MapAsk::Want(std::string scene, std::string start, bool retry, std::uint64_t now_us) {
     phase_ = Phase::held;
@@ -892,6 +1018,55 @@ void MapAsk::Want(std::string scene, std::string start, bool retry, std::uint64_
     busy_left_ = kBusyFrames;
     since_us_ = now_us;
     last_us_ = now_us;
+    menu_us_ = 0;
+    form_ = AskForm::map_change;
+    pending_.clear();
+    pending_asked_ = false;
+    event_since_ = false;
+    relayed_from_.reset();
+}
+
+void MapAsk::WantRelayed(std::string scene, std::string start, std::string from, std::uint64_t now_us) {
+    Want(std::move(scene), std::move(start), false, now_us);
+    relayed_from_ = std::move(from);
+}
+
+void MapAsk::Refused(AskForm next, std::string pending) {
+    form_ = event_since_ || (next == AskForm::pending_event && pending.empty()) ? AskForm::map_change : next;
+    pending_ = form_ == AskForm::pending_event ? std::move(pending) : std::string{};
+}
+
+AskForm NextAskForm(const Refusal& refusal, const std::vector<std::string>& our_arrivals) {
+    if (!refusal.read || refusal.AllRefused()) return AskForm::map_change;
+    if (!refusal.pending.empty()) {
+        const bool ours = std::find(our_arrivals.begin(), our_arrivals.end(), refusal.pending) != our_arrivals.end();
+        return ours && !refusal.running ? AskForm::pending_event : AskForm::map_change;
+    }
+    return refusal.starter_gate ? AskForm::no_link : AskForm::map_change;
+}
+
+std::string RefusalText(const Refusal& refusal) {
+    if (!refusal.read) return {};
+    char flags[16];
+    std::snprintf(flags, sizeof flags, "%#x", refusal.flags);
+    std::string text;
+    const auto add = [&](const std::string& part) { text += (text.empty() ? "" : ", ") + part; };
+    if (refusal.AllRefused()) add("its event manager takes no event now");
+    if ((refusal.flags & (1u << 3)) != 0) add("its main events are switched off");
+    if (refusal.running) add("an event runs");
+    if (!refusal.pending.empty()) add("its event manager waits for the event " + refusal.pending + ", which has not begun");
+    if (refusal.starter_gate) add("our Link's actor starts no event now");
+    if (text.empty()) text = "no gate of its event manager seen";
+    return text + " (manager flags " + flags + ")";
+}
+
+const char* AskFormText(AskForm form) {
+    switch (form) {
+    case AskForm::map_change: return "the same ask";
+    case AskForm::no_link: return "the map change with no starter";
+    case AskForm::pending_event: return "the event the game waits for";
+    }
+    return "?";
 }
 
 void MapAsk::Drop() {
@@ -906,23 +1081,56 @@ void MapAsk::Fail(std::string why) {
 void MapAsk::Asked(std::uint64_t now_us) {
     if (phase_ != Phase::held) return;
     phase_ = Phase::asked;
-    ++asks_;
+    if (form_ == AskForm::pending_event && !pending_asked_) {
+        pending_asked_ = true;  // (the arrival the game waits for, not the map change: one a Want, not counted)
+    } else {
+        ++asks_;
+    }
+    form_ = AskForm::map_change;  // (the next form is the next refusal's)
+    pending_.clear();
+    event_since_ = false;
     last_us_ = now_us;
 }
 
 MapAsk::Act MapAsk::Tick(const Local& local, bool game, std::uint64_t now_us) {
+    if (relayed_from_ && phase_ == Phase::held && asks_ == 0 &&
+        (local.loading_banc || local.load_pending || LoadReserved(local) ||
+         (local.scene && *local.scene != *relayed_from_))) {
+        Fail("the game changes the map itself");
+        return Act::overtaken;
+    }
     if (active() && asks_ > 0 && (!game || !local.link || local.loading_banc)) {
         // Link stood when we asked: gone or loading since, the game left that scene (our load, its reservation missed
         // between two reads, or the player's own way out). Never asked again into what comes after it.
         phase_ = Phase::taken;
         return Act::none;
     }
+    if (local.world_held && active()) {
+        since_us_ = now_us;   // (the party's pause: nothing asked into it, and a game that stands still takes nothing)
+        last_us_ = now_us;
+        return Act::none;
+    }
+    if (!local.menu) {
+        menu_us_ = 0;
+    } else if (active() && game && local.link && !local.loading_banc) {
+        // A357: the event is refused, or waits, until the menu shuts: a player who reads a page does not lose the ask.
+        if (menu_us_ == 0) menu_us_ = now_us;
+        if (now_us - menu_us_ < Trip::kMenuWaitUs) {
+            since_us_ = now_us;
+            last_us_ = now_us;
+            return Act::none;
+        }
+    }
     if (phase_ == Phase::held) {
         // No game, no Link or a load: held, nothing used up but the time (a run file's load, a scene's arrival).
-        if (!game || !local.link || local.loading_banc) {
+        // warp-held-softlock: the same in another player's hands, thrown, or holding one (LetGoWanted ends the lift).
+        if (!game || !local.link || local.loading_banc || local.in_hands) {
             if (now_us - since_us_ >= kHoldUs) {
                 Fail(std::string("no free frame in ") + std::to_string(kHoldUs / 1'000'000) + " s (" +
-                     (!game ? "no game" : !local.link ? "our Link's actor is missing" : "a load runs") + ")");
+                     (!game                ? "no game"
+                      : !local.link        ? "our Link's actor is missing"
+                      : local.loading_banc ? "a load runs"
+                                           : "our Link is in another player's hands or holds one") + ")");
                 return Act::failed;
             }
             return Act::none;
@@ -945,6 +1153,7 @@ MapAsk::Act MapAsk::Tick(const Local& local, bool game, std::uint64_t now_us) {
     }
     if (local.event) {
         last_us_ = now_us;   // (our event runs, or the game's: its end starts the wait)
+        event_since_ = true;
         return Act::none;
     }
     if (now_us - last_us_ < kAgainUs) return Act::none;

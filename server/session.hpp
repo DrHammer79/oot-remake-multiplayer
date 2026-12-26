@@ -645,6 +645,9 @@ using Action = std::variant<SendAction, DisconnectAction, EncryptAction>;
 // the games refuse the next with a notice, the server drops one that comes anyway: Stats::chat_limited).
 inline constexpr std::size_t kChatLines = 5;
 inline constexpr std::uint64_t kChatWindowUs = 5'000'000;
+// REPORT_OFFER, per player: one a minute. A game sends one report every 2 minutes at most, but the offer goes only once
+// the upload is through, so two may come closer together than that.
+inline constexpr std::uint64_t kReportOfferApartUs = 60'000'000;
 
 struct Stats {
   // Packets refused by decode or check_received, by error. unknown_type is
@@ -753,6 +756,7 @@ struct Stats {
   std::uint64_t join_answers_stray = 0;  // JOIN_ALLOW not from the host, or for no open knock
   std::uint64_t chat_muted = 0;      // CHAT or WHISPER from a player the host muted: dropped
   std::uint64_t chat_limited = 0;    // CHAT or WHISPER past kChatLines in kChatWindowUs: dropped
+  std::uint64_t report_offers_dropped = 0;  // REPORT_OFFER within kReportOfferApartUs of the last, or its sender's chat muted
   std::uint64_t whispers_relayed = 0;  // WHISPER handed to its target's game
   std::uint64_t whisper_dropped = 0;   // WHISPER muted, to nobody, to the sender, or to a seat of the sender's game
   std::uint64_t voice_muted = 0;     // VOICE_FRAME from a player the host muted: dropped
@@ -834,6 +838,11 @@ struct Stats {
   std::uint64_t save_asks = 0;
   std::uint64_t save_parts = 0;
   std::uint64_t save_refused = 0;
+  // A guest's newer save (design-rehost-newer-save-0153): SAVE_OFFERs and the host's answers passed on, and the parts
+  // of the saves it took. Refused ones (a third offer, no take, too late) count in save_refused.
+  std::uint64_t save_offers = 0;
+  std::uint64_t save_offer_answers = 0;
+  std::uint64_t save_offer_parts = 0;
   std::uint64_t origins_sent = 0;  // FLAG_ORIGIN: who asked, to the others (chat notices)
   std::uint64_t flag_refused = 0;     // FLAG_STATE or FLAG_SNAPSHOT not from the host
   std::uint64_t snapshot_parts = 0;   // host snapshot parts merged in (not relayed)
@@ -923,6 +932,7 @@ struct Stats {
   std::uint64_t handover_back_held = 0;    // not handed back so soon (handover_back_us)
   std::uint64_t fish_to_lure = 0;         // a fish asked over to the nearest lure (issue 151)
   std::uint64_t spawns_replayed = 0;      // OBJECT_SPAWN sent again to a player entering
+  std::uint64_t samples_replayed = 0;     // an object's newest OBJECT_SAMPLE given to a player who came to it (P6)
   std::uint64_t same_scene_reloads = 0;   // a load that ended in the scene it began in: spawns replayed (0152)
   std::uint64_t owners_refreshed = 0;     // OBJECT_OWNER repeated (owner_refresh_us)
   std::uint64_t owners_held = 0;          // objects given their first owner after owner_hold_us
@@ -1122,11 +1132,9 @@ class Session {
   protocol::Difficulty difficulty() const;
   // The session's choice now (the room list's listing shows it: protocol/difficulty.hpp with_listed_difficulty).
   const protocol::DifficultyChoice& difficulty_choice() const { return difficulty_; }
-  // (Navi) New Game+: the hosting game's level (protocol/difficulty.hpp
-  // ngplus_difficulty), on top of the difficulty in force; a change is told
-  // to everyone at once. 0: none. Only the in-game host's server sets it.
-  void set_ngplus(std::uint8_t level);
-  std::uint8_t ngplus() const { return ngplus_; }
+  // (Navi) New Game+: the host's level, its MOD_DATA "coop" "ngplus" (protocol/difficulty.hpp ngplus_difficulty), on
+  // top of the difficulty in force. 0: none, no host, or a server with no hosting game (nobody holds a host's powers).
+  std::uint8_t ngplus_now() const;
   // The join password from now on: a player who joins after this needs the new
   // one; players already in keep their keys and stay in. A player who was in at
   // the change and drops keeps a way back: its game still knows the password it
@@ -1232,6 +1240,17 @@ class Session {
     std::uint8_t bans_sent_flags = 0;
     // A kept ban found it after it joined (its proven Steam way): taken out at the next tick (run_auto_kicks).
     bool ban_out = false;
+    // design-rehost-newer-save-0153: the saves it offered the host (SAVE_OFFER, kMaxSaveOffers), and for each what the
+    // host's Take lets it send (on_offered_part): that save's parts, in order, until `open_until`.
+    struct SaveOffered {
+      std::uint32_t id = 0;
+      std::uint32_t size = 0;
+      std::uint32_t crc = 0;
+      std::uint8_t takes = 0;         // the host's takes so far (kMaxSaveTakes)
+      std::uint64_t open_until = 0;   // 0: nothing may be sent
+      std::uint16_t next = 0;         // the part that comes next
+    };
+    std::vector<SaveOffered> save_offers;
     // While awaiting_proof or held: the HELLO to admit; the nonce it was sent.
     std::optional<protocol::Hello> pending_hello;
     // While held: its knock (JOIN_KNOCK) and since when it waits.
@@ -1276,6 +1295,8 @@ class Session {
     std::uint64_t active_at = 0;
     std::optional<protocol::Vec3> active_place;
     std::string nickname;
+    // The enemy files its HELLO named (protocol 31); the host's are what a joiner's are checked against.
+    std::optional<protocol::EnemyFiles> enemies{};
     // Its last MOD_LIST, with its number (docs/protocol.md, "Mods").
     std::optional<protocol::ModList> mods;
     std::uint64_t mods_differ_since = 0;  // mods gate: when its list was first seen to differ from the host's; 0 none
@@ -1298,7 +1319,8 @@ class Session {
     protocol::spawn_guard::Budget spawn_budget;
     std::uint64_t spawn_refused_logged_us = 0;
     std::uint64_t spawn_refused_unlogged = 0;
-    // Item 3: its DROP_SPAWNs' and its room events' (DUNGEON_EVENT, SWITCH_STATE, STORY_END) rates, and every refusal
+    std::uint64_t made_clash_logged_us = 0;  // its last 'made spawn refused:' line (note_made_clash)
+    // Item 3: its DROP_SPAWNs' and its room events' (DUNGEON_EVENT, SWITCH_STATE, STORY_END, STORY_RUNS) rates, and every refusal
     // of the guard it took (spawns, drops, floods, unkept boss deaths), for moderation (guard_refusals).
     protocol::spawn_guard::Rate drop_rate;
     protocol::spawn_guard::Rate room_event_rate;
@@ -1360,6 +1382,7 @@ class Session {
     std::deque<std::uint64_t> horse_hit_times;
     // CHAT and WHISPER: when its last lines came (the last kChatWindowUs).
     std::deque<std::uint64_t> chat_times;
+    std::optional<std::uint64_t> report_offer_us{};  // when its last REPORT_OFFER was relayed
     // As a victim: strikes relayed to it and not answered yet. A PVP_RESULT
     // is relayed only for one of these, once.
     struct PvpPending {
@@ -1389,6 +1412,9 @@ class Session {
     protocol::DbnoState dbno = protocol::DbnoState::up;
     // It entered a scene and has not been sent that scene's spawns yet.
     bool replay_due = false;
+    // design-sync-smoothness-0152 P6 (replay_sample): when its current window began (0: none) and the samples in it.
+    std::uint64_t replay_window_at = 0;
+    std::size_t replay_window_sent = 0;
     // fix-trial-down-adult-0152: the scene it was in when its PLAYER_STATUS loading began ("" while not loading). A
     // load that ends in that same scene (a reload: the Trial's Adult Link pick, Character Select, a save load) made
     // its game forget every copy, but no scene change tells the server: its spawns are replayed as for an entry.
@@ -1660,6 +1686,12 @@ class Session {
   // breaks, the kills-late dead list, ...). Called once per FLAG_RESET.
   void on_host_reset(const std::vector<protocol::FlagEntry>& flags, std::uint32_t load, std::uint64_t now_us);
   void on_save(ConnectionId id, Connection& c, protocol::Message& message, std::uint64_t now_us);
+  // A guest's newer save (design-rehost-newer-save-0153): what one connection may offer, and send once it is taken.
+  static constexpr std::size_t kMaxSaveOffers = 2;
+  static constexpr std::uint8_t kMaxSaveTakes = 2;   // (the second: the first did not arrive whole)
+  static constexpr std::uint64_t kSaveTakeWindowUs = 60'000'000;
+  void on_save_offer(ConnectionId id, Connection& c, protocol::Message& message, std::uint64_t now_us);
+  Connection::SaveOffered* offered_part(Connection& c, const protocol::SavePart& part, std::uint64_t now_us);
   // Keeps an entry in the table; false when it is new and the table is full.
   bool keep_flag(const protocol::FlagEntry& e);
   void send_snapshot(ConnectionId to);
@@ -1685,6 +1717,10 @@ class Session {
   std::size_t counted_players(std::uint8_t boss_room) const;
   void on_boss_hit(const Connection& c);
   void tell_boss_difficulty();
+  // A scene's enemy count, one for every game in it (docs/protocol.md, "Difficulty", SCENE_ENEMIES).
+  bool fix_scene_enemies(const std::string& scene);
+  void fix_all_scene_enemies();
+  void tell_scene_enemies(ConnectionId id, const Connection& c);
   void on_mods(ConnectionId id, Connection& c, protocol::Message& message, std::uint64_t now_us);
   // Seed gate (SessionConfig::seed_gate): the gate for a joiner against the host now; what REFUSED wrong_world says of
   // the host; the joiners who wait for the host's seed check, admitted or refused again (after the host's MOD_LIST,
@@ -1845,6 +1881,7 @@ class Session {
                 std::uint64_t now_us);
   void forget_empty_world(const std::string& scene);
   void forget_empty_dead(const std::string& scene);
+  void forget_empty_enemies(const std::string& scene);
   // A scene a player dropped from: kept until drop_kept_ says (scene_kept), even if the others walk out.
   void keep_dropped_scene(const std::string& scene, std::uint64_t now_us);
   void forget_dropped_scene(const std::string& scene);
@@ -1863,6 +1900,9 @@ class Session {
                  std::uint64_t now_us);
   // Sends a player who entered a scene the OBJECT_SPAWNs still alive in it.
   void replay_spawns(ConnectionId id, const Connection& c);
+  // Sends a player whose game just listed `oid` its owner's newest sample (design-sync-smoothness-0152 P6).
+  void replay_sample(ConnectionId id, Connection& c, const protocol::ObjectId& oid, const Object& o,
+                     std::uint64_t now_us);
   // The player no longer has the object loaded (unload, scene change, leave):
   // what it owns goes to another player who has it; a made object nobody
   // else has is removed, a placed one forgotten.
@@ -2002,6 +2042,9 @@ class Session {
   // Row 306: a game whose own Link holds this non-boss object (object_presence::grabbed_here on it: a carried Cucco
   // or child Ruto) while its owner's does not. None while its owner holds it too.
   std::optional<ConnectionId> carry_owner(const Object& o, ConnectionId owner) const;
+  // fix-trial-props-host-reload-0152: the player a Trial run's chest or pot belongs to: the host, whose run it is (a
+  // new host takes the run over with it). None: no such prop, or no host is in.
+  std::optional<ConnectionId> prop_keeper(const Object& o) const;
   bool unfit_fight_owner(const Connection& c, std::uint64_t now_us) const;
   // A boss's owner in a cutscene of its own for fight_owner_cutscene_us while the boss plays none of its own, is in
   // no attack, holds no Link of that game and has held one move that long (its AI stands in that event).
@@ -2096,7 +2139,9 @@ class Session {
   void log(const std::string& line) const;
   // fix-spawn-grief-0144: whether the host's Trial of Courage run is on (its MOD_DATA "coop" "trial_run").
   bool trial_run_on() const;
+  void log_ngplus();   // (Navi) New Game+: a log line when ngplus_now() moved
   // fix-spawn-grief-0144: a made OBJECT_SPAWN's check (spawn_guard): false = refused, counted, logged once a minute.
+  void note_made_clash(Connection& c, const protocol::ObjectSpawn& spawn, const std::string& scene, std::uint64_t now_us);
   bool spawn_allowed(Connection& c, const protocol::ObjectSpawn& spawn, protocol::spawn_guard::Kind kind,
                      std::uint64_t now_us);
   // One refusal of the guard: counted on the player (guard_refusals) and logged once a minute per player.
@@ -2298,7 +2343,7 @@ class Session {
   protocol::DifficultyValues difficulty_told_;
   // The boss fights on now: boss room -> the players counted at its first hit.
   std::map<std::uint8_t, std::size_t> boss_fights_;
-  std::uint8_t ngplus_ = 0;  // (Navi) New Game+ level (set_ngplus)
+  std::uint8_t ngplus_logged_ = 0;  // (Navi) the New Game+ level the log said last (log_ngplus)
   // The host's last MOD_SETTINGS (docs/protocol.md, "Mods"): kept when the
   // host leaves until the new host sends its own; forgotten when the session
   // empties.
@@ -2369,7 +2414,7 @@ class Session {
   // sourced DROP_SPAWN (its roller); forgotten with the grass (forget_empty_grass), at most kMaxDropSources a scene.
   std::map<std::string, std::map<protocol::ObjectId, std::uint8_t>> drop_sources_;
   static constexpr std::size_t kMaxDropSources = 1024;
-  // fix-scene-relay-order-0143: DUNGEON_EVENT and SWITCH_STATE relayed in the last scene_relay_late_us, oldest first,
+  // fix-scene-relay-order-0143: DUNGEON_EVENT, SWITCH_STATE and STORY_RUNS relayed in the last scene_relay_late_us, oldest first,
   // with the players that had them (relay_to_scene, replay_scene_relays).
   struct SceneRelay {
     std::string scene;
@@ -2393,10 +2438,16 @@ class Session {
   };
   std::map<std::string, std::map<protocol::ObjectId, Dead>> dead_;
   static constexpr std::size_t kMaxDeadPerScene = 1024;
+  // The enemy count every game in a scene plans its extra enemies with (fix_scene_enemies). Kept as dead_: until
+  // nobody is in the scene. Not save state: a host's save load leaves it.
+  std::map<std::string, std::uint16_t> scene_enemies_;
   // Scenes whose last player dropped, and until when their breaks, grass and kills are kept for its rejoin
   // (drop_keep_us). At most kMaxDropKept: the one ending first goes.
   std::map<std::string, std::uint64_t> drop_kept_;
   static constexpr std::size_t kMaxDropKept = 32;
+  // P6: at most this many samples replayed to one player in a window (a full room is under 100 objects).
+  static constexpr std::size_t kSampleReplaysMax = 256;
+  static constexpr std::uint64_t kSampleReplayWindowUs = 1'000'000;
   static constexpr std::size_t kHeldHitsMax = 16;  // per object, through the owner hold
   WorldStore world_;
   std::vector<Action> actions_;

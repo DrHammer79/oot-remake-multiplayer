@@ -9,7 +9,7 @@
 #pragma once
 
 #include <cstdint>
-#include <string_view>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -77,7 +77,7 @@ struct LockDoorFlag {
     bool boss;           // a boss door (its lock wants the boss key, spends no small key)
 };
 
-// Shared as the named flags are (Merge).
+// Shared as the named flags are (Merge), but for Ganondorf's (IsOwnLock).
 std::span<const LockDoorFlag> LockDoorFlags();
 
 // A Song of Time sign's saved Bool (sot-blocks, sync-coverage "Song of Time blocks"): one per
@@ -142,6 +142,10 @@ std::span<const LockDoor> LockDoors();
 // The lock placement's entry, or nullptr when `lock` is no dungeon lock.
 const LockDoor* LockDoorOf(std::uint64_t lock);
 
+// Ganondorf's chain lock: each player opens their own (kNotShared in the .cpp says why). Its Bool, its break and its
+// animations are not shared; the boss key is.
+bool IsOwnLock(std::uint64_t lock);
+
 // The locks of the door whose Bool is `flag` (empty when it is none).
 std::span<const LockDoor> LocksOfDoorFlag(std::uint32_t flag);
 
@@ -156,6 +160,13 @@ std::span<const LockDoor> LocksOfDoorFlag(std::uint32_t flag);
 // scene the flag belongs to ("" for a gimmick event of no one dungeon: held
 // in any dungeon), or nothing for a flag that is not held.
 std::optional<std::string_view> HeldIn(std::uint32_t hash);
+
+// Whether a flag from another player waits now, with our Link in `scene`:
+// HeldIn, less two cases its scene alone does not tell (held-scenes-rest).
+// `room`: our Link's dungeon room, if known (unknown: held, as HeldIn).
+// `ours`: a Bool of our own save by its hash.
+bool HoldsHere(std::uint32_t hash, std::string_view scene, std::optional<int> room,
+               const std::function<bool(std::uint32_t)>& ours);
 
 // The played event a held flag stands for ("HavePlayedEvent.<event>" ->
 // "<event>"), or "" when the flag is not one (issue 129, live events).

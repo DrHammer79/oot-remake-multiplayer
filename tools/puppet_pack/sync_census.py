@@ -102,6 +102,8 @@ class Room:
     (any other actor's), asker:EVENT.OUTPUT, link (a sensor that waits for the player's own Link), sensor:NAME (one that
     waits for another actor), node:TYPE (a game state the census has no rule for) or input:MODULE.NAME (a module input
     no caller wires). "@once" ends a source behind a gate whose UpdateOnce is 1: the room reads it when it loads.
+    "@held" ends a source that a FixInputTrue gate reads negated: the gate keeps its first true, so once the room has seen
+    the source 0 a later 1 changes nothing until it loads again (a source read straight still gets through: no mark).
     A reader is one word: set:FLAG, input:FAMILY.INPUT, actor:NAME.INPUT, asker:EVENT or node:TYPE.INPUT; "&" ends a
     reader that a gate feeds from this plug AND another object's: two players can each hold half of it."""
 
@@ -165,15 +167,16 @@ class Room:
             return f"asker:{event}.{plug}"
         return f"plug:{family(name)}.{plug}" if is_placed(name) else f"actor:{name}.{plug}"
 
-    def sources(self, pre, gr, src, out, kind="bool", once=False, seen=None, depth=0, plugs_to=None):
+    def sources(self, pre, gr, src, out, kind="bool", once=False, seen=None, depth=0, plugs_to=None, fixed=None):
         """The set of source words that the output (src, out) of this graph comes from. plugs_to, when a list, gets
-        (actor, plug) of every actor among them."""
+        (actor, plug) of every actor among them. fixed: None before any FixInputTrue gate, else whether what is
+        followed reaches that gate negated."""
         seen = set() if seen is None else seen
-        if not 0 <= src < len(gr[0]) or (id(gr), pre, src, out, kind, once) in seen or depth > self.DEPTH:
+        if not 0 <= src < len(gr[0]) or (id(gr), pre, src, out, kind, once, fixed) in seen or depth > self.DEPTH:
             return set()
-        seen.add((id(gr), pre, src, out, kind, once))
+        seen.add((id(gr), pre, src, out, kind, once, fixed))
         node = gr[0][src]
-        end = "@once" if once else ""
+        end = "@once" if once else "@held" if fixed else ""
         plugs = node["out"].get(kind, ())
         plug = plugs[out] if 0 <= out < len(plugs) else ""
         actor = self.actor(pre, node)
@@ -187,7 +190,7 @@ class Room:
                 called = True
                 for name, s, o, kd in self.wired(pg, pg[0][k]):
                     if name == port:
-                        found |= self.sources(pp, pg, s, o, kd, once, seen, depth + 1, plugs_to)
+                        found |= self.sources(pp, pg, s, o, kd, once, seen, depth + 1, plugs_to, fixed)
             return found if called else {f"input:{port}{end}"}
         for key, value in node["sdef"].items():
             if key.startswith("GameDataName") and value:
@@ -204,16 +207,20 @@ class Room:
             for n in g[0]:
                 if not n["type"] and n["imm"].get("Name") == plug:
                     for _, s, o, kd in self.wired(g, n):
-                        found |= self.sources(p, g, s, o, kd, once, seen, depth + 1, plugs_to)
+                        found |= self.sources(p, g, s, o, kd, once, seen, depth + 1, plugs_to, fixed)
             return found
         wires = self.wired(gr, node)
         gate = node["type"].startswith(("Operate", "HoldGeneral")) or node["type"].endswith(".module")
         if not gate or not wires:
             return {f"node:{node['type']}{end}"}
         once = once or node.get("bdef", {}).get("UpdateOnce") == 1
+        if "FixInputTrue" in node["type"] and "WithReset" not in node["type"]:  # with a reset it lets go again
+            fixed = False  # its own output's sense does not matter: it keeps its inputs' first true
+        elif fixed is not None and (plug == "False" or "Inv" in node["type"]):
+            fixed = not fixed
         found = set()
         for _, s, o, kd in wires:
-            found |= self.sources(pre, gr, s, o, kd, once, seen, depth + 1, plugs_to)
+            found |= self.sources(pre, gr, s, o, kd, once, seen, depth + 1, plugs_to, fixed)
         return found
 
     def _joins(self, pre, gr, j, src, out, origin):
@@ -911,8 +918,8 @@ class Follow:
 
     @staticmethod
     def say(words):
-        shown = [w.partition(":")[2] + (" (on reload)" if w.endswith("@once") else "") for w in words]
-        shown = [s.replace("@once", "") for s in shown]
+        shown = [w.partition(":")[2] + (" (on reload)" if w.endswith(("@once", "@held")) else "") for w in words]
+        shown = [s.replace("@once", "").replace("@held", "") for s in shown]
         return ", ".join(shown[:3]) + (f" +{len(shown) - 3}" if len(shown) > 3 else "")
 
 
@@ -1039,13 +1046,16 @@ def markdown(doc, carriers, reasons, undecided):
     for key, v, d in plugs:
         fname, plug = key.split(".", 1)
         out.append(f"| `{key}` | {doc['families'][fname]['plugs'][plug]['reads']} | {shown(v)} | {_cell(d)} |")
-    once = sorted({(f, i, w.split(":", 1)[1].split("@")[0]) for f, row in doc["families"].items()
-                   for i, words in row.get("from", {}).items() for w in words if w.endswith("@once")})
+    gates = {"once": "UpdateOnce", "held": "FixInputTrue"}
+    once = sorted({(f, i, w.split(":", 1)[1].split("@")[0], gates[w.rpartition("@")[2]])
+                   for f, row in doc["families"].items() for i, words in row.get("from", {}).items()
+                   for w in words if w.endswith(("@once", "@held"))})
     verdict = {f: v for f, v, _ in fams}
     out += ["", "## Inputs the room reads only when it loads", "",
-            "Behind a gate with UpdateOnce: a flag from another game shows here after a reload.", "",
-            "| Family | Input | Source | Family verdict |", "|---|---|---|---|"]
-    out += [f"| `{f}` | `{i}` | `{w}` | {shown(verdict[f])} |" for f, i, w in once]
+            "Behind a gate with UpdateOnce, or negated behind a FixInputTrue gate (it keeps its first true): a change from",
+            "another game shows here after a reload, unless a carrier acts on the object itself.", "",
+            "| Family | Input | Source | Gate | Family verdict |", "|---|---|---|---|---|"]
+    out += [f"| `{f}` | `{i}` | `{w}` | {g} | {shown(verdict[f])} |" for f, i, w, g in once]
     out += ["", "## Saved flags read or set by room graphs, not named by a shared list", "",
             "Flags a hook or host list names are only counted above.", "",
             "| Flag | Table | Read in | Set in | Verdict | Reason |", "|---|---|---|---|---|---|"]

@@ -9,9 +9,14 @@
 //
 // - The area of a boss is its room and the room before its door: the room's
 //   circle (CoopBoss::Inside) grown by kAnteGrow, its height band by kAnteHigh.
-//   Elsewhere (Ganondorf and Ganon have no room in the table; the boss rush's
+//   Elsewhere (Ganondorf has no room in the table; the boss rush's
 //   stages, GohmaStage, DodongoStage...) it is the starter's scene within
-//   kNoRoomRange of the starter, and nobody is moved.
+//   kNoRoomRange of the starter, and nobody is moved. Ganon's last field is
+//   his area whole (Here): only the phase of his fight is shared, never his
+//   intro (Boss::own_intro): every game plays its own, whose flow alone makes
+//   that game's fight. One that comes late says so with its intro_start, the
+//   others answer with the stages they are past, and it asks those itself.
+//   His death heard before that game has his second half is kept (DueStep).
 // - Intro: the first game whose own game takes the boss's intro event is its
 //   starter and sends BOSS_SCENE intro_start. Every game in the area asks its
 //   game for the same event at once, and each joiner is put at its own spot
@@ -51,7 +56,10 @@
 // - A boss beaten in this session: another game's new intro of it is not
 //   joined (a refight on another save in the same session plays alone).
 // - The starter leaving during the intro, or no end heard for kIntroMaxUs:
-//   nobody waits for it (each intro plays to its own end).
+//   nobody waits for it (each intro plays to its own end). Left before ours
+//   began (the shared start's wait): ours still begins at its time.
+// - The player whose boss's death it was leaving during it: the fight is over
+//   here once nobody is in it and our game has none of the death to play.
 #pragma once
 
 #include <array>
@@ -92,6 +100,10 @@ struct Boss {
     // the death to ask read them from that one table by the row's actor (coop_boss_scenes.cpp kBossActors).
     std::array<std::string_view, 2> intro_asks{};
     std::array<std::string_view, 2> outro_asks{};
+    // design-final-intro-late-0153 (Ganon): every game plays its own intro, the only maker of its fight (the quest's
+    // step, his body, the sword out of the pouch): told to the others, never held, joined or skipped. Its intro_start
+    // asks "which stages are you past?" (HeardOwnIntro), and a stage they are past is asked here (CatchUpStage).
+    bool own_intro = false;
 };
 
 inline constexpr std::size_t kBossCount = 13;  // 10 bosses and 3 mid-fight stage changes
@@ -133,13 +145,23 @@ struct Local {
     // Whether the room's boss lives in our game (the object walk: life above 0; nothing when not seen). Another's
     // death is asked as the boss's own death setting only once our copy does not (player report #105).
     std::optional<bool> boss_alive;
-    // Row 361: whether our game has made the room's boss (CoopObjects::LastBossAlive of CoopBoss::AppearBodies:
-    // true while one is there with life left; nothing when unread). Nobody is moved in where
+    // Row 361: whether our game has made the room's boss (CoopObjects::LastBossMade of CoopBoss::AppearBodies:
+    // true while one is on the walk with life left; nothing when unread). Nobody is moved in where
     // CoopBoss::MayMoveIn says no: that move skips the door's appear event, the only maker of the boss.
     std::optional<bool> boss_made;
-    // fix-phantom-intro-replay-0152: our game has no body of him any more (CoopObjects::LastBossGone). boss_made stays
-    // true for a boss deleted alive (no death), as when our Link walked out of his room.
+    // fix-copy-end-boss-made-0153: he is alive in our game but off the walk (CoopObjects::LastBossAway). Not made for an
+    // entry; his intro is still refused as a replay, and a stage of his fight is not taken as past by it.
+    bool boss_away = false;
+    // fix-phantom-intro-replay-0152: our game has no body of him any more (CoopObjects::LastBossGone).
     bool boss_gone = false;
+    // design-final-intro-late-0153: whether the boss's later half (Ganon's second, the fused Twinrova) stands in our
+    // game now (CoopObjects::LastBossOnWalk). Read where the scene's boss has one; nothing elsewhere. For Ganon
+    // boss_made is "his first half stands, the later one does not". (Not twinrova_walked: that keeps a reading for
+    // 10 s after the body is gone, longer than the load after a wipe can take.)
+    std::optional<bool> boss_later;
+    // ... and whether our Link is dead (his life last read at 0: a Game Over), so that half is no fight of ours any more.
+    bool link_dead = false;
+    bool title = false;  // the title screen is up (CoopSave::OnTitle): the next file played may be another one
     // design-boss-door-entry-0142: whether the room's boss door actor is on our actor list (found by its place;
     // nothing: not read yet). A door entry is asked only at a door that is there.
     std::optional<bool> boss_door;
@@ -163,6 +185,15 @@ struct Local {
     // trip to the server (nothing: unknown).
     bool others = false;
     std::optional<std::uint32_t> rtt_ms;
+    // boss-fight-reset: where the other players' Links are, as presence last told (no scene: not known, a load).
+    struct Place {
+        std::uint8_t player = 0;
+        std::optional<std::string> scene;
+        std::optional<Vec> position;
+    };
+    std::vector<Place> others_at;
+    // boss-door-2: the asks our save has played already (PlayedAsks; HeldAsks' layout): never held.
+    std::uint32_t played_asks = 0;
 };
 
 // One of our game's own event requests since the last tick.
@@ -211,6 +242,7 @@ struct Actions {
     // fix-boss-end-hold-0144: the boss-asked settings (CoopBossWatch::kAskScenes: its Die, or Appear) of a fight whose
     // death (or intro) another game started and our game has not played yet, while we are in its area: the glue lets
     // them through the boss ask gate (CoopBossAsk::Book::Allow), so our copy's own ask ends it here at once.
+    // fix-gohma-one-starter-0152: an Appear only outside the boss's own room (a stage): in her room it is her owner's.
     std::vector<std::string> let_ask;
     // fix-twinrova-merge-0144 P1: set this sister's own merge flag (CoopBrainState::Table::ForceMerge): her own AI
     // then asks the merge through her own performer. P2: ask (event, body) through that body's performer
@@ -225,6 +257,10 @@ std::atomic<std::uint32_t>& RefusedDeaths();
 // build-boss-rally-pd: the last Tick's held asks (bit b: boss row b's intro, bit b + 16: its death); RefuseAsk
 // refuses them too, so our game's own ask waits for the area's shared start.
 std::atomic<std::uint32_t>& HeldAsks();
+// boss-door-2: the rows (HeldAsks' layout) with an ask that `played` says our save has played already. A held ask is
+// asked again by name, and the requester drops a played name (Requester::Expire): the starter got no boss. Without the
+// asks that go through a boss's own performer (StarterBody): those are never dropped.
+std::uint32_t PlayedAsks(const std::function<bool(std::string_view)>& played);
 // Whether our game's ask of `name` is refused now: the death (flow or setting) of a boss in RefusedDeaths,
 // or the intro of a fight our game is in already.
 bool RefuseAsk(std::string_view name);
@@ -243,10 +279,16 @@ private:
 // GetMasterSword -> Enemy_DungeonBoss_Ganon; BossDie_2 and BossBind0 -> Enemy_DungeonBoss_Ganon_SecondHalfBattle.
 // Empty: any other setting, asked as before.
 std::string_view StarterBody(std::string_view setting);
+// fix-held-intro-asker-0153: the place of the room's EventRequestActor that asks `setting`, a boss's own appear setting
+// (CoopLiveEvents::BossDoors). Our ask of it goes through that actor's performer, as the room's own does. By name alone
+// the event has no starter: Phantom Ganon's then never went on to his intro movie, and the screen stayed black. Nothing:
+// any other setting, and Barinade's (her door asks it).
+std::optional<std::array<float, 3>> StarterAsker(std::string_view setting);
 
 class Director {
 public:
     static constexpr std::uint64_t kJoinUs = 3'000'000;      // a start we could not join in time is missed
+    static constexpr std::uint64_t kStagesWaitUs = 10'000'000;  // fix-twinrova-wipe-catch-up-0153: StagesAsk
     static constexpr std::uint64_t kIntroMaxUs = 90'000'000;  // no intro end heard: nobody waits
     static constexpr std::uint64_t kSkipEveryUs = 500'000;
     static constexpr std::uint64_t kIntroUnmadeUs = 1'000'000;  // no boss read this long: gone, not a missed walk
@@ -310,13 +352,17 @@ public:
     // Disconnected: every fight forgotten (a new session starts again).
     void Reset();
     // design-boss-door-entry-0142: where our game has not made the boss, its rooms in CoopBossDoor::RowFor take our
-    // Link in through the door's own event (on: the default; LICHII_COOP_BOSS_DOOR=0 off: today's walk-in line).
+    // Link in through the door's own event. Off by default (boss-door-2): that event, asked by us, led Link away from
+    // the door in every logged run and held him; the player's own A at the door leads in. Off: the walk-in line.
     // `starter`: the starter actor's kind for the log ("link" or "door").
     void SetDoorEntry(bool on, std::string starter = "link") {
         door_entry_ = on;
         door_starter_ = std::move(starter);
     }
     bool DoorEntry() const { return door_entry_; }
+    // boss-door-2: at a shared start, put our Link in the room and ask the boss's appear setting there where our game
+    // has not made the boss. Off by default: the ask is dropped where our save has that event played (an empty arena).
+    void SetRoomAsk(bool on) { room_ask_ = on; }
     // build-boss-rally-pd: whether our game's own asks are held for a shared start (off after a held ask failed).
     bool HoldsOn() const { return holds_on_; }
 
@@ -335,26 +381,76 @@ public:
     // dungeon scene, or elsewhere, as in the boss rush's DodongoStage, the starter's scene near the starter). Its
     // copy in our game is no copy any more then (SetDyingBosses).
     bool DeathBegunHere(std::uint8_t boss, const Local& local) const;
+    // boss-guest-kill-end: another's game told `boss`'s death and we wait for our living copy to die here
+    // (WaitForCopy): its last life is given to it now (SetDyingBosses' `told`).
+    bool CopyAwaited(std::uint8_t boss) const { return boss < fights_.size() && fights_[boss].wait_copy_since != 0; }
     // bsc-scenes-ledger: whether our game ran the intro / death event of boss index `boss` in this fight (a new
     // intro starts a new fight). Present thread.
     bool IntroRan(std::uint8_t boss) const { return boss < fights_.size() && fights_[boss].intro_ran; }
     bool OutroRan(std::uint8_t boss) const { return boss < fights_.size() && fights_[boss].outro_ran; }
+    // fix-gohma-intro-twice-0152: `boss` asks an Appear of its own (Gohma) that our game has not taken in this fight.
+    bool AppearDue(std::uint8_t boss) const;
+    // fix-gohma-host-no-drop-scene-0152: her owner's game began her Appear and our copy did not ask it itself (our Link
+    // does not look up at her): the setting to ask through our copy's performer, so every player in the room sees it.
+    // none: not ours to play (not in her room, taken in this fight already, or she is past her wait: a late arrival).
+    // wait: an event runs here now, or her body was not read yet; asked after it.
+    // Her wait is the last one read (NoteWait): soon after the owner's ask our copy plays the owner's scene animation
+    // (C01-...), which says nothing of our game's fight, so the reading of that moment is mostly empty.
+    struct Owed {
+        enum class What : std::uint8_t { none, wait, ask } what = What::none;
+        std::string_view setting = {};
+    };
+    // fix-gohma-no-drop-0152: `hurt`: she lost life here: her fight is on, nothing owed. Her animation no longer says so
+    // ("past her wait" dropped a copy that showed its owner's scene or move at that moment).
+    Owed AppearOwed(std::uint8_t boss, bool event_running, bool hurt = false) const;
+    // fix-gohma-no-drop-0152: the owner's side. Her Appear is owed to the fight: she is ours, in her own room with our
+    // Link in the fight, seen in her wait in this visit and out of it now (NoteWait), unhurt, and no Appear was taken here:
+    // her fight would
+    // begin with no drop on any screen (a hand-over in the middle of a find: gohma-1d8-run5 B15873 'CeilingMove'). Our
+    // game asks it through her own performer; the ask gate marks it for her copies. No timer: a state, asked until taken.
+    Owed AppearOwedOurs(std::uint8_t boss, bool event_running, bool hurt) const;
+    // Every frame: whether `boss` is in her wait before the fight, as our walk reads her (CoopObjects::
+    // LastBossPreBattle; nothing: an event's animation, or not read). Forgotten when our Link is out of her room.
+    // fix-gohma-one-starter-0152: `own_event`: our copy runs its own because of our event (the door's cutscene walks
+    // it: 'Walk_Start'). "Not in her wait" then, or within kOwnEventStaleUs after it, says nothing of her fight.
+    void NoteWait(std::uint8_t boss, std::optional<bool> pre_battle, bool own_event = false, std::uint64_t now_us = 0);
+    // fix-gohma-second-in-0152: every frame, the animation `boss` plays in her OWNER's game (ours: our own body's; a
+    // copy: its owner's last sample; empty: not known). Whether her drop was played is thus known in every game, not only
+    // where an Appear was taken: a player back in the middle of her fight, made her owner, asked her drop again.
+    void NoteOwnerShows(std::uint8_t boss, std::string_view animation);
+    static constexpr std::uint64_t kOwnEventStaleUs = 1'000'000;  // (put back into its owner's state, and read again)
+    // fix-gohma-retry-freeze-0152: nobody stays locked in her drop. Her own Appear asked through our COPY holds our
+    // Link while that copy plays it (the find, then C01 to C03: 21 s). A copy that never leaves its pre-battle
+    // animation in it plays nothing: the event cannot end (gohma-4313-dieretry1 B34740-46077: 'Pre_Battle_Ceiling_Find'
+    // at 60.0 m for over 210 s, our Link held, while her owner's game fought and beat her). After kAppearHangUs of that
+    // without a break it is ended with the game's own skip (the only release the game has); the copy then takes its
+    // owner's state again. Never her owner's own Appear (its skip leaves her fight half begun, player report #30), and
+    // never one whose copy showed an event's animation or was not read (NoteWait's reading: the count starts over).
+    static constexpr std::uint64_t kAppearHangUs = 10'000'000;
     // design-unstuck-row-0143: the boss room of a fight in its intro or fight phase (ours or a partner's) whose room is
     // in that scene, or null. Present thread.
     const CoopBoss::Room* FightRoomIn(std::string_view scene) const;
     // bsc-scenes-fix-close-0144: whether the boss's death is under way or over as our game heard it (any game's), and
     // whether our game heard of this fight only at its death or after (Fight::late). Present thread.
     bool DeathBegun(std::uint8_t boss) const { return boss < fights_.size() && fights_[boss].phase >= Phase::outro; }
+    // design-final-intro-late-0153 phase 2: his death was heard before our game has his last stage: kept until then
+    // (DueStep). The first half here is not dying (CoopBoss::DyingBodies): the sword scene takes it. Present thread.
+    bool DeathDue(std::uint8_t boss) const { return boss < fights_.size() && fights_[boss].death_due; }
     bool Late(std::uint8_t boss) const { return boss < fights_.size() && fights_[boss].late; }
     // T1 (design-boss-twinrova-ganondorf-0144): whether our game plays a mid-fight stage change now (a kBosses row with
     // no death event: Twinrova's merge, Ganon's sword and bind). CoopBoss::Local::stage_scene. Present thread.
     bool StageChangePlaying() const;
+    // Whether the cutscene that plays in our game now is being skipped to follow the others (Skip).
+    bool Skipping() const { return playing_ && playing_->skip; }
 
 private:
     struct Fight {
         Phase phase = Phase::none;
         std::uint8_t starter = 0;  // the intro's starter (player number)
+        bool had_in = false;       // boss-fight-reset: somebody was seen in this fight (Settle)
+        bool starter_left = false;  // boss-story-leavers: they left before our game took the intro (LeaverStep)
         std::uint8_t outro_by = 0;
+        bool outro_left = false;    // ... whose death it was left during it (Settle)
         std::string scene;
         std::optional<Vec> starter_at;
         std::uint64_t at = 0;      // when the phase began
@@ -378,9 +474,16 @@ private:
         // reload, a walk out): the next ask makes him again, so it plays (player report #30). unmade_since: 0 not gone.
         bool intro_over = false;
         std::uint64_t unmade_since = 0;
+        // fix-copy-end-boss-made-0153: a body of his was on the walk at some tick since that end. Off the walk (away) he
+        // refuses the ask only then: a body of an earlier entry gone before the end was never this fight's boss.
+        bool made_since_intro = false;
         bool intro_refused = false;       // the last Tick refused a second ask of it
         bool intro_refused_said = false;  // ... and the log said so (once per fight)
         bool intro_ran = false, outro_ran = false;  // bsc-scenes-ledger: our game ran its intro / death event
+        // fix-gohma-intro-twice-0152: our game took the boss's own Appear in this fight (AppearDue), and it ended here:
+        // our copy's next ask of it is refused. Both forgotten once our Link is out of the fight (a wipe, a walk out).
+        bool appear_taken = false;
+        bool appear_over = false;
         // bsc-scenes-fix-close-0144: the fight was unknown here (phase none) when its death or heart came: our game
         // joined or rejoined (a Reset at a reconnect) after its start, so no intro could run here (report 898).
         bool late = false;
@@ -417,6 +520,8 @@ private:
         std::uint64_t own_wait_since = 0;
         bool flow_fallback = false;
         std::uint32_t not_taken = 0;
+        bool death_due = false;  // design-final-intro-late-0153 phase 2 (Boss::own_intro only): DeathDue
+        std::vector<std::uint8_t> death_done_by;  // ... whose games played that death: their next intro is a new fight
     };
     struct Playing {
         std::uint8_t boss = 0;
@@ -426,6 +531,11 @@ private:
         // Our game asked it as the boss's own setting (Gohma's InsideTheDekuTree_BossAppear), not the flow:
         // the fight's own start in our game, never skipped (boss-fix, player report #30).
         bool own_setting = false;
+        bool own_appear = false;  // ... and it is her own Appear (kAskScenes), not a room's appear setting
+        // fix-gohma-retry-freeze-0152: ... asked through our copy of another player's boss; and since when that copy
+        // has shown a pre-battle animation in it without a break (0: not now). kAppearHangUs.
+        bool copy_appear = false;
+        std::uint64_t wait_since = 0;
         bool kept_said = false;  // logged once that it is not skipped
         std::uint64_t started_at = 0;  // the design, C3: when our game took it
         std::uint64_t skip_since = 0, skip_at = 0;
@@ -450,7 +560,32 @@ private:
     // fix-twinrova-join-stage2-0144: a stage change the others went past while our game was not there (it joined,
     // came back or walked in late) and that our game, still in the stage before, never ran: its own event asked here.
     void CatchUpStage(std::uint8_t s, const Local& local, std::uint64_t now_us, Actions& out);
-    void ForgetStages(std::uint8_t boss, bool ours_again);
+    void ForgetStages(std::uint8_t boss);
+    // fix-twinrova-wipe-catch-up-0153: past a stage is what stands (or plays) in our game now, told on another game's
+    // question; asked each time our game makes the boss again in a fight that is on.
+    bool PastStage(std::size_t st, const Local& local) const;
+    void TellStagesPast(const coop::protocol::BossScene& s, const Local& local, Actions& out) const;
+    void AskStages(std::uint8_t b, const Local& local, Actions& out);
+    // ... a question asked once that our game cannot answer this moment (no scene read: a menu, a load; or the merge just
+    // over and the fused body not walked yet): answered once that body stands here, within kStagesWaitUs.
+    struct StagesAsk {
+        coop::protocol::BossScene ask{};
+        std::uint64_t until = 0;
+    };
+    void StagesUnsure(const coop::protocol::BossScene& s, const Local& local, std::uint64_t now_us);
+    void StagesAskedStep(const Local& local, std::uint64_t now_us, Actions& out);
+    std::vector<StagesAsk> stages_asked_;
+    // design-final-intro-late-0153 (Boss::own_intro): our game took its own intro; another game took its own.
+    void OwnIntro(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out);
+    void HeardOwnIntro(const coop::protocol::BossScene& s, const Local& local, std::uint64_t now_us, Actions& out);
+    // ... phase 2: his death heard before our second half stands: kept (DueDeath), the stages before it marked past
+    // (StagesPast), asked once they ran here (DueStep, once a Tick).
+    bool DeathComesLater(const coop::protocol::BossScene& s, const Local& local, std::uint64_t now_us) const;
+    void DueDeath(const coop::protocol::BossScene& s, const Local& local, std::uint64_t now_us, Actions& out);
+    void StagesPast(std::uint8_t b, std::uint64_t now_us);
+    void DueStep(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out);
+    // ... and dropped when a player whose game played it starts the fight again (HeardOwnIntro).
+    void DropDueForNewFight(std::uint8_t b, std::uint8_t player, const Local& local, std::uint64_t now_us, Actions& out);
     // fix-twinrova-merge-0144: the sisters' merge when both died with no hit read (MergeStep, once a Tick).
     void MergeStep(const Local& local, std::uint64_t now_us, Actions& out);
     struct MergeWait {
@@ -470,13 +605,45 @@ private:
         return door_entry_ ? CoopBossDoor::RowFor(room.index) : nullptr;
     }
 
+    // boss-fight-reset: who is in each boss's fight, told by BOSS_ROOM (past the door: in; in_room alone: maybe only at
+    // the door, their place decides; left: out), PLAYER_LEFT, and for our own Link (bit 0) read from our game. A fight
+    // nobody is in any more is over for every game, also one elsewhere: its record goes back to none, so the next one
+    // has its shared start. A player who is loading or in a menu stays in until their game says left.
+    void OursIn(const Local& local, std::uint64_t now_us);
+    void HeardRoom(const coop::protocol::BossRoom& m, const Local& local, Actions& out);
+    bool AnyIn(std::uint8_t b, const Local& local) const;
+    void Settle(std::uint8_t b, const Local& local, Actions& out);
+    // boss-story-leavers: our own intro of row b is still to come (the shared start's wait, our own held
+    // ask, our ask not taken yet).
+    bool IntroToCome(std::uint8_t b, std::uint64_t now_us) const;
+    // ... and once it runs or can not come any more, with its starter gone: the fight.
+    void LeaverStep(std::uint8_t b, std::uint64_t now_us, Actions& out);
+    std::array<std::uint32_t, kBossCount> in_{};    // bit: player number (0: our own Link)
+    std::array<std::optional<bool>, kBossCount> wait_{};  // NoteWait's last reading in this visit
+    std::array<bool, kBossCount> waited_{};  // ... and whether one said "in her wait" in this visit
+    // NoteOwnerShows, in this visit: she waits; an event's animation came after (her drop, or the door's cutscene); her
+    // fight followed it in that owner's game (dropped); first seen past her wait.
+    enum class HerStart : std::uint8_t { unknown, waits, dropping, dropped, on_already };
+    std::array<HerStart, kBossCount> her_start_{};
+    std::array<bool, kBossCount> wait_now_{};  // NoteWait's newest reading is "a pre-battle animation" (kAppearHangUs)
+    std::array<std::uint64_t, kBossCount> own_event_at_{};  // NoteWait's own_event, last
+    std::array<std::uint32_t, kBossCount> near_{};  // ... said in_room only
+    // A dropped connection (PLAYER_LEFT timed_out): they may be back within the server's seat hold, still in the room,
+    // so they stay in (near_) that long unless their place says otherwise. 0: not dropped. Index: player number.
+    void EndDrops(const Local& local, std::uint64_t now_us);
+    std::array<std::uint64_t, 32> dropped_until_{};
+    bool ours_dead_ = false;                        // our Link's life read 0: the next load is a Game Over's
+    std::optional<std::uint64_t> dead_unread_since_;  // ... and no scene read since (CoopBoss::kDeadLoadUs)
+
     std::array<Fight, kBossCount> fights_{};  // one per Bosses() entry
     std::optional<Playing> playing_;  // the boss event our game runs now
     bool event_ = false;
     std::optional<std::int32_t> max_life_;  // last tick's
     std::uint64_t last_now_ = 0;
-    bool door_entry_ = true;
+    bool door_entry_ = false;
+    bool room_ask_ = false;
     std::string door_starter_ = "link";
+    bool ours_now_ = false;  // fix-gohma-one-starter-0152: the boss here is ours (this tick's Local::boss_ours)
     bool holds_on_ = true;  // build-boss-rally-pd: off for the session once a held ask was not taken
     std::uint32_t last_hold_ = 0;
     std::array<std::array<std::uint64_t, 2>, kBossCount> played_at_{};  // C4: when our game's intro / death ended  // ... and the asks the last Tick held (a refused ask of one of them is ours to start)

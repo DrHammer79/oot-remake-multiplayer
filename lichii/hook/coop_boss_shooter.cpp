@@ -130,6 +130,23 @@ bool PatchPrepare(std::vector<std::uint8_t>& block, const Shot& shot) {
     return true;
 }
 
+bool PlaceUnset(const Shot& shot) {
+    std::array<float, 3> place{};
+    std::memcpy(place.data(), shot.tail.data(), sizeof place);
+    return shot.kind == Kind::prepare && place[0] == 0.0f && place[1] == 0.0f && place[2] == 0.0f;
+}
+
+void SetPlace(Shot& shot, const std::array<float, 3>& place) {
+    std::memcpy(shot.tail.data(), place.data(), sizeof place);
+    // Its 3x3 (after the place) left all 0 with it: the plain one, so the bullet is not made flat.
+    std::array<float, 9> turn{};
+    std::memcpy(turn.data(), shot.tail.data() + sizeof place, sizeof turn);
+    if (std::all_of(turn.begin(), turn.end(), [](float v) { return v == 0.0f; })) {
+        turn[0] = turn[4] = turn[8] = 1.0f;
+        std::memcpy(shot.tail.data() + sizeof place, turn.data(), sizeof turn);
+    }
+}
+
 bool PatchShoot(std::vector<std::uint8_t>& block, const Shot& shot, std::int32_t local_index) {
     if (shot.kind != Kind::shoot || block.size() < addr::kShootTail + kShootTailSize) {
         return false;
@@ -292,6 +309,8 @@ Bodies FitBodies(const std::vector<Body>& bodies) {
 
 void IndexMap::Took(std::uint32_t key, std::int32_t owner_index, std::int32_t local_index) {
     if (owner_index >= 0 && local_index >= 0) {
+        // Our record is this owner's record from now on: an older one it was made for ended unsaid (row 2297).
+        std::erase_if(map_, [&](const auto& kv) { return kv.first.first == key && kv.second == local_index; });
         map_[{key, owner_index}] = local_index;
     }
 }

@@ -32,17 +32,18 @@ squadala_zstd() {
     command -v zstd 2>/dev/null
 }
 
-# squadala_fetch_builder LIST OUTDIR [BASE BASE_SHA256]: OUTDIR/<program> as the list's full file: left when it is that
+# squadala_fetch_builder LIST OUTDIR [BASE BASE_SHA256 [BEFOREDIR]]: OUTDIR/<program> as the list's full file: left when it is that
 # already, else made from the player's program BASE with the delta (BASE is only read), else the whole file downloaded.
 # Row bs-14: the program Squadala put in OUTDIR before (and <program>.previous) is tried first, by its SHA-256 in the
 # list's deltas (the last 2 released Squadala programs, base squadala-<version>); a missing or failed one goes on to
-# BASE's delta, then the whole file (today's path).
+# BASE's delta, then the whole file (today's path). BEFOREDIR: the version folder of an older Longshot, whose Squadala
+# program is tried too (an update to a newer Longshot has a new OUTDIR), unless BASE has the smaller delta.
 # The program before is kept as <program>.previous until a game is built with the new one. Sets SQUADALA_VIA (present,
 # delta, full), SQUADALA_SHA and SQUADALA_PROGRAM. Fails (said) when not even the full file could be had; nothing old
 # is replaced before the new program is whole and checked.
 squadala_fetch_builder() {
-    local m out=$2 base=${3-} base_sha=${4-} program url full_name full_sha full_size d dname dsha dsize dbase
-    local stage made why= said= zstd arg i own osha
+    local m out=$2 base=${3-} base_sha=${4-} before=${5-} program url full_name full_sha full_size d dname dsha dsize dbase
+    local stage made why= said= zstd arg i own osha bsize=
     local -a decode=()
     m=$(json_flat "$1") || { say "$1 cannot be read."; return 1; }
     program=$(json_flat_get "$m" platforms/linux-x64/program)
@@ -67,8 +68,14 @@ squadala_fetch_builder() {
         [[ -n $arg ]] && decode+=("$arg")
     done
     zstd=$(squadala_zstd) || zstd=
+    [[ ${before%/} != "${out%/}" ]] || before=
+    # (the size of BASE's delta, when BASE is there as released: only asked with BEFOREDIR)
+    if [[ -n $before && -n $zstd && -n $base_sha && -f $base ]]; then
+        bsize=$(json_flat_get "$m" "platforms/linux-x64/deltas/$base_sha/size")
+        [[ $bsize =~ ^[0-9]+$ && $(sha256_of "$base") == "$base_sha" ]] || bsize=
+    fi
     # (bs-14) the program Squadala installed before, then the one a game was last built with: the smallest delta
-    for own in "$SQUADALA_PROGRAM" "$SQUADALA_PROGRAM.previous"; do
+    for own in "$SQUADALA_PROGRAM" "$SQUADALA_PROGRAM.previous" ${before:+"$before/$program" "$before/$program.previous"}; do
         [[ -z $SQUADALA_VIA && -n $zstd && -f $own ]] || continue
         osha=$(sha256_of "$own") || continue
         d=platforms/linux-x64/deltas/$osha
@@ -77,6 +84,7 @@ squadala_fetch_builder() {
         dsha=$(json_flat_get "$m" "$d/sha256")
         dsize=$(json_flat_get "$m" "$d/size")
         dbase=$(json_flat_get "$m" "$d/base")
+        [[ -n $bsize && $own == "$before"/* && $dsize =~ ^[0-9]+$ ]] && ((bsize < dsize)) && continue
         if [[ $dbase == squadala-* ]]; then dbase="your Squadala ${dbase#squadala-}"; else dbase="your Longshot $dbase"; fi
         say "Downloading the Squadala builder: $(squadala_size "$dsize") (made from $dbase; the whole file would be $(squadala_size "$full_size"))."
         why=
@@ -1164,23 +1172,35 @@ squadala_remove_mod() {
 # seed file here is kept and marked (row 474). Runs before the build, while the game is closed.
 # squadala_rando_step KIT HOME PROGRAM PROFILE CACHE
 squadala_rando_step() {
-    local kit=$1 sq=$2 program=$3 profile=$4 cache=$5 rel had d name control why
+    local kit=$1 sq=$2 program=$3 profile=$4 cache=$5 rel had d name control why enemies='' for_what
     [[ -f $kit/data/longshot/OOTRR.txt ]] || return 0
     kit_ootrr_install "$kit/data/longshot/OOTRR.txt" "$sq" "$sq/downloads" "${OOT_COOP_OFFLINE-}" "${OOT_COOP_FETCH_LOCAL-}" || return 0
     rel=$KIT_OOTRR_REL had=${KIT_OOTRR_HAD%% *}
-    [[ -n $had && $had != "$rel" ]] || return 0
+    [[ -n $had ]] || return 0
+    for_what="OOTRR $rel"
+    if [[ $had == "$rel" ]]; then
+        # (the same OOTRR with other extra enemy files, tools/ootrr/extra-behaviors: the seeds are built with them again)
+        [[ -n $KIT_OOTRR_EXTRA ]] || return 0
+        enemies=1 for_what='the new extra enemy files'
+    fi
     control=$profile/mods/oot-remake-randomizer
     for d in "$profile"/mods/randomizer-*/; do
         [[ -f ${d}coop-seed.txt && -f ${d}coop-rando.txt ]] || continue   # (put in by hand: the player's, kept)
         name=$(basename "$d")
+        [[ -n $enemies && -f ${d}coop-seed-kept.txt ]] && continue   # (kept before: stays as it is)
         if [[ ! -f $control/$name.ootrr ]]; then
             : >"${d}coop-seed-kept.txt" || true
+            if [[ -n $enemies ]]; then
+                say "  randomizer: seed $name kept (made with other extra enemy files, and this PC has no seed file to make it again): it may not match the other players' any more; type its seed $(head -n 1 "${d}coop-seed.txt" | tr -d '\r') in Mods > Randomizer."
+                continue
+            fi
             say "  randomizer: seed $name kept (made with OOTRR $had, and this PC has no seed file to make it again with $rel): it may not match the other players' any more; ask the host for the seed made with the new OOTRR, or type its seed $(head -n 1 "${d}coop-seed.txt" | tr -d '\r') in Mods > Randomizer."
             continue
         fi
         why=$(squadala_remove_mod "$program" "$profile" "$cache" "$name")
         rm -f "$control/$name.ootrr" "$control/$name.spoiler.txt"
-        if [[ -n $why ]]; then say "  randomizer: seed $name could not be removed for OOTRR $rel ($why)"
+        if [[ -n $why ]]; then say "  randomizer: seed $name could not be removed for $for_what ($why)"
+        elif [[ -n $enemies ]]; then say "  randomizer: seed $name removed for $for_what: the game makes it again at its next start (the same world)"
         else say "  randomizer: seed $name removed for OOTRR $rel: the game makes it again at its next start (another world: start a new save)"; fi
     done
 }
@@ -1275,7 +1295,7 @@ squadala_install() {
     was_release=$(squadala_install_get kit_version) || was_release=
     was_module=$(squadala_install_get module_sha256) || was_module=
     was_sha=$(squadala_install_get program_sha256) || was_sha=
-    squadala_fetch_builder "$list" "$version_dir" "$base_exe" "$base_sha" || return 1
+    squadala_fetch_builder "$list" "$version_dir" "$base_exe" "$base_sha" "$(squadala_install_get version_dir)" || return 1
     if [[ -n $was_sha && $was_sha != "$SQUADALA_SHA" ]]; then
         say "Updating Squadala (${was_release:-an older version} -> ${kit_release:-a test build}): its game program changed, so the changed parts of the game are built again (about 3 minutes). Your saves are kept."
     elif [[ -n $was_sha && ($was_module != "$module_sha" || $was_release != "$kit_release") ]]; then

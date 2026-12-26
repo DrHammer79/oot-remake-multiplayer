@@ -2,6 +2,7 @@
 // is released.
 #include "coop_mods.h"
 
+#include "coop/protocol/mod_world.hpp"
 #include "coop_mods_edits.h"
 #include "hos_coop_mods.h"
 
@@ -55,7 +56,7 @@ std::vector<const Mod*> InOrder(const std::vector<Mod>& mods, const State& state
     return out;
 }
 
-constexpr const char* kPinnedNote = "Always on: use its own On setting.";
+constexpr const char* kPinnedNote = "Its own On setting is its switch.";
 
 // Longshot v4: the profile's list as our state (design-longshot4-p4 2.9 P-A): rows in reverse array order (v4: the
 // last entry wins; ours: the first row), off = "on": false, and a mods/ folder the list does not name starts off once
@@ -124,7 +125,8 @@ void FolderRows(const CoopProfileMods::List& list, const std::vector<Mod>& mods,
 // said the game read the listed 'Fierce Deity Mask - OG''s, without them: everyone a fairy). Co-op's own packs (the
 // puppet pack) are rows like any other (the state never names them, Normalize: internal): one the list names goes to
 // its entry's place, one it lists off is not indexed (lane-v4, mod order: "OoT Character Select" listed before
-// coop-puppet). A list that cannot be read: every row by id, as v4 orders them with no list.
+// coop-puppet). A mod whose mod.toml says order = "last" (a randomizer seed) goes below every row that does not, wherever
+// the list has it (put_last): its files win. A list that cannot be read: every row by id, as v4 orders them with no list.
 std::vector<std::string> LongshotOrder(std::vector<std::string> order, const CoopProfileMods::List& list,
                                        const std::vector<Mod>& mods) {
     const auto id_of = [&](const std::string& name) -> std::string {
@@ -151,6 +153,7 @@ std::vector<std::string> LongshotOrder(std::vector<std::string> order, const Coo
         if (list.entries[static_cast<std::size_t>(at)].on) order.push_back(m.name);
     }
     struct Placed {
+        bool last;              // it asks to load last
         std::ptrdiff_t entry;   // -1: not named
         std::string key;        // its id, ASCII case folded
         std::string name;
@@ -164,9 +167,12 @@ std::vector<std::string> LongshotOrder(std::vector<std::string> order, const Coo
         for (char& c : key) {
             if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
         }
-        placed.push_back({at, std::move(key), std::move(name)});
+        const bool last = std::any_of(mods.begin(), mods.end(),
+                                      [&](const Mod& m) { return m.loads_last && NameSame(m.name, name); });
+        placed.push_back({last, at, std::move(key), std::move(name)});
     }
     std::stable_sort(placed.begin(), placed.end(), [](const Placed& a, const Placed& b) {
+        if (a.last != b.last) return b.last;
         if ((a.entry < 0) != (b.entry < 0)) return a.entry >= 0;   // (the named rows first: the unnamed ones win)
         return a.entry >= 0 ? a.entry < b.entry : a.key < b.key;
     });
@@ -601,14 +607,39 @@ std::vector<Row> Loader::Rows() const {
             r.note = "This hookshot.exe was built before the mod loader: build the game again to switch or move mods.";
         } else if (BuiltState(*m) == HOS_COOP_MODS_BUILT_NAMED) {
             r.note = "Its code patches are for another version of the game: they change nothing.";
+        } else if (MatchedOffLocked(*m)) {
+            const std::string who = matched_host_.empty() ? std::string("the host") : matched_host_;
+            r.note = "Off for " + who + "'s game: it changes the game and " + who + " does not run it. It comes back on "
+                     "when you host or play alone. To keep it on, ask " + who + " to run it too.";
         } else if (!can_edit) {
             r.note = edit_why;
         } else if (pinned) {
             r.note = kPinnedNote;
+        } else if (!coop::protocol::is_seed_id(r.id) && r.id != coop::protocol::kRandoModId && !ModuleOnlyLocked(*m)) {
+            r.coop_note = CountsNote(*m);   // (a seed is the seed gate's, the kit's own pages say what they do)
         }
         rows.push_back(std::move(r));
     }
     return rows;
+}
+
+bool Loader::MatchedOffLocked(const Mod& m) const {
+    if (matched_off_.empty() || Wanted(m, state_)) {
+        return false;
+    }
+    const std::string id = IdOf(m.name);
+    return std::find(matched_off_.begin(), matched_off_.end(), id) != matched_off_.end();
+}
+
+void Loader::SetMatchedOff(std::string host, std::vector<std::string> ids) {
+    const std::lock_guard lock(mutex_);
+    matched_host_ = std::move(host);
+    matched_off_ = std::move(ids);
+}
+
+bool Loader::AnyMatchedOff() const {
+    const std::lock_guard lock(mutex_);
+    return std::any_of(mods_.begin(), mods_.end(), [&](const Mod& m) { return MatchedOffLocked(m); });
 }
 
 bool Loader::SetOn(std::string_view name, bool on, std::string* problem) {
@@ -683,6 +714,20 @@ std::optional<CoopProfileMods::Switch> Loader::SwitchOf(std::string_view name) c
         }
     }
     return CoopProfileMods::Switch{id, "mods/" + ToUtf8(m->folder.filename()), on};
+}
+
+std::vector<MatchRow> Loader::MatchRows(const std::function<bool(const std::string& id)>& host_lists) const {
+    const std::lock_guard lock(mutex_);
+    std::vector<MatchRow> out;
+    for (const Mod* m : InOrder(mods_, state_)) {
+        if (m->internal || m->folder_off || !m->listable) continue;
+        const bool listed = host_lists(m->manifest.id);
+        if (!Matched(*m, listed)) continue;
+        const bool has_any = m->has_romfs || m->has_exefs || !m->code.empty();
+        if (!listed && (!has_any || ModuleOnlyLocked(*m))) continue;
+        out.push_back({m->manifest.id, m->name, m->manifest.version, Wanted(*m, state_)});
+    }
+    return out;
 }
 
 bool Loader::AskOn(std::string_view name, bool on, std::string* problem) {
@@ -921,7 +966,7 @@ std::vector<SharedValue> Loader::SharedValues() const {
     const std::lock_guard lock(mutex_);
     std::vector<SharedValue> out;
     for (const Mod* m : InOrder(mods_, state_)) {
-        if (!Wanted(*m, state_) || m->manifest.share != Share::Everyone) {
+        if (!Wanted(*m, state_) || Counts(*m) != Share::Everyone) {
             continue;
         }
         for (const Setting& s : m->manifest.settings) {

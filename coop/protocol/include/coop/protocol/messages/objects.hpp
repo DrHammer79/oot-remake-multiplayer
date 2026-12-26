@@ -175,6 +175,8 @@ inline constexpr std::uint8_t kMaxSlotIndex = 31;
 // - recent holds the newest kMaxBossChanges changes, oldest first, in every
 //   sample, so a lost sample loses none and a copy makes every change once,
 //   in the owner's order.
+//   A move asked again with only its places moved replaces the one before it
+//   (a new seq, the older entry gone): a gap in the seqs is no lost change.
 // - brain_verb and action are the state now (the verb the owner's boss has,
 //   the last action asked): where a copy starts (it joined, the owner
 //   changed, or it missed more than recent holds), and what it is put back
@@ -700,6 +702,12 @@ struct ObjectRemove {
   std::uint16_t epoch = 0;
   RemoveReason reason = RemoveReason::gone;
   Vec3 position{};
+  // A Trial run's pot or chest: the player who broke it, by its owner's game (0: not known). Last and optional on the
+  // wire: written only when set.
+  std::uint8_t breaker = 0;
+  // ... by a hit or a throw of his own, not a guess by who stood near (as DamageCause::prop_hit; only with a breaker and
+  // reason dead). On the wire it is reason hit with a breaker, so a game that does not know it still reads the message.
+  bool own_hit = false;
   bool operator==(const ObjectRemove&) const = default;
 };
 
@@ -736,6 +744,9 @@ enum class DamageCause : std::uint8_t {
   area_burn = 16,
   area_freeze = 17,
   area_stun = 18,
+  // design-trial-pots-and-drops-0153 phase 2: the sender's own Link broke its copy of the owner's Trial prop (a pot) by a
+  // hit or a throw of his. Any other cause on a prop: it only left near him. The owner gives a pot's power for this alone.
+  prop_hit = 19,
 };
 // The game's BadCondition type an area cause asks for (Burning 0, Frozen 1, stun 6); -1: no area cause.
 constexpr int area_cond_type(std::uint8_t cause) {
@@ -938,6 +949,10 @@ struct BossScene {
 // An intro_start whose start_in_ms is this asks the boss's owner to start it (the design, C2: a copy's game asked its
 // boss's start first): the owner's game asks its own and starts it for the area at a shared time; others wait for it.
 inline constexpr std::uint16_t kBossSceneAskOwner = 0xffff;
+// An intro_start whose start_in_ms is this starts nothing: the sender's game made the boss again in a fight that is on
+// and asks which of its later stages the others are past (fix-twinrova-wipe-catch-up-0153). A game with such a stage in
+// it now answers with intro_end of that stage's row; every other game ignores it.
+inline constexpr std::uint16_t kBossSceneAskStages = 0xfffe;
 
 // BOSS_HEART: one shared heart container per boss. A client sends a claim
 // (given false) when its own game's maximum life rose in a beaten boss's

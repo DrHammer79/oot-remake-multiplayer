@@ -1,11 +1,14 @@
 // Tests for the timed switches' presses (lichii/hook/coop_switch_share.cpp, room-objects).
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
+#include "coop_dungeon.h"
 #include "coop_room_objects.h"
 #include "coop_switch_share.h"
 
@@ -53,16 +56,21 @@ bool Has(const std::vector<std::string>& notes, const char* text) {
 }  // namespace
 
 TEST_CASE("switch share: the generated lines are the timed switches no CoopEyeSwitch line covers") {
-    // 12 timed + 5 behind an asker guard (g3-objects, Jabu room 7) + 55 fire plugs (sync-holes p1) + 1 light plug (p2)
+    // 10 timed + 5 behind an asker guard (g3-objects, Jabu room 7) + 55 fire plugs (sync-holes p1) + 1 light plug (p2)
     // + 4 eyes of a statue (census-families-rest p10)
-    CHECK(CoopRoomObjects::SwitchPlugs().size() == 77);
+    CHECK(CoopRoomObjects::SwitchPlugs().size() == 75);
     CHECK(Plate()->plug == "OnState");
-    // The Water Temple fountain reads one switch's OffState.
-    CHECK(CoopRoomObjects::SwitchPlugsOf("WaterTemple", "Obj_SwitchHit_A_06", {52.1f, 110.0f, -23.2f}).size() == 1);
+    // The Water Temple's fountain crystals are toggles: one plug is on all the time, so a hold would turn the other
+    // player's hit back. Their saved flags (Room04_01, Room10_01), shared both ways, turn them in every game.
+    CHECK(CoopRoomObjects::SwitchPlugsOf("WaterTemple", "Obj_SwitchHit_A_06", {52.1f, 110.0f, -23.2f}).empty());
+    CHECK(CoopRoomObjects::SwitchPlugsOf("WaterTemple", "Obj_SwitchHit_A_06", {-28.5f, 111.5f, 3.5f}).empty());
+    for (const std::string_view flag : {"WaterTemple_Room04_01", "WaterTemple_Room10_01"}) {
+        CHECK(std::ranges::any_of(CoopDungeon::Flags(), [&](const auto& f) { return flag == f.name; }));
+    }
     // A switch elsewhere, or another scene: no line.
     CHECK(CoopRoomObjects::SwitchPlugsOf(kScene, "Obj_StepSwitch_A_01", {0.0f, 0.0f, 0.0f}).empty());
     CHECK(CoopRoomObjects::SwitchPlugsOf("ForestTemple", "Obj_StepSwitch_A_01", {17.2f, 112.3f, -23.0f}).empty());
-    CHECK(CoopRoomObjects::SharedSwitchName("Obj_SwitchHit_A_06"));
+    CHECK(CoopRoomObjects::SharedSwitchName("Obj_SwitchHit_A_02"));
     CHECK_FALSE(CoopRoomObjects::SharedSwitchName("Obj_DiveSwitch_A_01"));  // a CoopEyeSwitch line only
 }
 
@@ -994,4 +1002,106 @@ TEST_CASE("switch share: sync-holes p6: a torch lit for another player does not 
     b.Receive(TorchState(t2, 1, true), now);
     walk(true, false);
     CHECK(walk(true, false).empty());
+}
+
+TEST_CASE("switch share: switch-look: a held plate is given to the look, and staying down is not our press") {
+    Game g;
+    g.self = 2;
+    proto::SwitchState m;
+    m.player_number = 1;
+    m.scene = kScene;
+    m.name = std::string(Plate()->name);
+    m.place = Plate()->place;
+    m.plug = PlugKey(Plate()->plug);
+    m.on = true;
+    g.sharer.Receive(m, 1000);
+    g.Tick(1000);
+    CHECK(g.sharer.TakeLooks() == std::vector<CoopSwitchLook::Look>{{0x1000, "Obj_StepSwitch_A_01"}});
+    g.on = true;  // its own AI keeps it on now
+    g.Tick(1100);
+    m.on = false;
+    g.sharer.Receive(m, 1200);
+    for (std::uint64_t now = 1200; now < 6000; now += 100) g.Tick(now);
+    CHECK(g.sharer.TakeLooks().empty());
+    CHECK(g.sent.empty());
+    // The room loaded again, the plate is up; our own press is sent.
+    g.on = false;
+    g.Tick(6000);
+    g.on = true;
+    g.Tick(6100);
+    REQUIRE(g.sent.size() == 1);
+    CHECK(g.sent[0].on);
+}
+
+TEST_CASE("switch share: NEXT2-222: a timed plate that waits for its load guard is shown pressed, not held") {
+    const CoopRoomObjects::SwitchPlug* line = nullptr;
+    for (const auto& l : CoopRoomObjects::SwitchPlugs()) {
+        if (l.name == "Obj_StepSwitch_A_02" && l.scene == "InsideTheDekuTree") line = &l;
+    }
+    REQUIRE(line != nullptr);
+    Sharer b;
+    std::vector<proto::SwitchState> out;
+    std::vector<std::string> notes;
+    Seen seen{line, 0x2000, false, true, false, std::nullopt};  // its load guard is off
+    b.Tick("InsideTheDekuTree", {seen}, true, 2, 1000, out, notes);
+    CHECK(b.TakeLooks().empty());
+    proto::SwitchState m;
+    m.player_number = 1;
+    m.scene = "InsideTheDekuTree";
+    m.name = std::string(line->name);
+    m.place = line->place;
+    m.plug = PlugKey(line->plug);
+    m.on = true;
+    b.Receive(m, 1050);
+    CHECK(b.Tick("InsideTheDekuTree", {seen}, true, 2, 1100, out, notes).empty());
+    const auto looks = b.TakeLooks();
+    REQUIRE(looks.size() == 1);
+    CHECK(looks[0].address == 0x2000);
+    CHECK(looks[0].look_only);
+    CHECK_FALSE(looks[0].ours);
+    m.on = false;
+    b.Receive(m, 1150);
+    for (std::uint64_t now = 1200; now < 4000; now += 100) b.Tick("InsideTheDekuTree", {seen}, true, 2, now, out, notes);
+    CHECK(b.TakeLooks().empty());
+    CHECK(out.empty());
+}
+
+TEST_CASE("switch share: another player's weight on our plate is not sent back as our press") {
+    Sharer b;
+    std::vector<proto::SwitchState> out;
+    std::vector<std::string> notes;
+    const auto tick = [&](bool on, bool weight, std::uint64_t now) {
+        Seen seen{Plate(), 0x1000, on, true, true, std::nullopt};
+        seen.others_weight = weight;
+        return b.Tick(kScene, {seen}, true, 2, now, out, notes);
+    };
+    // The stander sets our OnState before the other player's message is here.
+    tick(false, false, 1000);
+    tick(true, true, 1100);
+    CHECK(out.empty());
+    proto::SwitchState m;
+    m.player_number = 1;
+    m.scene = kScene;
+    m.name = std::string(Plate()->name);
+    m.place = Plate()->place;
+    m.plug = PlugKey(Plate()->plug);
+    m.on = true;
+    b.Receive(m, 1150);
+    CHECK(tick(true, true, 1200).size() == 1);
+    const auto looks = b.TakeLooks();
+    REQUIRE(looks.size() == 1);
+    CHECK_FALSE(looks[0].ours);
+    // They step off. This plate stays on by itself: still not our press.
+    m.on = false;
+    b.Receive(m, 1300);
+    for (std::uint64_t now = 1300; now < 5000; now += 100) tick(true, false, now);
+    CHECK(out.empty());
+    // Up again (a new load), pressed by our own player, who steps off while the other stands on it: on, then off.
+    tick(false, false, 5000);
+    tick(true, false, 5100);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].on);
+    tick(true, true, 5200);
+    REQUIRE(out.size() == 2);
+    CHECK_FALSE(out[1].on);
 }

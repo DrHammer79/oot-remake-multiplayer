@@ -90,6 +90,13 @@ CoopDraw::Look GameLook() {
 
 }  // namespace
 
+TEST_CASE("hookshot map page: Game Over is UIGameOverScreen opening, open or closing (A253)") {
+    using CoopMapPage::GameOverShows;
+    CHECK_FALSE(GameOverShows(CoopMapPage::kGameOverVtable, 0));
+    for (const int state : {1, 2, 3}) CHECK(GameOverShows(CoopMapPage::kGameOverVtable, state));
+    CHECK_FALSE(GameOverShows(CoopMapPage::kShortCutVtable, 2));
+}
+
 TEST_CASE("hookshot map page: the quick-switch item menu is UIShortCutScreen opening or open (row 164 follow-up)") {
     using CoopMapPage::ShortCutShows;
     CHECK(CoopMapPage::kShortCutVtable == 0x84c0d430ull - 0x80020000ull);  // docs/game-ui.md, main at 0x80020000
@@ -101,6 +108,41 @@ TEST_CASE("hookshot map page: the quick-switch item menu is UIShortCutScreen ope
     CHECK_FALSE(ShortCutShows(0x4be8300, 2));  // the HUD (UIMapMenuScreen): runs every frame in play
     CoopMapPage::Menu older;  // an exe whose patch 0018 does not say the running screens: not known
     CHECK_FALSE(older.screens_known);
+}
+
+TEST_CASE("hookshot map page: a screen the game has just freed is dropped, though it ran in the last 100 ms (issue 340)") {
+    constexpr std::uint64_t main = 0x80020000ull, global = 0x5000, manager = 0x6000, list = 0x7000;
+    constexpr std::uint64_t hud = 0x100, panel = 0x200, status = 0x300, freed = 0x400;
+    std::map<std::uint64_t, std::uint64_t> memory{
+        {main + CoopNativeTags::addr::kUiManagerGot, global}, {global, manager},
+        {manager + CoopNativeTags::addr::kUiCount, 0xabcd00000004ull},   // (a u32: what is after it does not count)
+        {manager + CoopNativeTags::addr::kUiScreens, list},
+        {list, hud}, {list + 8, 0}, {list + 16, status}, {list + 24, panel}};
+    const auto read = [&](std::uint64_t a) { return memory.count(a) ? memory[a] : 0; };
+    CoopMapPage::Menu play;
+    play.hud_screen = hud, play.panel_screen = panel;
+    play.screens_known = true, play.screen_count = 4, play.screens = {freed, hud, status, panel};
+
+    CoopMapPage::Menu now = play;
+    CoopMapPage::KeepListed(now, main, read);
+    CHECK(now.hud_screen == hud);
+    CHECK(now.panel_screen == panel);
+    CHECK(now.screen_count == 3);
+    CHECK(now.Runs(status));
+    CHECK_FALSE(now.Runs(freed));
+
+    memory[list + 24] = 0;   // the panel is freed too
+    now = play;
+    CoopMapPage::KeepListed(now, main, read);
+    CHECK(now.panel_screen == 0);
+    CHECK_FALSE(now.Runs(panel));
+    CHECK(now.hud_screen == hud);
+
+    memory[global] = 0;   // no list to read: nothing is looked in
+    now = play;
+    CoopMapPage::KeepListed(now, main, read);
+    CHECK(now.hud_screen == 0);
+    CHECK(now.screen_count == 0);
 }
 
 TEST_CASE("hookshot map page: no pane lookup on a screen the game has dropped (issue 340: quit to the title, Continue)") {
@@ -827,21 +869,107 @@ TEST_CASE("dbno banner line: always fits the game's banner, the clock / share / 
 TEST_CASE("dbno banner hold: downed and reviving always, spectating a few seconds after each change") {
     using View = CoopDbno::View;
     CoopDbnoDraw::BannerHold h;
-    CHECK(h.Want(View{View::Kind::downed, "", 32'000'000, 0, false}, 0));
-    CHECK(h.Want(View{View::Kind::reviving, "Saria", 5'000'000, 0, true}, 100'000));
+    View down{View::Kind::downed, "", 32'000'000, 0, false};
+    View reviving{View::Kind::reviving, "Saria", 5'000'000, 0, true};
+    CHECK(h.Step(down, 0));
+    CHECK(h.Step(reviving, 100'000));
     View watch{View::Kind::spectating, "Saria", 0, 0, false, false};
-    CHECK(h.Want(watch, 1000));
-    CHECK(h.Want(watch, 1000 + CoopDbnoDraw::kSpectateHoldMs - 1));
-    CHECK_FALSE(h.Want(watch, 1000 + CoopDbnoDraw::kSpectateHoldMs));   // let go: notices go on
-    CHECK_FALSE(h.Want(watch, 600'000));
+    CHECK(h.Step(watch, 1000));
+    CHECK(h.Step(watch, 1000 + CoopDbnoDraw::kSpectateHoldMs - 1));
+    CHECK_FALSE(h.Step(watch, 1000 + CoopDbnoDraw::kSpectateHoldMs));   // let go: notices go on
+    CHECK_FALSE(h.Step(watch, 600'000));
     watch.name = "Mido";                                               // A: the next player
-    CHECK(h.Want(watch, 600'001));
-    CHECK_FALSE(h.Want(watch, 600'001 + CoopDbnoDraw::kSpectateHoldMs));
+    CHECK(h.Step(watch, 600'001));
+    CHECK_FALSE(h.Step(watch, 600'001 + CoopDbnoDraw::kSpectateHoldMs));
     watch.elsewhere = true;                                            // out of sight now: said again
-    CHECK(h.Want(watch, 700'000));
+    CHECK(h.Step(watch, 700'000));
     h.Reset();                                                         // up again, later down and watching again
     watch.elsewhere = false;
-    CHECK(h.Want(watch, 900'000));
+    CHECK(h.Step(watch, 900'000));
+}
+
+TEST_CASE("dbno banner hold: why we watch and what brings us back first, then whom we watch, nothing left once up") {
+    using CoopDbno::Back;
+    using CoopDbno::Why;
+    using View = CoopDbno::View;
+    using CoopDbnoDraw::kSpectateHoldMs;
+    using CoopDbnoDraw::kWhyHoldMs;
+    CoopDbnoDraw::BannerHold h;
+    // The line on the banner at `ms`; "" when it is let go.
+    const auto at = [&](View v, std::uint64_t ms) {
+        return h.Step(v, ms) ? CoopDbnoDraw::BannerLine(v, CoopNativeUi::kBannerWidth) : std::string();
+    };
+    const View down{View::Kind::downed, "", 32'000'000, 0, false};
+    View watch{View::Kind::spectating, "Saria", 0, 0, false, false};
+    watch.why = Why::gave_up;
+    // Down, give up, watch, up.
+    CHECK(at(down, 0) == "You are down  0:32");
+    CHECK(at(watch, 1000) == "You gave up: back when no enemy is near");
+    CHECK(at(watch, 1000 + kWhyHoldMs - 1) == "You gave up: back when no enemy is near");
+    CHECK(at(watch, 1000 + kWhyHoldMs) == "Watching Saria  A: next player");
+    CHECK(at(watch, 1000 + kWhyHoldMs + kSpectateHoldMs - 1) == "Watching Saria  A: next player");
+    CHECK(at(watch, 1000 + kWhyHoldMs + kSpectateHoldMs).empty());
+    // The next player much later: only whom we watch.
+    watch.name = "Mido";
+    CHECK(at(watch, 60'000) == "Watching Mido  A: next player");
+    // Up in the middle of the first line, down again and picked up in the last second: no "You gave up".
+    h.Reset();
+    watch.why = Why::bled_out;
+    CHECK(at(watch, 100'000) == "Time ran out: back when no enemy is near");
+    h.Reset();
+    CHECK(at(down, 101'000) == "You are down  0:32");
+    CHECK(at(View{View::Kind::downed, "Saria", 1'000'000, 0.9f, false}, 102'000) == "Saria is reviving you  0:01  90%");
+    h.Reset();
+    // A pressed at once: the first line keeps its time, then the player picked last has theirs.
+    watch.why = Why::gave_up;
+    watch.name = "Saria";
+    watch.back = Back::boss;
+    CHECK(at(watch, 200'000) == "You gave up: back when the boss falls");
+    watch.name = "Ruto";
+    CHECK(at(watch, 200'100) == "You gave up: back when the boss falls");
+    CHECK(at(watch, 200'000 + kWhyHoldMs) == "Watching Ruto  A: next player");
+    CHECK(at(watch, 200'000 + kWhyHoldMs + kSpectateHoldMs).empty());
+    h.Reset();
+    // The boss wakes while we watch: said once.
+    watch.back = Back::quiet;
+    CHECK_FALSE(at(watch, 300'000).empty());
+    CHECK(at(watch, 330'000).empty());
+    watch.back = Back::boss;
+    CHECK(at(watch, 340'000) == "The fight is on: back when the boss falls");
+    CHECK(at(watch, 340'000 + kWhyHoldMs) == "Watching Ruto  A: next player");
+    CHECK(at(watch, 380'000).empty());
+    // It falls within those seconds: "The fight is on" goes at once, whom we watch has its own time.
+    watch.back = Back::quiet;
+    CHECK(at(watch, 390'000).empty());
+    watch.back = Back::boss;
+    CHECK(at(watch, 400'000) == "The fight is on: back when the boss falls");
+    watch.back = Back::quiet;
+    CHECK(at(watch, 401'000) == "Watching Ruto  A: next player");
+    CHECK(at(watch, 401'000 + kSpectateHoldMs).empty());
+    watch.back = Back::boss;
+    CHECK(at(watch, 500'000) == "The fight is on: back when the boss falls");
+    CHECK(at(watch, 540'000).empty());
+    // Every such line whole on the banner's own width, in each language.
+    for (const char* lang : {"en", "zh-Hans", "zh-Hant"}) {
+        CoopI18n::ForceLanguage(lang);
+        for (const Why why : {Why::gave_up, Why::bled_out, Why::boss}) {
+            for (const Back back : {Back::quiet, Back::boss, Back::wave}) {
+                View v = watch;
+                v.why = why;
+                v.back = back;
+                INFO(lang << " " << CoopDbnoDraw::Caption(v));
+                CHECK(CoopDbnoDraw::BannerLine(v, CoopNativeUi::kBannerWidth) == CoopDbnoDraw::Caption(v));
+            }
+        }
+    }
+    CoopI18n::ForceLanguage(nullptr);
+    // Nobody to watch: up again at once, so only why; in a run the next wave still.
+    watch.name.clear();
+    watch.why = Why::gave_up;
+    watch.back = Back::quiet;
+    CHECK(CoopDbnoDraw::Caption(watch) == "You gave up");
+    watch.back = Back::wave;
+    CHECK(CoopDbnoDraw::Caption(watch) == "You gave up: back at the next wave");
 }
 
 TEST_CASE("dbno banner pace: the reviver's ring steps the banner's text ten times a second, a new caption at once") {

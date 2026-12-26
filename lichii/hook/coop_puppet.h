@@ -32,6 +32,7 @@
 #include "coop_as_vars.h"
 #include "coop_char_colours.h"  // row 353: GearPiece (a parked real Player's hidden gear)
 #include "coop_create_gate.h"  // fix-create-oom-crash-0144: the scene's create gate
+#include "coop_elink_heap.h"  // look-donor-room: LookRetry
 #include "coop_native_keep.h"  // row 405: the real Player kept on its player's place
 #include "coop_native_player.h"
 #include "coop_ocarina.h"
@@ -196,6 +197,24 @@ inline constexpr std::uint32_t kBootsKind = 9;
 // Randomizer seed), so BootsLiveByte never found it and no co-op copy wore boots. Checked against the lists
 // themselves: PlayerStatus (0x060890b0) member 0x8fc90019 names Bool 0x68a50809 in each of them.
 inline constexpr std::uint32_t kBootsWriteFlag = 0x68a50809;
+// fix-puppet-gear-unmakeable-0152 (main.flat 1.1.1): when the equip call returns 0. Kinds 0, 1, 5 and 6 (they have a
+// hand slot): the slot already holds that very piece in that state (0x2df8160), or the create below. Every other kind
+// (armor, accessories, tools) skips that check (0x2df7bdc), so its 0 is always a create the game refused: 0x372a70
+// left no request in the piece's cell (0x2df8c34). That create looks the name up in the actor-parameter manager
+// M = [[main+0x4c7e238]] (0x2bbd90), which makes ONE record per name asked for and keeps it: a table of
+// [M+0x7c] u32 name hashes (Murmur3, seed 0; 0 empty; linear probe) at [M+0x68] beside s16 record numbers at [M+0x70],
+// the records ([M+0xa0] of them, 0xd8 each) at [M+0xa8]: +0x14 the name (char[0x40]), +0xc8 its ActorInfo row
+// (0x5b3f2c), 0 when the table the game reads has none. A name with no row is refused every time (0x3ae7330).
+inline constexpr std::uint64_t kActorParamMgr = 0x4c7e238;
+inline constexpr std::uint64_t kParamHashes = 0x68;
+inline constexpr std::uint64_t kParamNumbers = 0x70;
+inline constexpr std::uint64_t kParamHashCount = 0x7c;
+inline constexpr std::uint64_t kParamRecordCount = 0xa0;
+inline constexpr std::uint64_t kParamRecords = 0xa8;
+inline constexpr std::uint64_t kParamRecordStride = 0xd8;
+inline constexpr std::uint64_t kParamRecordName = 0x14;
+inline constexpr std::size_t kParamRecordNameSize = 0x40;
+inline constexpr std::uint64_t kParamRecordRow = 0xc8;
 inline constexpr std::uint64_t kActorParts = 0x270;
 // [parts + 0x50]: the actor's physics (0: no body). The engine's setter main+0xc6fd60 tests it to choose between the
 // body and the pending transform (kActorPositionRequest).
@@ -584,6 +603,19 @@ inline bool ActorNamedCoop(Guest& guest, std::uint64_t actor) {
     return actor != 0 && guest.Read(actor + addr::kActorName, &text, sizeof text) && text != 0 &&
            guest.Read(text, head, 4) && std::string_view(head, 4) == "Coop";
 }
+// A copy of Link co-op dresses for another player, by its name: a real Player (CoopNative_...), or a puppet or look
+// donor (CoopPuppet_...). Not an enemy form (CoopForm_...) or the stand-in (PouchPlayer_...), which we never dress, and
+// not our own Link or a local co-op seat's (Player_<Age>).
+inline bool ActorNamedCopyOfLink(Guest& guest, std::uint64_t actor) {
+    std::uint64_t text = 0;
+    char head[12] = {};
+    if (actor == 0 || !guest.Read(actor + addr::kActorName, &text, sizeof text) || text == 0 ||
+        !guest.Read(text, head, 11)) {
+        return false;
+    }
+    const std::string_view name(head, 11);
+    return name == "CoopNative_" || name == "CoopPuppet_";
+}
 // Review C1 (review-0140-n, design-fix-499 section 3a G1/G2): never write back an EquipmentUser that is being torn
 // down. Our own Link's teardown zeroes the slot too; the write is allowed only when the same Link and eu (state 4,
 // [parts+0x200] == eu, [eu+0x18] == link: ReadEquipSlot) and the same need were read for kFrames calc frames in a
@@ -885,8 +917,16 @@ inline std::string ParkReasonText(bool throw_clear, const char* why, const char*
 // N1 fallback: within kFightKeepNearM of our Link it parks as before (our Link's place stands for theirs there).
 inline constexpr float kFightKeepAreaM = 40.0f;  // = CoopBossAim::kAreaM
 inline constexpr float kFightKeepNearM = 3.0f;
-inline bool FightKeep(bool in_fight, float area_m, float our_link_m) {
-    return in_fight && area_m <= kFightKeepAreaM && our_link_m > kFightKeepNearM;
+// fix-meg-height-0152: 'held': a boss of ours holds that copy by its own search (nothing sets another target on it, so
+// our Link's place never stands for theirs, and it stands where that copy stands): kept at any distance.
+inline bool FightKeep(bool in_fight, float area_m, float our_link_m, bool held = false) {
+    return in_fight && (held || (area_m <= kFightKeepAreaM && our_link_m > kFightKeepNearM));
+}
+// larvae-targets-2-5: with small enemies in the fight a player in an action, or in lift reach, is kept in place near our Link
+// too: a larva keeps its player until they are downed, gone or truly hidden, and 500 m up it could not perceive them.
+// Bosses still leave such a player out (FightCandidatePlace without `helper`).
+inline bool FightKeepHelpers(bool helpers, bool in_fight, float area_m) {
+    return helpers && in_fight && area_m <= kFightKeepAreaM;
 }
 // Where a parked real Player is put: 'lift' above its place, or at its place when kept for a fight.
 inline Vec3 ParkSpot(const Vec3& place, bool fight_keep, float lift) {
@@ -969,6 +1009,8 @@ struct Target {
     bool native_parked = false;
     // design-boss-target-all-0151 T1: with native_parked, kept at their place (FightKeep), not lifted.
     bool fight_keep = false;
+    // fix-meg-height-0152: a boss of ours holds it by its own search (FightHeld): fight_keep in every park but a carry.
+    bool fight_held = false;
     // fix-native-player-far-fallback-0144: Remote::sample_age_ms (CoopNativeKeep::PutCounts); unset: not known.
     std::optional<std::uint64_t> sample_age_ms;
 };
@@ -1165,6 +1207,11 @@ public:
         return name.substr(0, kBase.size()) == kBase &&
                name.find('_', kBase.size()) != std::string_view::npos;
     }
+    // fix-character-puppet-refused-0152: a puppet with an actor of its own look: a Character Select character's
+    // (CoopPuppet_<Age>_C<nnn>) or a custom model's (_Skin_<id>), its quiet copy and twins too. A tunic puppet that
+    // spawned proves nothing for it: refused or timed out, it falls back whatever tunic_proven_ says (OwnLookFails).
+    static bool IsOwnLookPuppet(std::string_view actor);
+    static constexpr int kOwnLookTimeouts = 2;  // create timeouts in a row of one player's
 
     // Any thread. The next frame of the cave uses it.
     void SetInput(Input input);
@@ -1236,6 +1283,7 @@ public:
         // Equipment handles (bit = handle = the slot of kGearSlots) of the carried pieces (GearIsCarried: the held
         // item, the tools) their player has none of now: CoopNativeLook::Copy's `idle_handles`.
         std::uint32_t idle_handles = 0;
+        bool room_wait = false;   // look-donor-room: its donor waits for room in the effect heap (ELinkRoomWait)
     };
     std::vector<LookView> NativeLooks() const;
     // Row 11 animations: the look Dresser's word (CoopNativeLook::Dresser::Dressed): player `number`'s real Player
@@ -1361,6 +1409,13 @@ public:
             if (a.load(std::memory_order_relaxed) == actor) return true;
         }
         return false;
+    }
+    // Any thread: DressedByUs, or a copy of ours the Director has not listed yet. The game makes the actor and runs its
+    // setup on its own threads, often before the Director's take: the setup's equip from OUR save then put our shield
+    // (and sword) on another player who has none, and Equip takes off only pieces it wore itself, so it stayed.
+    // A listed actor costs no read; any other two (its name).
+    bool DressedByUsOrNew(Guest& guest, std::uint64_t actor) const {
+        return DressedByUs(actor) || ActorNamedCopyOfLink(guest, actor);
     }
     // Any thread (design-carry-slot P3): the item number of the player whose real Player `actor` is (PLAYER_EQUIP
     // item, their own game's), as of the last calc frame; nullopt for any other actor (a puppet, a donor, our Link, a
@@ -1667,6 +1722,7 @@ private:
         std::uint64_t elink_free_before = 0;
         std::string wanted_actor;     // the actor its target asked for, last seen
         std::uint64_t wanted_since_ms = 0;  // since when (Input::settle_ms)
+        std::uint64_t missing_since_ms = 0;  // wanted and not live since (a scene load starts it again); 0: live or not wanted
         int refused = 0;                    // creates refused in a row
         bool donor_wait_said = false;       // fix-create-oom-crash-0144: "waits for its player's own body" said
         std::string anim_name;        // played on it; "" none yet
@@ -1743,6 +1799,7 @@ private:
         // that keeps the body's speed, and gravity scale 0 only stops it growing (rc0130: 20,100 put-backs).
         bool native_still_owed = false;
         bool native_still_no_said = false;  // its controller is not the proven class: said once
+        std::uint64_t fireproof_shield = 0;  // the shield piece RefuseShieldFire last asked (said once a piece)
         // sync-lag-0131-2: where the park last put it (Pose). Only a move off THAT spot is a drift that wants gravity 0
         // again; their walking moves the park spot itself and is only followed (no gravity call, no line a frame).
         std::optional<Vec3> native_park_at;
@@ -1783,6 +1840,7 @@ private:
         std::array<std::string, kGearCount> worn;    // equipped on it, by gear index
         std::size_t equip_index = 0;        // the equip being made
         std::string equip_name;
+        std::string equip_raw;              // the plan's name (Target::gear) equip_name was made of
         std::uint64_t gear_log_ms = 0;      // last gear line (debug anim)
         std::uint8_t in_hand = 0;           // equipment slots asked into the hand (bits)
         std::uint8_t hold_known = 0;        // slots whose state we have set (bits)
@@ -1811,6 +1869,9 @@ private:
         std::array<std::uint8_t, kGearCount> equip_tries{};
         std::array<std::uint64_t, kGearCount> equip_retry_ms{};
         std::array<std::string, kGearCount> equip_tried{};
+        // fix-puppet-gear-unmakeable-0152: the plan's name whose piece was given up with nothing worn there: its
+        // stand-in is worn (WornWant). Cleared with the tries and when the plan names another piece.
+        std::array<std::string, kGearCount> stand_in_for{};
         // design-look-mismatch (Undressed): re-wears of a piece the game took off since it last matched, and no
         // new one before this time
         std::array<std::uint8_t, kGearCount> undressed_tries{};
@@ -1926,6 +1987,8 @@ private:
         int horse_replays = 0;
         bool horse_seen = false;
         bool horse_pose_gave_up = false;  // review-0144-is: none taken in kHorseSeenWait frames: no more plays this ride
+        // warp-while-carried (third_hold::ParkOf): its park waits for its Lifter's let-go, or for our event's end.
+        CoopLiftPlayer::third_hold::ParkStep park_step = CoopLiftPlayer::third_hold::ParkStep::park;
         bool third_going = false;      // (a donor) to be deleted or parked while held: the carrier lets go first
         bool third_event_said = false;  // row 448: 'no let-go until our event ends' logged for this hold
         bool third_hold_event_said = false;  // row 448: 'no carrier call until it ends' logged (ThirdHoldCall)
@@ -2127,6 +2190,16 @@ private:
     // The same, once a slot's such body is live: what it took, and the need raised to it (CoopELinkHeap::Learn).
     void ELinkTook(Slot& slot, Guest& guest);
     int LivePlayerEffectBodies() const;
+    // look-donor-room: another player's own shown body still has to be made (for at most kDonorAfterOwnMs from when it
+    // was first missing), so `player`'s donor leaves it the last room.
+    bool OwnBodyToCome(std::uint8_t player, std::uint64_t now_ms) const;
+    // A wanted body that is not live is still given its kDonorAfterOwnMs (0: lost in this very step).
+    static bool StillAwaited(const Slot& s, std::uint64_t now_ms) {
+        return s.missing_since_ms == 0 || now_ms < s.missing_since_ms + kDonorAfterOwnMs;
+    }
+    // Once a second: a shown body waiting for room gets that of the donor of a player who is not shown here; with none
+    // waiting, a player whose real Player was given up for a wait is tried again when there is room.
+    void LookRoomStep(Guest& guest, std::uint64_t now_ms);
     std::uint64_t Resolve(Slot& slot, Guest& guest);
     std::optional<Call> Animate(Slot& slot, const Target& target, Guest& guest,
                                 std::uint64_t now_ms);
@@ -2209,7 +2282,9 @@ private:
     // design-native-copies-uses-0144 U1 (build-native-copies-uses-0144-u2 '## U1'): what slot `slot` wears for
     // `want`: Wearable's, and for a remote player's real Player (not a _Pvp one) the piece's harmless
     // <item>_CopyGear twin when the pack made it (NativeGearTwin). One name, so worn / equip_name / LeftOff agree.
-    std::optional<std::string> WornWant(const Slot& slot, const std::optional<std::string>& want) const;
+    // fix-puppet-gear-unmakeable-0152: a piece (gear index `i`) this game has no actor for (gear_unknown_), or one
+    // given up with nothing worn (stand_in_for), is its GearStandIn first.
+    std::optional<std::string> WornWant(const Slot& slot, std::size_t i, const std::optional<std::string>& want) const;
     // U1: the command NativeSettle judges for a remote real Player whose own command `own` is the use their player's
     // game confirmed (LiveUseOf) or the tail of it: "" (shown, as a move). Also tells the Planner the copy's own
     // family (the match) and whether it wears its sword's twin. Anything else: `own`.
@@ -2253,6 +2328,9 @@ private:
     std::vector<PieceActor> Pieces(Slot& slot, Guest& guest) const;
     // The present piece in equipment slot `s` (0 to 7), or 0.
     std::uint64_t PieceIn(Slot& slot, Guest& guest, std::uint32_t s) const;
+    // fix-trial-torch-burns-shield-0153: once a frame, the shield each other player's body wears here takes no fire
+    // (CoopTorchFlame::RefuseFire). Whether a Deku Shield burns up is its player's own game's to say.
+    void RefuseShieldFire(Guest& guest);
     void DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint64_t now_ms);
     // Native puppets phase 1 (coop_puppet_body.h).
     static void ResetBody(Slot& slot);
@@ -2260,6 +2338,7 @@ private:
     // Row 312 round 5: our own Link's lift from its BSA action verbs (CoopLiftPlayer::LiftOfVerbs), read once a
     // frame; nothing when its BSA could not be read. Published for the lift glue (OurLinkLift).
     std::optional<CoopLiftPlayer::OurLift> OwnLift(Guest& guest);
+    bool PlayerLiftHolds(Guest& guest) const;  // LiftHoldRead
     // lift-model: true when our Link's Lifter holds this copy and the lift does not keep it (`kept`): the game's
     // own let-go is owed (LetGoCall) and the caller leaves the copy where the game has it this frame.
     bool LetGoFirst(Slot& slot, Guest& guest, bool kept, const char* what);
@@ -2282,6 +2361,8 @@ private:
     void FreshCopies();  // row 408: the spare copies' targets, and the one-frame swap (NewFrame)
     // Row 445: this live copy's PvP mode swap is under way (kind_fresh, made by FreshCopies): its actor stays drawn.
     bool KindSwapping(const Slot& slot) const { return after_lift_ && slot.kind_fresh; }
+    // warp-while-carried: this real Player is to be parked, but its Lifter holds a player or a thing: not yet.
+    bool ParkWaits(Slot& slot, const Target& t);
     bool ThirdHeld(const Slot& slot) const;  // a donor slot a carrier's Lifter holds (no place, park or setter of ours)
     bool ThirdLetGoFirst(Slot& slot, const char* what);  // a held donor to be deleted or parked: let go first
     std::optional<Call> LetGoCall(Slot& slot);
@@ -2306,6 +2387,7 @@ private:
     bool verbose_;
     bool anim_;
     bool pose_copy_ = false;
+    std::set<std::string> gear_unknown_;   // pieces this game has no ActorInfo row for (GameKnowsActor), the whole run
     std::set<std::string> twin_refused_;   // row 320: twins the game did not make (TwinCheck), for the whole run
     bool as_vars_probe_on_ = false;
     CoopAsVars::Probe as_vars_probe_;
@@ -2372,6 +2454,14 @@ private:
     std::size_t late_index_ = 0;                   // the Slot::late entry a Pending::late_take/late_drop is for
     static constexpr int kNativeTimeouts = 2;
     void TunicFails(const std::string& actor, const std::string& why);
+    // An own-look puppet (IsOwnLookPuppet) the game refuses or does not make: on tunic_failed_ (the planner's next body
+    // down) until our next zone load, the kNativeStrikes-th time for the session (RetryNativeCharacters);
+    // never for the session once the game made that actor (lift_taken_).
+    void OwnLookFails(const Slot& slot, const std::string& why);
+    // Refusals in a row that are its failure: kRefusedTunicFallback, kRefusedFast once it failed this session.
+    int OwnLookRefusals(const std::string& actor) const;
+    std::map<std::string, int> own_look_fails_;  // by actor name, this session; guarded by tunic_mutex_
+    std::map<std::pair<std::string, unsigned>, int> own_look_timeouts_;  // (actor, player number): in a row
     // A remote real Player failed: a character's (CoopNative_<Age>_C<nnn>) only drops that copy, Link's only that
     // player's real Player (NativeFailed); both are tried again at our next zone load.
     void NativeFails(const Slot& slot, const std::string& why);
@@ -2414,6 +2504,8 @@ private:
     Input input_;
     CoopFollow::Cadence cadence_;  // jitter-2: the game frames' time made even (coop_follow.h)
     std::vector<Slot> slots_;
+    std::uint64_t look_room_ms_ = 0;      // look-donor-room: LookRoomStep's last run
+    std::array<CoopELinkHeap::LookRetry, 32> look_retry_{};
     std::uint64_t elink_need_ = 0;        // fix-crash-as-custom-param-0144: one Player user's room (0: kNeedDefault)
     std::uint64_t elink_said_ms_ = 0;     // the last heap line before a create (kELinkLineMs apart)
     std::shared_ptr<CoopCreateGate::Gate> create_gate_ = std::make_shared<CoopCreateGate::Gate>();  // SetCreateGate
@@ -2785,6 +2877,13 @@ inline constexpr std::string_view kTwinSuffix = "_A";
 std::string TwinName(std::string_view copy);
 // A twin's copy ("..._Look1_A" -> "..._Look1"); any other name: nothing.
 std::optional<std::string> TwinOf(std::string_view name);
+// fix-puppet-gear-unmakeable-0152. Whether the game's ActorInfo has `name`, from the record its last create of that
+// name left (addr::kActorParamMgr); nothing when the game never asked for it or the table does not read.
+std::optional<bool> GameKnowsActor(Guest& guest, std::uint64_t main_base, std::string_view name);
+// The piece worn at gear index `i` in place of `name` when the game cannot make it: a pack copy's own item
+// (`_Look1_A` -> `_Look1` -> the item), else (another mod's item) the game's plain sword, shield or adult tunic; ""
+// when there is none (the other kinds; the child's plain clothes are no worn piece) or `name` is that piece itself.
+std::string GearStandIn(std::size_t i, std::string_view name, bool adult);
 // Every piece of `gear` that is a Look copy of one of `look` or a blade copy of one of `blade` becomes its twin.
 void DressInTwins(Gear& gear, const std::vector<std::string>& look, const std::vector<std::string>& blade);
 
@@ -3126,6 +3225,14 @@ bool GrabCopyRidesHost(std::uint64_t actor);
 // Row 419: the carrier copy's Lifter held our real Link when last read (the game's own state; false once it let go).
 // Any thread.
 bool OurLinkLifterHeld();
+// warp-held-softlock: the game's own player lifts our Link is in, as read on every step of the main director, also
+// after our lift state ended: `holds` while a copy's Lifter holds our Link (or its hold steps are not done), or our
+// Link's Lifter holds a copy. A copy that is gone holds nothing. `steps`: how many steps read it. Any thread.
+struct LiftHold {
+    bool holds = false;
+    std::uint64_t steps = 0;
+};
+LiftHold LiftHoldRead();
 // Row 511 G1 (design-fix-511 E4 (b)): what this game has of player `player` to hold our Link with: a live real Player
 // whose Lifter reads (parked is fine), one whose Lifter does not read, or none (only a look donor or nothing). Set by
 // the director's frame of that slot; none once it is deleted or the director stops. Any thread.
@@ -3250,6 +3357,9 @@ void ForgetNativeFailures();
 // (NativeLookSceneLoaded), not for the look.
 void NativeLookFailed(std::uint8_t number, std::uint64_t look_key, bool transient = false);
 bool NativeLookRefused(std::uint8_t number, std::uint64_t look_key);
+// look-donor-room: refused for a wait only (`transient`), and that refusal ended before our next scene load.
+bool NativeLookWaited(std::uint8_t number);
+void NativeLookRetry(std::uint8_t number);
 // Player `number` left, or a new session (welcomed: every number): no refusal of theirs is kept for whoever has the
 // number next. Any thread.
 void ForgetNative(std::uint8_t number);
@@ -3304,13 +3414,26 @@ void SetDownedPlayers(std::uint32_t bits);
 // not up) or away (paused, loading, a cutscene, a menu, dead), as of the last Publish. Any thread.
 std::uint32_t UnfightablePlayers();
 // design-boss-target-all-0151 T1: the places of the steered bosses in their fight in our scene (ours and copies), from
-// the boss aim walk once a frame (CoopBoss::AimFrame); an old word (kFightPlacesMs) counts as no fight. Any thread.
-void SetFightPlaces(std::vector<Vec3> places);
+// the boss aim walk once a frame (CoopBoss::AimFrame); an old word (kFightPlacesMs and 30 presents) is no fight. Any thread.
+// fix-meg-height-0152: held: bit n = a boss of ours holds player n's copy as the target of its own search.
+// `helpers`: small enemies that are shared out (CoopBossAim::SharedHelper) are in it too.
+void SetFightPlaces(std::vector<Vec3> places, std::uint32_t held = 0, bool helpers = false);
+bool FightHelpers();
+// Such a boss holds player 'number''s copy now (as fresh as the places). Any thread.
+bool FightHeld(std::uint8_t number);
+// NEXT2-274: the players (bit n = player n) whose real Player an enemy of ours goes at (its Target slot 0) or whose hit
+// just woke one: parked for an action it stays at their place as in a boss fight. From the same walk; ages the same.
+void SetAimedPlayers(std::uint32_t bits);
 // The nearest fight place to 'at' in metres; none: no fight here.
 std::optional<float> FightAreaM(const Vec3& at);
 // Player 'number''s sampled place while their real Player is a body a boss may aim at (shown, or kept in place for a
 // fight: FightKeep), as of the last plan; none while it is parked away (a cutscene, lift reach, a carry...). Any thread.
-std::optional<Vec3> FightCandidatePlace(std::uint8_t number);
+// `helper`: as a small enemy's target (larvae-targets-2-5): also one kept in place near our Link (N1) or in lift reach.
+std::optional<Vec3> FightCandidatePlace(std::uint8_t number, bool helper = false);
+// Why the last plan had no place for them (its park's or show's own word). Any thread; a literal.
+const char* FightOutWhy(std::uint8_t number);
+// Kept by the plan, but the put parked it away (a throw, a horse): why FightCandidatePlace has nothing (a log line's).
+bool FightNotPut(std::uint8_t number);
 // The put's word: how far a kept real Player stood from its put spot (the 'fight keep' line's max). Any thread.
 void NoteFightKeepOff(std::uint8_t number, float metres);
 // The put's word (review B1): the plan kept player 'number' but the put parked it away (a throw, a horse): no candidate.

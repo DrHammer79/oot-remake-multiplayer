@@ -45,7 +45,7 @@ fake_install() {
         "$sq/profile/mods" "$sq/tools/ootrr"
     printf '{"version":"4.0.0-sq1","game_dir":"%s"}\n' "$sq/longshot-4.0.0-sq1/game" >"$sq/install.json"
     echo program >"$sq/longshot-4.0.0-sq1/Longshot"
-    cp /bin/sleep "$sq/longshot-4.0.0-sq1/game/longshot-game"
+    cp "$(command -v bash)" "$sq/longshot-4.0.0-sq1/game/longshot-game"   # (not sleep: a coreutils of one program does not run under another name)
     echo icon >"$sq/longshot-4.0.0-sq1/squadala-icon.png"
     echo my-save >"$sq/profile/saves/save/slot_1"
     echo v >"$sq/profile/settings/video.txt"
@@ -54,6 +54,7 @@ fake_install() {
     other
     printf '[Desktop Entry]\nName=Squadala\nExec=bash "%s/start-squadala.sh"\n' "$kit" >"$apps/oot-coop.desktop"
     printf '[Desktop Entry]\nName=Squadala Local Co-op\nExec=sh "%s/start-squadala-local-coop.sh"\n' "$kit" >"$apps/oot-coop-local.desktop"
+    printf '[Desktop Entry]\nName=Squadala - Report a problem\nExec=bash "%s/start-squadala.sh" --report\n' "$kit" >"$apps/oot-coop-report.desktop"
 }
 SQ=$HOME/.local/share/squadala
 un() { bash "$kit/Tools/uninstall-squadala.sh" "$@" </dev/null >"$tmp/out.txt" 2>&1; CODE=$?; }
@@ -68,7 +69,7 @@ un --yes --saves keep
 check 'keep: exit 0' [ "$CODE" = 0 ]
 check 'keep: only profile/saves is left in the home' [ "$(cd "$SQ" && find . | LC_ALL=C sort | tr '\n' ' ')" = '. ./profile ./profile/saves ./profile/saves/save ./profile/saves/save/slot_1 ' ]
 check 'keep: the save is unchanged' grep -qx my-save "$SQ/profile/saves/save/slot_1"
-check 'keep: both menu entries are gone, another stays' bash -c '[ ! -e "$1/oot-coop.desktop" ] && [ ! -e "$1/oot-coop-local.desktop" ] && [ -f "$1/other.desktop" ]' _ "$apps"
+check 'keep: the three menu entries are gone, another stays' bash -c '[ ! -e "$1/oot-coop.desktop" ] && [ ! -e "$1/oot-coop-local.desktop" ] && [ ! -e "$1/oot-coop-report.desktop" ] && [ -f "$1/other.desktop" ]' _ "$apps"
 check 'keep: the player'"'"'s Longshot, the builder cache and the kit are untouched' [ "$(theirs)" = "$before" ]
 check 'keep: says the saves are kept, where, and what it left' bash -c 'said "Your saves are kept in $1/profile/saves" && said "Your Longshot and its launcher are not changed" && said "non-Steam"' _ "$SQ"
 
@@ -89,7 +90,7 @@ check 'delete, twice: not installed, exit 0' bash -c '[ "$1" = 0 ] && said "Squa
 
 # --- 4. the game running: refused, nothing removed ---------------------------------------------------------------
 fake_install "$SQ"
-"$SQ/longshot-4.0.0-sq1/game/longshot-game" 60 & bg=$!
+"$SQ/longshot-4.0.0-sq1/game/longshot-game" -c 'for i in {1..60}; do sleep 1; done' & bg=$!
 sleep 0.3
 s1=$(tree "$HOME")
 un --yes --saves delete

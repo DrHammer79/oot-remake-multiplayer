@@ -1017,8 +1017,8 @@ public static class FakeLongshot {
     }
     $realBuilder = ${function:Install-SquadalaBuilder}
     function Install-SquadalaBuilder {
-        param($Manifest, [string]$OutDir, [string]$Zstd, [string]$Base = '', [string]$BaseSha256 = '', [string]$Platform = 'windows-x64', [scriptblock]$Download = $null, [scriptblock]$Say = $null)
-        $script:builderArgs = @{ Base = $Base; BaseSha256 = $BaseSha256; Zstd = $Zstd; OutDir = $OutDir }
+        param($Manifest, [string]$OutDir, [string]$Zstd, [string]$Base = '', [string]$BaseSha256 = '', [string]$Platform = 'windows-x64', [string[]]$Before = @(), [scriptblock]$Download = $null, [scriptblock]$Say = $null)
+        $script:builderArgs = @{ Before = $Before; Base = $Base; BaseSha256 = $BaseSha256; Zstd = $Zstd; OutDir = $OutDir }
         & $realBuilder -Manifest $Manifest -OutDir $OutDir -Zstd $Zstd -Platform $Platform -Say $Say
     }
     $env:SQUADALA_LOCALAPPDATA = $lad

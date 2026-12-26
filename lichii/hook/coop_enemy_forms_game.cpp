@@ -223,6 +223,7 @@ struct Shared {
     // pause menu or an event never opens the strip, in a form too (StickArmed answers the same since
     // fix-form-leave-under-menu-0144; kept as its own flag for the strip).
     std::atomic<bool> strip_armed{false};
+    std::atomic<bool> session_over{false};  // SessionOver, until the frame has nothing on any more
     ui::Strip strip;                    // (pad_mutex)
     std::vector<ui::Entry> entries{ui::Entry{}};  // (pad_mutex) the frame's strip, Link first
     bool in_form = false;               // (pad_mutex) the frame's Session is on ...
@@ -296,6 +297,9 @@ struct Shared {
     // carry-form: our Link's own lift verbs say he picks up, holds or lets go of something (a pot, a rock, a cucco, a
     // player's copy; CoopLiftPlayer::LiftOfVerbs != none); false when not read.
     std::atomic<bool> link_lifts{false};
+    // design-form-start-link-states-0153: our Link's main action verb (-1: not read) and his Rider riding a horse.
+    std::atomic<std::int32_t> link_main_verb{-1};
+    std::atomic<bool> link_riding_horse{false};
     // design-form-grab phase 1 (4.4, n4; review-0140-e-2 F1): our Link's Rider rides something that is not a horse
     // (a Foe copy's grab, a real ReDead / Like Like, Morpha's tentacle); false when not read. Read here: this caller
     // runs solo too.
@@ -401,6 +405,8 @@ bool SwitchOnNow() {
 std::atomic<bool> g_event{false};
 // fix-form-held-pack-0141: a swap was refused with NoStart::pack_held since the module last took it (TakeHeldRefusal).
 std::atomic<bool> g_held_refusal{false};
+// fix-form-refused-pick-silent-0153: why the player's last pick or press was refused, any other reason (TakeRefusal).
+std::atomic<ef::NoStart> g_refusal{ef::NoStart::none};
 // The frame to the caller (design-form-move P1 (3) M3): the pause menu (or another menu over play) shows.
 std::atomic<bool> g_menu{false};
 
@@ -677,6 +683,8 @@ private:
             PublishView(0);
             s.link_lifts.store(false, std::memory_order_release);
             s.link_held_riding.store(false, std::memory_order_release);
+            s.link_main_verb.store(-1, std::memory_order_release);
+            s.link_riding_horse.store(false, std::memory_order_release);
             FormHides(false, ef::action::kNone);
             CoopLinkSound::SetFormBody(0, {});  // design-form-sound: no body kept past a walk
             ef::ClearFormShared(s);             // row 510 F2: no stale "in a form" while our Link is gone
@@ -707,6 +715,8 @@ private:
             PublishView(0);
             s.link_lifts.store(false, std::memory_order_release);
             s.link_held_riding.store(false, std::memory_order_release);
+            s.link_main_verb.store(-1, std::memory_order_release);
+            s.link_riding_horse.store(false, std::memory_order_release);
             FormHides(false, ef::action::kNone);
             CoopLinkSound::SetFormBody(0, {});  // design-form-sound: no body kept past a walk
             ef::ClearFormShared(s);             // row 510 F2: no stale "in a form" while our Link is gone
@@ -765,6 +775,7 @@ private:
                                          sizeof sub_verb);
             s.link_lifts.store(read && CoopLiftPlayer::LiftOfVerbs(main_verb, sub_verb) != CoopLiftPlayer::OurLift::none,
                                std::memory_order_release);
+            s.link_main_verb.store(read ? main_verb : -1, std::memory_order_release);
         }
         // design-form-grab phase 1 (F1): our Link's Rider (G11): riding by the game's own rule (state 1 + the link at
         // rider+0x20, CoopPuppet::ReadRider; fix-epona-seat-p3-drop-0144: the old +0x190 read never saw a ride) and
@@ -784,6 +795,7 @@ private:
                 }
             }
             s.link_held_riding.store(CoopFormGrab::HeldRiding(rider_read), std::memory_order_release);
+            s.link_riding_horse.store(rider_read.rides_any && rider_read.ridden_is_horse, std::memory_order_release);
         }
 
         // The form.
@@ -3451,6 +3463,15 @@ void EndForm() noexcept {
     }
 }
 
+void SessionOver() noexcept {
+    TheShared().session_over.store(true, std::memory_order_release);
+}
+
+bool EndingForSolo() noexcept {
+    const Shared& s = TheShared();
+    return s.session_over.load(std::memory_order_acquire) || s.form_live.load(std::memory_order_acquire);
+}
+
 void HoldPress() noexcept {
     TheShared().press_hit.store(true, std::memory_order_release);
 }
@@ -3628,7 +3649,8 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     }
     const bool unarm = changed || s.opener_wait;
     const bool armed = s.armed.load(std::memory_order_acquire) && !unarm;
-    const bool strip_armed = s.strip_armed.load(std::memory_order_acquire) && !unarm;
+    const bool strip_armed = CoopPadClaims::StripArmed(s.strip_armed.load(std::memory_order_acquire) && !unarm,
+                                                       CoopPadClaims::CardOpen());
     bool to_game = held;
     bool spent = false;  // (R2: the forms used this hold this read)
     ui::StripPad p;
@@ -3793,7 +3815,24 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         }
     }
     // fix-hv-forms: a Heroes vs Villains possession (StartFor) runs with the switch off (ef::FormRuns).
-    const bool runs = ef::FormRuns(wanted, s.skip_gate.load(std::memory_order_acquire));
+    const bool over = s.session_over.load(std::memory_order_acquire);
+    if (over) {
+        // Nothing asked before the end starts now; a form that is on ends below (Leave::switch_off).
+        s.toggle.store(false, std::memory_order_release);
+        s.end_asked.store(false, std::memory_order_release);
+        {
+            std::lock_guard lock(s.pad_mutex);
+            s.pick.reset();
+        }
+        f.restart = false;
+        f.switching = false;
+        f.toggle_until_ms = 0;
+        s.switching.store(false, std::memory_order_release);
+        if (!f.session.On()) {
+            EndPossession(s);  // (an ask that never became a form)
+        }
+    }
+    const bool runs = ef::FormRuns(wanted, s.skip_gate.load(std::memory_order_acquire), ef::kBuilt, over);
     // Off: nothing runs, unless our form is still on or being cleared (turned off mid-form: the Session below leaves
     // with Leave::switch_off, the next frames delete it and give the pad back).
     if (!runs && !f.session.On() && !f.switching && !f.drawing && !s.on.load(std::memory_order_acquire)) {
@@ -3803,6 +3842,12 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         f.keep.Clear();
         f.after_act_frames = 0;
         s.keeping.store(false, std::memory_order_release);
+        if (over) {
+            // Solo has no forms frame: the pad and the strip are the game's from here.
+            s.armed.store(false, std::memory_order_release);
+            s.strip_armed.store(false, std::memory_order_release);
+            s.session_over.store(false, std::memory_order_release);
+        }
         return;
     }
     s.main_base.store(main_base, std::memory_order_release);
@@ -3842,6 +3887,62 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     if (s.press_hit.exchange(false, std::memory_order_acq_rel)) {
         s.press_held_until.store(now_ms + ef::kPossessNoLeaveMs, std::memory_order_release);
     }
+    // design-form-start-link-states-0153: read once, so the kept kind's verdict and the start of the same frame agree.
+    // Not asked for a possession (the form is made at the taken enemy), nor from a form to another, through the frames
+    // between the two (the hidden Link may read Swim or Fall where the form stands).
+    const std::int32_t link_verb = s.link_main_verb.load(std::memory_order_acquire);
+    const bool link_state_counts = !s.skip_gate.load(std::memory_order_acquire) && !f.session.On() && !f.restart &&
+                                   !f.switching;
+    const bool link_rides_horse = link_state_counts && s.link_riding_horse.load(std::memory_order_acquire);
+    const ef::LinkAt link_at_now = link_state_counts ? ef::LinkStateOf(link_verb) : ef::LinkAt::ground;
+    const auto link_text = [&s, link_verb] {
+        return "link verb " + std::to_string(link_verb) + ", state " +
+               std::to_string(s.link_state.load(std::memory_order_acquire));
+    };
+    // The start rules' world for a kind: this frame's start, and design-form-keep-over-load-0143's kept kind.
+    const auto start_for = [&](const ef::Kind& k) {
+        ef::StartWorld w;
+        w.switch_on = main_base != 0 && runs;  // (off with a form on: Leave::switch_off, back to Link)
+        w.form_in_pack = ef::FormActorFor(k.enemy, *f.pack).has_value();
+        // fix-form-held-pack-0141 (row 576): the module holds this actor's creates (HoldPack): it would never be made.
+        w.pack_held = CoopPuppet::CreateHeld(k.actor);
+        w.adult_ok = k.age == ef::Age::any;
+        w.killed = CoopEnemyFormsUnlock::Unlocked(k.enemy) ||   // (forms-gate-342: killed on this save)
+                   s.skip_gate.load(std::memory_order_acquire);  // (a possession: no gate)
+        w.event = event;
+        w.menu = menu;
+        w.link = link_at_now;
+        w.riding_horse = link_rides_horse;
+        w.child = s.link_child.load(std::memory_order_acquire);
+        if (const std::int32_t life = s.link_life.load(std::memory_order_acquire); life >= 0) {
+            w.link_life = life;
+        }
+        // carry-form: no form while another player carries (or threw) our Link, or while our Link holds something.
+        w.carried = CoopLiftPlayerGame::OurInputOff() || CoopLiftPlayerGame::Carried();
+        w.lifting = s.link_lifts.load(std::memory_order_acquire);
+        // design-form-grab phase 1 (4.4, n4): no form while the game holds our Link (riding a grab, not a horse).
+        w.held_riding = s.link_held_riding.load(std::memory_order_acquire);
+        // design-pvp-nut-stun gate S2: no form while a PvP stun holds our Link (left-stick hold refused, logged).
+        w.stunned = CoopPvpStunGame::On();
+        // design-fix-496 F1 / F4 (row 497): our Link downed (any DBNO state but up; up solo and with DBNO off): no form
+        // starts, the stick is not armed, and a form that is on ends (World::link_downed).
+        w.downed = CoopDbno::OurState() != CoopDbno::State::up;
+        // design-fix-496 F3: Link's lethal loss is owed: no start until it was given (dead_loss read first).
+        w.dying = s.dead_loss.load() || s.loss_owed.load();
+        return w;
+    };
+    // fix-form-refused-pick-silent-0153: a refused pick or press of the player's: the log's reason, and one line in the
+    // chat through the module (TakeHeldRefusal for the pack's hold, TakeRefusal for every other reason).
+    const auto refuse = [&link_text](ef::NoStart why, const ef::Kind& k, std::string_view after) {
+        if (why == ef::NoStart::pack_held) {
+            Say("not now: " + std::string(ef::NoStartName(why)) + " (" + std::string(k.actor) + ": " +
+                CoopPuppet::CreatesHeldWhy() + ")" + std::string(after));
+            g_held_refusal.store(true, std::memory_order_release);  // (the module says the hold's line in the chat)
+            return;
+        }
+        Say("not now: " + std::string(ef::NoStartName(why)) + " (" + link_text() + ")" + std::string(after));
+        g_refusal.store(why, std::memory_order_release);
+    };
     bool player_pick = false;  // (design-form-keep-over-load-0143: any pick drops an owed kind)
     {
         // The strip's pick: Link ends the form; a kind is chosen (ChooseKind) and started, after the current form
@@ -3855,10 +3956,26 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         // design-fix-496 F3 (row 497): no pick while the form is dying (life 0, its death playing) or while Link's
         // lethal loss is owed (dead_loss read before loss_owed: Shared::loss_owed).
         const bool loss_owed = s.dead_loss.load() || s.loss_owed.load();
+        // fix-form-refused-pick-silent-0153: from a form to another one the start rules are asked for the picked kind
+        // before the form that is on is ended: refused, it stays on (a restart already under way too).
+        const auto picked = pick && !pick->IsLink()
+                                ? std::find_if(ef::kKinds.begin(), ef::kKinds.end(),
+                                               [&](const ef::Kind& k) { return k.actor == pick->actor; })
+                                : ef::kKinds.end();
+        const ef::NoStart no_next = picked != ef::kKinds.end()
+                                        ? ef::NextFormRefused(f.session.On(), s.skip_gate.load(std::memory_order_acquire),
+                                                              start_for(*picked))
+                                        : ef::NoStart::none;
         if (pick && ef::PickDropped(f.session.On(), s.form_died.load(std::memory_order_acquire), loss_owed)) {
             f.restart = false;
             f.switching = false;
             Say("strip: pick dropped: the form is dying (" + ui::ShownName(*pick) + ")");
+            if (!pick->IsLink()) {
+                g_refusal.store(ef::NoStart::dead, std::memory_order_release);  // (the player's words for it)
+            }
+        } else if (no_next != ef::NoStart::none) {
+            Say("strip: " + ui::ShownName(*pick) + " picked");
+            refuse(no_next, *picked, ": the form that is on stays");
         } else if (pick) {
             f.restart = false;  // (a Link pick in a switch's end-to-start frames cancels the restart: review-a105-4 a)
             f.switching = false;
@@ -3889,37 +4006,6 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         f.switching = false;
         Say("the possession stays: hit under 3 s ago");
     }
-    // The start rules' world for a kind: this frame's start, and design-form-keep-over-load-0143's kept kind.
-    const auto start_for = [&](const ef::Kind& k) {
-        ef::StartWorld w;
-        w.switch_on = main_base != 0 && runs;  // (off with a form on: Leave::switch_off, back to Link)
-        w.form_in_pack = ef::FormActorFor(k.enemy, *f.pack).has_value();
-        // fix-form-held-pack-0141 (row 576): the module holds this actor's creates (HoldPack): it would never be made.
-        w.pack_held = CoopPuppet::CreateHeld(k.actor);
-        w.adult_ok = k.age == ef::Age::any;
-        w.killed = CoopEnemyFormsUnlock::Unlocked(k.enemy) ||   // (forms-gate-342: killed on this save)
-                   s.skip_gate.load(std::memory_order_acquire);  // (a possession: no gate)
-        w.event = event;
-        w.menu = menu;
-        w.on_ground = true;  // (not read yet: a form made in the air falls, as any actor)
-        w.child = s.link_child.load(std::memory_order_acquire);
-        if (const std::int32_t life = s.link_life.load(std::memory_order_acquire); life >= 0) {
-            w.link_life = life;
-        }
-        // carry-form: no form while another player carries (or threw) our Link, or while our Link holds something.
-        w.carried = CoopLiftPlayerGame::OurInputOff() || CoopLiftPlayerGame::Carried();
-        w.lifting = s.link_lifts.load(std::memory_order_acquire);
-        // design-form-grab phase 1 (4.4, n4): no form while the game holds our Link (riding a grab, not a horse).
-        w.held_riding = s.link_held_riding.load(std::memory_order_acquire);
-        // design-pvp-nut-stun gate S2: no form while a PvP stun holds our Link (left-stick hold refused, logged).
-        w.stunned = CoopPvpStunGame::On();
-        // design-fix-496 F1 / F4 (row 497): our Link downed (any DBNO state but up; up solo and with DBNO off): no form
-        // starts, the stick is not armed, and a form that is on ends (World::link_downed).
-        w.downed = CoopDbno::OurState() != CoopDbno::State::up;
-        // design-fix-496 F3: Link's lethal loss is owed: no start until it was given (dead_loss read first).
-        w.dying = s.dead_loss.load() || s.loss_owed.load();
-        return w;
-    };
     // design-form-keep-over-load-0143 Phase 1: a kind owed again after a loading zone is taken by the start path a
     // press takes (a new epoch at Link's place), here, after the player's own input was read (it drops the owed kind)
     // and before the chosen kind and the link_known gate below (review n1).
@@ -4159,15 +4245,14 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
                         : std::string("the sink before the leave ended"));
     }
     s.sink_leave.store(out.sinking, std::memory_order_release);
-    if (out.refused == ef::NoStart::pack_held) {
-        Say("not now: " + std::string(ef::NoStartName(out.refused)) + " (" + std::string(kind.actor) + ": " +
-            CoopPuppet::CreatesHeldWhy() + ")");
-        g_held_refusal.store(true, std::memory_order_release);  // (the module says the hold's line in the chat)
+    if (possession && out.refused != ef::NoStart::none && out.refused != ef::NoStart::pack_held) {
+        Say("not now: " + std::string(ef::NoStartName(out.refused)));  // (the server's ask, no press: no chat line)
     } else if (out.refused != ef::NoStart::none) {
-        Say("not now: " + std::string(ef::NoStartName(out.refused)));
+        refuse(out.refused, kind, "");
     }
     if (out.left != ef::Leave::none) {
-        Say("back to Link: " + std::string(ef::LeaveName(out.left)));
+        // (design-form-start-link-states-0153 phase 2: what the hidden Link was in; the game's own judgment takes him on)
+        Say("back to Link: " + std::string(ef::LeaveName(out.left)) + ", " + link_text());
     }
     if (out.left != ef::Leave::none) {
         s.last_leave.store(static_cast<std::uint8_t>(out.left), std::memory_order_release);
@@ -4329,6 +4414,10 @@ std::optional<FormLifePair> OurFormLifePair() noexcept {
 
 bool TakeHeldRefusal() noexcept {
     return g_held_refusal.exchange(false, std::memory_order_acq_rel);
+}
+
+std::string_view TakeRefusal() noexcept {
+    return ef::NoStartSays(g_refusal.exchange(ef::NoStart::none, std::memory_order_acq_rel));
 }
 
 std::optional<std::int32_t> PossessedLife() noexcept {

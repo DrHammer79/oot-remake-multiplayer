@@ -18,7 +18,7 @@ namespace {
 // A guest: bytes by address, actors made with a bump allocator. Calls: a unit's material count, and kSetTexture
 // doing what main+0x34A5910 does (stores {texture, slot} in the object's live lists at +0x50 / +0x58).
 struct Guest {
-    static constexpr std::uint64_t kMain = 0x80000000, kFnCount = 0xF1, kCell = 0x7000000;
+    static constexpr std::uint64_t kMain = 0x80000000, kFnCount = kMain + 0xF10, kCell = 0x7000000;
     std::map<std::uint64_t, std::uint8_t> mem;
     std::uint64_t next = 0x100000;
     std::size_t set_calls = 0, count_calls = 0;
@@ -175,6 +175,23 @@ TEST_CASE("native look: the real Player gets every drawn texture of its player's
         CHECK(again.set == 0);
         CHECK(again.same == 13);
         CHECK(g.set_calls + g.count_calls == before);
+    }
+    SUBCASE("a set is due but the unit has fewer materials now, or its object is freed: none is made") {
+        g.W64(g.R64(target.objects[1][0] + kObjTextures) + 8 * 2, 0x1234);
+        const std::size_t before = g.set_calls;
+        SUBCASE("the object's own function is a heap address") {
+            g.W64(target.objects[1][0] + CoopCharColours::kObjTextureCall, 0x10564f4c68);
+            CHECK(Copy(game, s, donor.actor, target.actor, 1000).cut);
+        }
+        SUBCASE("the count changed") {
+            for (auto& c : g.counts) c.second -= 1;
+            CHECK(Copy(game, s, donor.actor, target.actor, 1000).cut);
+        }
+        SUBCASE("the donor is being deleted") {
+            g.W64(donor.actor + CoopCharColours::kActorStateAt, 9);
+            CHECK(Copy(game, s, donor.actor, target.actor, 1000).cut);
+        }
+        CHECK(g.set_calls == before);
     }
     SUBCASE("the game binds its own texture again (a tunic change): put back on the next frame") {
         g.W64(g.R64(target.objects[1][0] + kObjTextures) + 8 * 2, 0x1234);
@@ -429,6 +446,18 @@ TEST_CASE("native look dresser: no donor made, or a mismatch that goes (gear sti
             d.Frame(game, w, Dresser::kWaitMs + 100, fail, nullptr);
             CHECK(refused.size() == 1);
         }
+    }
+    SUBCASE("the donor waits for room in the effect heap: not refused, the clock starts when it can be made") {
+        std::vector<Wearer> w = {{.number = 3, .actor = target.actor, .donor = 0, .cell = Guest::kCell,
+                                  .donor_name = "CoopPuppet_Adult_C002", .look_key = 5, .idle_handles = 0, .room_wait = true}};
+        std::uint64_t now = 0;
+        for (; now <= 4 * Dresser::kWaitMs; now += 1000) d.Frame(game, w, now, fail, nullptr);
+        CHECK(refused.empty());
+        w[0].room_wait = false;
+        d.Frame(game, w, now, fail, nullptr);
+        CHECK(refused.empty());
+        d.Frame(game, w, now + Dresser::kWaitMs, fail, nullptr);
+        CHECK(refused == std::vector<std::uint8_t>{3});
     }
     SUBCASE("the donor's shield comes a second later: no refusal") {
         const auto shield_d = g.Model({{3}}, 0xD2000000), shield_t = g.Model({{3}}, 0xE2000000);

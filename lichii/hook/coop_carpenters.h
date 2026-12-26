@@ -29,6 +29,12 @@
 // own 4th rescue does: IsInFirstPlace and the card scene Meet_FourCarpenter_ClearEvent, asked by name (the
 // live-event requester, as the shared story scenes are joined), once our Link is in the fortress, no event runs and
 // the state has held kStuckUs (the rescuer's own scene sets WarpPoint0N_ClearEvent before it plays the card scene).
+// The rescuer may be another player who reads slowly (lane run 2026-12-23: the host was pulled into a second card
+// scene while the guest still read the first). So the wait also starts again while any other player is in an event in
+// the fortress (OtherInEvent: their PLAYER_STATUS). Their scene's end shares its played flag, and nothing is asked.
+// Not for ever: a player away in the middle of a text, a game stuck in an event that still sends, or a big group whose
+// short talks follow each other would keep the repair from everybody else. kOthersHoldMaxUs after the first such event
+// the others' events no longer count, and the scene is asked after one more kStuckUs at most.
 // Pure: no game memory here (tests/lichii/carpenters_test.cpp).
 #pragma once
 
@@ -38,6 +44,8 @@
 #include <optional>
 #include <string_view>
 
+#include "coop/protocol/messages/player.hpp"  // status
+
 namespace CoopCarpenters {
 
 inline constexpr std::uint32_t kHelped = 0x290a6222u;        // GerudoFortress_Meet_FourCarpenter_NumOfCarpenterHelped
@@ -46,7 +54,9 @@ inline constexpr std::uint32_t kFirstPlace = 0xb749c6cbu;    // GerudoFortress_N
 inline constexpr std::uint32_t kCardScene = 0x754f6228u;     // HavePlayedEvent.Meet_FourCarpenter_ClearEvent
 inline constexpr std::string_view kCardSceneName = "Meet_FourCarpenter_ClearEvent";
 inline constexpr int kCells = 4;
-inline constexpr std::uint64_t kStuckUs = 90'000'000;  // the rescuer's thank-you and card scene take under this
+inline constexpr std::uint64_t kStuckUs = 90'000'000;  // out of events, ours and every other player's here
+// The others' events hold the repair at most this long in all, from the first one on (as CoopSceneHold::kHoldMaxUs).
+inline constexpr std::uint64_t kOthersHoldMaxUs = 300'000'000;
 
 // One cell (N = 1..4 holds Npc_Hylia_01(2+N)_Adult): rescued when either of its shared end flags is set.
 struct Cell {
@@ -101,18 +111,40 @@ inline Follow FollowRescues(const ReadBool& flag, const ReadInt& value, bool in_
     return f;
 }
 
+inline bool InFortress(std::string_view scene) { return scene.starts_with("GerudoFortress"); }
+
+// Whether another player (their scene, their PLAYER_STATUS bits) is in an event in the fortress: it may be the 4th
+// rescue or the card scene itself.
+inline bool OtherInEvent(std::string_view scene, std::uint8_t status) {
+    return InFortress(scene) && (status & coop::protocol::status::in_cutscene) != 0;
+}
+
 // The stuck save: all four rescued, the card scene not played. Asked once the state held kStuckUs with our Link in
-// the fortress and no event running; the wait starts again whenever one of those is not so, and after each ask: the
-// requester drops an ask that could not start in time (Requester::Expire: kJoinUs behind another event, a teleport
-// pause, a door), so while the scene is still unplayed it is asked again every kStuckUs (review-c123-21).
+// the fortress and no event running, here or in another player's game there; the wait starts again whenever one of
+// those is not so, and after each ask: the requester drops an ask that could not start in time (Requester::Expire:
+// kJoinUs behind another event, a teleport pause, a door), so while the scene is still unplayed it is asked again
+// every kStuckUs (review-c123-21).
+// The others' events count for kOthersHoldMaxUs from the first that held the repair; another player's next event does
+// not start that limit again. It is new only with a new need: the save no longer stuck, our Link out of the fortress,
+// or the scene asked. Our own event always holds.
 class Mender {
 public:
     // True on the tick our game should get IsInFirstPlace and the card scene.
-    bool Tick(const ReadBool& flag, std::string_view scene, bool in_event, std::uint64_t now_us) {
+    // `other_in_event`: OtherInEvent of any other player.
+    bool Tick(const ReadBool& flag, std::string_view scene, bool in_event, bool other_in_event,
+              std::uint64_t now_us) {
         const auto n = Rescued(flag);
         const auto played = flag(kCardScene);
         const bool stuck = n == kCells && played == false;
-        if (!stuck || in_event || !scene.starts_with("GerudoFortress")) {
+        if (!stuck || !InFortress(scene)) {
+            Reset();
+            return false;
+        }
+        if (other_in_event && !in_event && !others_since_us_) {
+            others_since_us_ = now_us;
+        }
+        const bool others_hold = other_in_event && (!others_since_us_ || now_us - *others_since_us_ < kOthersHoldMaxUs);
+        if (in_event || others_hold) {
             since_us_ = 0;
             return false;
         }
@@ -123,12 +155,17 @@ public:
             return false;
         }
         since_us_ = now_us;  // the next ask only after another full wait (the scene, once it starts, is an event)
+        others_since_us_.reset();
         return true;
     }
-    void Reset() { since_us_ = 0; }
+    void Reset() {
+        since_us_ = 0;
+        others_since_us_.reset();
+    }
 
 private:
     std::uint64_t since_us_ = 0;
+    std::optional<std::uint64_t> others_since_us_;  // the first tick only another player's event held the repair
 };
 
 }  // namespace CoopCarpenters

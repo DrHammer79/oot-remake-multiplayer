@@ -169,6 +169,7 @@ public:
         since_us_ = 0;
     }
     std::int32_t Take() noexcept { return to_.exchange(-1, std::memory_order_acq_rel); }
+    bool Pending() const noexcept { return to_.load(std::memory_order_acquire) >= 0; }
 
 private:
     std::atomic<std::int32_t> to_{-1};
@@ -314,10 +315,29 @@ bool Standing(const Teammate& t);
 // the reach.
 bool InReach(const Vec3& self, const Vec3& at, float slack = 1.0f);
 
+// Whether the rules left nothing on our Link: up, no shield (kMercyUs after a revive) and no hearts on their way.
+// A session's end is stepped solo until then (coop_hook.cpp AfterSession).
+constexpr bool Settled(State state, Guard guard, bool life_pending) {
+    return state == State::up && guard == Guard::off && !life_pending;
+}
+
+// The rules for our Link once the session is over: a disconnect puts ours back to the defaults at once, but he gets up
+// with the revive hearts the host had set (`last`: the last rules heard).
+constexpr Rules EndRules(Rules now, const Rules& last, bool session_over) {
+    if (session_over) now.revive_life = last.revive_life;
+    return now;
+}
+
 struct Input {
     std::uint64_t now_us = 0;
     Rules rules;
     bool connected = false;               // and this connection has heard its DBNO_MODE
+    // The session is over (left, kicked, refused, the host gone), not a drop the client mends by itself: nobody can
+    // help us up any more, so a downed or spectating Link gets up (a Trial of Courage run keeps its own rules).
+    bool session_over = false;
+    // On the title screen (CoopSave::OnTitle), read once the session is over: the next Link may be another save's, so
+    // ours gets up with no hearts given.
+    bool on_title = false;
     bool guard_live = false;              // LifeGuard::Live
     bool lethal = false;                  // LifeGuard::TakeLethal
     std::optional<std::int32_t> life;     // our Link's life, quarter hearts; nothing: no Link to read
@@ -356,6 +376,10 @@ struct Input {
         bool revive_all = false;   // the result: every Link up again, so the trip home can run
         bool operator==(const Run&) const = default;
     } run;
+    // fix-trial-bleed-out-in-pick-0153: the whole party's world is held (a Trial of Courage pick: every game of the
+    // run holds its world until each player has picked, CoopRogue::PartyHeld), so no Link can move to help. No down
+    // clock takes time meanwhile. Never set for a hold of one game only (a menu, an event, a load): the others move on.
+    bool world_held = false;
 };
 
 // The rules in a run (design-rogue-core 4.4): on; bleed-out and revive hold the session's (the host's DBNO values);
@@ -391,6 +415,10 @@ enum class Event : std::uint8_t {
     boss_watch,
 };
 
+// Why we watch, and what brings us back up: the held banner line says both once (coop_dbno_draw.h).
+enum class Why : std::uint8_t { none, gave_up, bled_out, boss };   // boss: the fight began to hold us after that
+enum class Back : std::uint8_t { quiet, boss, wave };   // no enemy near; the boss falls; the run's next wave
+
 struct Output {
     State state = State::up;
     Guard guard = Guard::off;
@@ -405,6 +433,8 @@ struct Output {
     // Spectating: whom the camera watches (0 nobody). Bled out and respawned
     // name that player in `by`.
     std::uint8_t watching = 0;
+    Why why = Why::none;
+    Back back = Back::quiet;
     // Spectating, ready to come back: move our Link beside this player first
     // (the /teleport trip); or, that failed, to the entrance (the game's own
     // scene start). The respawn follows once Input::moved says done.
@@ -495,6 +525,7 @@ private:
     std::uint64_t boss_fight_us_ = 0;
     // design-boss-owner-model-0144 P5: Event::boss_watch told in this spectating spell.
     bool boss_told_ = false;
+    Why why_ = Why::none;   // spectating: what began this spell
 };
 
 // --- The other players' states (DBNO_STATE), for the screen and the reviver ---
@@ -514,6 +545,9 @@ public:
     // Bleed-out time left now: what they said, less the time since (it stands
     // still while someone revives them).
     static std::uint64_t LeftUs(const Entry& entry, std::uint64_t now_us);
+    // The party's world held this frame (Input::world_held): no time since what they said. Each held frame, so our
+    // view goes on from there after it (they send nothing while their clock stands still).
+    void Held(std::uint64_t now_us);
     // design-dbno-boss-revive-grow-0142: the hold the downed game counts (its DBNO_STATE hold_tenths), the pace of
     // our ring; before it has told one (no entry, or 0): the rules' hold.
     static std::uint64_t HoldUs(const std::optional<Entry>& entry, const Rules& rules);
@@ -708,6 +742,44 @@ Pad ReviverPad(const Pad& in);
 inline Pad ReviverPadFor(const Pad& in, bool strip_open) {
     return strip_open ? in : ReviverPad(in);
 }
+// fix-revive-b-in-menu-0153: the pad of an up player, a downed teammate in reach (`reviver`) or not, while a game menu
+// may be up (`menu`). Under the menu the read goes whole: B is the menu's back and close. Only a B the revive had taken
+// before the menu came up stays kept from the game until let go: given then, it would read as a new press and shut the
+// menu just opened. With no menu: ReviverPadFor beside a downed teammate, else the read as it is. Pad thread only.
+// fix-down-menu-held-press-0152: a downed or spectating player's A and B the same (StepDown): the rules kept them from
+// the game (DownedPad, SpectatorPad), so one held as the menu comes up would shut it or pick a row. One object for both,
+// one of the two steps on every read: a button kept stays kept when we go down or are brought up under the menu.
+class UpPad {
+public:
+    Pad Step(const Pad& in, bool reviver, bool menu, bool strip_open) {
+        const bool b = (in.buttons & pad::revive) != 0;
+        if (menu) {
+            return UnderMenu(in);
+        }
+        kept_ = reviver && b && !strip_open ? pad::revive : 0;
+        return reviver ? ReviverPadFor(in, strip_open) : in;
+    }
+
+    // Downed or spectating (`state`). `menu`: a game menu, or a run's page; the read is whole under it but for the A / B
+    // held from before. While `own_event` the game had the read whole: nothing was kept, so nothing is a new press.
+    Pad StepDown(State state, bool own_event, const Pad& in, bool game_crawl, bool menu) {
+        if (menu) {
+            return UnderMenu(DownOrWatchPad(state, own_event, in, game_crawl, true));
+        }
+        kept_ = own_event ? 0 : in.buttons & (pad::a | pad::b);
+        return DownOrWatchPad(state, own_event, in, game_crawl);
+    }
+
+private:
+    Pad UnderMenu(const Pad& in) {
+        kept_ &= in.buttons;  // (let go: the next press is the menu's)
+        Pad out = in;
+        out.buttons &= ~kept_;
+        return out;
+    }
+
+    std::uint64_t kept_ = 0;  // held now, and kept from the game since before the menu came up
+};
 
 // --- What the screen shows ---
 
@@ -718,10 +790,9 @@ std::string RulesLine(const Rules& rules, std::uint8_t self, std::string_view by
 // A chat notice for our own event; nothing for one that needs none.
 std::optional<std::string> OwnLine(Event event, std::string_view by_name);
 // What the game's banner does with one of our notices (its English, before the player's language): an ordinary page,
-// or a page only while we are down or watching (went_down, bled_out, gave_up, boss_watch: its pages still waiting
-// once we are up are dropped; they wait behind the held line, and came after it, when we were up again).
-// The chat's history keeps every line.
-enum class BannerUse : std::uint8_t { page, while_down };
+// or nothing, as the held line says it (went_down, bled_out, gave_up, boss_watch). As a page such a line waited behind
+// the held line of the same moment and was never seen: we were up again first. The chat's history keeps every line.
+enum class BannerUse : std::uint8_t { page, held };
 BannerUse BannerUseOf(std::string_view own_line);
 // A chat notice for another player's change of state: "Saria is down",
 // "Mido revived Saria", "Saria is out". Nothing when it is no news.

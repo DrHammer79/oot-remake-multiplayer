@@ -146,6 +146,8 @@ add_executable(coop_tests
   lichii/horse_hit_test.cpp
   lichii/projectiles_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_projectiles.cpp
   lichii/shot_reflect_test.cpp
+  lichii/enemy_base_test.cpp
+  lichii/enemy_set_test.cpp
   lichii/enemy_shots_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_enemy_shots.cpp
   lichii/drops_test.cpp
   lichii/guard_test.cpp
@@ -185,6 +187,7 @@ add_executable(coop_tests
   lichii/local_view_test.cpp
   lichii/solo_view_test.cpp
   lichii/session_gate_test.cpp
+  lichii/own_file_test.cpp
   lichii/title_screen_test.cpp
   lichii/session_end_test.cpp
   lichii/world_test.cpp
@@ -210,6 +213,7 @@ add_executable(coop_tests
   lichii/boss_beaten_test.cpp
   lichii/core_switches_test.cpp
   lichii/boss_native_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_native.cpp
+  lichii/painting_ride_test.cpp
   lichii/copy_delay_test.cpp
   lichii/copy_awake_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_copy_awake.cpp
   lichii/copy_look_test.cpp
@@ -242,6 +246,8 @@ add_executable(coop_tests
   lichii/boss_look_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_look.cpp
   lichii/boss_guard_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_guard.cpp
   lichii/boss_ask_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_ask.cpp
+  lichii/weak_point_log_test.cpp
+  lichii/weak_point_test.cpp
   lichii/rush_end_test.cpp
   lichii/teleport_test.cpp
   lichii/heroes_villains_test.cpp
@@ -251,6 +257,7 @@ add_executable(coop_tests
   lichii/emote_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_emote.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_emote_body.cpp
   lichii/hallway_test.cpp
   lichii/pivot_test.cpp
+  lichii/fight_count_test.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_hallway.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_pivot.cpp
   lichii/party_wait_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_party_wait.cpp
@@ -267,6 +274,7 @@ add_executable(coop_tests
   lichii/rogue_balance_test.cpp
   lichii/rogue_effects_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_effects.cpp
   lichii/rogue_effects_link_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_effects_link.cpp
+  lichii/rogue_momentum_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_momentum.cpp
   lichii/rogue_aura_test.cpp
   lichii/rogue_aura_body_test.cpp
   lichii/rogue_effects_make_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_effects_make.cpp
@@ -285,20 +293,31 @@ add_executable(coop_tests
   lichii/move_probe_test.cpp
   lichii/move_state_test.cpp
   lichii/cct_gate_test.cpp
+  lichii/target_hold_test.cpp
   lichii/shared_scenes_test.cpp
+  lichii/scene_hold_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_scene_hold.cpp
   lichii/scrubs_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_scrubs.cpp
   lichii/cheat_items_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_cheat_items.cpp
   lichii/cheat_give_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_cheat_give.cpp
   lichii/rogue_kit_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_kit.cpp
   lichii/rogue_run_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_run.cpp
+  lichii/rogue_wire_test.cpp
+  lichii/rogue_features_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_features.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_records.cpp
   lichii/rogue_level_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_level.cpp
+  lichii/rogue_feats_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_feats.cpp
   lichii/rogue_grants_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_grants.cpp
   lichii/rogue_pick_test.cpp
   lichii/rogue_waves_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_waves.cpp
   lichii/rogue_elite_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_elite.cpp
   lichii/rogue_boss_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_boss.cpp
   lichii/rogue_spawn_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_spawn.cpp
+  lichii/rogue_chest_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_chest.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_chest_lid.cpp
+  lichii/rogue_prop_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_prop.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_prop_game.cpp
+  lichii/rogue_shrine_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_shrine.cpp
+  lichii/rogue_pots_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_pots.cpp
   lichii/rogue_director_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_director.cpp
   lichii/rogue_arena_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_arena.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_rogue_records.cpp
@@ -340,7 +359,9 @@ add_executable(coop_tests
   lichii/room_objects_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_room_objects.cpp
   lichii/switch_share_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_switch_share.cpp
   lichii/torch_flame_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_torch_flame.cpp
+  lichii/switch_look_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_switch_look.cpp
   lichii/obstacle_end_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_obstacle_end.cpp
+  lichii/time_block_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_time_block.cpp
   lichii/caller_orders_test.cpp
   lichii/call_note_test.cpp
   lichii/horse_call_test.cpp
@@ -417,6 +438,10 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   hookshot/map_shake_test.cpp
   hookshot/mapin_fallback_test.cpp
   hookshot/pause_world_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_pause_world.cpp
+  hookshot/joint_log_test.cpp
+  hookshot/step_memory_log_test.cpp
+  hookshot/scene_heap_log_test.cpp
+  hookshot/copies_heap_log_test.cpp
   hookshot/ui_heap_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_ui_heap.cpp
   hookshot/pause_world_module_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_pause_world_module.cpp
   hookshot/copy_ctx_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_copy_ctx.cpp
@@ -484,6 +509,8 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   hookshot/pause_tab_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_pause_tab.cpp
   hookshot/title_native_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_title_native.cpp
   hookshot/problem_ask_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_problem_ask.cpp
+  hookshot/player_report_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_player_report.cpp
+  hookshot/report_picture_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_report_picture.cpp
   hookshot/stuck_load_test.cpp
   hookshot/auto_press_test.cpp
   hookshot/navi_glow_test.cpp
@@ -506,6 +533,7 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
     ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_start_merge_module.cpp
   hookshot/match_host_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_match_host.cpp
   hookshot/auto_rejoin_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_auto_rejoin.cpp
+  hookshot/save_first_test.cpp
   hookshot/lan_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_lan.cpp
   hookshot/off_frame_test.cpp
   hookshot/clipboard_jobs_test.cpp
@@ -524,6 +552,15 @@ if(NOT WIN32)   # the module's Linux clipboard (wl-copy, xclip, xsel), tried wit
   target_sources(coop_tests PRIVATE hookshot/local_start_os_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_local_start_os.cpp)
   target_link_libraries(coop_tests PRIVATE ${CMAKE_DL_LIBS})   # (coop_host_sym.cpp's dlsym, as the module's)
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")   # exit() under the running game: the module's statics stay (report 2416)
+  add_executable(exit_statics_test hookshot/exit_statics_test.cpp)
+  target_link_libraries(exit_statics_test PRIVATE ${CMAKE_DL_LIBS})
+  add_library(exit_statics_module MODULE hookshot/exit_statics_module.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_no_exit_destructors.cpp)
+  add_library(exit_statics_plain MODULE hookshot/exit_statics_module.cpp)   # (without it: the test sees the difference)
+  add_test(NAME exit_statics_kept COMMAND exit_statics_test $<TARGET_FILE:exit_statics_module> 0)
+  add_test(NAME exit_statics_plain_module COMMAND exit_statics_test $<TARGET_FILE:exit_statics_plain> 1)
 endif()
 if(WIN32)   # the Squadala window's pipe DACL (coop_ui_ipc_os.cpp)
   target_link_libraries(coop_tests PRIVATE advapi32)
@@ -603,6 +640,7 @@ set(coop_tests_per_build_files
   lichii/hook/coop_drops.cpp lichii/hook/coop_chests.cpp lichii/hook/coop_dungeon.cpp lichii/hook/coop_story.cpp
   lichii/hook/coop_quests.cpp lichii/hook/coop_puppet_config.cpp lichii/hook/coop_ocarina_sound.cpp
   lichii/hook/coop_look_share.cpp lichii/hook/coop_voice.cpp lichii/hook/coop_link_sound.cpp
+  lichii/hook/coop_mod_data.cpp
   lichii/hook/coop_testinput.cpp)
 set(coop_tests_repo "${CMAKE_CURRENT_SOURCE_DIR}/..")
 cmake_path(NORMAL_PATH coop_tests_repo)
@@ -714,7 +752,7 @@ target_sources(coop_protocol_tests PRIVATE $<TARGET_OBJECTS:coop_enet_test_clock
 
 # Trial of Courage's trips (trial-saves-trips-0144): coop_save.cpp and coop_rogue_module.cpp with a fake game. A program
 # of its own: it compiles both files in, with stand-ins for the emulator's log and for the game's side they call.
-add_executable(coop_trial_tests main.cpp lichii/trial_trips_test.cpp)
+add_executable(coop_trial_tests main.cpp lichii/trial_trips_test.cpp ../hookshot/src/coop_rogue_feats_game.cpp)
 target_include_directories(coop_trial_tests PRIVATE trial_stubs)
 target_include_directories(coop_trial_tests PRIVATE ../hookshot/compat ../lichii/hook ../hookshot/src)
 if(MSVC)

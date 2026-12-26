@@ -187,7 +187,7 @@ private:
         active_ = main != 0 && s.active.load(std::memory_order_acquire);
         yield_ = active_ && s.yield.load(std::memory_order_acquire);
         hide_ = main != 0 && s.hide.load(std::memory_order_acquire);
-        link_ = main != 0 ? CoopObjects::OurLinkActor().value_or(0) : 0;
+        link_ = main != 0 ? CoopObjects::OurLiveLinkActor(guest).value_or(0) : 0;
         door_actors_ = std::move(door_actors);
         pending_ = Pending::none;
         malloc_asked_ = false;
@@ -363,6 +363,7 @@ struct Game {
     sp::Yield yield;
     sp::YieldWhy yield_why = sp::YieldWhy::none;
     std::optional<std::uint64_t> buttons_line_ms;
+    std::optional<std::uint64_t> hop_line_ms;  // the last refused hop said (sp::HopLine)
     std::optional<proto::HvSide> side;
     bool side_due = false;
     std::uint64_t side_at_ms = 0;
@@ -589,6 +590,13 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
             }
         }
     }
+    // A press that hops nowhere says why.
+    if (std::string line = sp::HopLine(out);
+        !line.empty() && (!g.hop_line_ms || now - *g.hop_line_ms >= sp::kHopLineGapMs)) {
+        g.hop_line_ms = now;
+        std::lock_guard lock(s.mutex);
+        s.lines.push_back(std::move(line));
+    }
 
     // Flight: the stick along the camera's ground, X up, B down (the controller in the Free move state flies the
     // speed's y; fix-pr-416-420-428-on-dev: no place move for the height, so floors and ceilings stay solid).
@@ -616,7 +624,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
             const BossDoorHold hold =
                 room == nullptr ? BossDoorHold::open
                                 : HoldAtBossDoor(*room, *position, s.bosses.HeroPastDoor(*room, server_now_us, is_hero),
-                                                 CoopObjects::LastBossAlive(CoopBoss::AppearBodies(*room)));
+                                                 CoopObjects::LastBossMade(CoopBoss::AppearBodies(*room)));
             const auto to = sp::PassDoor(d, *position, velocity, hold == BossDoorHold::open);
             if (!to && hold != BossDoorHold::open && sp::PassDoor(d, *position, velocity, true) &&
                 (!g.held_line_ms || now - *g.held_line_ms >= kHeldLineMs)) {

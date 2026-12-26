@@ -211,6 +211,7 @@ void Machine::Enter(State state, std::uint64_t now_us) {
     spectate_since_us_ = now_us;
     quiet_us_ = 0;
     boss_told_ = false;
+    why_ = Why::none;
     move_ = Move::none;
     move_to_ = 0;
     move_since_us_ = 0;
@@ -373,13 +374,33 @@ std::uint8_t Machine::PickReviver(const Input& in) const {
     return best;
 }
 
+namespace {
+// The session is over: up, once there is a Link to give the hearts to (a load is waited out).
+bool SessionLetsGo(const Input& in) {
+    return in.session_over && !in.on_title && !in.run.on && in.life.has_value();
+}
+// Over, and on the title: up with no hearts, the next save's life stands.
+bool SessionLeftBehind(const Input& in) {
+    return in.session_over && in.on_title && !in.run.on;
+}
+}  // namespace
+
 Output Machine::Frame(const Input& in) {
     Output out;
-    // A frame with no Link (a load) takes no time off anything.
-    const std::uint64_t step =
-        last_us_ == 0 || in.now_us <= last_us_ || !in.life ? 0
-                                                           : std::min(in.now_us - last_us_, kMaxStepUs);
+    // A frame with no Link (a load) takes no time off anything, nor does one with the party's world held (a Trial of
+    // Courage pick): nobody can move to help, so no down clock runs (bleed-out, wipe, revive, give up, quiet).
+    const std::uint64_t passed = last_us_ == 0 || in.now_us <= last_us_ ? 0 : in.now_us - last_us_;
+    const std::uint64_t step = !in.life || in.world_held ? 0 : std::min(passed, kMaxStepUs);
     last_us_ = in.now_us;
+    if (in.world_held) {
+        // What ends at a time of the clock moves on with it: the shield after a revive, a bottled fairy's time to
+        // bring us back (its game is held too), the least time spectating.
+        if (mercy_until_us_ > in.now_us - passed) mercy_until_us_ += passed;
+        if (dying_since_us_ != 0) dying_since_us_ += passed;
+        if (spectate_since_us_ != 0) spectate_since_us_ += passed;
+        // The one reviving us has their pad on the pick: they go on where they were, with kHoldLiveUs to press again.
+        if (reviver_ != 0) hold_us_[reviver_] = std::max<std::uint64_t>(in.now_us, 1);
+    }
     // (design-rogue-core 4.4: a run's rules stand also with no session: solo is one life, its end the run's)
     const bool active = in.rules.on && (in.connected || in.run.on) && in.guard_live;
     const bool run = in.run.on;
@@ -466,7 +487,11 @@ Output Machine::Frame(const Input& in) {
             out.events.push_back(Event::died);
             break;
         }
-        if (in.connected && !in.rules.on) {
+        if (SessionLeftBehind(in)) {
+            Enter(State::up, in.now_us);
+            break;
+        }
+        if ((in.connected && !in.rules.on) || SessionLetsGo(in)) {
             Enter(State::up, in.now_us);
             out.write_life = revive_life;
             out.events.push_back(Event::got_up);
@@ -481,8 +506,9 @@ Output Machine::Frame(const Input& in) {
         // (a run counts the wipe also solo: nobody else is ever up there)
         alone_us_ = someone_up || (!in.connected && !run) ? 0 : alone_us_ + step;
         // A frame with no Link read (no life, no place: a hitch, a load) takes no time and keeps the reviver as it
-        // is: judged with no position, it dropped the reviver and emptied the ring (row 389).
-        if (in.life) {
+        // is: judged with no position, it dropped the reviver and emptied the ring (row 389). The party's world held:
+        // the same.
+        if (in.life && !in.world_held) {
             reviver_ = PickReviver(in);
         }
         if (reviver_ == 0 && someone_up && !AnyNearby(in) && !run) {
@@ -495,7 +521,10 @@ Output Machine::Frame(const Input& in) {
         }
         // Row 330: give up (hold A kGiveUpUs, a fresh press; not while a
         // teammate revives us, and only with one up: alone, the wipe stands).
-        if (!in.give_up) {
+        // A pressed while the party's world is held is the pick's: it never counts, nor held on after it.
+        if (in.world_held) {
+            give_up_armed_ = false;
+        } else if (!in.give_up) {
             give_up_armed_ = true;
         }
         give_up_us_ = give_up_armed_ && in.give_up && reviver_ == 0 && someone_up ? give_up_us_ + step : 0;
@@ -517,6 +546,7 @@ Output Machine::Frame(const Input& in) {
             }
             out.by = watch_ != 0 ? watch_ : move_to_;
             out.events.push_back(Event::gave_up);
+            why_ = Why::gave_up;
             if (in.life && *in.life != kDownedLife) {
                 out.write_life = kDownedLife;
             }
@@ -552,6 +582,7 @@ Output Machine::Frame(const Input& in) {
             } else {
                 out.by = watch_;
                 out.events.push_back(Event::bled_out);
+                why_ = Why::bled_out;
             }
             if (in.life && *in.life != kDownedLife) {
                 out.write_life = kDownedLife;
@@ -568,7 +599,11 @@ Output Machine::Frame(const Input& in) {
             out.events.push_back(Event::died);
             break;
         }
-        if (in.connected && !in.rules.on) {
+        if (SessionLeftBehind(in)) {
+            Enter(State::up, in.now_us);
+            break;
+        }
+        if ((in.connected && !in.rules.on) || SessionLetsGo(in)) {
             Enter(State::up, in.now_us);
             out.write_life = revive_life;
             out.events.push_back(Event::got_up);
@@ -709,6 +744,8 @@ Output Machine::Frame(const Input& in) {
     case State::spectating:
         out.guard = Guard::shielded;
         out.watching = watch_;
+        out.why = why_;
+        out.back = run ? Back::wave : in.boss_spectate ? Back::boss : Back::quiet;
         break;
     case State::out:
         out.guard = Guard::off;
@@ -795,6 +832,12 @@ std::uint64_t Roster::LeftUs(const Entry& entry, std::uint64_t now_us) {
         return said;
     }
     return said - std::min(said, now_us - entry.at_us);
+}
+
+void Roster::Held(std::uint64_t now_us) {
+    for (auto& e : entries_) {
+        if (e) e->at_us = std::max(e->at_us, now_us);
+    }
 }
 
 std::uint64_t Roster::HoldUs(const std::optional<Entry>& entry, const Rules& rules) {
@@ -1059,7 +1102,7 @@ BannerUse BannerUseOf(std::string_view own_line) {
     for (const std::string_view down :
          {"You are down.", "Nobody reached you in time:", "You gave up", "The boss fight goes on:"}) {
         if (own_line.starts_with(down)) {
-            return BannerUse::while_down;
+            return BannerUse::held;
         }
     }
     return BannerUse::page;

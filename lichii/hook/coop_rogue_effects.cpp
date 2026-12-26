@@ -94,6 +94,16 @@ void Runner::Rearm(std::uint64_t now_ms) {
     }
 }
 
+void Runner::Retry(std::string_view id, std::uint64_t now_ms) {
+    const std::uint64_t cooldown = Cooldown(id);
+    for (Entry& e : armed_) {
+        if (e.row->id == id && cooldown > kRetryMs) {
+            const std::uint64_t back = cooldown - kRetryMs;
+            e.last = now_ms - std::min(now_ms, back);
+        }
+    }
+}
+
 std::optional<Fire> Runner::Step(std::uint64_t now_ms, const Hold& hold, std::size_t live, std::size_t cap,
                                  std::size_t orbit) {
     if (armed_.empty() || hold.Any()) {
@@ -120,7 +130,8 @@ std::optional<Fire> Runner::Step(std::uint64_t now_ms, const Hold& hold, std::si
         Fire f;
         f.row = e.row;
         f.level = e.level;
-        f.count = std::min<std::uint32_t>(CoopRogueArsenal::At(row, row.count, e.level) + extra_,
+        f.count = std::min<std::uint32_t>(CoopRogueArsenal::At(row, row.count, e.level) + extra_ +
+                                              (row.aim == CoopRogueArsenal::Aim::orbit ? 0 : burst_),
                                           static_cast<std::uint32_t>(room));
         f.pct = CoopRogueArsenal::At(row, row.pct, e.level);
         e.last = now_ms;

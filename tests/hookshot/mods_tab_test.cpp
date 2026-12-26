@@ -26,6 +26,7 @@
 #include "coop_rando_schema.h"
 #include "coop_rando_tool.h"
 #include "coop_test_paths.hpp"
+#include "row_fit.h"
 
 namespace fs = std::filesystem;
 using CoopModsTab::Input;
@@ -92,7 +93,7 @@ TEST_CASE("mods tab: the list shows each mod with its switch, and Left / Right s
     CHECK(v.rows[0].kind == RowKind::kToggle);
     CHECK(v.rows[0].on);
     CHECK(v.selected == 0);
-    CHECK(v.help == "Bigger hearts.");
+    CHECK(v.help == "Looks or sound only: it stays on in every game, public games too.\nBigger hearts.");
     tab.Press(Input::kLeft);
     v = tab.view();
     CHECK_FALSE(v.rows[RowNamed(v, "Big HUD 2")].on);
@@ -498,8 +499,20 @@ TEST_CASE("mods tab: the Settings string row's help names what a valid settings 
     CHECK(asked.back() == "OOTRR1-AMAQAJQBAETQCAJTAEAU4AICNEAQA3QC7IAYOAIBABQKQ");
     words = "Custom: 2 changed: Kokiri Forest: Open; Enemy health: 1.25x";
     const std::string help = tab.view().help;
-    CHECK_MESSAGE(help.rfind(words, 0) == 0, help);  // first; the row's own words after it as far as the box's page rule lets them
-    CHECK(CoopModsTab::HelpPages(help).size() == 1);  // (one page of the help box)
+    CHECK_MESSAGE(help.rfind(words, 0) == 0, help);  // first; the row's own words after it
+    CHECK(help.find(own) != std::string::npos);  // (whole: the help box pages it)
+}
+
+TEST_CASE("mods tab: no row of the list or of the randomizer's page is cut") {
+    Mods m;
+    Put(m.root / CoopRando::kFolder / "mod.json", CoopRando::ManifestText());
+    m.loader->Refresh();
+    Tab tab({m.loader.get(), nullptr, nullptr});
+    tab.Show();
+    RowFit::NothingCut(tab.view(), "Mods");
+    tab.Click(static_cast<std::size_t>(RowNamed(tab.view(), "OoT Remake Randomizer")), 0);
+    REQUIRE(tab.on_mod_page());
+    RowFit::NothingCut(tab.view(), "the randomizer's page");
 }
 
 // Row 359 (rc11 hand shots): the host cycled the randomizer's Settings preset and put it back to Default; every step
@@ -641,10 +654,20 @@ TEST_CASE("mods tab: a long note and description are pages of the About row, the
         loader.Start();
         Tab tab({&loader, nullptr, nullptr});
         tab.Show();
-        // the list: the help is a first page that fits whole (no "...")
+        // the list: the whole description, which the help box pages: every page fits whole (no "..."), none is missing
         const auto list = tab.view();
         CHECK(list.help.find("...") == std::string::npos);
-        CHECK(FitsHelpBox(list.help));
+        CoopPauseTab::HelpPager pager;
+        std::string read = pager.Shown(list.help, 0);
+        CHECK(FitsHelpBox(read));
+        REQUIRE(pager.Pages() >= 2);
+        for (std::size_t p = 1; p < pager.Pages(); ++p) {
+            const std::string page = pager.Shown(list.help, p * CoopPauseTab::kHelpPageMs);
+            CHECK(FitsHelpBox(page));
+            read += " " + page;
+        }
+        std::replace(read.begin(), read.end(), '\n', ' ');
+        CHECK_MESSAGE(read.find(description) != std::string::npos, read);
         tab.Press(Input::kDecide);
         REQUIRE(tab.on_mod_page());
         for (const auto& row : tab.view().rows) CHECK((row.kind != RowKind::kNote || row.name.rfind("By ", 0) == 0));
@@ -719,6 +742,25 @@ TEST_CASE("mods tab: a help page ends where a sentence does (rc4: the list's hel
     REQUIRE(zh.size() >= 2);
     const std::string stop = "。";
     CHECK_MESSAGE(zh[0].compare(zh[0].size() - stop.size(), stop.size(), stop) == 0, zh[0] << " / " << zh[1]);
+}
+
+TEST_CASE("mods tab: a first page is never only the notice put in front of a long help") {
+    // (the row shows page 1 alone: "A: more." or the notice by itself said nothing about the setting)
+    std::string sentence = "Shuffles";
+    for (int i = 0; i < 60; ++i) sentence += " words";
+    sentence += ".";
+    for (const std::string lead : {"A: more. ", "The host sets the seed, so this list is locked.\n"}) {
+        const std::string text = lead + sentence;
+        const auto pages = CoopModsTab::HelpPages(text, lead.size());
+        REQUIRE(pages.size() >= 2);
+        CHECK_MESSAGE(pages.front().find("Shuffles words") != std::string::npos, pages.front());
+        for (const auto& p : pages) CHECK(FitsHelpBox(p));
+    }
+    // a mod's own text: a number's or a short word's stop at the start ends no page
+    CHECK(CoopModsTab::HelpPages("1. " + sentence).front().find("Shuffles words") != std::string::npos);
+    // a lead that fills the page still ends at its own sentence
+    const std::string full = "First sentence of a long notice. " + sentence;
+    CHECK(CoopModsTab::HelpPages(full + " Help.", full.size() + 1) == CoopModsTab::HelpPages(full + " Help."));
 }
 
 TEST_CASE("mods tab: a mod's title, settings and text are its author's own words, never looked up in the translation table") {
@@ -1080,7 +1122,7 @@ TEST_CASE("mods tab (owner6 review): a fixed mod with nothing to pick still show
         CHECK(v.selected == -1);
         CHECK(RowNamed(v, "On") < 0);
         CHECK(RowNamed(v, "About") < 0);
-        CHECK(PageText(v).find("Always on") != std::string::npos);   // (its note: why it cannot be switched)
+        CHECK(PageText(v).find("Its own On setting is its switch.") != std::string::npos);   // (its note: why it cannot be switched)
         if (std::string(page) == "Fixed Thing") CHECK(RowNamed(v, "Makes grass blue.") > 0);   // (its description)
         for (const auto& r : v.rows) CHECK((r.kind == RowKind::kHeading || r.kind == RowKind::kNote));
         tab.Press(Input::kBack);
@@ -1104,7 +1146,7 @@ TEST_CASE("mods tab (owner6 review): a fixed mod whose settings all have their o
     INFO(PageText(v));
     CHECK(RowNamed(v, "Makes grass blue.") > 0);                   // (the description, a note where About stood)
     CHECK(RowNamed(v, "Makes grass blue.") < RowNamed(v, "Tint"));
-    CHECK(PageText(v).find("Always on") != std::string::npos);
+    CHECK(PageText(v).find("Its own On setting is its switch.") != std::string::npos);
     REQUIRE(v.selected == RowNamed(v, "Tint"));
     CHECK(v.help == "Bluer still.");                               // (the setting keeps its own help)
 }
@@ -1183,6 +1225,11 @@ TEST_CASE("mods tab: page fit: a plain mod with no settings is its On row") {
         return -1;
     }();
     REQUIRE(row >= 0);
+    for (int k = 0; k < 20 && tab.view().selected != row; ++k) tab.Press(Input::kDown);
+    REQUIRE(tab.view().selected == row);
+    // (A293: a mod with no description, as OoT Character Select, left the help box empty; what it counts as in co-op,
+    // when that is known, is there instead of "This mod came without a description.")
+    CHECK(tab.view().help == "Looks or sound only: it stays on in every game, public games too.");
     const std::string name = tab.view().rows[static_cast<std::size_t>(row)].name;
     OpenPage(tab, name);
     const auto v = tab.view();
