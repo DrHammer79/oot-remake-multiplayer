@@ -561,21 +561,6 @@ ArrivalWatch::Act ArrivalWatch::Tick(const std::optional<std::string>& reserved_
 
 namespace {
 
-// Whether our boss fight keeps /teleport and Unstuck from moving us. `fighting` can be a guess by events or time (lane
-// run NEXT356: a guess with no boss there): not with the saved quest past the fight, nor with no boss made here. The
-// no-escape box is asked on its own.
-bool FightHolds(const Local& local) {
-    return local.fighting && !local.fight_passed && local.boss_made != false;
-}
-
-// Whether we are in the boss's room, on its side of his door. The no-escape box alone does not say so: Morpha's,
-// Phantom Ganon's and Twinrova's reach out in front of the door, and it is not known that their steps are armed only
-// inside, so /unstuck must not carry a player through a locked one. Nor Big Octo, the ship or the Iron Knuckle, whose
-// scenes have a boss room too.
-bool InBossRoom(const Local& local, const CoopBoss::Room& room) {
-    return CoopBoss::StillInside(room, CoopBoss::Vec{local.position->x, local.position->y, local.position->z});
-}
-
 // Our spot in the room, or the room's own when the no-escape box that holds us ends before ours; nothing: neither.
 std::optional<Vec> FightSpot(const Local& local, const CoopBoss::Room& room, std::uint8_t self) {
     for (const CoopBoss::Vec& to : {CoopBoss::ArrivalFor(room, self), room.arrive}) {
@@ -656,7 +641,7 @@ Trip::Actions Trip::Start(std::uint8_t number, std::string name, const Local& lo
         a.lines.push_back("teleport: not during a cutscene or a talk");
         return a;
     }
-    if (FightHolds(local)) {
+    if (local.fighting) {
         a.lines.push_back("teleport: not during your boss fight");
         return a;
     }
@@ -690,7 +675,7 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
         return a;
     }
     phase_ = Phase::idle;
-    if (!local.scene || !local.position || local.event || FightHolds(local)) {
+    if (!local.scene || !local.position || local.event || local.fighting) {
         a.lines.push_back("teleport: stopped: your game got busy (a load, a cutscene or a fight)");
         return a;
     }
@@ -698,14 +683,6 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     // story, or the story seen from a run) is in no place this game can load.
     if (coop::protocol::other_world(target.scene)) {
         a.lines.push_back("teleport: " + name_ + " is in another world (a Trial of Courage run, or ours is): not moved there");
-        return a;
-    }
-    // fix-respawn-no-escape: also not to another scene, the quest would stay at the fight's step
-    if (local.fight_box != nullptr && !local.fight_passed && (!same || !local.fight_box->Inside(to.x, to.y, to.z))) {
-        const CoopBoss::Room* const room = CoopBoss::RoomOfScene(*local.scene);
-        a.lines.push_back(room != nullptr && local.boss_made == false && InBossRoom(local, *room)
-                              ? "teleport: not out of this room: the boss comes first. Type /unstuck if he does not"
-                              : "teleport: not out of this fight: win it first");
         return a;
     }
     if (same_only_ && !same) {
@@ -1313,29 +1290,14 @@ std::variant<UnstuckPlan, UnstuckNo> PlanUnstuck(const UnstuckIn& in) {
     plan.scene = *l.scene;
     const CoopBoss::Room* room =
         in.fight_room != nullptr && in.fight_room->scene == *l.scene ? in.fight_room : nullptr;
-    const bool made_here = room != nullptr && CoopBoss::MayMoveIn(*room, in.boss_made);
-    if (l.fight_box != nullptr && !l.fight_passed) {
-        // Never out of the game's no-escape box. The room's box can reach further than the room (the Iron Knuckle before
-        // Twinrova): the spot is only for one who is in the room.
-        const CoopBoss::Room* const here = room != nullptr ? room : CoopBoss::RoomOfScene(*l.scene);
-        if (here != nullptr && (made_here || InBossRoom(l, *here))) {
-            if (const auto to = FightSpot(l, *here, in.self)) {
-                plan.kind = UnstuckPlan::Kind::fight_arrival;
-                plan.place = *to;
-                plan.starts = !CoopBoss::MayMoveIn(*here, in.boss_made);
-                return plan;
-            }
-        }
-        return UnstuckNo::boss_fight;
-    }
-    if (made_here) {
+    if (room != nullptr && CoopBoss::MayMoveIn(*room, in.boss_made)) {
         // 8a: the fight's arrival spot for our number (the boss pull's own spot)
         const CoopBoss::Vec to = CoopBoss::ArrivalFor(*room, in.self);
         plan.kind = UnstuckPlan::Kind::fight_arrival;
         plan.place = Vec{to.x, to.y, to.z};
         return plan;
     }
-    if (room == nullptr && FightHolds(l)) {
+    if (room == nullptr && l.fighting) {
         return UnstuckNo::boss_fight;  // 8c
     }
     // 8b (a fight here, its boss not made by our game: never past the door) and 8d: an entrance start point
@@ -1381,9 +1343,6 @@ std::string UnstuckLine(UnstuckNo no, const UnstuckIn& in) {
 }
 
 std::string UnstuckDoneLine(const UnstuckPlan& plan) {
-    if (plan.starts) {
-        return "unstuck: where the boss fight starts";
-    }
     if (plan.kind == UnstuckPlan::Kind::fight_arrival) {
         return "unstuck: at your spot in the boss room";
     }
