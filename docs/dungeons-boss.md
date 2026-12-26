@@ -1427,9 +1427,9 @@ For one arm (item 0, 1, 2 of her ActorHolder `Arm`) it calls:
 **A player who comes back** gets the cut as they walk in, and then her intro. The intro plays its own moves on her slots
 9 to 11 and ends on `NotBreak_Tentacle_*`, which shows her upper arm again (seen in a game 2026-12-26; hiding the Arm
 actor did not take it away, `Break_Tentacle_Back` played once more did). So every arm cut here is watched while it is here
-and off: `NotBreak_Tentacle_*` on its slot, or, with no event of ours running (an intro that was skipped or cut short),
+and off: `NotBreak_Tentacle_*` on its slot, or, with no event running (an intro that was skipped or cut short),
 any other animation than its `Break_Tentacle_*`, gets the `Break_Tentacle_*` again, at most 10 times for one arm. It does
-not need the owner for that. The intro's own moves stay: her upper arm may be seen while it runs. Log: `coop: bosses:
+not need the owner or a session for that; a load forgets it. The intro's own moves stay: her upper arm may be seen while it runs. Log: `coop: bosses:
 Barinade's arm <item> ..., cut here, showed her upper arm again (...)`. This part has not been played in a game yet.
 
 The owner's verb goes first (3 of the owner's `Break` frames, not time), for the case that our own hit named the

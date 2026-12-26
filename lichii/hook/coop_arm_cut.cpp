@@ -89,13 +89,9 @@ void Say([[maybe_unused]] const Off& o, [[maybe_unused]] std::uint32_t item, [[m
 }
 }  // namespace
 
-void Cutter::Want(std::vector<Off> arms, const std::vector<std::uint64_t>& here, bool our_event, std::uint64_t main,
-                  std::uint64_t now_ms) {
+void Cutter::Want(std::vector<Off> arms, bool event, std::uint64_t main, std::uint64_t now_ms) {
     std::lock_guard lock(mutex_);
-    // Gone with its room (or no walk for a load): an arm made at that address later is another one.
-    if (now_ms > wanted_ms_ + kStaleMs) hidden_.clear();
-    std::erase_if(hidden_, [&](const auto& h) { return std::find(here.begin(), here.end(), h.first) == here.end(); });
-    our_event_ = our_event;
+    event_ = event;
     main_ = main;
     wanted_ms_ = now_ms;
     arms_ = std::move(arms);
@@ -105,13 +101,19 @@ void Cutter::Want(std::vector<Off> arms, const std::vector<std::uint64_t>& here,
     std::erase_if(done_, gone);
 }
 
+void Cutter::Forget() {
+    std::lock_guard lock(mutex_);
+    hidden_.clear();
+}
+
 std::optional<CoopPuppet::Call> Cutter::Step(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                              std::uint64_t now_ms) {
     std::lock_guard lock(mutex_);
     const Asked asked = std::exchange(asked_, Asked::none);
     if (!after_call) {
-        if (failed_ || main_ == 0 || now_ms > wanted_ms_ + kStaleMs) return std::nullopt;
-        if (auto call = Again(guest)) return call;
+        const bool walked = now_ms <= wanted_ms_ + kStaleMs;
+        if (auto call = Again(guest, event_ || !walked)) return call;
+        if (failed_ || main_ == 0 || !walked) return std::nullopt;
         return NextArm(guest);
     }
     switch (asked) {
@@ -239,7 +241,7 @@ std::optional<CoopPuppet::Call> Cutter::Stump(CoopPuppet::Guest& guest, std::int
 }
 
 // Each game frame: an arm cut here whose upper arm something else on that slot shows again (her intro's end).
-std::optional<CoopPuppet::Call> Cutter::Again(CoopPuppet::Guest& guest) {
+std::optional<CoopPuppet::Call> Cutter::Again(CoopPuppet::Guest& guest, bool only_not_break) {
     std::optional<CoopPuppet::Call> call;
     for (auto it = hidden_.begin(); it != hidden_.end();) {
         Hidden& h = it->second;
@@ -253,7 +255,7 @@ std::optional<CoopPuppet::Call> Cutter::Again(CoopPuppet::Guest& guest) {
         if (call || h.frames < kAgainFrames || h.again >= kAgainMost) continue;
         constexpr std::array<std::string_view, 3> kBroken{"Break_Tentacle_Back", "Break_Tentacle_Left", "Break_Tentacle_Right"};
         const std::string shows = SlotShows(guest, h.boss, h.slot);
-        if (shows.empty() || shows == kBroken[h.item] || (our_event_ && !shows.starts_with("NotBreak_Tentacle_"))) continue;
+        if (shows.empty() || shows == kBroken[h.item] || (only_not_break && !shows.starts_with("NotBreak_Tentacle_"))) continue;
         h.frames = 0;
         ++h.again;
 #ifdef LICHII_COOP

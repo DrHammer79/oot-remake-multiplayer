@@ -102,8 +102,8 @@ struct World {
     void Present(std::uint64_t actor) {
         g.Put(actor + CoopFairy::addr::kActorState, CoopFairy::addr::kStatePresent);
     }
-    void Want(std::vector<a::Off> off, bool our_event = false, std::vector<std::uint64_t> here = {Arm(0), Arm(1), Arm(2)}) {
-        cutter.Want(std::move(off), here, our_event, kMain, now);
+    void Want(std::vector<a::Off> off, bool event = false) {
+        cutter.Want(std::move(off), event, kMain, now);
     }
     // What her slot 9 + i plays, as the game's own controller holds it.
     void Shows(std::uint64_t i, const std::string& name) {
@@ -126,10 +126,10 @@ struct World {
         g.Write(text, name.c_str(), name.size() + 1);
     }
     // Frames with the walk going on; the stumps played (their names' addresses in main).
-    std::vector<std::uint64_t> Stumps(int frames, const std::vector<a::Off>& off, bool our_event) {
+    std::vector<std::uint64_t> Stumps(int frames, const std::vector<a::Off>& off, bool event) {
         std::vector<std::uint64_t> out;
         for (int f = 0; f < frames; ++f) {
-            Want(off, our_event);
+            Want(off, event);
             for (const auto& c : Frame()) {
                 if (c.function != kMain + CoopPuppet::addr::kPlayAs) continue;
                 CHECK(g.Get<std::uint64_t>(c.x[0]) == kBoss);
@@ -302,17 +302,36 @@ TEST_CASE("arm cut: a returner's intro shows the upper arm again, it is hidden a
     }
 }
 
+TEST_CASE("arm cut: the arm is not forgotten when the walk stops: a held game, a hitch, the session's end, a reconnect") {
+    World w;
+    CHECK(w.Stumps(40, {{World::Arm(0), kBoss, 127.0f}}, true).size() == 1);
+    w.Shows(0, "C07-Enemy_DungeonBoss_Barinade-A-0");
+    w.now += 3000;  // no presents, no game frames
+    for (int i = 0; i < 100; ++i) CHECK(w.Frame().empty());  // frames without a walk: the intro's move is left alone
+    SUBCASE("no walk again: the session is over") {}
+    SUBCASE("a new session's first walk knows no arms yet") {
+        w.Want({}, true);
+        CHECK(w.Frame().empty());
+    }
+    w.Shows(0, "NotBreak_Tentacle_Back");
+    REQUIRE(w.Frame().size() == 1);
+    w.Shows(0, World::kStumps[0]);
+    for (int i = 0; i < 100; ++i) CHECK(w.Frame().empty());
+}
+
 TEST_CASE("arm cut: only an arm cut here is hidden again, and not a new Barinade's") {
     const std::vector<a::Off> off{{World::Arm(0), kBoss, 127.0f}};
     World w;
     CHECK(w.Stumps(40, off, false).size() == 1);
     w.Shows(1, "NotBreak_Tentacle_Left");  // an arm that still hangs
     CHECK(w.Stumps(40, off, false).empty());
-    SUBCASE("her room was left: the walk had none of her arms") {
-        w.Want({}, false, {});
+    SUBCASE("a load, or the title") {
+        w.cutter.Forget();
     }
-    SUBCASE("a load: no walk for a while") {
-        w.now += a::kStaleMs + 1;
+    SUBCASE("her room was left: the game took the arm away, another is made there") {
+        w.g.Put(World::Arm(0) + CoopFairy::addr::kActorState, std::uint32_t{0});
+        CHECK(w.Frame().empty());
+        w.Present(World::Arm(0));
     }
     SUBCASE("the arm holds to her again") {
         w.g.Put(World::Bind(0) + a::addr::kBindLink, std::uint64_t{0x77});
