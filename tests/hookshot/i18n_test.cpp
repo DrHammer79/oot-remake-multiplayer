@@ -805,6 +805,10 @@ const char* const kEnOnlyP2[] = {
     "Come back where I left",
     ("When you join a friend's game again, you go back to where you were in it (within a day), not where the host's "
      "save starts. Off: where the host's save starts."),
+    // design-mods-in-multiplayer-0152 phase 2 (no new zh lines)
+    "Match the host's mods",
+    ("On: mods that change the game are switched to the host's when you join, and come back when you host or play alone. "
+     "Looks and sound mods always stay yours. Public games need this on."),
 };
 bool EnOnlyP2(const std::string& s) {
     return std::find(std::begin(kEnOnlyP2), std::end(kEnOnlyP2), s) != std::end(kEnOnlyP2);
@@ -951,8 +955,8 @@ TEST_CASE("coop i18n: the title's Host and Join pages, Who can join (title-join,
     CHECK(CoopI18n::Tr(hant, "Page 1/2") == "第 1/2 頁");
     CHECK(CoopI18n::Tr(hans, "Page") == "页");
     CHECK(CoopI18n::Tr(hant, "Turn the page") == "翻頁");
-    CHECK(CoopI18n::Tr(hans, "Room  forest-4821") == "房间  forest-4821");
-    CHECK(CoopI18n::Tr(hant, "Room  forest-4821") == "房間  forest-4821");
+    CHECK(CoopI18n::Tr(hans, "Room: forest-4821") == "房间：forest-4821");
+    CHECK(CoopI18n::Tr(hant, "Room: forest-4821") == "房間：forest-4821");
     CHECK(CoopI18n::Tr(hans, "Join Saria again") == "再次加入 Saria");
     CHECK(CoopI18n::Tr(hans, "Let in Saria") == "放行 Saria");
     // (the short page header: the name column cuts at 30 bytes and the full "第1页，共3页" shape was cut off mid-word)
@@ -1337,6 +1341,12 @@ std::vector<std::string> MenuHelps() {
         m.Open(Page::kJoin);
         m.Select(0);
         out.push_back(m.view().help);   // (Cancel join, Join without saving)
+        if (saving) continue;
+        m.AskUnsaved("Your game could not save a moment ago.", "Your last save is 119 minutes old.");
+        for (const std::size_t row : {std::size_t{3}, std::size_t{4}}) {   // (No, stay; Yes)
+            m.Select(row);
+            out.push_back(m.view().help);
+        }
     }
     for (const auto& c : CoopPauseMenu::Commands()) out.emplace_back(c.help);
     // (Open the chat's help names the chat key: every key it can be, fix-menu-help-fit-0141)
@@ -1366,7 +1376,7 @@ std::vector<std::string> EveryPageHelps() {
     std::vector<std::string> out;
     CoopTitleMenu::Options options;
     options.voice = true;
-    for (int p = 0; p <= static_cast<int>(Page::kHvRules); ++p) {
+    for (int p = 0; p <= static_cast<int>(Page::kReport); ++p) {
         for (int k = 0; k < 12; ++k) {
             CoopPauseMenu::Session s;
             s.state = k % 3 == 0   ? CoopPauseMenu::Session::State::kOff
@@ -1377,6 +1387,12 @@ std::vector<std::string> EveryPageHelps() {
             CoopPauseMenu::Menu m;
             m.Show(options);
             m.SetSession(s);
+            CoopPauseMenu::Menu::ReportState report;   // (Report a problem: alone, and beside another player's)
+            report.here = true, report.menu_open = k % 2 == 0;
+            report.picture = k < 4   ? CoopPauseMenu::Menu::ReportState::Picture::kNone
+                                     : CoopPauseMenu::Menu::ReportState::Picture::kReady;
+            if (k >= 6) report.with = "Riley";
+            m.SetReport(report);
             m.SetInputRows("Controller: all", "Keyboard + mouse: window in front");   // (A304: these rows only show then)
             m.Open(static_cast<Page>(p));
             const std::size_t rows = m.view().rows.size();
@@ -1400,7 +1416,8 @@ TEST_CASE("coop i18n (help pages): no help of any page turns its page inside a c
         const bool is_arena = en.rfind("Where the run is fought", 0) == 0, is_dbno = en.rfind("On: at no hearts", 0) == 0;
         // (A304: read as cut on their first page: the question's answer, or the rest of the choices, came 6 s later)
         const bool is_short = en.rfind("Which controller this game reads", 0) == 0 ||
-                              en.rfind("The host's room name, IP address", 0) == 0;
+                              en.rfind("The host's room name, IP address", 0) == 0 ||
+                              en.rfind("Joins your last friend's game again", 0) == 0;
         arena += is_arena, dbno += is_dbno, short_ones += is_short;
         std::vector<std::string> texts{en};
         for (const char* code : {"zh-Hans", "zh-Hant"}) {
@@ -1421,7 +1438,7 @@ TEST_CASE("coop i18n (help pages): no help of any page turns its page inside a c
     }
     CHECK(arena == 1);
     CHECK(dbno == 1);
-    CHECK(short_ones == 2);
+    CHECK(short_ones == 3);
 }
 
 // A304: the focus frame stands on a row's right part, and "/side hero, /side villain, /side switch" ran up to it.

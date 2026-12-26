@@ -93,7 +93,7 @@ TEST_CASE("mods tab: the list shows each mod with its switch, and Left / Right s
     CHECK(v.rows[0].kind == RowKind::kToggle);
     CHECK(v.rows[0].on);
     CHECK(v.selected == 0);
-    CHECK(v.help == "Bigger hearts.");
+    CHECK(v.help == "Looks or sound only: it stays on in every game, public games too.\nBigger hearts.");
     tab.Press(Input::kLeft);
     v = tab.view();
     CHECK_FALSE(v.rows[RowNamed(v, "Big HUD 2")].on);
@@ -1227,8 +1227,9 @@ TEST_CASE("mods tab: page fit: a plain mod with no settings is its On row") {
     REQUIRE(row >= 0);
     for (int k = 0; k < 20 && tab.view().selected != row; ++k) tab.Press(Input::kDown);
     REQUIRE(tab.view().selected == row);
-    // (A293: a mod with no description, as OoT Character Select, left the help box empty)
-    CHECK(tab.view().help == "This mod came without a description.");
+    // (A293: a mod with no description, as OoT Character Select, left the help box empty; what it counts as in co-op,
+    // when that is known, is there instead of "This mod came without a description.")
+    CHECK(tab.view().help == "Looks or sound only: it stays on in every game, public games too.");
     const std::string name = tab.view().rows[static_cast<std::size_t>(row)].name;
     OpenPage(tab, name);
     const auto v = tab.view();
