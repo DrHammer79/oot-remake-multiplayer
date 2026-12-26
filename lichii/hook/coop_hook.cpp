@@ -949,6 +949,12 @@ public:
         // interactions-smooth P6: the show delay's floor (60 ms; LICHII_COOP_SHOW_DELAY_MS=100: the old delay).
         session.presence.show_delay_us = coop::presence::floor_from_ms(std::getenv("LICHII_COOP_SHOW_DELAY_MS"));
         CoopShowDelay::SetFloor(session.presence.show_delay_us);
+        // design-sync-all-0152 S1: a player's body, held things, shots, moved things and enemies with one delay.
+        const char* one = std::getenv("LICHII_COOP_ONE_DELAY");
+        session.presence.one_delay = one == nullptr || std::string_view(one) != "0";
+        CoopShowDelay::SetOne(session.presence.one_delay);
+        LOG_INFO(Core, "coop: one show delay per player {} (LICHII_COOP_ONE_DELAY=0: each thing its own floor)",
+                 session.presence.one_delay ? "on" : "off");
         LOG_INFO(Core, "coop: show delay floor {} ms (LICHII_COOP_SHOW_DELAY_MS=100: the old 100 ms)",
                  session.presence.show_delay_us / 1000);
         // The player's colour goes out in PLAYER_EQUIP (docs/puppet.md, "Colour").

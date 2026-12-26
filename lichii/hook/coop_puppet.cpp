@@ -33,6 +33,7 @@
 #include "coop_boss_native.h"  // row 312 r5: the BSA action verbs (our Link's lift)
 #include "coop_pvp_native.h"
 #include "coop_puppet_own.h"
+#include "coop_copy_delay.h"
 #include "coop_show_delay.h"
 #include "coop_smooth_stats.h"  // design-sync-all-0152 S0
 #include "coop_ride_probe.h"  // build-epona-seat-ride-verb-b0-0144: the B0 probe's reads + fields
@@ -12383,10 +12384,21 @@ std::vector<Remote> CollectShown(coop::presence::Presence& p, std::uint64_t serv
     std::vector<Remote> remotes;
     // jitter-3: the animation at the place's own time; report 37: that time is each
     // player's own (its delay follows its samples' ages: coop/presence show_delay.hpp).
+    if (CoopShowDelay::One()) {  // S1: who left goes back to the floor
+        for (std::uint8_t n = 1; n <= coop::protocol::kMaxPlayers; ++n) {
+            if (p.player(n) == nullptr) CoopShowDelay::Set(n, 0);
+        }
+    }
     for (const std::uint8_t n : p.players()) {
+        if (CoopShowDelay::One()) {  // design-sync-all-0152 S1: what else of theirs is drawn, in their one delay
+            p.need(n, CoopCopyDelay::Instance().Need(n, server_now_us));
+        }
         // The same time as the markers' collect() this frame.
         const auto pose = p.shown(n, server_now_us);
         if (!pose) {
+            if (CoopShowDelay::One()) {  // (their enemies and things are drawn with it all the same)
+                CoopShowDelay::Set(n, p.show_delay_us(n));
+            }
             continue;
         }
         if (n < show_us.size()) {

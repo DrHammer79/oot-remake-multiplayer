@@ -9091,6 +9091,7 @@ void Sync::Poses(std::uint64_t now_us, std::vector<PoseWrite>& out, bool draws) 
         // animation are of one moment, and stand still for those few ms together.
         const std::uint64_t t = ShownTime(o, owner->second.player, now_us);
         const std::uint64_t behind = now_us > t ? now_us - t : 0;
+        CoopCopyDelay::Table::Drawn(owner->second.player, now_us);  // S1: its one delay covers what its copies need
         PoseWrite w;
         w.address = address;
         const Received& last = o.received.back();
