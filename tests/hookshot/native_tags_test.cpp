@@ -407,8 +407,9 @@ TEST_CASE("native tags: a ping's balloon lies on no tag and on no other ping") {
     REQUIRE(plan.size() == 3);
     for (std::size_t a = 0; a < plan.size(); ++a) {
         for (std::size_t b = a + 1; b < plan.size(); ++b) {
-            const bool across = std::abs(plan[a].at[0] - plan[b].at[0]) <
-                                (T::TagWidth(plan[a].name) + T::TagWidth(plan[b].name)) / 2.0f;
+            // (a balloon starts right of its point and grows to the right: kTagLeft, TagWidth)
+            const bool across = plan[a].at[0] < plan[b].at[0] + T::TagWidth(plan[b].name) &&
+                                plan[b].at[0] < plan[a].at[0] + T::TagWidth(plan[a].name);
             CHECK_FALSE((across && std::abs(plan[a].at[1] - plan[b].at[1]) < T::kTagHeight));
         }
     }

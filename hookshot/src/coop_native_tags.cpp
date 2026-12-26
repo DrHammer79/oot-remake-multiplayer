@@ -278,8 +278,8 @@ std::vector<PartTag> PlanParts(const std::vector<Spot>& far_to_near, float width
         out.push_back(std::move(t));
     }
     // (mod API v5) The labels on the parts the tags left, nearest first, the same checks as a tag.
-    // The ones kept apart go first. `taken`: the HUD boxes and, for them, the balloons already placed (a flat box
-    // at the balloon's point: Avoid adds the balloon's height and the other one's half width).
+    // The ones kept apart go first. `taken`: the HUD boxes and, for them, the balloons already placed (what each
+    // shows: from kTagLeft, kTagBottom off its point; Avoid adds the next one's own reach).
     std::vector<std::size_t> order;
     std::vector<bool> alone(labels.size(), false);
     for (const std::size_t i : apart) {
@@ -293,8 +293,8 @@ std::vector<PartTag> PlanParts(const std::vector<Spot>& far_to_near, float width
     }
     std::vector<Box> taken = keep_out;
     const auto take = [&taken](const PartTag& t) {
-        const float w = TagWidth(t.name) / 2.0f;
-        taken.push_back({t.at[0] - w, t.at[0] + w, t.at[1] - 0.5f, t.at[1] + 0.5f});
+        const float x = t.at[0] + kTagLeft, y = t.at[1] + kTagBottom;
+        taken.push_back({x, x + TagWidth(t.name), y, y + kTagHeight});
     };
     if (!apart.empty()) {
         for (const PartTag& t : out) take(t);
