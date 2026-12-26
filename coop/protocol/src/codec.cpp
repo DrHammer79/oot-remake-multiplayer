@@ -1216,6 +1216,12 @@ Error check_shot_fields(const ShotFields& f) {
     before = o.seq;
     bytes += ShooterBodyBytes(o.shoot);
   }
+  if (f.live.size() > kMaxLiveShotFields) return Error::bad_value;
+  std::uint32_t live_before = 0;
+  for (const std::uint32_t seq : f.live) {
+    if (seq <= live_before || seq > f.seq) return Error::bad_value;
+    live_before = seq;
+  }
   return bytes <= kMaxShooterBodyBytes ? Error::none : Error::bad_value;
 }
 
@@ -1585,6 +1591,8 @@ void write_object_state(const ObjectState& s, Writer& w) {
         w.bytes(f.tail.data(), f.tail.size());
         write_shooter_body(w, f.shoot);  // (its seq is the field's)
       }
+      w.u8(static_cast<std::uint8_t>(s.shot_fields->live.size()));
+      for (const std::uint32_t seq : s.shot_fields->live) w.u32(seq);
     });
   }
   if (s.status) component(ObjectComponent::status, [&] { write_status(w, *s.status); });  // design-enemy-status-looks P1
@@ -3013,6 +3021,9 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
         COOP_TRY(read_shooter_body(c, f.shoot));
         f.seq = f.shoot.seq;
       }
+      COOP_READ(c.u8(count));
+      if (count > kMaxLiveShotFields) return Error::bad_value;
+      for (std::uint8_t i = 0; i < count; ++i) COOP_READ(c.u32(b.live.emplace_back()));
       return check_shot_fields(b);
     }
     case ObjectComponent::shots: {

@@ -2540,6 +2540,7 @@ private:
         std::optional<coop::protocol::BossShooterBodies> shooter_body_in;  // component 39: a copy's, newest few
         std::optional<coop::protocol::ShotFields> shot_fields;     // component 51: ours, as last read
         std::optional<coop::protocol::ShotFields> shot_fields_in;  // component 51: a copy's, the owner's latest
+        mutable bool shot_fields_fresh = false;                    // component 51: a sample since ShotFieldsIn
         std::optional<coop::protocol::BossLookIk> look_ik;       // component 45: ours, as last read
         std::optional<coop::protocol::BossLookIk> sent_look_ik;  // component 45: as last sent
         std::optional<coop::protocol::BossLookIk> look_ik_in;    // component 45: a copy's, the owner's latest
@@ -2582,6 +2583,7 @@ private:
         std::optional<std::uint32_t> sent_bsa_seq;  // native boss sync: the boss verbs' seq last sent
         std::optional<std::uint32_t> sent_shots_seq;  // Twinrova hand-over: the shots' seq last sent
         std::uint32_t sent_shot_fields_seq = 0;  // component 51: as last sent
+        std::vector<std::uint32_t> sent_shot_fields_live;
         std::optional<std::uint32_t> sent_orders_seq;  // row 222: the battle orders' seq last sent
         std::optional<std::uint64_t> sent_part_orders_key;  // S4: PartOrdersKey of the part orders last sent
         std::optional<std::uint32_t> sent_shooter_seq;  // rows 222, 286: the Shooter calls' seq last sent

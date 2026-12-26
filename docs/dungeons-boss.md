@@ -916,7 +916,14 @@ known: why the ice beam's floor hit leaves nothing in the copy (the fix does not
 shot's record. A copy's shot leaves none of its own (prepare and shoot are answered as taken, so its AI goes on); the
 copy's caller makes the owner's with the same two verbs of the copy's own shot's Shooter (prepare main+0x2eb1ed0, shoot
 main+0x2eb2a40), at the owner's place. If that shot does not fly here within 1.5 s the field is left out and logged. An
-owner that does not send them, and co-op idle: every shot leaves its own, as before. Code `coop_boss_fields.{h,cpp}`;
+owner that does not send them, and co-op idle: every shot leaves its own, as before.
+
+**The end of a field (seen: two games, A399).** A field ends early in the game whose own Link it catches, so the
+owner's was gone while the copy's, which had caught nobody, ran its full time. The owner now also sends the seqs of
+its fields still up, and the copy puts its own to sleep (`OneShotShootableRequestSleep`, main+0x2eb26b0) when its
+seq leaves that list, when no news came for 3 s, or when the boss changes hands. Not covered: a copy's field that
+catches the copy's own Link still ends there first. Assumed, not seen in a game: a field that is over has its
+record out of states 2 to 4. Code `coop_boss_fields.{h,cpp}`;
 log `coop: boss fields: ...`. Tests: boss_fields_test, codec_test (component 51), objects_test.
 
 | Case | Covered |

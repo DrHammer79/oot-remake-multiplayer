@@ -2658,7 +2658,8 @@ std::vector<std::pair<std::uint64_t, std::uint16_t>> Sync::RallyDoneIn() const {
 std::vector<std::pair<std::uint64_t, proto::ShotFields>> Sync::ShotFieldsIn() const {
     std::vector<std::pair<std::uint64_t, proto::ShotFields>> out;
     for (const auto& [address, o] : objects_) {
-        if (!o.shot_fields_in) {
+        // Each sample once: coop_boss_fields.h ends a copy's field when the news stops.
+        if (!o.shot_fields_in || !std::exchange(o.shot_fields_fresh, false)) {
             continue;
         }
         const auto owner = owners_.find(o.id);
@@ -5678,7 +5679,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                                  (o.orders && o.sent_orders_seq != o.orders->seq) ||  // row 222: a new order at once
                                  (o.part_orders && o.sent_part_orders_key != PartOrdersKey(*o.part_orders)) ||  // S4
                                  (o.shooter && o.sent_shooter_seq != o.shooter->seq) ||  // rows 222, 286: a new shot at once
-                                 (o.shot_fields && o.sent_shot_fields_seq != o.shot_fields->seq) ||  // a new field at once
+                                 (o.shot_fields && (o.sent_shot_fields_seq != o.shot_fields->seq ||  // a new field at once
+                                                   o.sent_shot_fields_live != o.shot_fields->live)) ||  // or one over
                                  o.look_ik != o.sent_look_ik ||  // fix-twinrova-beam: a beam's aim at once
                                  (o.shots && o.sent_shots_seq != o.shots->seq) ||  // PR #335: a new bullet awake at once
                                  LookChanged(o.look, o.sent_look) ||  // row 344: a stun's start and end at once
@@ -5725,6 +5727,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 }
                 if (o.shot_fields) {
                     o.sent_shot_fields_seq = o.shot_fields->seq;
+                    o.sent_shot_fields_live = o.shot_fields->live;
                 }
                 if (o.shots) {
                     o.sent_shots_seq = o.shots->seq;
@@ -7208,6 +7211,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             o->look_ik_in = sample->state.look_ik;
             if (sample->state.shot_fields) {
                 o->shot_fields_in = sample->state.shot_fields;  // fix-twinrova-field: what its shots left
+                o->shot_fields_fresh = true;
             }
             if (sample->state.shooter_body) {
                 // Component 39: each sample holds only its newest, and several may come between two walks.
