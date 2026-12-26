@@ -58,7 +58,8 @@ inline bool AttackAtOnce(std::string_view name) {
 inline bool Scaled(std::string_view name) {
     name = Kind(name);
     return name == "Enemy_MiddleBoss_Lizalfos" || name == "Enemy_Lizalfos" || name == "Enemy_Dinolfos" ||
-           name == "Enemy_Stalfos" || name == "Enemy_Wolfos_White" || name == "Enemy_MiddleBoss_GerudoThief";
+           name == "Enemy_Stalfos" || name == "Enemy_Wolfos_White" || name == "Enemy_MiddleBoss_GerudoThief" ||
+           name == "Enemy_DeadHand";
 }
 
 // Iron Knuckles and Nabooru: only their walk gets faster (coop_miniboss_scale.h KnuckleSpeedPercent). Their waits, swings
@@ -75,7 +76,7 @@ inline bool ScaledCounter(std::string_view key) {
     return key == "JumpAttackInterval" || key == "Lizalfos_AllowCoopMeleeTime" || key == "Lizalfos_CoopAllyStandbyTime" ||
            key == "Dinolfos_CoopAttackCooldown" || key == "Dinolfos_CoopAllyStandbyTime" ||
            key == "Stalfos_CoopAttackCooldown" || key == "Stalfos_CoopAllyStandbyTime" ||
-           key == "Stalfos_AfterCoopStrafeTime";
+           key == "Stalfos_AfterCoopStrafeTime" || key == "DeadHand_NotAppearTimer";
 }
 
 inline constexpr std::size_t kLongestKey = 48;

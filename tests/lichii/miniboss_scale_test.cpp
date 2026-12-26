@@ -87,6 +87,15 @@ TEST_CASE("mini-boss fight: Stalfos, White Wolfos and thieves, under all their n
     CHECK(CoopMinibossFight::ScaledFrames(3.0f, 40) == 3.0f);     // the turn's change stays
 }
 
+TEST_CASE("mini-boss fight: Dead Hand stays under the ground for less time") {
+    CHECK(Scaled("Enemy_DeadHand"));
+    CHECK_FALSE(Scaled("Enemy_DeadHand_Hand"));   // the hands: the grab and the rescue stay
+    CHECK_FALSE(CoopMinibossFight::AttackAtOnce("Enemy_DeadHand"));
+    CHECK(ScaledCounter("DeadHand_NotAppearTimer"));
+    CHECK_FALSE(ScaledCounter("DeadHand_AppearTimerAfterDive"));
+    CHECK(CoopMinibossFight::ScaledFrames(180.0f, CoopMinibossScale::RecoveryPercent(4, 1)) == doctest::Approx(99.0f));
+}
+
 TEST_CASE("mini-boss fight: an Iron Knuckle only walks faster") {
     CHECK(CoopMinibossFight::Knuckle("Enemy_MiddleBoss_IronKnuckle_Nabooru"));
     CHECK_FALSE(CoopMinibossFight::Knuckle("Enemy_IronKnuckle_White_Dictionary"));

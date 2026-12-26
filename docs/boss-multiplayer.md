@@ -620,10 +620,15 @@ damage and tells stay the game's, and its speed too, but for Iron Knuckles. Ever
   hit it) stay.
 - **Gerudo thieves:** the attack permission. Two of them already attack about every 30 frames, so only a lone one waits
   less.
+- **Dead Hand:** `DeadHand_NotAppearTimer`, the 180 frames he stays under the ground at least before he can come up
+  again. He asks for no attack permission, so his fight starts at his first attack near this game's Link. His hands, the
+  grab, the rescue and the time his head is down stay.
 - **Iron Knuckles and Nabooru:** they walk faster, 15 points for each further player, at most 200 %. Every game of the
   fight scales the four speeds of their own `MovementParam` (walk, jog, run, dash) from what they are and puts them back
   after, as for Queen Gohma's larvae. All of them share one such object, so two in one room walk alike. Their steps are
   played by their real speed (`MoveSpeedRate`). Their waits, swings, openings, health and turning stay.
+- **Not Big Octo, Meg and the Poe sisters:** their waits are constants inside their AI nodes (`ExecuteGenericCounter`),
+  which neither wrap passes. **Dark Link:** one per player already, nothing changed.
 - **Not the Flare Dancer:** it has no wait of its own between attacks, its dance and dashes follow each other. Its one
   long counter (`EscapeKeepTime`, 930 frames) is the time to hit its core, which stays.
 - A randomizer seed's custom enemy is scaled as the enemy it is a copy of (`coop_enemy_base.h`).
