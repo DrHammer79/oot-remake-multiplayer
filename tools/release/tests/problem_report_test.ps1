@@ -878,6 +878,11 @@ $crTrace = 'ntdll.dll+0x1 ucrtbase.dll+0x7a hookshot_coop.dll+0x{0} longshot-gam
 Check ((& $crKey ($crAbort -f 3) ($crTrace -f 5)) -eq (& $crKey ($crAbort -f 5) ($crTrace -f 5))) '0152: abort() from one caller is one crash'
 Check ((& $crKey ($crAbort -f 3) ($crTrace -f 5)) -ne (& $crKey ($crAbort -f 3) ($crTrace -f 6))) '0152: abort() from another caller is another'
 Check ((Get-ProblemKind '[hos host] CRASH: exception 0xc0000005 (read 0) at /home/x/.local/share/squadala/s/longshot-game+0x12') -eq 'problem') '0152: no routine rule takes a CRASH line'
+$crCode = '[hos a] CRASH: host code: file the same; memory 0x90909090 0x90909090 0x90909090 0x90909090 | 0x0f0b9090 0x8d0449ff; cpu Intel(R) Core(TM) i7-8700K CPU @ 3.70GHz'
+$crHead = '[hos a] CRASH: exception 0xc000001d (read 0) at longshot-game.exe+0xaeb108'
+$crTrace = '[hos a] CRASH: host backtrace: longshot-game.exe+0xaeb108 longshot-game.exe+0xaeea1a'
+Check (@(Get-ProblemCrashGroups @($crHead, $crCode, $crTrace)).Count -eq 1 -and (Get-ProblemCrashKey @($crHead, $crCode, $crTrace)) -eq (Get-ProblemCrashKey @($crHead, $crTrace))) '0152: a host code line belongs to its crash and does not change its key'
+Check ((Get-ProblemKind $crCode) -eq 'problem' -and -not (Test-ProblemHasAddress $crCode) -and (Hide-ProblemAddresses $crCode) -eq $crCode) '0152: a host code line comes whole, its CPU name too'
 Check ((Get-ProblemKind '[hos host] CRASH: [x1+00000] 00 11') -eq '' -and (Get-ProblemKind '[hos host] coop: samples: 3.0 written/s, 0 refused/s') -eq '') '0152: dumps and rates stay routine'
 
 # tooling-crash-record-boss-brains-0144 (row 1313): every boss brain line before the crash (the newest 60) goes with the

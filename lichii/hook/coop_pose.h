@@ -302,6 +302,19 @@ public:
     // the two around it blended. Untimed: one interval behind, the last two
     // blended, so a 30 Hz stream plays smooth at 60 frames a second.
     std::optional<Pose> At(std::uint64_t now_ms, std::uint64_t delay_ms = kShowDelayMs) const;
+    // design-sync-all-0152 S0: why a bone of the pose At() shows then would stand still. Counting only.
+    enum class Hold : std::uint8_t {
+        at_rest,      // the poses around the shown time have it, or had room for it: its player holds it still
+        not_in_pose,  // one of them came without it, and was full: left out by the sender's budget
+        late,         // the shown time is past the newest pose: every bone is held
+    };
+    struct Shown {
+        const Track* track = nullptr;
+        std::size_t i = 0;  // the timed pose before the shown time
+        bool late = false;
+        Hold Why(std::uint16_t bone) const;
+    };
+    Shown ShownAt(std::uint64_t now_ms, std::uint64_t delay_ms = kShowDelayMs) const;
     std::uint64_t last_ms() const { return newest_ms_; }
     bool Timed() const { return !timed_.empty(); }
     std::size_t Eased() const { return ramps_.size(); }  // idle-twitch: slow bones being eased
@@ -339,7 +352,7 @@ private:
 // |1 - change / last change| over frames that both moved; 0 is even.
 // puppet-smooth: the change is taken per second of frame time (an uneven frame rate is not the
 // puppet's unevenness; `Raw` keeps the old per-frame number to compare with older logs), and
-// `Jumps` counts a bone shown exactly the same (a held copy) for kJumpHeldFrames frames or more that
+// `Jumps` counts a bone shown exactly the same (a held copy) for kJumpHeldMs or more that
 // then moves more than kJumpRad in one: the stair-step a bone left out of poses makes. Smooth
 // playback has about none (a bone the sender skips at a turning point, unchanged, holds one interval).
 // Only a bone that moved before its hold counts: a puppet coming into view is held on its first
@@ -349,18 +362,30 @@ struct EvenReport {
     float raw = 0.0f;     // per frame, as before puppet-smooth
     int moving = 0;       // frames that moved, of both
     float jumps_per_s = 0.0f;
+    // design-sync-all-0152 S0: the jumps by what held the bone in the frame before (Track::Hold), when Step was told.
+    // One at rest at its sender (a hit stop, a stand) is no jump then, nor one left out of the poses for over
+    // kEvenGapMs: a bone that moves comes sooner.
+    int jumps_not_in_pose = 0;
+    int jumps_late = 0;
 };
 class Evenness {
 public:
     // A report every kEvenReportMs, else nothing.
-    std::optional<float> Step(const Pose& shown, std::uint64_t now_ms, int* frames = nullptr);
+    std::optional<float> Step(const Pose& shown, std::uint64_t now_ms, int* frames = nullptr,
+                              const Track::Shown* why = nullptr);
     // The whole report of the last Step that gave one.
     const EvenReport& Last() const { return report_; }
 
 private:
     std::optional<Pose> last_;
-    static constexpr int kNotMoved = 255;  // held_: not moved since the bone list (re)started
-    std::vector<std::uint8_t> held_;  // per bone index: frames shown exactly the same, in a row
+    struct Held {
+        bool moved = false;                      // since the bone list (re)started
+        Track::Hold why = Track::Hold::at_rest;  // in the last held frame
+        std::uint64_t ms = 0;                    // how long it is shown exactly the same, in a row
+    };
+    std::vector<Held> held_;  // per bone index
+    int not_in_pose_ = 0;
+    int late_ = 0;
     std::uint64_t last_ms_ = 0;
     float last_change_ = 0.0f;
     float last_rate_ = 0.0f;
@@ -372,7 +397,10 @@ private:
     EvenReport report_;
 };
 inline constexpr float kJumpRad = 0.01f;   // ~0.6 degree in one frame after a held one
-inline constexpr int kJumpHeldFrames = 3;  // ~50 ms: longer than one 30/s interval
+inline constexpr std::uint64_t kJumpHeldMs = 50;  // longer than one 30/s interval, at any frame rate
+// A pose that came with fewer bones than this had room for more (half of the smallest budget): a bone it lacks had not
+// changed (BonePicker: every changed bone goes while it fits).
+inline constexpr std::size_t kRoomBones = kMaxSendBones / 2;
 inline constexpr float kHeldChord = 2e-6f;  // |a - b| of a held copy blended (float rounding)
 inline constexpr std::uint64_t kEvenReportMs = 5000;
 inline constexpr float kEvenMovingRad = 0.02f;  // summed over the bones
@@ -580,6 +608,8 @@ bool FormPoseOn();
 // design-boss-copies-0152 P5 (coop_boss_bones.h), calc thread. Any body's bones under kMaxBones, each whole (a move or
 // size past the wire's range left out); nullopt: no skeleton.
 std::optional<Pose> ReadBody(CoopPuppet::Guest& guest, std::uint64_t actor);
+// The biggest turn of one bone between two poses of one skeleton, radians; nothing for two skeletons (S0, counting).
+std::optional<float> MostTurn(const Pose& a, const Pose& b);
 // `pose` prepared for `actor`'s next world builds (PublishPoses hands it over), mixed by `weight` (0 to 1) with what its
 // own animation wrote there. False: another skeleton, none, or a game without the world build's wrap (a write at the
 // first SVC would be drawn over).

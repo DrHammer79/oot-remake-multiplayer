@@ -1748,10 +1748,13 @@ Error encode_body(const ObjectPresent& m, Writer& w) {
 Error encode_body(const ObjectOwner& m, Writer& w) {
   COOP_TRY(check_object_id(m.id));
   if (!valid_player_or_self(m.owner)) return Error::bad_value;
+  if (m.state) COOP_TRY(check_object_state(*m.state));
   write_object_id(m.id, w);
   w.u8(m.owner);
   w.u16(m.epoch);
   w.u32(m.group);
+  w.u8(m.state ? 1 : 0);
+  if (m.state) write_object_state(*m.state, w);
   return Error::none;
 }
 
@@ -2163,6 +2166,7 @@ Error encode_body(const NaviSample& m, Writer& w) {
   w.u8(m.flags);
   for (float f : m.offset) w.f32(f);
   for (float f : m.rotation) w.f32(f);
+  w.u64(m.time_us);
   return Error::none;
 }
 
@@ -2172,6 +2176,7 @@ Error decode_body(Reader& r, NaviSample& m) {
   COOP_READ(r.u8(m.flags));
   for (float& f : m.offset) COOP_READ(r.f32(f));
   for (float& f : m.rotation) COOP_READ(r.f32(f));
+  COOP_READ(r.u64(m.time_us));
   return check_navi_sample(m);
 }
 
@@ -3257,11 +3262,16 @@ Error decode_body(Reader& r, ObjectGroup& m) {
 }
 
 Error decode_body(Reader& r, ObjectOwner& m) {
+  m = ObjectOwner{};
   COOP_TRY(read_object_id(r, m.id));
   COOP_READ(r.u8(m.owner));
   COOP_READ(r.u16(m.epoch));
   COOP_READ(r.u32(m.group));
   if (!valid_player_or_self(m.owner)) return Error::bad_value;
+  std::uint8_t has_state = 0;
+  COOP_READ(r.u8(has_state));
+  if (has_state > 1) return Error::bad_value;
+  if (has_state == 1) return read_object_state(r, m.state.emplace());
   return Error::none;
 }
 
@@ -3584,6 +3594,7 @@ Error encode_body(const LinkSound& m, Writer& w) {
   w.u8(m.player_number);
   w.str(m.name);
   w.u8(m.piece);  // build-sync-net-lanes-0144 (protocol 27): 0 the Link, kLinkEffectNavi her Navi's voice
+  w.u64(m.time_us);
   return Error::none;
 }
 
@@ -3592,6 +3603,7 @@ Error decode_body(Reader& r, LinkSound& m) {
   COOP_READ(r.u8(m.player_number));
   COOP_TRY(r.str(m.name, kMaxLinkSoundChars));
   COOP_READ(r.u8(m.piece));
+  COOP_READ(r.u64(m.time_us));
   return check_link_sound(m);
 }
 
@@ -3601,6 +3613,7 @@ Error encode_body(const EnemySound& m, Writer& w) {
   w.u8(m.player_number);
   write_object_id(m.id, w);
   w.str(m.name);
+  w.u64(m.time_us);
   return Error::none;
 }
 
@@ -3609,6 +3622,7 @@ Error decode_body(Reader& r, EnemySound& m) {
   COOP_READ(r.u8(m.player_number));
   COOP_TRY(read_object_id(r, m.id));
   COOP_TRY(r.str(m.name, kMaxLinkSoundChars));
+  COOP_READ(r.u64(m.time_us));
   if (!valid_player_or_self(m.player_number) || !valid_link_sound_name(m.name)) return Error::bad_value;
   return Error::none;
 }
@@ -3632,6 +3646,7 @@ Error encode_body(const RogueWave& m, Writer& w) {
   for (const float v : m.start) w.f32(v);
   for (const float v : m.end) w.f32(v);
   w.u8(m.lean);
+  w.u64(m.time_us);
   return Error::none;
 }
 
@@ -3643,6 +3658,7 @@ Error decode_body(Reader& r, RogueWave& m) {
   for (float& v : m.start) COOP_READ(r.f32(v));
   for (float& v : m.end) COOP_READ(r.f32(v));
   COOP_READ(r.u8(m.lean));
+  COOP_READ(r.u64(m.time_us));
   return check_rogue_wave(m);
 }
 
@@ -3660,6 +3676,7 @@ Error encode_body(const LinkEffect& m, Writer& w) {
   w.u8(m.flags);
   w.u8(m.piece);
   w.str(m.name);
+  w.u64(m.time_us);
   return Error::none;
 }
 
@@ -3669,6 +3686,7 @@ Error decode_body(Reader& r, LinkEffect& m) {
   COOP_READ(r.u8(m.flags));
   COOP_READ(r.u8(m.piece));
   COOP_TRY(r.str(m.name, kMaxLinkSoundChars));
+  COOP_READ(r.u64(m.time_us));
   return check_link_effect(m);
 }
 
@@ -3715,6 +3733,7 @@ Error encode_body(const GrassCut& m, Writer& w) {
   for (const Vec3& v : m.sweep) {
     for (float f : v) w.f32(f);
   }
+  w.u64(m.time_us);
   return Error::none;
 }
 
@@ -3729,6 +3748,7 @@ Error decode_body(Reader& r, GrassCut& m) {
   for (Vec3& v : m.sweep) {
     for (float& f : v) COOP_READ(r.f32(f));
   }
+  COOP_READ(r.u64(m.time_us));
   return check_grass_cut(m);
 }
 
@@ -3758,6 +3778,7 @@ Error encode_body(const WorldBreak& m, Writer& w) {
   w.u64(m.hash);
   for (float f : m.position) w.f32(f);
   w.u8(m.flags);
+  w.u64(m.time_us);
   return Error::none;
 }
 
@@ -3768,6 +3789,7 @@ Error decode_body(Reader& r, WorldBreak& m) {
   COOP_READ(r.u64(m.hash));
   for (float& f : m.position) COOP_READ(r.f32(f));
   COOP_READ(r.u8(m.flags));
+  COOP_READ(r.u64(m.time_us));
   COOP_TRY(check_world(m.player_number, m.scene, m.hash));
   if (!all_finite(m.position) || (m.flags & ~(world_break::restored | world_break::kept)) != 0 ||
       (m.flags & world_break::restored && m.flags & world_break::kept)) return Error::bad_value;
@@ -3840,6 +3862,7 @@ Error encode_body(const WorldHit& m, Writer& w) {
   w.u64(m.hash);
   for (float f : m.at) w.f32(f);
   for (float f : m.from) w.f32(f);
+  w.u64(m.time_us);
   return Error::none;
 }
 
@@ -3850,6 +3873,7 @@ Error decode_body(Reader& r, WorldHit& m) {
   COOP_READ(r.u64(m.hash));
   for (float& f : m.at) COOP_READ(r.f32(f));
   for (float& f : m.from) COOP_READ(r.f32(f));
+  COOP_READ(r.u64(m.time_us));
   COOP_TRY(check_world(m.player_number, m.scene, m.hash));
   if (!all_finite(m.at) || !all_finite(m.from)) return Error::bad_value;
   return Error::none;
@@ -3902,6 +3926,7 @@ Error encode_body(const DoorPlay& m, Writer& w) {
   w.u8(m.player_number);
   w.u64(m.placement);
   w.u32(m.command);
+  w.u64(m.time_us);
   return Error::none;
 }
 
@@ -3910,6 +3935,7 @@ Error decode_body(Reader& r, DoorPlay& m) {
   COOP_READ(r.u8(m.player_number));
   COOP_READ(r.u64(m.placement));
   COOP_READ(r.u32(m.command));
+  COOP_READ(r.u64(m.time_us));
   return check_door_play(m);
 }
 
@@ -7153,7 +7179,7 @@ std::optional<RefuseReason> check_hello(const Hello& hello,
 }
 
 bool GrassCut::operator==(const GrassCut& o) const {
-  if (player_number != o.player_number || scene != o.scene || flags != o.flags ||
+  if (player_number != o.player_number || scene != o.scene || flags != o.flags || time_us != o.time_us ||
       !same_float(radius, o.radius)) {
     return false;
   }
