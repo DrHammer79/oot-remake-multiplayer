@@ -49,6 +49,7 @@ void more_of(const std::string& v, HvSettings& s) {
     if (word == "norefill") s.banish_hearts = false;
     if (word == "noscore") s.score = false;
     if (word == "nofanfare") s.fanfare = false;
+    if (word == "seek") s.seek = true;
     from = comma + 1;
   }
 }
@@ -63,6 +64,7 @@ std::string more_text(const HvSettings& s) {
   word(!s.banish_hearts, "norefill");
   word(!s.score, "noscore");
   word(!s.fanfare, "nofanfare");
+  word(s.seek, "seek");
   return out;
 }
 std::string malice_text(const HvSettings& s) {

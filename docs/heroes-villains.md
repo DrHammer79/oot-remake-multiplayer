@@ -483,7 +483,7 @@ They go as `MOD_SETTINGS` keys under `coop` (`heroes_villains`, `hv_villains`, `
 `hv_engaged` (`noticed` / `chasing`), `hv_protect`, `hv_grace_s`, `hv_warn` (`off` / `sound` / `glow`),
 `hv_windup_s`, `hv_malice` (`off`, or `start,seconds,loss%,hit%` in one key: other mods share the list), `hv_more` (comma-separated
 words for the newer switches: `navi`, `area`, `swap`, `norefill`, `noscore`,
-`nofanfare`); the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
+`nofanfare`, `seek`); the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
 range is clamped, one that is not a number keeps the default; parsing in `coop/protocol/heroes_villains.hpp`), the
 same path race mode uses, so no message of their own. The
 server holds the session's values and resets them when the session empties. A change while a round runs takes effect
@@ -528,6 +528,21 @@ not take part yet.
   `ActorGameDataSetting`, forms rule). Enemy deaths are real deaths, so kill counters and room clears follow the
   game. The only save change of the mode is `KILL_CREDIT` (already the forms' one), and only on a Hero's game. The
   kill gate of forms is skipped for possession and writes nothing.
+
+## Hide and seek
+
+Not yet played in a game. A host switch on the Rounds page (Game modes), off by default; turning it on turns Rounds on and
+sets the round to 3 minutes. It is the `seek` word of `hv_more`, so no new message.
+
+- The Villains are the hiders: they take an enemy and act like it. The Heroes seek.
+- A Hero sees no Villain name, map mark or spirit fairy (`CoopHvSeek::Hides`). The Lens of Truth shows the disguised
+  hiders' names for 2 s, once a round.
+- A Hero's first hit on a disguised Villain finds them (`PVP_HIT` or a taken or guard-breaking `PVP_RESULT`, or a death
+  of the form by a Hero): the enemy is let go, the player seeks as a Hero (`SIDE_STATE` reason 7), and is a Villain again
+  when the round ends.
+- A Hero's own hit on a real enemy of a takeable kind costs that Hero half a heart, by the game's own hit on Link.
+- The Heroes win when every hider is found. At time the Villains win when at least one is still in an enemy (a spirit
+  does not count). Round goal and Infection do nothing and are hidden or ignored.
 
 ## Protocol
 

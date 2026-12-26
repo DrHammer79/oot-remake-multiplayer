@@ -49,6 +49,8 @@
 // dropped, and an actor counts as gone only when two walks in a row miss it.
 
 #include "coop_objects.h"
+#include "coop_hv_side_game.h"
+#include "coop_hv_seek.h"
 #include "coop_smooth_stats.h"  // design-sync-smoothness-0152 P0
 #include "coop_actor_live.h"  // fix-crash-gohma-fight-update-0152
 #include "coop_made_diff.h"  // fix-title-stuck-quiet-0144: the always-on made count (Collect)
@@ -8886,6 +8888,13 @@ private:
                 });
                 if (CoopObjects::IsBossOrPart(s.name)) {
                     NoteWeakPoint(r, a, s, weak_point_guard);  // log lines only (coop_weak_point_log.h)
+                }
+                // Hide and seek: our own hit on a real enemy (never one a Villain's disguise holds here) costs half a
+                // heart, through the game's own hit on our Link.
+                if (own_hit_life && s.hit_ours.value_or(false) && !CoopHvGame::HiddenHere(a) &&
+                    CoopHvSideGame::WrongHit(s.name)) {
+                    CoopObjects::HurtOurLink(CoopHvSeek::kMistakeQuarters, s.position, s.position);
+                    LOG_INFO(Core, "coop: hv: seek: wrong hit on {} {:#x}: half a heart", s.name, a);
                 }
                 // design-enemy-status-looks P0a: its bad condition (frozen, burning, shocked ...), log only. Our
                 // form's actor is noted in the Link branch above (once a walk, one name), not here.
