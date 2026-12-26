@@ -185,12 +185,7 @@ bool KbMouseMoved(float x, float y, std::uint64_t now) {
 }
 bool g_cells_held = false;
 int g_cells_press = -1;
-// What the page's last action came to when co-op did not start (CoopPause::PageSays), shown on the Session view from
-// the update that saw it until another view shows; and the newest one seen. g_says_mutex (SetView runs under g_mutex
-// and outside it).
 std::atomic<bool> g_show_password{false};   // the host's Session view shows the join password (A on its row)
-std::mutex g_says_mutex;
-std::string g_says;
 static_assert(kMuteVoice == CoopLobby::kVoice && kMuteChat == CoopLobby::kChat);
 // Panes found, per opening of a screen (Page::Track's number; a menu reopened at the same address is looked up again,
 // so no pane of a freed layout is used). *_ok: both looked up for that opening and parts; the page is usable only then.

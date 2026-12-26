@@ -12,6 +12,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -498,6 +499,11 @@ public:
     // The answer to the last request, shown until the next press ("Settings
     // saved.", "Copy your friend's answer code first").
     void SetNote(std::vector<std::string> lines);
+    // Why the last Host or Join came to nothing, or co-op ended by itself (the host's kick or ban, a refusal), kept for
+    // the page to join or host from: SetNote's lines go when a page opens, and co-op ends while the menu is shut. Shown
+    // on Join a game, Type an address and Host a game over the rows (Join's) and in the help, until a press there or the
+    // next Host or Join; never in a session.
+    void SetEnded(std::vector<std::string> lines);
     // steam-opt-in-0151: a Steam code join while Use Steam is not on: the question page asks first (Yes joins it,
     // No stays). False when the kit has no Steam link (nothing to ask).
     bool AskSteam(std::string code);
@@ -902,6 +908,10 @@ private:
     int local_count_ = kLocalFewest;   // the Games on this PC row (kLocalFewest to kLocalMost)
     void LocalLines(std::vector<Line>& out) const;
     std::vector<std::string> note_;
+    std::vector<std::string> ended_;   // SetEnded
+    const std::vector<std::string>& Said() const;   // the page's words: note_, else ended_ on the pages that show it
+    void SaidRow(std::vector<Line>& out) const;
+    void KeepRow(const std::function<void()>& change);   // the same row selected after a note's row came or went
     std::optional<Request> request_;
     // The Customize page (coop_look_menu.h): it has its own rows and presses.
     CoopLookMenu::Page customize_;

@@ -762,7 +762,7 @@ struct SessionView {
     bool link_loop = false;               // (not by the host: the link kept dropping, CoopLobby::Seen::link_loop)
     std::string host_password;            // the host's Session view: the join password, once A asked for it
     std::string says;                     // the Session view: why the page's last Host or Join did not start
-                                          // (CoopPause::PageSays), while that view shows after it; "" none.
+                                          // (as Menu::SetEnded's), while that view shows after it; "" none.
                                           // kHostEndedSays: the host ended the session (no start failed)
     int typing = -1;                  // the field typed into (0 the room, 1 the password), -1 none
     // While any field is typed into (the Join view's, a game's view's, the host's new password): the list's rows as its
