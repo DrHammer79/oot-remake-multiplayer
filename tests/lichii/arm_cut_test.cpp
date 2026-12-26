@@ -102,6 +102,50 @@ struct World {
     void Present(std::uint64_t actor) {
         g.Put(actor + CoopFairy::addr::kActorState, CoopFairy::addr::kStatePresent);
     }
+    void Want(std::vector<a::Off> off, bool our_event = false, std::vector<std::uint64_t> here = {Arm(0), Arm(1), Arm(2)}) {
+        cutter.Want(std::move(off), here, our_event, kMain, now);
+    }
+    // What her slot 9 + i plays, as the game's own controller holds it.
+    void Shows(std::uint64_t i, const std::string& name) {
+        constexpr std::uint64_t kSlots = 0x500000;
+        std::uint64_t at = kBoss, next = kSlots;
+        for (const std::uint64_t step : CoopPuppet::addr::kControllerPath) {
+            if (const auto there = g.Get<std::uint64_t>(at + step); there != 0) {
+                at = there;
+            } else {
+                g.Put(at + step, next);
+                at = next;
+                next += 0x1000;
+            }
+        }
+        const std::uint64_t body = kSlots + 0x20000 + i * 0x1000, text = body + 0x800;
+        g.Put(at + CoopPuppet::addr::kSlotCount, std::uint32_t{13});
+        g.Put(at + CoopPuppet::addr::kSlots, kSlots + 0x10000);
+        g.Put(kSlots + 0x10000 + 0x48 * (9 + i), body);
+        g.Put(body + CoopPuppet::addr::kSlotName, text);
+        g.Write(text, name.c_str(), name.size() + 1);
+    }
+    // Frames with the walk going on; the stumps played (their names' addresses in main).
+    std::vector<std::uint64_t> Stumps(int frames, const std::vector<a::Off>& off, bool our_event) {
+        std::vector<std::uint64_t> out;
+        for (int f = 0; f < frames; ++f) {
+            Want(off, our_event);
+            for (const auto& c : Frame()) {
+                if (c.function != kMain + CoopPuppet::addr::kPlayAs) continue;
+                CHECK(g.Get<std::uint64_t>(c.x[0]) == kBoss);
+                const auto name = g.Get<std::uint64_t>(c.x[0] + 8);
+                out.push_back(name - kMain);
+                for (std::uint32_t i = 0; i < 3; ++i) {
+                    if (name != kMain + a::kItems[i].stump) continue;
+                    CHECK(g.Get<std::int32_t>(c.x[0] + 0x10) == static_cast<std::int32_t>(9 + i));
+                    if (takes) Shows(i, kStumps[i]);
+                }
+            }
+        }
+        return out;
+    }
+    static constexpr const char* kStumps[3] = {"Break_Tentacle_Back", "Break_Tentacle_Left", "Break_Tentacle_Right"};
+    bool takes = true;  // the game takes the play
     void Unbind(std::uint64_t i) { g.Put(Bind(i) + a::addr::kBindLink, std::uint64_t{0}); }
     // A frame of the svc caller, the game's answers given; the calls that are not the block or "which actor".
     std::vector<CoopPuppet::Call> Frame() {
@@ -139,7 +183,7 @@ TEST_CASE("arm cut: each arm off before we came gets her own cut, its targets of
     for (std::uint32_t i = 0; i < 3; ++i) {
         CAPTURE(i);
         World w;
-        w.cutter.Want({{World::Arm(i), kBoss, 125.0f}}, kMain, w.now);
+        w.Want({{World::Arm(i), kBoss, 125.0f}});
         CHECK(w.Frame().empty());  // our block
         CHECK(w.blocks == 1);
         const auto calls = w.Frame();
@@ -173,17 +217,17 @@ TEST_CASE("arm cut: each arm off before we came gets her own cut, its targets of
 TEST_CASE("arm cut: an arm off already, or cut just now, is left to her own cut") {
     World w;
     w.Unbind(0);
-    w.cutter.Want({{World::Arm(0), kBoss, 125.0f}, {World::Arm(1), kBoss, 2.0f}}, kMain, w.now);
+    w.Want({{World::Arm(0), kBoss, 125.0f}, {World::Arm(1), kBoss, 2.0f}});
     for (int i = 0; i < 20; ++i) CHECK(w.Frame().empty());
     w.Unbind(1);  // the owner's cut verb ran here
-    w.cutter.Want({{World::Arm(0), kBoss, 125.0f}, {World::Arm(1), kBoss, 40.0f}}, kMain, w.now);
+    w.Want({{World::Arm(0), kBoss, 125.0f}, {World::Arm(1), kBoss, 40.0f}});
     CHECK(w.Frame().empty());
     CHECK(w.blocks == 0);
 }
 
 TEST_CASE("arm cut: two arms off for a returner (NEXT2-223), one cut while we are there that the verb left bound (NEXT303)") {
     World w;
-    w.cutter.Want({{World::Arm(0), kBoss, 126.2f}, {World::Arm(2), kBoss, 127.0f}}, kMain, w.now);
+    w.Want({{World::Arm(0), kBoss, 126.2f}, {World::Arm(2), kBoss, 127.0f}});
     std::vector<std::uint64_t> shown;
     for (int i = 0; i < 6; ++i) {
         for (const auto& c : w.Frame()) {
@@ -193,10 +237,10 @@ TEST_CASE("arm cut: two arms off for a returner (NEXT2-223), one cut while we ar
     CHECK(shown == std::vector<std::uint64_t>{kMain + a::kItems[0].stump, kMain + a::kItems[2].stump});
 
     World first;  // the owner's verb ran here, named no arm and cut nothing: ours does, at the owner's frame 4.3
-    first.cutter.Want({{World::Arm(0), kBoss, 0.4f}}, kMain, first.now);
+    first.Want({{World::Arm(0), kBoss, 0.4f}});
     CHECK(first.Frame().empty());
     CHECK(first.blocks == 0);
-    first.cutter.Want({{World::Arm(0), kBoss, 4.3f}}, kMain, first.now);
+    first.Want({{World::Arm(0), kBoss, 4.3f}});
     CHECK(first.Frame().empty());  // our block
     CHECK(first.Frame().size() == 3);
 }
@@ -204,7 +248,7 @@ TEST_CASE("arm cut: two arms off for a returner (NEXT2-223), one cut while we ar
 TEST_CASE("arm cut: no slot of that name on her, nothing is played on her body's slot") {
     World w;
     w.named_slots = false;
-    w.cutter.Want({{World::Arm(0), kBoss, 125.0f}}, kMain, w.now);
+    w.Want({{World::Arm(0), kBoss, 125.0f}});
     CHECK(w.Frame().empty());
     CHECK(w.Frame().size() == 2);  // the cut and the targets
 }
@@ -212,18 +256,71 @@ TEST_CASE("arm cut: no slot of that name on her, nothing is played on her body's
 TEST_CASE("arm cut: nothing while she is not loaded, her part is missing or the walk stopped") {
     World w;
     w.g.Put(kBoss + CoopFairy::addr::kActorState, std::uint32_t{0});
-    w.cutter.Want({{World::Arm(2), kBoss, 125.0f}}, kMain, w.now);
+    w.Want({{World::Arm(2), kBoss, 125.0f}});
     CHECK(w.Frame().empty());
     CHECK(w.blocks == 0);
     w.Present(kBoss);
     w.now += a::kStaleMs + 1;
     CHECK(w.Frame().empty());
     CHECK(w.blocks == 0);
-    w.cutter.Want({{World::Arm(2), kBoss, 125.0f}}, kMain, w.now);
+    w.Want({{World::Arm(2), kBoss, 125.0f}});
     w.g.Put(kBoss + 0x4000 + a::addr::kPartCount, std::int32_t{0});
     CHECK(w.Frame().empty());
     CHECK(w.Frame().empty());
     CHECK(w.blocks == 1);
+}
+
+TEST_CASE("arm cut: a returner's intro shows the upper arm again, it is hidden again after it (NEXT2-353)") {
+    const std::vector<a::Off> off{{World::Arm(0), kBoss, 127.0f}, {World::Arm(1), kBoss, 126.0f}, {World::Arm(2), kBoss, 126.0f}};
+    const std::vector<std::uint64_t> all{a::kItems[0].stump, a::kItems[1].stump, a::kItems[2].stump};
+    const std::string back = "NotBreak_Tentacle_";
+    World w;
+    CHECK(w.Stumps(10, off, false) == all);
+    CHECK(w.Stumps(60, off, false).empty());  // they stay
+    // Her intro: its own moves are left alone, and the owner's plays do not reach us while it runs.
+    for (int i = 0; i < 3; ++i) w.Shows(i, "C02-Enemy_DungeonBoss_Barinade-A-0");
+    CHECK(w.Stumps(60, {}, true).empty());
+    SUBCASE("to its end: NotBreak just before the event is over") {
+        w.Shows(0, back + "Back");
+        w.Shows(1, back + "Left");
+        w.Shows(2, back + "Right");
+        CHECK(w.Stumps(5, {}, true).size() == 3);
+        CHECK(w.Stumps(100, off, false).empty());
+    }
+    SUBCASE("skipped or cut short: its move is left there") {
+        CHECK(w.Stumps(5, off, false).size() == 3);
+        CHECK(w.Stumps(100, off, false).empty());
+    }
+    SUBCASE("the owner is gone by then: the arm is still off here") {
+        w.Shows(1, back + "Left");
+        CHECK(w.Stumps(5, {}, true) == std::vector<std::uint64_t>{a::kItems[1].stump});
+    }
+    SUBCASE("the game does not take it: asked a few times, not for ever") {
+        w.takes = false;
+        w.Shows(0, back + "Back");
+        CHECK(w.Stumps(2000, off, true).size() == a::kAgainMost);
+    }
+}
+
+TEST_CASE("arm cut: only an arm cut here is hidden again, and not a new Barinade's") {
+    const std::vector<a::Off> off{{World::Arm(0), kBoss, 127.0f}};
+    World w;
+    CHECK(w.Stumps(40, off, false).size() == 1);
+    w.Shows(1, "NotBreak_Tentacle_Left");  // an arm that still hangs
+    CHECK(w.Stumps(40, off, false).empty());
+    SUBCASE("her room was left: the walk had none of her arms") {
+        w.Want({}, false, {});
+    }
+    SUBCASE("a load: no walk for a while") {
+        w.now += a::kStaleMs + 1;
+    }
+    SUBCASE("the arm holds to her again") {
+        w.g.Put(World::Bind(0) + a::addr::kBindLink, std::uint64_t{0x77});
+        w.Want({}, false);
+        CHECK(w.Frame().empty());
+    }
+    w.Shows(0, "NotBreak_Tentacle_Back");
+    CHECK(w.Stumps(100, {}, false).empty());
 }
 
 TEST_CASE("part items: each arm is its holder's item, asked until the holder is filled, then never again (NEXT2-342)") {

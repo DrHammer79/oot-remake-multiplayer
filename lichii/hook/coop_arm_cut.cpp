@@ -35,6 +35,24 @@ bool Bound(CoopPuppet::Guest& guest, std::uint64_t arm) {
     return Get<std::uint16_t>(guest, bind + addr::kBindIdA) != 0xffff &&
            Get<std::uint16_t>(guest, bind + addr::kBindIdB) != 0xffff;
 }
+// The animation on one of an actor's slots; empty when it has none.
+std::string SlotShows(CoopPuppet::Guest& guest, std::uint64_t actor, std::int32_t slot) {
+    std::uint64_t at = actor;
+    for (const std::uint64_t step : CoopPuppet::addr::kControllerPath) at = at != 0 ? Get<std::uint64_t>(guest, at + step) : 0;
+    if (at == 0 || slot < 0 || static_cast<std::uint32_t>(slot) >= Get<std::uint32_t>(guest, at + CoopPuppet::addr::kSlotCount)) {
+        return {};
+    }
+    const auto slots = Get<std::uint64_t>(guest, at + CoopPuppet::addr::kSlots);
+    const auto body = slots != 0 ? Get<std::uint64_t>(guest, slots + 0x48 * static_cast<std::uint64_t>(slot)) : 0;
+    const auto text = body != 0 ? Get<std::uint64_t>(guest, body + CoopPuppet::addr::kSlotName) : 0;
+    std::string name;
+    for (std::uint64_t i = 0; text != 0 && i < 64; ++i) {
+        const char ch = Get<char>(guest, text + i);
+        if (ch == 0) break;
+        name.push_back(ch);
+    }
+    return name;
+}
 // Item `item` of the boss's holder of that name (main+0x942c00's own walk), 0 none.
 std::uint64_t Entry(CoopPuppet::Guest& guest, std::uint64_t boss, std::uint32_t item, std::uint32_t name = kArmHolder) {
     const std::uint64_t holder = Component(guest, boss, addr::kHolder);
@@ -71,8 +89,13 @@ void Say([[maybe_unused]] const Off& o, [[maybe_unused]] std::uint32_t item, [[m
 }
 }  // namespace
 
-void Cutter::Want(std::vector<Off> arms, std::uint64_t main, std::uint64_t now_ms) {
+void Cutter::Want(std::vector<Off> arms, const std::vector<std::uint64_t>& here, bool our_event, std::uint64_t main,
+                  std::uint64_t now_ms) {
     std::lock_guard lock(mutex_);
+    // Gone with its room (or no walk for a load): an arm made at that address later is another one.
+    if (now_ms > wanted_ms_ + kStaleMs) hidden_.clear();
+    std::erase_if(hidden_, [&](const auto& h) { return std::find(here.begin(), here.end(), h.first) == here.end(); });
+    our_event_ = our_event;
     main_ = main;
     wanted_ms_ = now_ms;
     arms_ = std::move(arms);
@@ -87,7 +110,8 @@ std::optional<CoopPuppet::Call> Cutter::Step(CoopPuppet::Guest& guest, bool afte
     std::lock_guard lock(mutex_);
     const Asked asked = std::exchange(asked_, Asked::none);
     if (!after_call) {
-        if (failed_ || main_ == 0 || arms_.empty() || now_ms > wanted_ms_ + kStaleMs) return std::nullopt;
+        if (failed_ || main_ == 0 || now_ms > wanted_ms_ + kStaleMs) return std::nullopt;
+        if (auto call = Again(guest)) return call;
         return NextArm(guest);
     }
     switch (asked) {
@@ -205,6 +229,46 @@ std::optional<CoopPuppet::Call> Cutter::AskSlot(CoopPuppet::Guest& guest) {
 }
 
 std::optional<CoopPuppet::Call> Cutter::Stump(CoopPuppet::Guest& guest, std::int32_t slot) {
+    if (slot <= 0) {  // 0: her body's, which would take it off again
+        Say(now_, item_, "has no Break_Tentacle slot on her: her upper arm stays shown");
+        return std::nullopt;
+    }
+    Say(now_, item_, "and her upper arm is hidden by her own Break_Tentacle");
+    hidden_[now_.arm] = Hidden{now_.boss, item_, slot, 0, 0};
+    return Play(guest, now_.boss, item_, slot);
+}
+
+// Each game frame: an arm cut here whose upper arm something else on that slot shows again (her intro's end).
+std::optional<CoopPuppet::Call> Cutter::Again(CoopPuppet::Guest& guest) {
+    std::optional<CoopPuppet::Call> call;
+    for (auto it = hidden_.begin(); it != hidden_.end();) {
+        Hidden& h = it->second;
+        if (!CoopFairy::ActorPresent(guest, it->first) || !CoopFairy::ActorPresent(guest, h.boss) || Bound(guest, it->first)) {
+            it = hidden_.erase(it);  // gone, or hers again
+            continue;
+        }
+        const std::uint64_t arm = it->first;
+        ++it;
+        if (h.frames < kAgainFrames) ++h.frames;
+        if (call || h.frames < kAgainFrames || h.again >= kAgainMost) continue;
+        constexpr std::array<std::string_view, 3> kBroken{"Break_Tentacle_Back", "Break_Tentacle_Left", "Break_Tentacle_Right"};
+        const std::string shows = SlotShows(guest, h.boss, h.slot);
+        if (shows.empty() || shows == kBroken[h.item] || (our_event_ && !shows.starts_with("NotBreak_Tentacle_"))) continue;
+        h.frames = 0;
+        ++h.again;
+#ifdef LICHII_COOP
+        LOG_INFO(Core, "coop: bosses: Barinade's arm {} {:#x}, cut here, showed her upper arm again ('{}' on her slot {}): "
+                 "hidden again by her own Break_Tentacle ({} of at most {})", h.item, arm, shows, h.slot, h.again, kAgainMost);
+#else
+        static_cast<void>(arm);
+#endif
+        call = Play(guest, h.boss, h.item, h.slot);
+    }
+    return call;
+}
+
+std::optional<CoopPuppet::Call> Cutter::Play(CoopPuppet::Guest& guest, std::uint64_t boss, std::uint32_t item,
+                                             std::int32_t slot) {
     struct Request {
         std::uint64_t actor, name;
         std::int32_t slot;
@@ -212,12 +276,8 @@ std::optional<CoopPuppet::Call> Cutter::Stump(CoopPuppet::Guest& guest, std::int
         std::uint64_t skip_if_same, node;
     };
     static_assert(sizeof(Request) == addr::kRequestSize && addr::kRequest + sizeof(Request) <= addr::kNames);
-    const Request request{now_.boss, main_ + kItems[item_].stump, slot, 1.0f, {-1.0f, -1.0f}, 0, 0};
-    if (slot <= 0 || !Put(guest, block_ + addr::kRequest, request)) {  // 0: her body's, which would take it off again
-        Say(now_, item_, "has no Break_Tentacle slot on her: her upper arm stays shown");
-        return std::nullopt;
-    }
-    Say(now_, item_, "and her upper arm is hidden by her own Break_Tentacle");
+    const Request request{boss, main_ + kItems[item].stump, slot, 1.0f, {-1.0f, -1.0f}, 0, 0};
+    if (!Put(guest, block_ + addr::kRequest, request)) return std::nullopt;
     CoopPuppet::Call c;
     c.function = main_ + CoopPuppet::addr::kPlayAs;
     c.x[0] = block_ + addr::kRequest;

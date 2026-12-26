@@ -1422,9 +1422,17 @@ For one arm (item 0, 1, 2 of her ActorHolder `Arm`) it calls:
 
 **Now.** An arm copy whose owner shows `Break` and whose ModelBind still holds here gets the two calls and her
 `Break_Tentacle_*` play on its own slot, once, on the game's own thread. Both are needed: the calls for the Arm actor
-(unbound, its targets and hit off), the play for her model. It works for a player who is there. **It is not fixed for one
-who comes back:** the calls are made for that player too, but the arm hangs there again. In that run they came before her
-intro in the returner's game, and on the first visit after it; whether that is the cause is not known. The owner's verb goes first (3 of the owner's `Break` frames, not time), for the case that our own hit named the
+(unbound, its targets and hit off), the play for her model. It works for a player who is there.
+
+**A player who comes back** gets the cut as they walk in, and then her intro. The intro plays its own moves on her slots
+9 to 11 and ends on `NotBreak_Tentacle_*`, which shows her upper arm again (seen in a game 2026-12-26; hiding the Arm
+actor did not take it away, `Break_Tentacle_Back` played once more did). So every arm cut here is watched while it is here
+and off: `NotBreak_Tentacle_*` on its slot, or, with no event of ours running (an intro that was skipped or cut short),
+any other animation than its `Break_Tentacle_*`, gets the `Break_Tentacle_*` again, at most 10 times for one arm. It does
+not need the owner for that. The intro's own moves stay: her upper arm may be seen while it runs. Log: `coop: bosses:
+Barinade's arm <item> ..., cut here, showed her upper arm again (...)`. This part has not been played in a game yet.
+
+The owner's verb goes first (3 of the owner's `Break` frames, not time), for the case that our own hit named the
 arm; an arm off by then is left alone. Open risk, to be seen in a game: a verb that comes after ours, with our own
 hit's arm bits set, may cut the same arm again (a second fall). The guard of patches-v4 0096 stops only an arm with no
 ModelBind at all, and the unbind was not seen to take the ModelBind away, only what it holds. Log: `coop: bosses:
