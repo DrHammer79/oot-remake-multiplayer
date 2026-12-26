@@ -2442,3 +2442,118 @@ TEST_CASE("rally ball origin: our own AI's prepare that carries the owner's gets
     CHECK(g.Get<std::array<float, 3>>(kParams + addr::kPrepareTail) == std::array<float, 3>{20.0f, 0.0f, 0.0f});
     CHECK(t.GetCounts().placed == 1);
 }
+
+// feat/twinrova-phase2-shots: each game's bullet of the fused Twinrova flies at its own Link.
+namespace {
+
+using Vec = std::array<float, 3>;
+constexpr std::uint64_t kLink = 0x6000000;
+constexpr std::uint64_t kWayValue = 8 + 0x18 + 0xc8 + 0x98;  // of a node's shoot block: its list's second value
+
+// Her node's shoot: no vector of its own, the way in the list. The bullet waits at 0 2 0 in record `index`.
+void HerShoot(FakeGuest& g, std::int32_t index, std::int32_t asked, Vec way) {
+    NodeShoot(g, kParams, kTableA, kLightBall, asked, 0.0f);
+    NodeValue<Vec>(g, kParams + 8, 5, "Twinrova_FireBullet_InitDir", way);
+    RecordIs(g, index, 1);
+    g.Put<Vec>(kBall + addr::kActorPosition, {0.0f, 2.0f, 0.0f});
+}
+
+void LinkAt(FakeGuest& g, Vec at) { g.Put<Vec>(kLink + addr::kActorPosition, at); }
+
+void Near(const Vec& a, const Vec& b) {
+    for (std::size_t i = 0; i < 3; ++i) {
+        CHECK(a[i] == doctest::Approx(b[i]).epsilon(0.001));
+    }
+}
+
+}  // namespace
+
+TEST_CASE("boss shooter table: twinrova: the owner's own shot flies at its Link, the copies hear her own way") {
+    Two two;
+    two.owner.SetAim(kBoss, kLink);
+    LinkAt(two.og, {0.0f, 1.0f, 10.0f});  // (its body: 2 m up, level with the bullet)
+    HerShoot(two.og, 0, -1, {2.0f, 0.0f, 0.0f});  // asked: the first prepared one
+    CHECK_FALSE(Own(two.owner, two.og, Kind::shoot, 1, 1000).skip);
+    Near(two.og.Get<Vec>(kParams + kWayValue), {0.0f, 0.0f, 2.0f});
+    CHECK(two.owner.GetCounts().aimed == 1);
+    CHECK(Noted(two.owner, "turned 90 degrees to our Link"));
+    const auto bodies = two.owner.OwnerBodies(kBoss, 1000);
+    REQUIRE(bodies);
+    REQUIRE(bodies->size() == 1);
+    REQUIRE(bodies->front().list.size() == 2);
+    Vec sent{};
+    std::memcpy(sent.data(), bodies->front().list[1].value.data(), sizeof sent);
+    CHECK(sent == Vec{2.0f, 0.0f, 0.0f});
+}
+
+TEST_CASE("boss shooter table: twinrova: a shot made here for its owner flies at our Link") {
+    Two two;
+    NodePrepare(two.og, kParams, kLightBall, kNameText, 7.0f);
+    Own(two.owner, two.og, Kind::prepare, 2, 1000);
+    HerShoot(two.og, 2, 2, {2.0f, 0.0f, 0.0f});
+    Own(two.owner, two.og, Kind::shoot, 1, 1010);
+    two.copy.SetAim(kBoss, kLink);
+    LinkAt(two.cg, {-5.0f, 1.0f, 0.0f});
+    RecordIs(two.cg, 5, 1);
+    two.cg.Put<Vec>(kBall + addr::kActorPosition, {0.0f, 2.0f, 0.0f});
+    two.Calls(1010);
+    two.Bodies(1010);
+    REQUIRE(two.Next(1010));
+    const auto c = two.copy.Step(two.cg, true, 5, kMain, 1020);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kShoot);
+    Near(two.cg.Get<Vec>(c->x[1] + kWayValue), {-2.0f, 0.0f, 0.0f});
+    CHECK(two.copy.GetCounts().aimed == 1);
+}
+
+TEST_CASE("boss shooter table: twinrova: a copy's own AI's shoot that carries the owner's flies at our Link") {
+    Two two;
+    NodePrepare(two.og, kParams, kLightBall, kNameText, 7.0f);
+    Own(two.owner, two.og, Kind::prepare, 2, 1000);
+    two.Calls(1000);
+    two.Bodies(1000);
+    REQUIRE(two.Next(1000));
+    CHECK_FALSE(two.copy.Step(two.cg, true, 4, kMain, 1000));
+    HerShoot(two.og, 2, 2, {2.0f, 0.0f, 0.0f});
+    Own(two.owner, two.og, Kind::shoot, 1, 1010);
+    two.Calls(1010);
+    two.Bodies(1010);
+    two.copy.SetAim(kBoss, kLink);
+    LinkAt(two.cg, {0.0f, 1.0f, -8.0f});
+    HerShoot(two.cg, 4, -1, {2.0f, 0.0f, 0.0f});
+    CHECK_FALSE(Own(two.copy, two.cg, Kind::shoot, 1, 1010).skip);
+    CHECK(two.copy.GetCounts().own_carried == 1);
+    Near(two.cg.Get<Vec>(kParams + kWayValue), {0.0f, 0.0f, -2.0f});
+}
+
+TEST_CASE("boss shooter table: twinrova: her shot keeps its way when there is nobody or nothing to turn it for") {
+    const Vec way{2.0f, 0.0f, 0.0f};
+    Two two;
+    LinkAt(two.og, {0.0f, 1.0f, 10.0f});
+    const auto shoot = [&two, &way] {
+        HerShoot(two.og, 0, 0, way);
+        Own(two.owner, two.og, Kind::shoot, 1, 1000);
+        return two.og.Get<Vec>(kParams + kWayValue);
+    };
+    CHECK(shoot() == way);  // never asked for (alone)
+    two.owner.SetAim(kBoss, kLink);
+    CHECK(shoot() != way);
+    two.owner.SetAim(kBoss, 0);  // we went down
+    CHECK(shoot() == way);
+    two.owner.SetAims(false);  // LICHII_COOP_TWINROVA_EACH_SHOT=0
+    two.owner.SetAim(kBoss, kLink);
+    CHECK(shoot() == way);
+    two.owner.SetAims(true);
+    two.owner.SetAim(kBoss, kLink);
+    CHECK(two.owner.GetCounts().not_aimed == 0);
+    LinkAt(two.og, {0.0f, 1.0f, 500.0f});  // not in her room
+    CHECK(shoot() == way);
+    LinkAt(two.og, {std::numeric_limits<float>::quiet_NaN(), 1.0f, 0.0f});
+    CHECK(shoot() == way);
+    LinkAt(two.og, {0.0f, 1.0f, 10.0f});
+    NodeShoot(two.og, kParams, kTableA, kLightBall, 0, 0.5f);  // a shoot without her value: no word of it changes
+    Own(two.owner, two.og, Kind::shoot, 1, 1000);
+    CHECK(two.og.Get<float>(kParams + 0x1964) == 0.5f);
+    CHECK(two.owner.GetCounts().not_aimed == 3);
+    CHECK(two.owner.GetCounts().aimed == 1);
+}
