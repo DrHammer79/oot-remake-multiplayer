@@ -21,6 +21,7 @@ struct Fight {
         const Point at = *player;
         player = Point{0, 0, -2.5f};
         Step(1);
+        Step(kSteadyMs);
         player = at;
     }
     void Step(std::uint64_t ms) {
@@ -59,8 +60,9 @@ TEST_CASE("wolfos pack: one howls and a second later the other jumps behind the 
     CHECK(jump.start);
     CHECK(jump.verb == verb::kJump);
     CHECK(jump.place == Point{0, 0, -2.5f});
-    CHECK(f.pack.Take() == Said::flank);
+    CHECK(f.pack.Take() == Said::none);  // asked, not yet running
     CHECK(f.Ask(0x200, kWalk, false, verb::kJump).play);
+    CHECK(f.pack.Take() == Said::flank);
     CHECK_FALSE(f.Ask(0x200, kWalk, false, verb::kJump, true).play);  // landed
     f.Step(kGapMs - 1);
     CHECK_FALSE(f.Ask(0x100).play);
@@ -129,4 +131,59 @@ TEST_CASE("wolfos pack: a move that is not of the fight goes on as asked") {
     f.Howl();
     CHECK_FALSE(f.Ask(0x100, 95).play);  // Appear
     CHECK(f.pack.Take() == Said::over);
+}
+
+TEST_CASE("wolfos pack: a place somebody passed in the air is no ground") {
+    Pack pack;
+    std::vector<Wolf> wolves{{1, 0x100, {0, 0, 8}, 9}, {2, 0x200, {4, 0, 3}, 9}};
+    std::uint64_t now = 1000;
+    for (int i = 0; i <= 40; ++i) {  // he jumps over the gap behind him: up and down at 4 m/s, 16 ms a step
+        const float up = 0.064f * static_cast<float>(i % 10 < 5 ? i % 10 : 10 - i % 10);
+        pack.Walk(true, wolves, Point{0, up, -2.5f}, now += 16);
+    }
+    pack.Walk(true, wolves, Point{}, now += kFirstMs);
+    CHECK(pack.On(0x100, kWalk, false, kWalk, false, now).start);
+    wolves[0].howling = true;
+    pack.Walk(true, wolves, Point{}, now += 16);
+    CHECK(pack.Take() == Said::howl);
+    pack.Walk(true, wolves, Point{}, now += kTellMs);
+    CHECK_FALSE(pack.On(0x200, kWalk, false, kWalk, false, now).play);
+    pack.Walk(true, wolves, Point{}, now += kFindMs + 1);
+    CHECK(pack.Take() == Said::no_flank);
+}
+
+TEST_CASE("wolfos pack: a jump the game did not take is not said to have come") {
+    Fight f;
+    f.Howl();
+    f.Step(kTellMs);
+    CHECK(f.Ask(0x200).start);
+    CHECK_FALSE(f.Ask(0x200, kWalk, false, kWalk).play);
+    CHECK(f.pack.Take() == Said::no_flank);
+}
+
+TEST_CASE("wolfos pack: a howler that is gone was not hit, a dead one was") {
+    for (const bool dead : {false, true}) {
+        CAPTURE(dead);
+        Fight f;
+        f.wolves.push_back({3, 0x300, {-4, 0, 3}, 9});
+        f.Howl();
+        if (dead) {
+            f.wolves[0].life = 0;
+        } else {
+            f.wolves.erase(f.wolves.begin());
+        }
+        f.Step(100);
+        CHECK(f.pack.Take() == (dead ? Said::hit : Said::over));
+        CHECK_FALSE(f.Ask(0x200).play);
+    }
+}
+
+TEST_CASE("wolfos pack: a howl that is over leaves the howler to its own moves, and the flank still comes") {
+    Fight f;
+    f.Howl();
+    CHECK(f.Ask(0x100, kWalk, false, verb::kProvoke).play);
+    CHECK_FALSE(f.Ask(0x100, kWalk, false, verb::kProvoke, true).play);
+    CHECK_FALSE(f.Ask(0x100).play);
+    f.Step(kTellMs);
+    CHECK(f.Ask(0x200).start);
 }

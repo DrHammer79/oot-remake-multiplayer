@@ -43,7 +43,22 @@ void Pack::End(Said why, std::uint64_t now_ms) {
     next_ms_ = now_ms + kGapMs;
     howler_ = jumper_ = howl_ms_ = 0;
     landing_.reset();
-    asked_ = jumped_ = false;
+    asked_ = howled_ = jumped_ = jumping_ = false;
+}
+
+void Pack::Stood(std::uint64_t who, const Point& at, std::uint64_t now_ms) {
+    const auto [f, fresh] = feet_.try_emplace(who, Feet{at, now_ms, now_ms});
+    if (fresh || now_ms <= f->second.ms) return;
+    const float climb = std::fabs(at[1] - f->second.at[1]) / (static_cast<float>(now_ms - f->second.ms) / 1000.0f);
+    f->second.at = at;
+    f->second.ms = now_ms;
+    if (climb > kMaxClimbMps) f->second.since_ms = now_ms;  // a jump, a fall
+    if (now_ms - f->second.since_ms < kSteadyMs) return;
+    for (const Point& p : ground_) {
+        if (Flat(p, at) < kGroundStepM && std::fabs(p[1] - at[1]) < kStepM) return;
+    }
+    ground_.push_back(at);
+    if (ground_.size() > kGroundPoints) ground_.pop_front();
 }
 
 std::optional<Point> Pack::Landing(const Point& howler, const Point& player) const {
@@ -68,34 +83,38 @@ void Pack::Walk(bool on, const std::vector<Wolf>& wolves, const std::optional<Po
     if (wolves.empty()) {
         if (phase_ != Phase::idle) End(Said::over, now_ms);
         wolves_.clear();
+        feet_.clear();
         ground_.clear();
         next_ms_ = 0;
         any_.store(false, std::memory_order_release);
         return;
     }
     if (next_ms_ == 0) next_ms_ = now_ms + kFirstMs;
-    wolves_ = wolves;
-    const auto stood = [this](const Point& at) {
-        for (const Point& p : ground_) {
-            if (Flat(p, at) < kGroundStepM && std::fabs(p[1] - at[1]) < kStepM) return;
+    if (phase_ != Phase::idle && !jumped_) {
+        const auto h = std::find_if(wolves.begin(), wolves.end(), [this](const Wolf& w) { return w.id == howler_; });
+        if (h == wolves.end() || h->life < howler_life_) {
+            End(h == wolves.end() ? Said::over : Said::hit, now_ms);  // (gone: another game's now, or far off)
         }
-        ground_.push_back(at);
-        if (ground_.size() > kGroundPoints) ground_.pop_front();
-    };
-    for (const Wolf& w : wolves_) {
-        if (w.id != jumper_) stood(w.at);  // (not where it is in the air)
     }
+    wolves_ = wolves;
+    std::erase_if(wolves_, [](const Wolf& w) { return w.life <= 0; });
+    std::erase_if(feet_, [this](const auto& f) {
+        return f.first != 0 &&
+               std::none_of(wolves_.begin(), wolves_.end(), [&f](const Wolf& w) { return w.id == f.first; });
+    });
+    for (const Wolf& w : wolves_) Stood(w.id, w.at, now_ms);
     const auto find = [this](std::uint64_t id) -> const Wolf* {
         const auto w = std::find_if(wolves_.begin(), wolves_.end(), [id](const Wolf& x) { return x.id == id; });
         return w == wolves_.end() ? nullptr : &*w;
     };
+    if (!player) feet_.erase(0);  // (his steady time starts again)
     if (!on || !player || wolves_.size() < 2) {
         if (phase_ != Phase::idle) End(Said::over, now_ms);
         any_.store(false, std::memory_order_release);
         return;
     }
     player_ = *player;
-    stood(player_);
+    Stood(0, player_, now_ms);
     if (phase_ == Phase::idle) {
         if (now_ms >= next_ms_) {
             const Wolf* pick = nullptr;
@@ -113,9 +132,7 @@ void Pack::Walk(bool on, const std::vector<Wolf>& wolves, const std::optional<Po
         }
     } else if (phase_ == Phase::howl) {
         const Wolf* h = find(howler_);
-        if (h == nullptr || h->life < howler_life_) {
-            End(Said::hit, now_ms);
-        } else if (howl_ms_ == 0) {
+        if (howl_ms_ == 0) {
             if (h->howling && asked_) {
                 howl_ms_ = now_ms;
                 said_.push_back(Said::howl);
@@ -144,9 +161,7 @@ void Pack::Walk(bool on, const std::vector<Wolf>& wolves, const std::optional<Po
             }
         }
     } else if (find(jumper_) == nullptr || now_ms - since_ms_ > kJumpMs) {
-        End(jumped_ ? Said::none : Said::no_flank, now_ms);
-    } else if (const Wolf* h = find(howler_); !jumped_ && (h == nullptr || h->life < howler_life_)) {
-        End(Said::hit, now_ms);
+        End(jumping_ ? Said::none : Said::no_flank, now_ms);
     }
     any_.store(phase_ != Phase::idle, std::memory_order_release);
 }
@@ -162,22 +177,23 @@ Pack::Answer Pack::On(std::uint64_t bsa, std::int32_t verb, bool reaction, std::
             End(reaction ? Said::hit : Said::over, now_ms);
             return {};
         }
-        if (howl_ms_ != 0 && now_ms - howl_ms_ > kHowlMs) return {};
+        if (howl_ms_ != 0 && (now_ms - howl_ms_ > kHowlMs || (finished && running == verb::kProvoke))) howled_ = true;
+        if (howled_) return {};
         const bool start = !std::exchange(asked_, true);
         return {true, start, verb::kProvoke, player_};
     }
     if (phase_ == Phase::flank && w->id == jumper_) {
+        if (jumped_ && running == verb::kJump && !std::exchange(jumping_, true)) said_.push_back(Said::flank);
         if (reaction || !Replaces(verb)) {
-            End(jumped_ ? Said::none : Said::no_flank, now_ms);
+            End(jumping_ ? Said::none : Said::no_flank, now_ms);
             return {};
         }
         if (!jumped_) {
             jumped_ = true;
-            said_.push_back(Said::flank);
             return {true, true, verb::kJump, *landing_};
         }
         if (running != verb::kJump || finished) {
-            End(Said::none, now_ms);  // landed: its AI goes on from here
+            End(jumping_ ? Said::none : Said::no_flank, now_ms);  // landed, or the game did not take it
             return {};
         }
         return {true, false, verb::kJump, *landing_};

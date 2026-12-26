@@ -6756,9 +6756,13 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             return 0;
         }
         // A Wolfos pack's howl and flank (coop_wolfos_pack.h): before the ask is read on, so the copies get what is played.
-        if (!t_own_call && CoopWolfosPack::ThePack().Any() && WolfosAsk(x[0], r, x[2]) &&
-            !CoopRuntime::Write(x[1], r.data(), r.size())) {
-            return 0;
+        if (!t_own_call && CoopWolfosPack::ThePack().Any()) {
+            if (std::uint64_t changed = 0; WolfosAsk(x[0], r, changed)) {
+                if (!CoopRuntime::Write(x[1], r.data(), r.size())) {
+                    return 0;
+                }
+                x[2] = changed;
+            }
         }
         // Row 222 part 2: the plug's name, the move's variation ('Ice', a feint, ...), kept by an owner to send.
         std::optional<std::string> plug_name;

@@ -4064,7 +4064,7 @@ public:
                     }
                 }
                 sync_.Reset();
-                CoopWolfosPack::ThePack().Reset();
+                ForgetWolfos();
                 CoopCopyDelay::Instance().Reset();  // build-sync-enemies-0144 P3: the next session learns its own
                 digest_.Reset();
                 world_.Reset();
@@ -6744,7 +6744,7 @@ private:
             CoopActorEvents::TheKeptDeaths().Clear();
 #endif
             sync_.Reset();
-            CoopWolfosPack::ThePack().Reset();
+            ForgetWolfos();
             digest_.Reset();
             world_.Reset();
             ForgetGold();  // issue 89: a new game process, its own keys
@@ -10265,11 +10265,14 @@ private:
         std::vector<W::Wolf> wolves;
         std::size_t near = 0;
         for (const Seen& s : seen) {
-            if (!W::Is(s.name) || !s.life || s.life->life <= 0 || s.bsa_component == 0 ||
+            if (!W::Is(s.name) || !s.life || s.bsa_component == 0 ||
                 sync_.OwnerOf(s.address).value_or(0) != self) {
                 continue;
             }
             const auto id = sync_.IdOf(s.address);
+            if (id && s.life->life <= 0 && (id->value ^ (u64{id->maker} << 56)) != W::ThePack().Howler()) {
+                continue;  // (a dead one counts only as the howler: it was hit)
+            }
             const W::Point at{s.position[0], s.position[1], s.position[2]};
             if (!id || (!wolves.empty() && std::hypot(at[0] - wolves[0].at[0], at[2] - wolves[0].at[2]) >
                                                CoopObjects::kPackReach)) {
@@ -10280,10 +10283,7 @@ private:
             near = std::max<std::size_t>(near, sync_.PlayersNear(s.position, server_now_us));
         }
         if (wolves.empty()) {
-            if (wolfos_fight_ != 0) {
-                CoopEnhance::End({CoopEnhance::Kind::enemy, std::exchange(wolfos_fight_, 0)});
-            }
-            W::ThePack().Walk(false, {}, std::nullopt, SteadyNowMs());
+            ForgetWolfos();
             return;
         }
         if (wolfos_fight_ == 0 && near >= 2 && wolves.size() >= 2) {
@@ -10302,6 +10302,13 @@ private:
             LOG_INFO(Core, "coop: wolfos: {} (pack of {}, {} players near, howler {:016x}, jumper {:016x})",
                      W::SaidName(said), wolves.size(), near, howler, jumper);
         }
+    }
+    // No pack here, or the session or the scene's objects are gone.
+    void ForgetWolfos() {
+        if (wolfos_fight_ != 0) {
+            CoopEnhance::End({CoopEnhance::Kind::enemy, std::exchange(wolfos_fight_, 0)});
+        }
+        CoopWolfosPack::ThePack().Walk(false, {}, std::nullopt, SteadyNowMs());
     }
     u64 wolfos_fight_ = 0;  // the pack's fight as CoopEnhance knows it
 
