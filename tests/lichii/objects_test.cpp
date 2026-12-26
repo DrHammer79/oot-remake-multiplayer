@@ -4190,6 +4190,46 @@ TEST_CASE("objects: a boss copy's wish says when its owner's play started and wh
     CHECK(copy.TakeBossBytes().empty());
 }
 
+TEST_CASE("objects: a boss copy's place stands still while its owner's delay grows, never goes back (boss-copies P6)") {
+    const std::string name = "Enemy_DungeonBoss_Dodongo";
+    Sync owner;
+    Tick(owner, 0, {Enemy(0x100, 0x11, 2, 0.0f, name)});
+    const proto::ObjectId id = *owner.IdOf(0x100);
+    Sync copy;
+    Tick(copy, 0, {Enemy(0x200, 0x11, 2, 0.0f, name)}, 2);
+    Own(copy, id, 1);
+    CoopCopyDelay::Instance().Reset();
+    CoopCopyDelay::Table::SetMeasuredOn(true);
+    struct Off {  // also when a check ends the case
+        ~Off() {
+            CoopCopyDelay::Table::SetMeasuredOn(false);
+            CoopCopyDelay::Instance().Reset();
+        }
+    } off;
+    std::uint64_t t = 1000 * kMs;
+    std::uint64_t shown = 0;
+    std::uint64_t most = 0;
+    for (int i = 0; i < 200; ++i, t += 33 * kMs) {
+        auto s = EnemySample(id, t, "Walk", static_cast<float>(i));
+        s.state.position = Enemy(0x100, 0x11, 2, 0.0f, name).position;  // (not below its room)
+        copy.Receive(s);
+        Tick(copy, t, {Enemy(0x200, 0x11, 2, 0.0f, name)}, 2);
+        // (its samples come 60 ms later than before from the 100th on)
+        CoopCopyDelay::Instance().Bones(1, t, t + (i >= 100 && i % 2 == 0 ? 60 * kMs : 0), t - 33 * kMs);
+        std::vector<CoopObjects::PoseWrite> poses;
+        copy.Poses(t, poses, true);
+        if (i < 10) {
+            continue;  // (its first samples are not due yet)
+        }
+        REQUIRE(poses.size() == 1);
+        CHECK(t - poses[0].behind_us >= shown);
+        shown = t - poses[0].behind_us;
+        if (i >= 100) most = std::max(most, poses[0].behind_us);
+        CHECK(poses[0].bones);
+    }
+    CHECK(most >= 110 * kMs);
+}
+
 TEST_CASE("objects: a copy's loop 40 frames off is in step after one set, though the set leaves its timer (boss-copies P3)") {
     // King Dodongo's 'Rolling_Loop' (rc4 logs: "its frame sets do not take (39.0 frames off)"). The slot's timer runs
     // on by itself and no set moves it; the animation itself is where the set put it.
