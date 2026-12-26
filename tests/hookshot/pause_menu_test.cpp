@@ -4516,7 +4516,7 @@ TEST_CASE("pause menu: Game modes > Heroes vs Villains: the setup page, More rul
     CHECK(m.options().hv.hero_respawns == 20);
     SelectRow(m, "Page");
     m.Press(Input::kRight);
-    CHECK(Names(m) == std::vector<std::string>{"Page", "Rounds"});
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Rounds", "Hide and seek"});
     SelectRow(m, "Page");
     m.Press(Input::kRight);   // (rounds off: only the rewards)
     CHECK(Names(m) == std::vector<std::string>{"Page", "Hearts for a banish", "Round score", "Banners and fanfares"});
