@@ -61,9 +61,17 @@ inline bool IsHolderChild(std::string_view child) {
     return false;
 }
 
-// Barinade's parts, which each game's own boss makes once as she loads: every game has the same ones, so they take no
-// slot, are never stopped at their create and never made by name. Named by a slot, a copy's own arm waits for the owner's
-// word and is deleted when the owner's game has it under another id (it was seen there before she had an owner).
+// Barinade's parts, which each game's own boss makes once as she loads: every game has the same ones, so they are named by one rule
+// everywhere, never by a slot, never stopped and never made by name: her arms and jellyfish by their item in her holder, as
+// the game itself answers it (CoopArmCut::Namer; NEXT2-342: their place when first seen names others on a return), her one
+// Attention by its order in the scene (SceneSpawnId).
+// The slot is a guess that comes and goes for them: Barinade's jellyfish (JellyfishFirst, max 5) were "found" in three
+// blocks at items 8, 8 and 24, and one arm of three on the first visit, none on the next. The arm had a made id in
+// one game and an order id in the other, so a player who came back never heard that it was cut (NEXT2-188).
+// Barinade only: other bosses' parts made at load keep their slots until a game run shows the same fault there.
+// Not here either: what a boss makes during the fight (eggs, bubbles, decoys: her owner's only), King Dodongo's roll centre
+// (made anew for each roll: its number would count the rolls a game has seen, so a player who joins or comes back
+// would have another), and Morpha's tentacle, which has a rule of its own (a refused one is put to sleep).
 inline constexpr std::string_view kEachGamesOwn[] = {
     "Enemy_DungeonBoss_Barinade_Arm",
     "Enemy_DungeonBoss_Barinade_Attention",

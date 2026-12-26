@@ -15,6 +15,7 @@
 
 #include "coop_boss_native.h"
 #include "coop_boss_watch.h"
+#include "coop_hit_window.h"
 
 using namespace CoopBossNative;
 
@@ -12987,5 +12988,317 @@ TEST_CASE("native boss: fix-brothers-guest-hit-lost-0152: a given hit's answer i
         is_answer(t.Step(g, false, 0, kMain));
         CHECK_FALSE(t.Step(g, true, 0, kMain));
         CHECK_FALSE(t.Step(g, false, 0, kMain));
+    }
+}
+
+// ---- design-boss-copies-0152 P7: our own hit on a copy (coop_hit_window.h)
+
+namespace {
+
+constexpr std::uint64_t kHitUs = 50'000'000;            // when our hit was seen, the server's clock
+constexpr std::uint64_t kAnswerUs = kHitUs + 180'000;   // its owner's reaction to it
+constexpr std::uint64_t kWindowSteps = CoopHitWindow::Steps(CoopHitWindow::kWindowUs);
+
+// A copy of another player's enemy in our game, its owner's moves and our game's frames.
+struct HitCopy {
+    Table t;
+    FakeGuest g;
+    std::uint32_t seq = 3;
+    std::vector<std::int32_t> put{};  // the owner's moves our game was asked, in order
+
+    explicit HitCopy(bool on = true, const char* name = "Enemy_DungeonBoss_Gohma") {
+        const std::int32_t brain = 4;
+        g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+        t.SetOn(true, true);
+        t.SetHitWindow(on);
+        Publish(Role::copy, 2, name);
+        t.OnActionVerb(kBsa, GameRequest(1, kNode), true, false);  // (its AI names its node)
+        Owner(11, kHitUs - 1'000'000);
+        Frames(3);
+        CHECK(put == std::vector<std::int32_t>{11});
+        put.clear();
+    }
+    ~HitCopy() { t.Reset(); }
+    void Publish(Role role, std::uint8_t owner = 2, const char* name = "Enemy_DungeonBoss_Gohma") {
+        t.Publish({Boss{kActor, kBsa, role, name, owner}});
+    }
+    // The owner's game starts a move, in a sample of that time.
+    void Owner(std::int32_t verb, std::uint64_t at_us) {
+        auto a = ActionFromRequest(GameRequest(verb, kNode));
+        REQUIRE(a);
+        a->changed = true;
+        ++seq;
+        t.Receive(kActor, BossBsa{seq, 4, *a, {BossChange{seq, *a}}}, std::nullopt, at_us);
+    }
+    void Frames(std::uint64_t n) {
+        for (std::uint64_t i = 0; i < n; ++i) {
+            auto c = t.Step(g, false, 0, kMain);
+            while (c) {
+                if (c->function == kMain + addr::kRequestActionVerb) {
+                    put.push_back(g.Get<std::int32_t>(kBlock + addr::kReqVerb));
+                }
+                c = t.Step(g, true, c->function == kMain + addr::kMalloc ? kBlock : 0, kMain);
+            }
+        }
+    }
+    // Its own AI asks a move: true when our game runs it.
+    bool Asks(std::int32_t verb, bool changed) {
+        return !t.OnActionVerb(kBsa, GameRequest(verb, kNode), changed, false);
+    }
+    // Frames in which its AI goes on with its reaction.
+    bool Reacts(std::uint64_t n, std::int32_t verb = addr::kVerbSmallHit) {
+        bool runs = true;
+        for (std::uint64_t i = 0; i < n; ++i) {
+            runs = Asks(verb, false) && runs;
+            Frames(1);
+        }
+        return runs;
+    }
+    void Hit(std::uint64_t at_us = kHitUs, std::optional<std::int32_t> life = 10) {
+        t.NoteOwnDamage(kActor);
+        t.NoteOurHit(kActor, life, at_us, CoopHitWindow::kWindowUs);
+    }
+    bool Shows() const { return CoopHitWindow::ThePlaying().Has(kActor); }
+};
+
+} // namespace
+
+TEST_CASE("hit window: our hit on a copy shows one reaction, at once, and its owner's is not played again") {
+    for (const char* name : {"Enemy_DungeonBoss_Gohma", "Enemy_Lizalfos"}) {
+        HitCopy c(true, name);
+        // The frame of the hit: its AI asks before the walk saw the hit. Skipped, answered as taken; its repeat runs.
+        CHECK_FALSE(c.Asks(addr::kVerbSmallHit, true));
+        c.Hit();
+        CHECK_FALSE(c.Shows());
+        CHECK(c.Asks(addr::kVerbSmallHit, false));
+        CHECK(c.Shows());
+        // Nothing else of its AI runs, and the place is no own time of its.
+        CHECK_FALSE(c.Asks(30, true));
+        CHECK(c.t.OnBrainVerb(kBsa, 9, false, false));
+        CHECK(c.t.CopiesRunningOwn().empty());
+        CHECK(c.t.CopiesLeavingPlace().empty());
+        CHECK(c.Reacts(12));
+        // Its owner's move and reaction come: neither is put in, the copy's goes on as the owner's.
+        c.Owner(12, kHitUs + 20'000);
+        CHECK(c.Reacts(3));
+        c.Owner(addr::kVerbMediumHit, kAnswerUs);
+        CHECK(c.Reacts(10));
+        CHECK(c.put.empty());
+        CHECK(c.Shows());
+        CHECK(c.t.Totals().hit_answers_left == 1);
+        // The owner's next move ends it at once.
+        c.Owner(13, kAnswerUs + 400'000);
+        c.Frames(2);
+        CHECK(c.put == std::vector<std::int32_t>{13});
+        CHECK_FALSE(c.Shows());
+        CHECK_FALSE(c.Asks(addr::kVerbSmallHit, false));
+        CHECK(c.t.Totals().hit_reactions == 1);
+    }
+}
+
+TEST_CASE("hit window: off, or with no hit of ours, the reaction is the owner's as before") {
+    {
+        HitCopy c(false);
+        c.Hit();
+        CHECK_FALSE(c.Asks(addr::kVerbSmallHit, true));
+        c.Owner(addr::kVerbSmallHit, kAnswerUs);
+        c.Frames(2);
+        CHECK(c.put == std::vector<std::int32_t>{addr::kVerbSmallHit});
+        CHECK_FALSE(c.Shows());
+    }
+    {
+        HitCopy c;
+        CHECK_FALSE(c.Asks(addr::kVerbSmallHit, true));
+        c.Owner(addr::kVerbSmallHit, kAnswerUs);
+        c.Frames(2);
+        CHECK(c.put == std::vector<std::int32_t>{addr::kVerbSmallHit});
+        CHECK(c.t.Totals().hit_windows == 0);
+    }
+}
+
+TEST_CASE("hit window: none when its life here is 0, its owner shows a reaction already, or it never ends") {
+    {
+        HitCopy c;
+        c.Hit(kHitUs, 0);
+        CHECK_FALSE(c.Asks(addr::kVerbSmallHit, true));
+    }
+    for (const std::int32_t verb : {addr::kVerbSmallHit, addr::kInterruptWeakPointHit, addr::kInterruptDie}) {
+        HitCopy c;
+        c.Owner(verb, kHitUs - 100'000);
+        c.Frames(2);
+        c.Hit();
+        CHECK(c.t.Totals().hit_windows == 0);
+    }
+    {
+        HitCopy c(true, "Enemy_DungeonBoss_Ganondorf");
+        c.Hit();
+        CHECK_FALSE(c.Asks(addr::kVerbSmallHit, true));
+    }
+    {
+        // Ours: no copy, no window (solo, the owner).
+        HitCopy c;
+        c.Publish(Role::owner, 1);
+        c.Hit();
+        CHECK(c.t.Totals().hit_windows == 0);
+        CHECK(c.Asks(addr::kVerbSmallHit, true));
+        CHECK_FALSE(c.Shows());
+    }
+}
+
+TEST_CASE("hit window: its owner does not react: the owner's move goes in again when the time is over") {
+    HitCopy c;
+    c.Hit();
+    CHECK(c.Asks(addr::kVerbSmallHit, true));
+    c.Owner(12, kHitUs + 20'000);
+    CHECK(c.Reacts(kWindowSteps - 2));
+    CHECK(c.put.empty());
+    c.Frames(4);
+    CHECK_FALSE(c.Shows());
+    CHECK(c.put == std::vector<std::int32_t>{12});
+    CHECK_FALSE(c.Asks(addr::kVerbSmallHit, false));
+}
+
+TEST_CASE("hit window: another player's hit meanwhile is shown, and the answer to ours after it is not a third") {
+    HitCopy c;
+    c.Hit();
+    CHECK(c.Asks(addr::kVerbSmallHit, true));
+    CHECK(c.Reacts(3));
+    // Stamped before our DAMAGE can have left: another player's.
+    c.Owner(addr::kVerbSmallHit, kHitUs + 30'000);
+    c.Frames(2);
+    CHECK_FALSE(c.Shows());
+    CHECK(c.put == std::vector<std::int32_t>{addr::kVerbSmallHit});
+    CHECK(c.t.Totals().hit_windows_yielded == 1);
+    c.Owner(addr::kVerbSmallHit, kAnswerUs);
+    c.Frames(2);
+    CHECK(c.put == std::vector<std::int32_t>{addr::kVerbSmallHit});
+    c.Owner(13, kAnswerUs + 300'000);
+    c.Frames(2);
+    CHECK(c.put == std::vector<std::int32_t>{addr::kVerbSmallHit, 13});
+}
+
+TEST_CASE("hit window: two hits of ours are two reactions here, and both answers are left out") {
+    HitCopy c;
+    c.Hit();
+    CHECK(c.Asks(addr::kVerbSmallHit, true));
+    CHECK(c.Reacts(15));
+    c.Hit(kHitUs + 250'000);
+    CHECK(c.Asks(addr::kVerbSmallHit, true));
+    CHECK(c.Reacts(2));
+    c.Owner(addr::kVerbSmallHit, kAnswerUs);
+    CHECK(c.Reacts(8));
+    c.Owner(addr::kVerbSmallHit, kAnswerUs + 250'000);
+    CHECK(c.Reacts(8));
+    CHECK(c.put.empty());
+    CHECK(c.Shows());
+    CHECK(c.t.Totals().hit_reactions == 2);
+    CHECK(c.t.Totals().hit_answers_left == 2);
+    // A third of the owner's, with no hit of ours left: another player's.
+    c.Owner(addr::kVerbSmallHit, kAnswerUs + 350'000);
+    c.Frames(2);
+    CHECK(c.put == std::vector<std::int32_t>{addr::kVerbSmallHit});
+    CHECK_FALSE(c.Shows());
+}
+
+TEST_CASE("hit window: a down or the death of its owner's cuts it at once") {
+    for (const std::int32_t verb : {addr::kVerbDownFirst, addr::kInterruptWeakPointHit, addr::kInterruptDie}) {
+        HitCopy c;
+        c.Hit();
+        CHECK(c.Asks(addr::kVerbSmallHit, true));
+        c.Owner(verb, kAnswerUs);
+        c.Frames(2);
+        CHECK(c.put == std::vector<std::int32_t>{verb});
+        CHECK_FALSE(c.Shows());
+    }
+}
+
+TEST_CASE("hit window: both still in the reaction when the time is over: it may end by itself, for a bound") {
+    HitCopy c;
+    c.Hit();
+    CHECK(c.Asks(addr::kVerbSmallHit, true));
+    c.Owner(addr::kVerbSmallHit, kAnswerUs);
+    CHECK(c.Reacts(kWindowSteps + 10));
+    CHECK(c.Shows());
+    CHECK(c.Reacts(CoopHitWindow::kFinishSteps));
+    CHECK_FALSE(c.Shows());
+    CHECK(c.put.empty());  // (the owner's motion again, nothing started over)
+
+    HitCopy d;
+    d.Hit();
+    CHECK(d.Asks(addr::kVerbSmallHit, true));
+    d.Owner(addr::kVerbSmallHit, kAnswerUs);
+    CHECK(d.Reacts(20));
+    d.Frames(kWindowSteps);  // (ours ended: its AI asks it no more)
+    CHECK_FALSE(d.Shows());
+    CHECK(d.put.empty());
+}
+
+TEST_CASE("hit window: handed to us in the middle of it, its reaction goes on and nothing is started over it") {
+    HitCopy c;
+    c.t.SetTurns(true);
+    CHECK_FALSE(c.Asks(30, true));  // (a move its AI wanted before the hit)
+    c.Hit();
+    CHECK(c.Asks(addr::kVerbSmallHit, true));
+    CHECK(c.Reacts(5));
+    c.Publish(Role::owner, 1);
+    CHECK_FALSE(c.Shows());
+    CHECK(c.Asks(addr::kVerbSmallHit, false));
+    c.Frames(5);
+    CHECK(c.put.empty());
+    CHECK(c.t.Totals().owner_rechosen == 0);
+}
+
+TEST_CASE("hit window: the session ends in the middle of it: its reaction goes on, nothing is started over it") {
+    HitCopy c;
+    c.t.SetTurns(true);
+    c.Hit();
+    CHECK(c.Asks(addr::kVerbSmallHit, true));
+    CHECK(c.Reacts(5));
+    (void)c.t.EndSession();
+    CHECK_FALSE(c.Shows());
+    CHECK(c.t.Totals().session_end_copies == 0);
+    CHECK(c.Asks(addr::kVerbSmallHit, false));
+    c.Frames(5);
+    CHECK(c.put.empty());
+}
+
+TEST_CASE("hit window: two hits of one DAMAGE have one answer: the owner's next move after it is not kept waiting") {
+    HitCopy c;
+    c.Hit();
+    CHECK(c.Asks(addr::kVerbSmallHit, true));
+    c.Hit(kHitUs + 50'000);
+    CHECK(c.Asks(addr::kVerbSmallHit, true));
+    CHECK(c.Reacts(5));
+    c.Owner(addr::kVerbSmallHit, kAnswerUs);
+    CHECK(c.Reacts(5));
+    CHECK(c.put.empty());
+    c.Owner(13, kAnswerUs + 200'000);
+    c.Frames(2);
+    CHECK(c.put == std::vector<std::int32_t>{13});
+    CHECK_FALSE(c.Shows());
+}
+
+TEST_CASE("hit window: another owner, our event, or a boss gone ends it") {
+    {
+        HitCopy c;
+        c.Hit();
+        CHECK(c.Asks(addr::kVerbSmallHit, true));
+        c.Publish(Role::copy, 3);
+        CHECK_FALSE(c.Shows());
+    }
+    {
+        HitCopy c;
+        c.Hit();
+        CHECK(c.Asks(addr::kVerbSmallHit, true));
+        c.t.SetEvent(true);
+        c.Frames(1);
+        CHECK_FALSE(c.Shows());
+    }
+    {
+        HitCopy c;
+        c.Hit();
+        CHECK(c.Asks(addr::kVerbSmallHit, true));
+        c.t.Publish({});
+        CHECK_FALSE(c.Shows());
     }
 }
