@@ -3391,6 +3391,8 @@ static CoopDraw::Scene BuildScene() {
         std::erase_if(s.markers->items, [](const CoopHook::Marker& m) { return !m.self; });
     }
     s.dbno = CoopDbno::Shown();  // down but not out: one line (coop_dbno_draw.h)
+    const auto cue = CoopNativeUi::CuedBanner(CoopGameClock::NowMs());   // (trial-hud-look: a run's countdown, wave and result)
+    if (cue && !g_native_chat.load()) s.chat.push_back({*cue, true, 1.0f});   // (no banner of the game's: with the drawn lines)
     // fix-revive-b-in-menu-0153: under the game's - or + menu B is the menu's, so no "Hold B to revive" there.
     if (s.dbno && s.dbno->kind == CoopDbno::View::Kind::reviving && GameMenuCovers()) {
         s.dbno.reset();
@@ -3426,7 +3428,6 @@ static CoopDraw::Scene BuildScene() {
             +[](std::string_view l) { return CoopNativeUi::Width(l) <= CoopNativeUi::BannerWidth(); });
         const bool dbno_wants = s.dbno && hold.Step(*s.dbno, now_ms);
         // (fix-form-swap-screen-0144: the swap screen names the slot at the bottom; its old line stays off the top)
-        const auto cue = CoopNativeUi::CuedBanner(CoopGameClock::NowMs());   // (trial-hud-look: a run's countdown, wave and result)
         switch (CoopNativeUi::PickHeld(
             dbno_wants, knock,
             CoopNativeUi::StripOnBanner(strip.has_value(), CoopFormSwapScreen::Screen::CanShow()), cue.has_value())) {
