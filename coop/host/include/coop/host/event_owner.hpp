@@ -59,6 +59,7 @@ inline bool free_ocarina_event(std::string_view setting) {
 // story scene), a map change. Doors opened by hand (AS/Door, Push_*) ask no event.
 inline bool passage_event(std::string_view setting) {
   return setting.starts_with("Common_Dungeon_OpenShutter") || setting.starts_with("Common_Dungeon_OpenDoor") ||
+         setting.starts_with("Common_Dungeon_OpenDungeonDoor") ||
          setting.find("_OpenShutterPlusZ") != std::string_view::npos || setting == "ForestTemple_OpenDoor_Room01To02";
 }
 

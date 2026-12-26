@@ -33,6 +33,7 @@
 #include "coop/net/client.hpp"
 #include "coop/net/sync_switches.hpp"
 #include "coop/presence/presence.hpp"
+#include "coop_carry_door.h"
 #include "coop_dbno_game.h"
 #include "coop_enemy_forms_game.h"
 #include "coop_hv_spirit_game.h"
@@ -84,6 +85,16 @@ const char* PhaseText(proto::LiftPhase p) {
 }
 
 struct Glue {
+    // carry-doors-2 (coop_carry_door.h): the opener is under door_mutex (pad and present thread); the rest is the calc
+    // thread's word of this frame, fresh by its stamp (InputOffFresh).
+    std::mutex door_mutex;
+    CoopCarryDoor::Opener opener;
+    CoopCarryDoor::Follower follower;
+    std::optional<Vec3> follow_to;                 // present thread
+    std::atomic<std::uint64_t> door_offer_us{0};
+    std::atomic<std::uint64_t> door_prompt_us{0};
+    std::atomic<std::uint64_t> door_receiver{0};   // our Link's attention receiver while the pick is the door's (0: no)
+    std::atomic<std::uint8_t> door_partner{0};
     std::atomic<bool> let_go{false};  // warp-held-softlock: LetGo, taken by the next Frame
     std::mutex mutex;
     std::deque<proto::LiftAsk> asks;        // network thread -> present thread
@@ -395,6 +406,14 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             LOG_INFO(Core, "coop: lift: not connected: the lift ends");
         }
         g.lifter.Reset();
+        {
+            std::lock_guard door(g.door_mutex);
+            g.opener.Reset();
+        }
+        g.door_partner.store(0);
+        g.door_receiver.store(0);
+        g.follower.Reset();
+        g.follow_to.reset();
         g.lifting.store(false, std::memory_order_relaxed);
         g.victim.Reset();
         g.watcher.Reset();
@@ -569,6 +588,30 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         const bool own_event = reading && coop::host::our_link_in_event(reading->event_running.value_or(false),
                                                                         reading->event_whose);
         const bool passage = own_event && scene && reading->event_passage;
+        // carry-doors-2: A at a door while a player is in our hands: set down first, the door after it.
+        {
+            CoopCarryDoor::Opener::Now n;
+            n.can = reading && scene && !our_down && !our_downed;
+            n.carrying = g.lifter.Held() != 0 && g.lifter.Now() == Lifter::State::holding;
+            n.who = g.lifter.Held();
+            n.hands_empty = g.lifter.Held() == 0 && our_lift && *our_lift == OurLift::none;
+            n.door_offered = InputOffFresh(g.door_offer_us.load(std::memory_order_acquire), now_us);
+            n.door_prompt = InputOffFresh(g.door_prompt_us.load(std::memory_order_acquire), now_us);
+            n.in_event = own_event;
+            CoopCarryDoor::Opener::Out door;
+            {
+                std::lock_guard lock(g.door_mutex);
+                door = g.opener.Frame(n, now_us);
+                g.door_partner.store(g.opener.Partner());
+            }
+            if (door.drop) {
+                if (auto end = g.lifter.EndOurDown()) {
+                    send.emplace_back(*end);
+                    g.last_phase = proto::LiftPhase::landed;
+                }
+            }
+            if (door.said != nullptr) LOG_INFO(Core, "coop: carry door: P{}: {}", n.who, door.said);
+        }
         g.lifter.SetOurEvent(passage, own_event && !passage);
         const bool event_kept = g.lifter.EventKept();
         const std::uint8_t kept_who = g.lifter.Held();
@@ -836,6 +879,24 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     // Row 460: the game's own thrown state of our Link's Liftable (a landing needs it over, or Land held kLandHoldUs).
     g.victim.SetThrownState(static_cast<CoopLiftPlayer::ThrownState>(CoopPuppet::OurLinkThrownState()));
     const auto step = g.victim.Frame(local, now_us);
+    // carry-doors-2: set down by a carrier who then goes through a door: to them once their door event is over.
+    if (step.set_down_by != 0 && local.our_link) g.follower.SetDown(step.set_down_by, *local.our_link, now_us);
+    if (const std::uint8_t to = g.follower.By(); to != 0) {
+        CoopCarryDoor::Follower::Now n;
+        n.us = local.our_link;
+        n.free = !local.event && !local.down && !local.downed && !local.lifting && !local.leaving && g.victim.By() == 0;
+        for (const auto& r : Remotes()) {
+            if (r.number != to || !scene || !r.scene || !coop::protocol::same_place(*r.scene, *scene)) continue;
+            n.carrier = Vec3{r.position[0], r.position[1], r.position[2]};
+            n.carrier_passage = (r.status & proto::status::passage) != 0;
+            n.carrier_event = (r.status & proto::status::away) != 0;
+        }
+        g.follow_to = g.follower.Frame(n, now_us);
+        if (g.follow_to) {
+            LOG_INFO(Core, "coop: carry door: P{} carried us to a door and is through: our Link goes to {:.2f} {:.2f} "
+                           "{:.2f}", to, (*g.follow_to)[0], (*g.follow_to)[1], (*g.follow_to)[2]);
+        }
+    }
     if (step.held_after_us) {
         // interactions-smooth P3 (design N3): how long a yes waits for the carrier copy's Lifter to hold our Link.
         LOG_INFO(Core, "coop: lift: our Link held {} ms after the ask (carrier ready waited {} frames)",
@@ -951,6 +1012,56 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             client.send(m);
         }
     });
+}
+
+void ReadDoor(CoopPuppet::Guest& guest, std::uint64_t link) {
+    Glue& g = TheGlue();
+    const bool opening = g.door_partner.load() != 0;
+    if (!On() || link == 0 || (!opening && !g.lifting.load(std::memory_order_relaxed))) {
+        g.door_receiver.store(0, std::memory_order_release);
+        return;
+    }
+    namespace body = CoopDbno::Body;
+    std::uint64_t parts = 0, receiver = 0;
+    if (!guest.Read(link + body::addr::kActorComponents, &parts, sizeof parts) || parts == 0 ||
+        !guest.Read(parts + body::attn::kComponentReceiver, &receiver, sizeof receiver)) {
+        receiver = 0;
+    }
+    const auto read = [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); };
+    const std::uint64_t now = SteadyUs();
+    g.door_offer_us.store(CoopCarryDoor::DoorEntry(read, receiver, true) ? now : 0, std::memory_order_release);
+    const auto action = body::ReadDoAction(guest, link);
+    g.door_prompt_us.store(action && CoopCarryDoor::IsDoor(*action) ? now : 0, std::memory_order_release);
+    bool picks = false;
+    {
+        std::lock_guard lock(g.door_mutex);
+        picks = g.opener.PicksDoor();
+    }
+    g.door_receiver.store(picks ? receiver : 0, std::memory_order_release);
+}
+
+std::uint8_t DoorPartner() {
+    return TheGlue().door_partner.load();
+}
+
+std::uint64_t DoorPad(std::uint64_t buttons, std::uint64_t a) {
+    if (!On()) return buttons;
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.door_mutex);
+    return g.opener.Pad((buttons & a) != 0) ? buttons | a : buttons & ~a;
+}
+
+std::optional<std::uint64_t> PickDoor(std::uint64_t receiver, std::uint64_t mask, std::uint32_t w2, std::uint32_t w3,
+                                      const std::function<bool(std::uint64_t, void*, std::size_t)>& read) {
+    if (receiver == 0 || receiver != TheGlue().door_receiver.load(std::memory_order_acquire) || mask != 0 ||
+        w2 != 0xffffffffu || w3 != 0xffffffffu) {
+        return std::nullopt;
+    }
+    return CoopCarryDoor::DoorEntry(read, receiver, false);
+}
+
+std::optional<Vec3> TakeFollow() {
+    return std::exchange(TheGlue().follow_to, std::nullopt);
 }
 
 void LetGo() {

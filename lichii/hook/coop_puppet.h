@@ -1149,6 +1149,7 @@ constexpr float NativeGravityScale(bool parked, bool air, bool horse_ground) {
 struct LiftCopy {
     std::uint64_t actor = 0;
     bool held = false;
+    std::uint8_t player = 0;  // whose copy (carry-doors-2)
 };
 std::vector<LiftCopy> TakeLiftCopies();
 

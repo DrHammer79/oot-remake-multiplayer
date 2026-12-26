@@ -13738,6 +13738,7 @@ std::optional<CoopPuppet::Call> HeldBodiesCaller(CoopPuppet::Guest& guest, bool 
             keeper.Reset();
         }
         keeper.FrameCut();  // (the last frame's calls the cap cut off)
+        CoopLiftPlayerGame::ReadDoor(guest, OurLinkActor().value_or(0));  // carry-doors-2
         std::vector<CoopHeldBodies::Seen> now;
         const auto see = [&](u64 actor, bool held) {
             CoopHeldBodies::Seen s{actor, 0, held, {}};
@@ -13755,7 +13756,9 @@ std::optional<CoopPuppet::Call> HeldBodiesCaller(CoopPuppet::Guest& guest, bool 
         const auto copies = CoopPuppet::TakeLiftCopies();
         const bool our_held = CoopPuppet::OurLinkLifterHeld();
         if (our_held || keeper.Size() != 0) see(OurLinkActor().value_or(0), our_held);
-        for (const auto& c : copies) see(c.actor, c.held);
+        // carry-doors-2: the one set down at a door blocks nobody until the carrier's door is done.
+        const std::uint8_t at_door = CoopLiftPlayerGame::DoorPartner();
+        for (const auto& c : copies) see(c.actor, c.held || (at_door != 0 && c.player == at_door));
         const std::size_t players = keeper.Size();
         keeper.Begin(now);
         if (keeper.Size() != players) {

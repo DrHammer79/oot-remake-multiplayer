@@ -267,7 +267,8 @@ TEST_CASE("event owner: issue 200, only the game whose event it is hides others 
 TEST_CASE("event owner: a door or passage is told from a boss's intro (carry-through-doors)") {
   using coop::host::passage_event;
   for (const char* door : {"Common_Dungeon_OpenShutterMoveToPlusZ", "Common_Dungeon_OpenShutterMoveToPlusZ_Boss",
-                           "Common_Dungeon_OpenDoorChainLockMoveToPlusZ", "FireTemple_OpenShutterPlusZ_FocusOnEnemy_02",
+                           "Common_Dungeon_OpenDoorChainLockMoveToPlusZ", "Common_Dungeon_OpenDungeonDoorSingleMove",
+                           "FireTemple_OpenShutterPlusZ_FocusOnEnemy_02",
                            "ForestTemple_OpenDoor_Room01To02"}) {
     CAPTURE(door);
     CHECK(passage_event(door));
