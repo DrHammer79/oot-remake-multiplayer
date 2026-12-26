@@ -4342,8 +4342,16 @@ public:
                                            [](std::uint64_t part, std::uint32_t key, std::int32_t index) {
                                                return CoopBossShooter::TheTable().LocalRecord(part, key, index);
                                            },
-                                           [&guest](std::uint64_t actor) {
-                                               return ActorListed(guest, TheBossMain().load(), actor);
+                                           // Alive()'s reads; asleep too: a shot that hit may sleep with its
+                                           // field still on the floor.
+                                           [&guest](std::uint64_t a) {
+                                               u32 state = 0;
+                                               u64 owner = 0, vtable = 0;
+                                               return a != 0 && guest.Read(a + kActorState, &state, 4) &&
+                                                      (state == kStateAlive || state == kStateAsleep) &&
+                                                      guest.Read(a + kActorNode + kNodeOwner, &owner, 8) &&
+                                                      owner == a && guest.Read(a, &vtable, 8) &&
+                                                      vtable == TheBossMain().load() + kActorVtable;
                                            });
                                    });
                 // design-boss-owner-model-0144 P2: boss copies held unhittable with their owner's (coop_boss_guard.h).
