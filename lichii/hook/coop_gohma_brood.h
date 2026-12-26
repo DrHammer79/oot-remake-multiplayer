@@ -75,6 +75,7 @@ public:
     void Reset() { *this = {}; }
 
 private:
+    const Made* Waiting(const Seen& egg) const;  // the one asked for and not bound yet that this egg must be
     Point Spot(const Point& egg, const std::vector<Point>& players, const std::vector<Point>& apart);
 
     std::vector<Made> made_;
