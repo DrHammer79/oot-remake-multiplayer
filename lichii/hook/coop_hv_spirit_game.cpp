@@ -187,7 +187,7 @@ private:
         active_ = main != 0 && s.active.load(std::memory_order_acquire);
         yield_ = active_ && s.yield.load(std::memory_order_acquire);
         hide_ = main != 0 && s.hide.load(std::memory_order_acquire);
-        link_ = main != 0 ? CoopObjects::OurLinkActor().value_or(0) : 0;
+        link_ = main != 0 ? CoopObjects::OurLiveLinkActor(guest).value_or(0) : 0;
         door_actors_ = std::move(door_actors);
         pending_ = Pending::none;
         malloc_asked_ = false;
