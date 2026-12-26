@@ -2083,7 +2083,11 @@ TEST_CASE("hookshot: the shooter wraps (patch 0045, row 286's probe) are three r
     const std::size_t asks = objects.find(".SetAim(");
     REQUIRE(asks != std::string::npos);
     CHECK(objects.find(".SetAim(", asks + 1) == std::string::npos);
-    CHECK(objects.rfind("if (b.name == \"Enemy_DungeonBoss_Twinrova\") {", asks) > asks - 120);
+    const std::size_t her_name = objects.rfind("if (b.name == \"Enemy_DungeonBoss_Twinrova\") {", asks);
+    REQUIRE(her_name != std::string::npos);
+    CHECK(asks - her_name < 120);
+    // Turned only while another living player is up near her: alone, never.
+    CHECK(starts(objects, asks, ".SetAim(b.actor, TheLinkActor().load(), b.position && ShotsForEach(*b.position));"));
     writes.erase(writes.begin());
     CHECK(starts(table, writes[0], "write(x1 + addr::kPrepareIndex, &f.shot.asked, 4)"));
     CHECK(starts(table, writes[1], "write(x1 + addr::kPrepareTail, f.shot.tail.data(), kPrepareTailSize)"));
