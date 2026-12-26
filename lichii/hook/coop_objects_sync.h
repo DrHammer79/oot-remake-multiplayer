@@ -926,6 +926,8 @@ bool ReactionNeverEnds(std::string_view actor);
 bool IsPlainStunAnimation(std::string_view name);
 
 // The stun rule for an enemy of this name: IsStunAnimation for a boss or its part, else IsPlainStunAnimation.
+// design-sync-all-0152 S2: an animation a hit gives (a flinch, a stun, a death), of any actor.
+bool IsHitReaction(std::string_view name);
 bool IsStunFor(std::string_view actor, std::string_view animation);
 
 // An animation name without its level-of-detail suffix ("Wait_ModelOnlyLOD"
@@ -2439,7 +2441,7 @@ public:
     // design-boss-copies-0152 P2: a boss's or part's verbs, variations, orders and look are the ones of the sample it is
     // shown at (now_us - BehindUs, as its place and animation), not the newest; any other actor's stay the newest.
     std::vector<std::pair<std::uint64_t, coop::protocol::BossBsa>> BossVerbsIn(std::uint64_t now_us) const;
-    // The newest state of a boss or part copy whose owner changed since the last call, shown here or not: for the boss
+    // The newest state of a boss or part copy, or another on the shown time, whose owner changed since the last call, shown here or not: for the boss
     // tables before they learn of the new owner, so a take-over goes on from what the old owner did last.
     struct HandedState {
         std::uint64_t address = 0;
@@ -2452,6 +2454,11 @@ public:
     // LICHII_COOP_BOSS_SHOWN_TIME=0: a boss copy's animation, verbs, orders and look on arrival, as before P2.
     static bool BossShownTimeOn();
     bool boss_shown_time = BossShownTimeOn();
+    // design-sync-all-0152 S2, LICHII_COOP_ENEMY_SHOWN_TIME=0: the same of every other copy its owner animates (enemies,
+    // townspeople, animals, things).
+    static bool EnemyShownTimeOn();
+    bool enemy_shown_time = EnemyShownTimeOn();
+    static constexpr std::uint64_t kSlotReadUs = 50'000;  // S2: a walk's read of a copy's slot is of a draw this old at most
     // Row 222 part 2: the owner's action variations that came with a copy's BossVerbsIn state (component 24).
     std::optional<coop::protocol::BossVariants> BossVariantsIn(std::uint64_t address, std::uint64_t now_us) const;
     // design-boss-copies-0152 P7: its owner's time of the state BossVerbsIn gives (0: none), and how long a hit of ours on
@@ -2624,7 +2631,7 @@ private:
         std::optional<coop::protocol::StatusLook> status;   // design-enemy-status-looks P1: none: no condition
         std::vector<std::uint8_t> anim_plays;               // design-boss-copy-smooth-0151 S1 (component 41)
         bool seed = false;  // row 392's hand-over stand-in (where our copy stood), not an owner's sample
-        // design-boss-copies-0152 P2 (a boss or part, OnShownTime): what its owner said by this sample (its own, else
+        // design-boss-copies-0152 P2 (OnShownTime): what its owner said by this sample (its own, else
         // the last one before it), taken when the copy is shown there; and the loops learned by it (coop_npc_anim.h).
         std::optional<coop::protocol::BossBsa> bsa{};
         std::optional<coop::protocol::BossVariants> variants{};
@@ -2693,6 +2700,9 @@ private:
         // at most kLateSampleUs behind it is late and not taken.
         std::pair<std::uint16_t, std::uint64_t> newest_sample{};
         mutable std::uint64_t shown_to = 0;  // design-boss-copies-0152 P2 (ShownTime): shown up to here (a new owner: 0)
+        std::uint64_t struck_at = 0;  // S2, a copy: our game's newest hit on it (AnswerAt; a new owner: 0)
+        mutable std::uint64_t answer_shown = 0;  // S2: the time of the answer shown before its place (AnswerAt; a new owner: 0)
+        bool owner_animates = false;  // design-sync-all-0152 S2: an owner's sample of it had an animation (OnShownTime)
         bool boss_native = false;  // a bsa came for it once: its AI runs (never held), across owners
         coop::protocol::Vec3 velocity{};
         std::uint64_t seen_at = 0;
@@ -3088,15 +3098,18 @@ private:
     void StartPictureDeath(Object& o, std::uint64_t now_us, const char* why);
     // design-boss-copies-0152 P2, the one shown time. ShownAt: which of an actor's samples (not empty) is shown at `t`:
     // the owner's newest at or before it, else its oldest (a copy just joined, or just handed over: a stand-in is
-    // passed over while there is a real one). ShownState: that sample for a boss or part copy's verbs, orders and look;
+    // passed over while there is a real one). ShownState: that sample for a copy's verbs, orders and look (OnShownTime);
     // nullptr: the newest state (`*_in`) is the one to take. OwnerAnimationLike: the name of an owner's animation `like`
     // says yes to that the copy still shows or is to show, else the newest one's (empty: none).
-    // ShownTime: of a boss or part it never goes back under one owner (its delay grows in steps, the server clock is
+    // OnShownTime: a boss or part; any other copy its owner animates (S2). ShownTime: of those it never goes back under one owner (its delay grows in steps, the server clock is
     // set right): shown again, an older sample would play the animation before again, and the order tables would take
     // its lower count for a new owner's and put the newest orders in twice.
     std::uint64_t ShownTime(const Object& o, std::uint8_t owner, std::uint64_t now_us) const;
     static std::size_t ShownAt(const Object& o, std::uint64_t t);
     bool OnShownTime(const Object& o) const;
+    // S2: which sample Plays and ShownState show with `shown` reached: the owner's answer to a hit of ours on a plain copy (its first
+    // hit reaction after it) from the moment it comes, held at its start until its place is reached; else `shown`.
+    std::size_t AnswerAt(const Object& o, std::uint8_t owner, std::size_t shown) const;
     const Received* ShownState(const Object& o, std::uint8_t owner, std::uint64_t now_us) const;
     std::string OwnerAnimationLike(const Object& o, std::uint8_t owner, std::uint64_t now_us,
                                    const std::function<bool(std::string_view)>& like) const;
