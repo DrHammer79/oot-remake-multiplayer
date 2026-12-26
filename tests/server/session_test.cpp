@@ -19143,7 +19143,7 @@ void floor_steps(OwnerHarness& h, float y1, float y2, std::uint64_t for_us) {
   for (std::uint64_t t = 0; t < for_us; t += 250'000) {
     for (ConnectionId id : {1, 2}) {
       PlayerSample s = standing("Field", static_cast<float>(id * 5));
-      s.position->y = id == 1 ? y1 : y2;
+      (*s.position)[1] = id == 1 ? y1 : y2;
       h.receive(id, s, kChannelPlayerSamples);
     }
     h.run(250'000);

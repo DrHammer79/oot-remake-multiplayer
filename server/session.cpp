@@ -4560,7 +4560,7 @@ std::optional<ConnectionId> Session::floor_taker(Object& o, ConnectionId owner, 
   const auto oc = connections_.find(owner);
   const bool below = config_.boss_lower_floor_us != 0 && o.actor == "Enemy_DungeonBoss_Ganondorf" &&
                      oc != connections_.end() && has_loaded(owner, o) && fresh(oc->second) &&
-                     oc->second.position->y < kBelowY;
+                     (*oc->second.position)[1] < kBelowY;
   if (!below) {
     o.below_since = 0;
     return std::nullopt;
@@ -4577,7 +4577,7 @@ std::optional<ConnectionId> Session::floor_taker(Object& o, ConnectionId owner, 
   for (ConnectionId id : o.present) {
     if (id == owner || !has_loaded(id, o) || o.unready.contains(id)) continue;
     const Connection& c = connections_.at(id);
-    if (busy(c) || unfit_owner(c, now_us) || unfit_fight_owner(c, now_us) || !fresh(c) || c.position->y < kOnY) {
+    if (busy(c) || unfit_owner(c, now_us) || unfit_fight_owner(c, now_us) || !fresh(c) || (*c.position)[1] < kOnY) {
       continue;
     }
     const double d = distance_to(c, o, now_us).value_or(std::numeric_limits<double>::max());
