@@ -68,6 +68,25 @@ TEST_CASE("mini-boss fight: scaled from what the game rolled, never under the sh
     CoopEnemyBase::Set({});
 }
 
+TEST_CASE("mini-boss fight: Stalfos, White Wolfos and thieves, under all their names") {
+    for (const char* name : {"Enemy_Stalfos", "Enemy_Stalfos_Weak", "Enemy_Stalfos_ForChild", "Enemy_Stalfos_AlwaysRespawn",
+                             "Enemy_Wolfos_White", "Enemy_MiddleBoss_GerudoThief", "Enemy_MiddleBoss_GerudoThief_04"})
+        CHECK(Scaled(name));
+    for (const char* name : {"Enemy_Wolfos", "Enemy_Stalfos_Dictionary", "Enemy_MiddleBoss_GerudoThief_Dictionary",
+                             "Enemy_MiddleBoss_FlareDancer", "Enemy_IronKnuckle_White"})
+        CHECK_FALSE(Scaled(name));
+    CHECK(CoopMinibossFight::Kind("Enemy_MiddleBoss_GerudoThief_02") == CoopMinibossFight::Kind("Enemy_MiddleBoss_GerudoThief_03"));
+    // Stalfos take turns, so a pair of them is scaled as a pair. Two thieves already leave no break.
+    CHECK_FALSE(CoopMinibossFight::AttackAtOnce("Enemy_Stalfos_Weak"));
+    CHECK_FALSE(CoopMinibossFight::AttackAtOnce("Enemy_Wolfos_White"));
+    CHECK(CoopMinibossFight::AttackAtOnce("Enemy_MiddleBoss_GerudoThief_02"));
+    CHECK(ScaledCounter("Stalfos_CoopAttackCooldown"));
+    CHECK_FALSE(ScaledCounter("Stalfos_CameraTrackingTimer"));
+    CHECK_FALSE(ScaledCounter("Wolfos_NoBackFlipToWithdraw"));   // its dodge
+    CHECK_FALSE(ScaledCounter("EscapeKeepTime"));                // the Flare Dancer's core: the time to hit it
+    CHECK(CoopMinibossFight::ScaledFrames(3.0f, 40) == 3.0f);     // the turn's change stays
+}
+
 TEST_CASE("mini-boss fight: counted at the first attack, the same to the end") {
     Table table;
     Fights fights;

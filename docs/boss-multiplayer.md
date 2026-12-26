@@ -597,6 +597,15 @@ damage, speed and tells stay the game's. Every number is in `lichii/hook/coop_mi
   `Dinolfos_CoopAttackCooldown` and `Dinolfos_CoopAllyStandbyTime`. Their number stays as placed. The game's attack slots
   are per target (1 for these), so two of them already attack two players at the same time, nearly without a break (measured): two or more
   together keep the game's own waits, only one fighting on its own waits less.
+- **Stalfos** (all but the dictionary's): the attack permission, and `Stalfos_CoopAttackCooldown`,
+  `Stalfos_CoopAllyStandbyTime` and `Stalfos_AfterCoopStrafeTime`. They take turns, so two are scaled as a pair. Their
+  number and their coming back to life stay.
+- **White Wolfos:** the attack permission only. Its dodges and the 110 frames after its attack (an animation, the time to
+  hit it) stay.
+- **Gerudo thieves:** the attack permission. Two of them already attack about every 30 frames, so only a lone one waits
+  less.
+- **Not the Flare Dancer:** it has no wait of its own between attacks, its dance and dashes follow each other. Its one
+  long counter (`EscapeKeepTime`, 930 frames) is the time to hit its core, which stays.
 - A randomizer seed's custom enemy is scaled as the enemy it is a copy of (`coop_enemy_base.h`).
 - Solo, with the option off, or with a game built without the two wraps: the game's own waits.
 - Log: `coop: mini-boss: fight ... waits N% of the game's`. Tests: `tests/lichii/miniboss_scale_test.cpp`. Not yet seen

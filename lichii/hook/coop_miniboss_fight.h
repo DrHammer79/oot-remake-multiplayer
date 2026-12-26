@@ -32,24 +32,42 @@
 
 namespace CoopMinibossFight {
 
+// Its kind: a seed's custom enemy runs its base's AI, and some enemies have one AI under several names.
+inline std::string_view Kind(std::string_view name) {
+    name = CoopEnemyBase::Of(name);
+    for (const std::string_view kind : {"Enemy_MiddleBoss_GerudoThief", "Enemy_Stalfos"}) {
+        if (name == kind || (name.starts_with(kind) &&
+                             (name.ends_with("_02") || name.ends_with("_03") || name.ends_with("_04") ||
+                              name.ends_with("_AlwaysRespawn") || name.ends_with("_ForChild") || name.ends_with("_Weak")))) {
+            return kind;
+        }
+    }
+    return name;
+}
+
 // Measured: with two players, two Lizalfos already attack both at once, nearly without a break. Shorter waits would leave
 // no time to hit back, so only one fighting on its own waits less. (Dinolfos: the same AI, not measured.)
+// Gerudo thieves: up to three of them hold an attack slot at once, and two attack about every 30 frames (a small sample).
 inline bool AttackAtOnce(std::string_view name) {
-    name = CoopEnemyBase::Of(name);
-    return name == "Enemy_MiddleBoss_Lizalfos" || name == "Enemy_Lizalfos" || name == "Enemy_Dinolfos";
+    name = Kind(name);
+    return name == "Enemy_MiddleBoss_Lizalfos" || name == "Enemy_Lizalfos" || name == "Enemy_Dinolfos" ||
+           name == "Enemy_MiddleBoss_GerudoThief";
 }
 
 // The enemies whose waits are the game's own numbers, not a part of an animation.
 inline bool Scaled(std::string_view name) {
-    name = CoopEnemyBase::Of(name);  // (a seed's custom enemy runs its base's AI)
-    return name == "Enemy_MiddleBoss_Lizalfos" || name == "Enemy_Lizalfos" || name == "Enemy_Dinolfos";
+    name = Kind(name);
+    return name == "Enemy_MiddleBoss_Lizalfos" || name == "Enemy_Lizalfos" || name == "Enemy_Dinolfos" ||
+           name == "Enemy_Stalfos" || name == "Enemy_Wolfos_White" || name == "Enemy_MiddleBoss_GerudoThief";
 }
 
 // Their counters that are a wait before the next attack or the partner's turn. Not here: WaitAfterRepelledFrame, the
 // time to hit back after a parry.
 inline bool ScaledCounter(std::string_view key) {
     return key == "JumpAttackInterval" || key == "Lizalfos_AllowCoopMeleeTime" || key == "Lizalfos_CoopAllyStandbyTime" ||
-           key == "Dinolfos_CoopAttackCooldown" || key == "Dinolfos_CoopAllyStandbyTime";
+           key == "Dinolfos_CoopAttackCooldown" || key == "Dinolfos_CoopAllyStandbyTime" ||
+           key == "Stalfos_CoopAttackCooldown" || key == "Stalfos_CoopAllyStandbyTime" ||
+           key == "Stalfos_AfterCoopStrafeTime";
 }
 
 inline constexpr std::size_t kLongestKey = 48;
