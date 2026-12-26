@@ -114,6 +114,7 @@
 #include "coop_heroes_villains_game.h"
 #include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
+#include "coop_race_clock_game.h"
 #include "coop_rogue_levels.h"
 #include "coop_rogue_module.h"
 #include "coop_rogue_pick_ui.h"
@@ -2908,6 +2909,11 @@ void NativeStep(void* ctx) {
     if (CoopRogueLevels::Step(game, now, CoopRuntime::MainBuildHex(), !CoopSave::SessionLive())) {
         static CoopOffFrame::Slot rogue_levels_heap_read;   // (made or unloaded: its screen heap line now, off the frame)
         rogue_levels_heap_read.Start([] { UiHeapLog(false); });
+    }
+    // The race clock and its result card (coop_race_clock_game.h): Race mode's, never with a Trial run.
+    if (CoopRaceClockGame::Step(game, now, CoopRuntime::MainBuildHex(), !CoopSave::SessionLive())) {
+        static CoopOffFrame::Slot race_clock_heap_read;
+        race_clock_heap_read.Start([] { UiHeapLog(false); });
     }
     if (CoopRoguePickUi::DevOn() && !CoopRogueLevels::Busy()) {   // P0: the dev pick (LICHII_COOP_ROGUE_DEV=1), no run on
         if (CoopRoguePickUi::Step(game, now, CoopRuntime::MainBuildHex(), !CoopSave::SessionLive())) {
@@ -8471,6 +8477,7 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
                 pad.buttons = CoopRogueLevels::OnPad(pad.buttons, s, SteadyMs(), raw, raw_x);   // P1: a run's pick (no run: as it came)
                 pad.buttons = CoopRoguePickUi::OnPad(pad.buttons, s, SteadyMs());
                 CoopPadClaims::SetCardOpen(CoopRogueLevels::PageOpen());   // (its presses never reach the swap strip)
+                pad.buttons = CoopRaceClockGame::OnPad(pad.buttons, s, SteadyMs(), CoopPauseTab::GameMenuUp());
                 return CoopEnemyFormsGame::OnPad(pad.buttons, s, SteadyMs());
             });
         // (a test's view, LICHII_COOP_TEST_STATE: the last pad that came with buttons, and what the game got of it)
