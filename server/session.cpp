@@ -4549,6 +4549,46 @@ bool Session::one_owner_fight(Object& o, ConnectionId owner, std::uint64_t now_u
   return o.one_owner_fight != 0;
 }
 
+std::optional<ConnectionId> Session::floor_taker(Object& o, ConnectionId owner, std::uint64_t now_us) {
+  // Heights in metres, from the game in the story arena: its floor 171.1, a ledge 169, the floor below 156.6.
+  // Below and on are apart, so a Link in the air between them is neither.
+  constexpr float kBelowY = 165.0f;
+  constexpr float kOnY = 168.0f;
+  const auto fresh = [&](const Connection& c) {
+    return c.position && !(now_us > c.position_at && now_us - c.position_at > config_.position_stale_us);
+  };
+  const auto oc = connections_.find(owner);
+  const bool below = config_.boss_lower_floor_us != 0 && o.actor == "Enemy_DungeonBoss_Ganondorf" &&
+                     oc != connections_.end() && has_loaded(owner, o) && fresh(oc->second) &&
+                     oc->second.position->y < kBelowY;
+  if (!below) {
+    o.below_since = 0;
+    return std::nullopt;
+  }
+  if (o.below_since == 0 || o.below_owner != owner) {
+    o.below_since = stamp(now_us);
+    o.below_owner = owner;
+  }
+  if (now_us - o.below_since < config_.boss_lower_floor_us || mid_attack(o, now_us) || boss_finishing(o)) {
+    return std::nullopt;
+  }
+  std::optional<ConnectionId> best;
+  double best_distance = std::numeric_limits<double>::max();
+  for (ConnectionId id : o.present) {
+    if (id == owner || !has_loaded(id, o) || o.unready.contains(id)) continue;
+    const Connection& c = connections_.at(id);
+    if (busy(c) || unfit_owner(c, now_us) || unfit_fight_owner(c, now_us) || !fresh(c) || c.position->y < kOnY) {
+      continue;
+    }
+    const double d = distance_to(c, o, now_us).value_or(std::numeric_limits<double>::max());
+    if (!best || d < best_distance) {
+      best = id;
+      best_distance = d;
+    }
+  }
+  return best;
+}
+
 bool Session::begun_fight(const Object& root) const { return config_.boss_one_owner && root.one_owner_fight != 0; }
 
 bool Session::unfit_owner(const Connection& c, std::uint64_t now_us) const {
@@ -5576,6 +5616,21 @@ void Session::run_ownership(std::uint64_t now_us) {
     // design-boss-owner-model-0144 P1a (boss_one_owner): once a boss's fight began, only the unfit rule below (and
     // its owner leaving) moves it; the first-pick rules (unready, pre-battle finder, grab, near) are off.
     const bool fought = one_owner_fight(o, owner, now_us);
+    // A449: the owner's Link on the floor below, another player up on the arena floor (never an unfit owner's case,
+    // which the rule below handles at once).
+    if (fought && !owner_cut && !unfit_owner(oc, now_us) && !unfit_fight_owner(oc, now_us)) {
+      if (const auto taker = floor_taker(o, owner, now_us)) {
+        o.candidate.reset();
+        const std::uint8_t below_number = oc.number;
+        const std::uint8_t taker_number = connections_.at(*taker).number;
+        if (ask_handover(oid, o, *taker, now_us, "its owner is on the floor below its arena (A449)")) {
+          log("boss floor: " + o.actor + ": player " + std::to_string(below_number) + " below the arena floor " +
+              std::to_string(config_.boss_lower_floor_us / 1'000'000) + " s, player " + std::to_string(taker_number) +
+              " on it takes the boss");
+          continue;
+        }
+      }
+    }
     if (unfit_owner(oc, now_us) || ((o.boss || in_fight(o, now_us)) && unfit_fight_owner(oc, now_us)) || owner_cut) {
       if (config_.boss_one_owner && o.boss) {
         if (keeps_busy(o, oc, owner_cut, now_us)) {

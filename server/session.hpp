@@ -510,6 +510,11 @@ struct SessionConfig {
   // over until phase 3 (logged 'stun exception'). false (coop_server --boss-one-owner off): turns and rotations as
   // before.
   bool boss_one_owner = true;
+  // A449: Ganondorf attacks nobody while his owner's Link is on the floor under his arena (the floor tiles break),
+  // the game's own rule for its one Link. With another player up on the arena floor that leaves them unattacked, so
+  // once a fight began and the owner has been below this long, the boss goes to the player on the floor (one
+  // hand-over reason more, under boss_one_owner). 0: never.
+  std::uint64_t boss_lower_floor_us = 5'000'000;
   // design-boss-owner-model-0144 P4 (rule 5): a boss's own parts (object_group::own_owner: Morpha's tentacles, Bongo
   // Bongo's hands, Barinade's parts, Twinrova's sisters) follow their root's owner as its plain parts do, so one game
   // runs the whole boss; a part mid-attack (a grab, a slam) ends it first, and one the root's owner has not loaded
@@ -1579,6 +1584,10 @@ class Session {
       std::string why;
     };
     std::optional<StunRetry> stun_retry;
+    // A449 (boss_lower_floor_us): since when the owner `below_owner`'s Link has stood on the floor below the boss's
+    // arena; 0: it does not.
+    std::uint64_t below_since = 0;
+    ConnectionId below_owner = 0;
     // Boss turns (boss_turn_us): when its current fight began; 0: not in one.
     std::uint64_t fight_began = 0;
     // fix-528 phase 1: a boss root's fight, for its `boss fight:` line (every boss_fight_line_us while it changes, and
@@ -2001,6 +2010,8 @@ class Session {
   bool has_loaded(ConnectionId id, const Object& o) const;
   // Metres from the player's Link to the object; none when either place is
   // not known or the player's is stale.
+  // A449: the player the boss `o` goes to because its owner's Link is below its arena floor; unset: it stays.
+  std::optional<ConnectionId> floor_taker(Object& o, ConnectionId owner, std::uint64_t now_us);
   std::optional<double> distance_to(const Connection& c, const Object& o,
                                     std::uint64_t now_us) const;
   // The player's Link is known in `scene` (non-empty): its scene is that

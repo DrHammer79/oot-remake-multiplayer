@@ -19135,3 +19135,80 @@ TEST_CASE("area conditions: a DAMAGE area cause goes to the owner only, never a 
     CHECK(h.session.object_owner(placed(7)) == owned(1, 0));
   }
 }
+
+// A449: Ganondorf's floor tiles break. His owner's Link on the floor below, he attacks nobody (the game's own rule for
+// one Link), so a player still up on the arena floor takes him over.
+namespace {
+void floor_steps(OwnerHarness& h, float y1, float y2, std::uint64_t for_us) {
+  for (std::uint64_t t = 0; t < for_us; t += 250'000) {
+    for (ConnectionId id : {1, 2}) {
+      PlayerSample s = standing("Field", static_cast<float>(id * 5));
+      s.position->y = id == 1 ? y1 : y2;
+      h.receive(id, s, kChannelPlayerSamples);
+    }
+    h.run(250'000);
+  }
+}
+constexpr float kArena = 171.1f;
+constexpr float kLower = 156.6f;
+}  // namespace
+
+TEST_CASE("A449: an owner below Ganondorf's arena floor for 5 s gives him to the player on it") {
+  std::vector<std::string> lines;
+  TableHarness h("Enemy_DungeonBoss_Ganondorf", one_owner_config(), &lines);
+  floor_steps(h, kArena, kArena, kSecond);  // the fight
+  floor_steps(h, kLower, kArena, 4 * kSecond);
+  CHECK(h.root_asks(1).empty());
+  floor_steps(h, kLower, kArena, 2 * kSecond);
+  REQUIRE(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  CHECK(said(lines, "boss floor: Enemy_DungeonBoss_Ganondorf: player 1 below the arena floor 5 s, player 2 on it "
+                    "takes the boss"));
+  h.answer(1, 0);
+  CHECK(h.session.object_owner(placed(7)) == owned(2, 1));
+  floor_steps(h, kArena, kArena, 8 * kSecond);  // back up: it stays with its new owner
+  CHECK(h.root_asks(2).empty());
+}
+
+TEST_CASE("A449: the floor rule leaves the boss alone where it has no reason to move") {
+  const auto none = [](const char* actor, SessionConfig config, float y1, float y2) {
+    TableHarness h(actor, std::move(config));
+    floor_steps(h, kArena, kArena, kSecond);
+    floor_steps(h, y1, y2, 8 * kSecond);
+    return h.root_asks(1).empty();
+  };
+  CHECK(none("Enemy_DungeonBoss_Ganondorf", one_owner_config(), kLower, kLower));  // both below
+  CHECK(none("Enemy_DungeonBoss_Ganondorf", one_owner_config(), 169.0f, kArena));  // the ledge
+  CHECK(none("Enemy_DungeonBoss_Morpha", one_owner_config(), kLower, kArena));     // no lower floor
+  SessionConfig off = one_owner_config();
+  off.boss_lower_floor_us = 0;
+  CHECK(none("Enemy_DungeonBoss_Ganondorf", off, kLower, kArena));
+}
+
+TEST_CASE("A449: a short fall starts the 5 s anew, a downed player takes no boss, an attack ends first") {
+  {
+    TableHarness h("Enemy_DungeonBoss_Ganondorf", one_owner_config());
+    floor_steps(h, kArena, kArena, kSecond);
+    for (int i = 0; i < 3; ++i) {
+      floor_steps(h, kLower, kArena, 3 * kSecond);
+      floor_steps(h, kArena, kArena, kSecond);
+    }
+    CHECK(h.root_asks(1).empty());
+  }
+  {
+    TableHarness h("Enemy_DungeonBoss_Ganondorf", one_owner_config());
+    floor_steps(h, kArena, kArena, kSecond);
+    h.receive(2, DbnoStatus{0, DbnoState::downed, 400, 0, 0, 50}, kChannelSession);
+    floor_steps(h, kLower, kArena, 8 * kSecond);
+    CHECK(h.root_asks(1).empty());
+  }
+  {
+    TableHarness h("Enemy_DungeonBoss_Ganondorf", one_owner_config());
+    floor_steps(h, kArena, kArena, kSecond);
+    h.receive(1, ObjectSample{0, placed(7), 0, attack_state(11, true)}, kChannelObjectSamples);
+    floor_steps(h, kLower, kArena, 7 * kSecond);
+    CHECK(h.root_asks(1).empty());
+    h.receive(1, ObjectSample{0, placed(7), 0, attack_state(11, false)}, kChannelObjectSamples);
+    floor_steps(h, kLower, kArena, kSecond);
+    CHECK(h.root_asks(1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  }
+}
