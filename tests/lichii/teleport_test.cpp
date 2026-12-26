@@ -2042,6 +2042,15 @@ TEST_CASE("unstuck: never out of a no-escape box, with no boss yet to the spot w
         }
     }
     CHECK(rooms >= 16);
+    // Just inside Morpha's door: her box holds us there, the room's circle does not reach it.
+    const auto safety = [](std::uint32_t h) {
+        return h == 0x560a64afu ? std::optional<std::uint32_t>(coop::host::flag_hash("Step07_1_Safety")) : std::nullopt;
+    };
+    UnstuckIn door = Free("WaterTemple", -4.5f, 131.4f, -69.7f);
+    door.local.fight_box = CoopQuests::BoxAround(safety, "WaterTemple", -4.5f, 131.4f, -69.7f);
+    REQUIRE(door.local.fight_box != nullptr);
+    door.local.boss_made = door.boss_made = false;
+    CHECK(Plan(door).starts);
     // The Iron Knuckle's fight shares Twinrova's box: not past him into her room.
     const auto step08 = [](std::uint32_t h) {
         return h == 0x19189e9du ? std::optional<std::uint32_t>(coop::host::flag_hash("Step08")) : std::nullopt;
