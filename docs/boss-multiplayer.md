@@ -298,9 +298,9 @@ except the split shots below.
 Not run in a game yet. With "Multiplayer fights" on and another player near, a friend's hit on the ReDead or Gibdo whose scream froze you, or on the ReDead, Gibdo or Dead Hand's hand that holds you, frees you, and none of them freezes or grabs you again for 5 s. Mashing the buttons works as ever.
 
 - **It runs in the held player's game** (`CoopFriendFrees`, `lichii/hook/coop_friend_frees.{h,cpp}`): the Link is frozen there, and the enemy that grabs him is run there. No message of its own.
-- **The scream**: our Link runs InterruptSleepParalysis (239). The one that screamed is the nearest ReDead or Gibdo within 8 m, one playing `Shout` first. A frozen Link hits nothing, so when it loses life a friend hit it (a bomb he laid before counts too). Our Link's Wait is asked, by the way that ends a stun (`CoopPvpStunGame::Wake`), again every 150 ms while he is still frozen. For 5 s his own 239 is answered as taken.
-- **The grab** (BasicAttack 112): the friend's hit goes in through the holder's invincibility if it has one, so its own reaction ends the grab. If it still grabs 250 ms later, its next ask becomes a Wait. For 5 s a new 112 is answered as a busy slot.
-- **To see in a game**: whether a holder takes no hit while it holds, whether the Wait ends the freeze at once, and how the let-go looks.
+- **The scream**: our Link runs InterruptSleepParalysis (239). The one that screamed is the nearest ReDead or Gibdo within 8 m, one playing `Shout` first. A frozen Link hits nothing, so when it loses life a friend hit it (a bomb he laid before counts too: any life it loses does; with several ReDeads near, the wrong one may be taken for the screamer). Our Link's Wait is asked, by the way that ends a stun (`CoopPvpStunGame::Wake`), again every 150 ms while he is still frozen. For 5 s his own 239 is answered as taken.
+- **The grab** (BasicAttack 112): the friend's hit goes in through the holder's invincibility if it has one, so its own reaction ends the grab. If it still grabs 250 ms later, its next ask becomes a Wait. For 5 s a new 112 is answered as a busy slot. All this also starts at one that runs its grab within 2.5 m and has not caught the player yet.
+- **To see in a game**: whether a holder takes no hit while it holds, whether its AI asks 112 again while it runs it (only then does the Wait come), whether the Wait ends the freeze at once, and how the let-go looks.
 
 ## Who each boss attack goes at (read-150-boss-aim-0141, issue #150, code read of dev 60c7d44af; sisters row after build-bpt-4, 6b9ec6c9f)
 
