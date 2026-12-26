@@ -3,6 +3,7 @@
 
 #include "coop_body_count.h"  // row 953: our live puppets, strays and untracked actors
 #include "coop_mem_probe.h"   // fix-puppet-stray-storm-low-memory-0152: kLowMb / kRearmMb
+#include "coop_fresh.h"  // FightAreaM: a fight place older than its time AND many presents
 #include "coop_freeze_watch.h"  // fix-native-adopt-freeze-0144
 #include "coop_camera.h"
 #include "coop_cloth.h"
@@ -24,6 +25,7 @@
 #include "coop_carried_pose.h"
 #include "coop_dbno_body.h"  // rca-epona-seat-rider-floats-0144: CoopDbnoBody::Riding (the horse commands)
 #include "coop_boss_shield.h"  // fix-twinrova-0140: each player's Mirror Shield state
+#include "coop_aim_leave.h"  // fix-phantom-ganon-rally-0152
 #include "coop_boss_aim.h"  // fix-morpha-stuck-0153: InWaterBits
 #include "coop_boss_native.h"  // row 312 r5: the BSA action verbs (our Link's lift)
 #include "coop_pvp_native.h"
@@ -34,6 +36,7 @@
 #include "coop_spawn.h"  // row 343: CastFieldStandIn, PushFieldCast
 #include "coop_platform_carry.h"
 #include "coop_status.h"  // design-enemy-status-looks P0c: the bodies line
+#include "coop_torch_flame.h"  // fix-trial-torch-burns-shield-0153: RefuseFire
 #include "coop_rogue_aura_call.h"  // design-trial-upgrade-aura-0144 P2: their upgrade looks on their body
 
 #include <algorithm>
@@ -634,6 +637,7 @@ std::optional<Call> Director::Step(Guest& guest, bool after_call, std::uint64_t 
         KeepSlotsSeen();
         late_player_left_.store(LatePlayerNow());  // (a create timing out later in this frame: WatchLate)
         PoseFrame(guest, now_ms);
+        RefuseShieldFire(guest);
         if (as_vars_probe_on_) {
             AsVarsProbeFrame(guest, now_ms);
         }
@@ -1500,6 +1504,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     }
                 }
                 slot.model_checked = !IsTunicActor(slot.actor_name);
+                own_look_timeouts_.erase({slot.actor_name, slot.number});  // (in a row only)
                 if (IsLookCopy(slot.actor_name)) look_made_ = true;  // fix-fairy-no-pack-0142
                 {
                     // design-no-pack-visible-players-0143: a stand-in made zeroes its age's counts; a pack body of an
@@ -1569,7 +1574,13 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                 // Twice for the same actor, and only while no tunic puppet has
                 // spawned yet: slow loads in a heavy scene must not cost a
                 // working pack its colours.
-                if (counts && IsTunicActor(slot.actor_name) && !tunic_proven_ &&
+                // fix-character-puppet-refused-0152: another tunic puppet's spawn says nothing about a character's or
+                // a custom model's own actor: twice for the same player is its failure, proven or not.
+                if (IsOwnLookPuppet(slot.actor_name)) {
+                    if (counts && ++own_look_timeouts_[{slot.actor_name, slot.number}] >= kOwnLookTimeouts) {
+                        OwnLookFails(slot, "not made " + std::to_string(kOwnLookTimeouts) + " times in a row");
+                    }
+                } else if (counts && IsTunicActor(slot.actor_name) && !tunic_proven_ &&
                     ++tunic_timeouts_[slot.actor_name] == 2) {
                     TunicFails(slot.actor_name, "not made twice: the puppet pack has no tunic "
                                                 "colours (an older pack? run make-puppet-pack again)");
@@ -2701,13 +2712,24 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
                 break;
             }
         }
+        // fix-character-puppet-refused-0152 (auto-257f00b5: CoopPuppet_Child_C004): a character's or a custom model's
+        // puppet the game keeps refusing falls to the next body down whether or not a tunic puppet was proven: that
+        // proof is the colours', and a refused character was asked for ever (only a fairy and a name tag showed).
+        if (IsOwnLookPuppet(slot.actor_name) && slot.refused >= OwnLookRefusals(slot.actor_name)) {
+            OwnLookFails(slot, "refused " + std::to_string(slot.refused) + " times");
+            // (a carry twin's count goes on with its copy, as after CarryFails; any other body starts its own)
+            if (!IsCarryActor(slot.actor_name)) slot.refused = 0;
+            slot.retry_ms = now_ms;  // the next body down at once
+            break;
+        }
         // A tunic actor the game keeps refusing is not in its ActorInfo: an
         // older puppet pack without the colours (Hookshot proof 3: the pairs
         // had the pack from before the tunics, CoopPuppet_Child_Blue refused
         // for good, so no puppet at all). The plain puppet then, as after two
         // create timeouts. Only while no tunic puppet has spawned: refusals
         // during a load must not cost a working pack its colours.
-        if (IsTunicActor(slot.actor_name) && !tunic_proven_ && slot.refused == kRefusedTunicFallback) {
+        if (IsTunicActor(slot.actor_name) && !IsOwnLookPuppet(slot.actor_name) && !tunic_proven_ &&
+            slot.refused == kRefusedTunicFallback) {
             TunicFails(slot.actor_name, "refused " + std::to_string(kRefusedTunicFallback) +
                                             " times: the puppet pack has no tunic colours (an older pack? run "
                                             "make-puppet-pack again)");
@@ -3355,6 +3377,11 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         // Row 445: a PvP mode change (downed / up again) keeps this actor drawn while its spare is made (FreshCopies).
         if (!PvpHold(slot, t, input_.scene) && !KindSwapping(slot) && (t == nullptr || t->actor != slot.actor_name ||
                                                  input_.scene != slot.scene || slot.remake)) {
+            // fix-phantom-ganon-rally-0152: a boss aims at this copy: he goes at another player first (coop_aim_leave.h).
+            if (slot.native && input_.scene == slot.scene &&
+                CoopAimLeave::TheLeaving().Hold(slot.actor, CoopAimLeave::NowMs())) {
+                return std::nullopt;
+            }
             // design-ocarina-songs-heard: its player's long Ocarina sounds stop before the copy goes (they play on
             // the game-wide Ocarina user, not on the copy: they would outlive it). Asked again until none sounds.
             if (auto c = OcarinaLongCall(slot, nullptr, guest, now_ms)) return c;
@@ -6151,6 +6178,28 @@ std::uint64_t Director::PieceIn(Slot& slot, Guest& guest, std::uint32_t s) const
         return 0;
     }
     return piece;
+}
+
+// The shield on another player's body is the game's own item actor, with its own AI and chemistry: near a fire in OUR
+// world the wooden one caught, burned up and its AI (Weapon_Shield_Deku.root.ainb BurnOutShieldDeku) told OUR player
+// "Your Deku Shield burned up", though neither player lost one (a Trial shrine, run live-r2-1347). It burns away a
+// frame after it catches (FixedBurningDuration 1), so it must not catch: asked every frame, any shield (the metal ones
+// do not burn). A local co-op player's real Player wears a real shield: left alone.
+void Director::RefuseShieldFire(Guest& guest) {
+    constexpr int kShield = kGearSlots[1];
+    static_assert(kShield == 4);
+    for (Slot& slot : slots_) {
+        if (slot.phase != Phase::live || slot.actor == 0 || CoopStandIn::IsStandIn(slot.actor_name) ||
+            (slot.native && !RemoteNative(slot))) {
+            continue;
+        }
+        const std::uint64_t piece = PieceIn(slot, guest, static_cast<std::uint32_t>(kShield));
+        if (piece == 0 || CoopTorchFlame::RefuseFire(guest, piece) == 0) continue;
+        if (slot.fireproof_shield != piece) {
+            slot.fireproof_shield = piece;
+            Say("P" + std::to_string(slot.number) + " shield " + Hex(piece) + " takes no fire in our game");
+        }
+    }
 }
 
 void Director::Park(Slot& slot, Guest& guest, const Vec3& position, std::uint64_t now_ms) {
@@ -9676,7 +9725,9 @@ Gear GearOf(const coop::protocol::Equipment& e) {
 
 namespace {
 void FightPlanStarts();                                   // design-boss-target-all-0151 T1 (below)
-void FightCandidateIs(std::uint8_t number, const Vec3& place);
+void FightCandidateIs(std::uint8_t number, const Vec3& place, bool for_bosses);
+void FightOutIs(std::uint8_t number, const char* why);
+bool AimedPlayer(std::uint8_t number);                    // SetAimedPlayers (below)
 struct FightTally {
     bool in = false;
     std::uint32_t kept = 0, near = 0, other = 0, live = 0;
@@ -9784,10 +9835,13 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         // (NativeKept), never deleted and made again for every short event (the Kakariko gate: ~20 a session).
         const bool native_ok = NativeKept(r);
         bool native = NativeShows(r, show, why);
+        const bool not_carried = native;  // (no hold of our Link or of a third player, no ride: NativeShows)
         const char* park_why = "";  // why the real Player is parked, when `why` (the show state) says none
         if (!native) park_why = "the real Player is not the body shown here";
         bool action_park = false;  // design-boss-target-all-0151 T1: parked only for their action (FightKeep may keep it)
         bool lift_park = false;
+        bool lift_reach_park = false;  // (not the seat's: carrying our Link)
+        bool seat_carried = false;  // fix-meg-height-0152: it carries our Link (the seat ride): parked as before
         if (r.number >= 1 && r.number < 32) {
             MovesHold& h = moves_hold_[r.number];
             // Row 312 (lift-child-312): the real Player has no Lift prompt and no LiftableRef (native_copy.py: it is
@@ -9830,6 +9884,8 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
                 native = false;
                 park_why = seat_carrier ? "carrying our Link" : "within lift reach of our Link";
                 lift_park = true;
+                lift_reach_park = !seat_carrier;
+                seat_carried = seat_carrier;
             }
             // Row 431 (owner rc0130 7c3cbe93f: "puppet poses/animations only sync once I get really close"). Their
             // real Player takes no bones that show (rows 435/436's writes on a holder read 'kept 60' every second
@@ -9949,8 +10005,9 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
                 return NoLiftActor(actor);  // its lift pieces are dropped here (Director::LiftDropped)
             }
             if (!carry_off_ && !IsNoLiftActor(actor) &&
-                std::binary_search(settings_.carry_actors.begin(), settings_.carry_actors.end(), CarryActor(actor))) {
-                return CarryActor(actor);  // row 7: Ruto's carried pose (Director::CarryFails: back to the copy)
+                std::binary_search(settings_.carry_actors.begin(), settings_.carry_actors.end(), CarryActor(actor)) &&
+                std::find(failed_tunics_.begin(), failed_tunics_.end(), CarryActor(actor)) == failed_tunics_.end()) {
+                return CarryActor(actor);  // row 7: Ruto's carried pose (Director::CarryFails, OwnLookFails: back to the copy)
             }
             return actor;
         };
@@ -9993,10 +10050,29 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             const bool parked = t.native_parked && !t.donor.empty();
             // (review B1: never while a cutscene, a hold, a ride, lift reach or a carry parks them: those park as before)
             const bool plain_show = show == Show::show && (*why == '\0' || std::string_view(why) == "ocarina");
+            const bool aimed = AimedPlayer(r.number);  // (NEXT2-274: an enemy of ours goes at that body)
             t.fight_keep = settings_.fight_keep && parked && plain_show && action_park && !lift_park &&
-                           FightKeep(area.has_value(), area.value_or(0.0f), ours);
-            if (CoopNativePlayer::IsPlayerActor(t.actor) && plain_show && (!parked || t.fight_keep)) {
-                FightCandidateIs(r.number, r.position);  // a body a boss may aim at stands at their place
+                           FightKeep(aimed || area.has_value(), aimed ? 0.0f : area.value_or(0.0f), ours);
+            const bool for_bosses = !parked || t.fight_keep;
+            if (!for_bosses && settings_.fight_keep && plain_show && not_carried && (action_park || lift_reach_park) &&
+                (!lift_park || lift_reach_park)) {
+                t.fight_keep = FightKeepHelpers(FightHelpers(), area.has_value(), area.value_or(0.0f));
+            }
+            const bool candidate = !parked || t.fight_keep;
+            // fix-meg-height-0152: the copy a boss of ours holds by its own search (Meg) is not lifted for any reason
+            // but a carry or a ride (near our Link, lift reach, a cutscene, a hide): she goes where it goes. It is no
+            // new candidate of a boss we steer.
+            const bool carried = seat_carried || std::string_view(why) == "riding" ||
+                                 g_game_holds.load(std::memory_order_relaxed) == r.number ||
+                                 (g_third_lifted.load(std::memory_order_relaxed) & (1u << r.number)) != 0;
+            t.fight_held = settings_.fight_keep && !carried && !t.donor.empty() && FightHeld(r.number);
+            if (parked && FightKeep(area.has_value(), area.value_or(0.0f), ours, t.fight_held) && t.fight_held) {
+                t.fight_keep = true;
+            }
+            if (CoopNativePlayer::IsPlayerActor(t.actor) && plain_show && candidate) {
+                FightCandidateIs(r.number, r.position, for_bosses);  // a body an enemy may aim at stands at their place
+            } else {
+                FightOutIs(r.number, *why ? why : *park_why ? park_why : "no real Player body");
             }
             FightTally& f = g_fight_tally[r.number];
             const bool in_area = area && *area <= kFightKeepAreaM && CoopNativePlayer::IsPlayerActor(t.actor);
@@ -10291,6 +10367,7 @@ void Planner::CapNatives(Input& in) {
         t.donor.clear();  // the donor's copy IS the body now
         t.native_parked = false;
         t.fight_keep = false;
+        t.fight_held = false;
         t.look_key = 0;
         t.park_why = "";
     }
@@ -10989,7 +11066,14 @@ std::string Planner::ActorFor(bool adult, std::optional<std::uint32_t> color, st
         const auto failed = [this](const std::string& n) {
             return std::find(failed_tunics_.begin(), failed_tunics_.end(), n) != failed_tunics_.end();
         };
-        return !failed(name) && !(pvp && failed(CoopPvpNative::PvpActor(name)));
+        // fix-character-puppet-refused-0152: a dropped lift is shown on its no-lift twin (Plan's twins): that twin
+        // failing too is this body's failure.
+        const std::string shown = pvp ? CoopPvpNative::PvpActor(name) : name;
+        if (std::find(failed_lifts_.begin(), failed_lifts_.end(), shown) != failed_lifts_.end() &&
+            failed(NoLiftActor(shown))) {
+            return false;
+        }
+        return !failed(name) && !(pvp && failed(shown));
     };
     // design-custom-models-0145: the custom model they wear, when THIS pack has the same files (the same hash): its real
     // Player copy CoopNative_<Age>_Skin_<id> where a real Player may be (phase 3: the pack made one, a model-only model
@@ -11117,8 +11201,42 @@ void Director::CarryFails(const std::string& actor, const std::string& who, cons
 void Director::TunicFails(const std::string& actor, const std::string& why) {
     std::lock_guard lock(tunic_mutex_);
     if (tunic_failed_.insert(actor).second) {
-        Say(actor + " " + why + "; that colour shows as the plain puppet from now on");
+        Say(actor + " " + why +
+            (IsOwnLookPuppet(actor) ? "; that character or model shows as its colour's or the plain puppet from now on"
+                                    : "; that colour shows as the plain puppet from now on"));
     }
+}
+
+bool Director::IsOwnLookPuppet(std::string_view actor) {
+    return IsCharacterActor(actor) || (IsTunicActor(actor) && actor.find("_Skin_") != std::string_view::npos);
+}
+
+int Director::OwnLookRefusals(const std::string& actor) const {
+    // (a carry twin only while the pose is known to work: before that CarryFails turns it off at the same count)
+    if (IsCarryActor(actor) && carry_made_) return kRefusedFast;
+    if (lift_taken_.count(actor) != 0) return kRefusedTunicFallback;  // (it works here: a passing refusal is waited out)
+    std::lock_guard lock(tunic_mutex_);
+    return own_look_fails_.count(actor) != 0 ? kRefusedFast : kRefusedTunicFallback;
+}
+
+void Director::OwnLookFails(const Slot& slot, const std::string& why) {
+    const std::string& actor = slot.actor_name;
+    own_look_timeouts_.erase({actor, slot.number});  // (the next try counts its own from 0)
+    std::lock_guard lock(tunic_mutex_);
+    if (!tunic_failed_.insert(actor).second) return;
+    // One the game made this session is known to work: its failures (a slow load, no memory in a heavy scene) never
+    // reach the session's limit, so it always comes back at a zone load.
+    const bool made_before = lift_taken_.count(actor) != 0;
+    int& fails = own_look_fails_[actor];
+    if (!made_before || fails < kNativeStrikes - 1) ++fails;
+    Say("P" + std::to_string(slot.number) + " " + actor + " " + why + "; " +
+        (IsCarryActor(actor)       ? "it shows as its copy without the carried pose "
+         : IsCharacterActor(actor) ? "that character shows as its colour's or the plain puppet "
+                                   : "that custom model shows as the player's puppet without it ") +
+        (made_before               ? std::string("until our next zone load (the game made it earlier this session)")
+         : fails >= kNativeStrikes ? "for the rest of the session (" + std::to_string(fails) + " failures)"
+                                 : "until our next zone load (failure " + std::to_string(fails) + " of " +
+                                       std::to_string(kNativeStrikes) + " this session)"));
 }
 
 // G4: a character's real Player that fails (not made, refused, a failed probe, does not follow) ends only that copy:
@@ -11291,6 +11409,18 @@ void Director::RetryNativeCharacters(bool all) {
         }
         it = native_character_fails_.erase(it);
     }
+    // fix-character-puppet-refused-0152: the characters' and custom models' puppets too. Their counts stay until a new
+    // session (OwnLookFails: kNativeStrikes failures; a second try is given up sooner, OwnLookRefusals).
+    for (const auto& [actor, fails] : own_look_fails_) {
+        if ((all || fails < kNativeStrikes) && tunic_failed_.erase(actor) != 0) {
+            Say(actor + " (a character's or custom model's puppet) tried again" +
+                std::string(all ? " (a new session)" : " (our zone loaded)"));
+        }
+    }
+    if (all) {
+        own_look_fails_.clear();
+        own_look_timeouts_.clear();
+    }
 }
 
 namespace {
@@ -11390,6 +11520,17 @@ void OnEvent(const coop::net::Event& event) {
         return;
     }
     using coop::net::EventKind;
+    // fix-twinrova-reenter-charge-0152 (coop_boss_shield.h): who can finish a Mirror Shield cycle.
+    if (event.kind == EventKind::disconnected) {
+        CoopBossShield::TheTable().Clear();
+    } else if (event.kind == EventKind::player_left) {
+        CoopBossShield::TheTable().Forget(event.player);
+    } else if (event.kind == EventKind::player_status) {
+        CoopBossShield::TheTable().SetStatus(event.player, event.status_flags);
+    } else if (const auto* dbno = std::get_if<coop::protocol::DbnoStatus>(&event.message);
+               event.kind == EventKind::message && dbno != nullptr) {
+        CoopBossShield::TheTable().SetDown(dbno->player_number, dbno->state != coop::protocol::DbnoState::up);
+    }
     if (g_director && (event.kind == EventKind::disconnected || event.kind == EventKind::welcomed ||
                        event.kind == EventKind::reconnected)) {
         g_director->ResetNativeTimeouts(~0u);   // a new session: every player's count from 0
@@ -12358,25 +12499,49 @@ std::uint32_t UnfightablePlayers() { return g_unfightable.load(std::memory_order
 
 // design-boss-target-all-0151 T1 (FIGHT KEEP): the boss walk's fight places, the plan's candidate places.
 namespace {
-constexpr std::int64_t kFightPlacesMs = 1000;  // older: no fight (the walk stopped: a load, no boss of anyone's here)
+constexpr std::uint64_t kFightPlacesMs = 1000;  // older: no fight (the walk stopped: a load, no boss of anyone's here)
 std::mutex g_fight_mutex;
 std::vector<Vec3> g_fight_places;
-std::chrono::steady_clock::time_point g_fight_set{};
+bool g_fight_helpers = false;
+CoopFresh::Stamp g_fight_set;  // (not by the clock alone: a game that stood still for a second is still in its fight)
+std::uint64_t FightNowMs() {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                          std::chrono::steady_clock::now().time_since_epoch())
+                                          .count());
+}
+std::uint32_t g_fight_held = 0;  // FightHeld, as old as the places
+std::uint32_t g_aimed_players = 0;  // SetAimedPlayers
+std::chrono::steady_clock::time_point g_aimed_set{};
 // The plan under way writes 'pending'; the next plan's start hands it out as 'published' (the last whole plan).
 std::array<std::optional<Vec3>, coop::protocol::kMaxPlayers + 1> g_fight_pending{};
 std::array<std::optional<Vec3>, coop::protocol::kMaxPlayers + 1> g_fight_published{};
+// (a place for the bosses too, not for the small enemies alone)
+std::array<bool, coop::protocol::kMaxPlayers + 1> g_fight_pending_boss{}, g_fight_published_boss{};
+std::array<std::atomic<const char*>, coop::protocol::kMaxPlayers + 1> g_fight_out{};  // FightOutWhy
 }  // namespace
 
-void SetFightPlaces(std::vector<Vec3> places) {
+void SetFightPlaces(std::vector<Vec3> places, std::uint32_t held, bool helpers) {
     std::lock_guard lock(g_fight_mutex);
+    g_fight_helpers = helpers;
     g_fight_places = std::move(places);
-    g_fight_set = std::chrono::steady_clock::now();
+    g_fight_held = held;
+    g_fight_set.Set(FightNowMs());
+}
+
+void SetAimedPlayers(std::uint32_t bits) {
+    std::lock_guard lock(g_fight_mutex);
+    g_aimed_players = bits;
+    g_aimed_set = std::chrono::steady_clock::now();
+}
+
+bool FightHeld(std::uint8_t number) {
+    std::lock_guard lock(g_fight_mutex);
+    return number < 32 && (g_fight_held >> number & 1u) != 0 && !g_fight_set.Old(FightNowMs(), kFightPlacesMs);
 }
 
 std::optional<float> FightAreaM(const Vec3& at) {
     std::lock_guard lock(g_fight_mutex);
-    if (g_fight_places.empty() ||
-        std::chrono::steady_clock::now() - g_fight_set > std::chrono::milliseconds(kFightPlacesMs)) {
+    if (g_fight_places.empty() || g_fight_set.Old(FightNowMs(), kFightPlacesMs)) {
         return std::nullopt;
     }
     std::optional<float> best;
@@ -12387,11 +12552,26 @@ std::optional<float> FightAreaM(const Vec3& at) {
     return best;
 }
 
-std::optional<Vec3> FightCandidatePlace(std::uint8_t number) {
+bool FightHelpers() {
+    std::lock_guard lock(g_fight_mutex);
+    return g_fight_helpers;
+}
+
+const char* FightOutWhy(std::uint8_t number) {
+    const char* why = number < g_fight_out.size() ? g_fight_out[number].load(std::memory_order_relaxed) : nullptr;
+    return why ? why : "no plan of them yet";
+}
+
+std::optional<Vec3> FightCandidatePlace(std::uint8_t number, bool helper) {
     std::lock_guard lock(g_fight_mutex);
     if (number >= g_fight_published.size()) return std::nullopt;
     if (number < 32 && (g_fight_not_put.load(std::memory_order_relaxed) >> number & 1u) != 0) return std::nullopt;
+    if (!helper && !g_fight_published_boss[number]) return std::nullopt;
     return g_fight_published[number];
+}
+
+bool FightNotPut(std::uint8_t number) {
+    return number < 32 && (g_fight_not_put.load(std::memory_order_relaxed) >> number & 1u) != 0;
 }
 
 void NoteFightKeepPut(std::uint8_t number, bool not_put) {
@@ -12417,10 +12597,21 @@ void FightPlanStarts() {
     std::lock_guard lock(g_fight_mutex);
     g_fight_published = g_fight_pending;
     g_fight_pending.fill(std::nullopt);
+    g_fight_published_boss = g_fight_pending_boss;
 }
-void FightCandidateIs(std::uint8_t number, const Vec3& place) {
+bool AimedPlayer(std::uint8_t number) {
     std::lock_guard lock(g_fight_mutex);
-    if (number < g_fight_pending.size()) g_fight_pending[number] = place;
+    return number < 32 && (g_aimed_players >> number & 1u) != 0 &&
+           std::chrono::steady_clock::now() - g_aimed_set <= std::chrono::milliseconds(kFightPlacesMs);
+}
+void FightCandidateIs(std::uint8_t number, const Vec3& place, bool for_bosses) {
+    std::lock_guard lock(g_fight_mutex);
+    if (number >= g_fight_pending.size()) return;
+    g_fight_pending[number] = place;
+    g_fight_pending_boss[number] = for_bosses;
+}
+void FightOutIs(std::uint8_t number, const char* why) {
+    if (number < g_fight_out.size()) g_fight_out[number].store(why, std::memory_order_relaxed);
 }
 }  // namespace
 
@@ -12557,7 +12748,9 @@ std::set<std::uint8_t> HideFormed(Input& input, const std::set<std::uint8_t>& fo
             // Their real Player: parked out of sight, not drawn, no input (Director::NativeParked); its donor stands in
             // as a copy of this target, so it is hidden too.
             t.native_parked = true;
-            t.fight_keep = false;  // (design-boss-target-all-0151 T1: a formed player's body is their Foe)
+            // (design-boss-target-all-0151 T1: a formed player's body is their Foe; fix-meg-height-0152: but a boss
+            // that took their Link before the swap still stands where that copy is)
+            t.fight_keep = t.fight_held;
             t.park_why = kFormHiddenWhy;
         }
     }

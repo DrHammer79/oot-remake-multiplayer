@@ -183,8 +183,64 @@ std::optional<Age> AgeOfScene(std::string_view scene) {
     return std::nullopt;
 }
 
+void LinkHome::Look(std::uint64_t now_us) {
+    const std::uint64_t since = now_us > asked_us_ ? now_us - asked_us_ : 0;
+    ++look_;
+    asked_us_ = now_us;
+    unasked_ = since >= kUnaskedUs;
+    now_us_ += std::min(since, kLookMostUs);
+}
+
+bool LinkHome::Here(std::string_view scene, std::uint64_t address, std::uint32_t id) {
+    if (address == 0 || id == 0) {
+        return false;  // (the known ones are kept: not read for a moment, he is no new Link when he is back)
+    }
+    auto it = std::find_if(seen_.begin(), seen_.end(), [&](const Seen& s) { return s.address == address && s.id == id; });
+    if (it == seen_.end()) {
+        constexpr std::size_t kMost = 8;  // (split screen has 4 at most, and a load's old ones beside the new)
+        if (seen_.size() >= kMost) {
+            seen_.erase(seen_.begin());
+        }
+        Seen s;
+        s.address = address;
+        s.id = id;
+        seen_.push_back(std::move(s));
+        it = std::prev(seen_.end());
+    } else {
+        const bool gone = look_ - it->look > kGoneLooks && now_us_ - it->at_us >= kGoneUs;
+        const bool unasked = it->look != look_ && unasked_;
+        if (gone || unasked) {
+            it->scene.clear();  // he came back: the scene named next is his
+            it->other.clear();
+        }
+    }
+    it->look = look_;
+    it->at_us = now_us_;
+    if (scene.empty()) {
+        it->other.clear();
+        return false;
+    }
+    if (it->scene.empty()) {
+        it->scene = std::string(scene);
+    }
+    if (it->scene == scene) {
+        it->other.clear();
+        return true;
+    }
+    if (it->other != scene) {
+        it->other = std::string(scene);
+        it->other_us = now_us_;
+    }
+    if (now_us_ - it->other_us < kStandsUs) {
+        return false;
+    }
+    it->scene = std::move(it->other);
+    it->other.clear();
+    return true;
+}
+
 void Grounded::Add(const Local& local, std::uint64_t now_us) {
-    if (!local.scene || !local.position || local.event) {
+    if (!local.scene || !local.position || local.event || local.not_here) {
         prev_.reset();
         return;
     }
@@ -220,15 +276,19 @@ Answer AnswerFor(const Local& local, const Grounded& grounded) {
     Answer a;
     if (!local.scene || !local.position || local.event) {
         a.reason = JoinRefuseReason::busy;
+        a.why = !local.scene ? "no scene read" : !local.position ? "no place read" : "an event runs";
         return a;
     }
     if (local.fighting) {
+        a.why = "a boss fight";
         a.reason = JoinRefuseReason::cannot_warp;
         return a;
     }
     const auto at = grounded.Last();
     if (!at || grounded.Scene() != *local.scene) {
         a.reason = JoinRefuseReason::busy;  // not stood still in this scene yet (just loaded, falling)
+        a.why = local.not_here ? "our Link is not this scene's (a load, or no Link)"
+                               : "our Link has not stood still in this scene yet";
         return a;
     }
     a.accept = true;
@@ -958,6 +1018,7 @@ void MapAsk::Want(std::string scene, std::string start, bool retry, std::uint64_
     busy_left_ = kBusyFrames;
     since_us_ = now_us;
     last_us_ = now_us;
+    menu_us_ = 0;
     form_ = AskForm::map_change;
     pending_.clear();
     pending_asked_ = false;
@@ -1048,6 +1109,17 @@ MapAsk::Act MapAsk::Tick(const Local& local, bool game, std::uint64_t now_us) {
         since_us_ = now_us;   // (the party's pause: nothing asked into it, and a game that stands still takes nothing)
         last_us_ = now_us;
         return Act::none;
+    }
+    if (!local.menu) {
+        menu_us_ = 0;
+    } else if (active() && game && local.link && !local.loading_banc) {
+        // A357: the event is refused, or waits, until the menu shuts: a player who reads a page does not lose the ask.
+        if (menu_us_ == 0) menu_us_ = now_us;
+        if (now_us - menu_us_ < Trip::kMenuWaitUs) {
+            since_us_ = now_us;
+            last_us_ = now_us;
+            return Act::none;
+        }
     }
     if (phase_ == Phase::held) {
         // No game, no Link or a load: held, nothing used up but the time (a run file's load, a scene's arrival).
