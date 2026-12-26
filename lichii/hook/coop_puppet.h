@@ -1156,6 +1156,7 @@ public:
     // The Link puppets' director runs the pose copy (coop_pose.h); others, such
     // as the fairies', do not.
     void SetPoseCopy(bool on) { pose_copy_ = on; }
+    void SetBodyBlend(bool on) { body_blend_ = on; }  // PlannerSettings::body_blend
     // Row 307: the AS variables probe (coop_as_vars.h, LICHII_COOP_AS_VARS_PROBE=1, reads only).
     void SetAsVarsProbe(bool on) { as_vars_probe_on_ = on; }
     // Row 319 (LICHII_COOP_DEBUG_VOICE, reads only): each puppet's and our Link's sound user name, what the
@@ -2396,6 +2397,8 @@ private:
     bool verbose_;
     bool anim_;
     bool pose_copy_ = false;
+    bool body_blend_ = true;
+    std::array<CoopSnap::BodyChange, std::size_t{coop::protocol::kMaxPlayers} + 1> body_change_{};  // S8, by player
     std::set<std::string> gear_unknown_;   // pieces this game has no ActorInfo row for (GameKnowsActor), the whole run
     std::set<std::string> twin_refused_;   // row 320: twins the game did not make (TwinCheck), for the whole run
     bool as_vars_probe_on_ = false;
@@ -2483,6 +2486,11 @@ private:
     void RetryNativeCharacters(bool all);
     // Row 405: a live real Player kept on its player's place each frame (coop_native_keep.h).
     void NativeKeep(Slot& slot, Guest& guest, const Vec3& at, const Target& t, std::uint64_t now_ms);
+    // design-sync-all2-0152 S8, once a frame for a player with both bodies, before either is moved: a change of the body
+    // shown is noted (where the last one is drawn, its facing, its bones) for the new one to start from.
+    void BodyFrame(Guest& guest, const Target& t, bool native_shown, std::uint64_t now_ms);
+    // S8: the real Player's frame while it eases from its stand-in's place, in place of NativeKeep. False: none runs.
+    bool EaseReal(Slot& slot, Guest& guest, const Vec3& at, std::uint64_t now_ms);
     std::vector<std::string> no_lift_actors_;      // SetNoLiftActors (sorted)
     std::set<std::string> lift_failed_;            // guarded by tunic_mutex_
     std::map<std::string, int> lift_drops_;        // by actor name: state-4 drops before it was ever taken
@@ -2724,6 +2732,9 @@ struct PlannerSettings {
     // design-sync-all2-0152 S9: LICHII_COOP_KEEP_NEWEST (on unless 0/off): a walking real Player is kept at its
     // player's newest place (Planner::KeepsNewest). Off: at the delayed place, as before.
     bool keep_newest = true;
+    // design-sync-all2-0152 S8: LICHII_COOP_BODY_BLEND (on unless 0/off): a change between a player's real Player and
+    // their stand-in is eased (Director::BodyFrame). Off: in one frame, as before.
+    bool body_blend = true;
     // design-native-copies-uses-0144 U1: LICHII_COOP_LIVE_USES (on unless 0/off; CoopNativeInput::LiveUsesSwitch): a
     // use their own game confirmed (roll, guard, sword with its harmless twin) is played by their real Player itself
     // (Planner::LiveUse). Off: every use is their look donor's, as before. Removed in U5.

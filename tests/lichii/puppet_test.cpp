@@ -7594,6 +7594,97 @@ TEST_CASE("native look: the Director keeps the donor made and parked, and lets i
     }
 }
 
+// design-sync-all2-0152 S8: their real Player walks 0.9 m ahead of the late place, a swing starts, then they walk on.
+namespace {
+struct BodyRun {
+    float worst = 0.0f;  // the biggest step of the body shown, across both bodies
+    float back = 0.0f;   // the biggest step back
+    int changes = 0;
+};
+BodyRun RunBodies(bool blend, float late_by, bool carried = false) {
+    NativeReset reset;
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    Game g;
+    g.guest.Map(kActor2, 0x400);
+    g.guest.Map(kRequest2, 0x30);
+    Director d;
+    d.SetBodyBlend(blend);
+    Target t = At(1, 3, 0, 0, CoopNativePlayer::RemoteActorFor(false));
+    t.donor = "CoopPuppet_Child_Red";
+    std::vector<std::uint64_t> heaps;
+    int creates = 0;
+    std::uint64_t now = 100;
+    d.SetInput(Wants({t}));
+    for (; now < 2000 && creates < 2; now += 33) {
+        for (const auto& c : FrameBlocks(d, g, now, heaps)) {
+            if (c.function != kBase + addr::kCreate) continue;
+            if (creates++ == 0) {
+                g.Spawn(c.x[3]);
+                g.guest.Set(kActor, kBase + addr::kActorVtable);
+                GiveComponents(g);
+            } else {
+                SpawnSecond(g, c.x[3]);
+            }
+        }
+    }
+    REQUIRE(creates == 2);
+    for (int i = 0; i < 6; ++i, now += 33) FrameBlocks(d, g, now, heaps);
+    d.SetNativeDressed(1, kActor);  // (shown from here on)
+    for (int i = 0; i < 6; ++i, now += 33) FrameBlocks(d, g, now, heaps);
+    const float walk = 7.0f * 0.016f;
+    const auto x = [&](std::uint64_t actor) { return g.guest.Get<std::array<float, 3>>(actor + addr::kActorPosition)[0]; };
+    float real = 3.0f;  // where their stick has brought them
+    g.guest.Set(kActor + addr::kActorPosition, std::array<float, 3>{real, 0, 0});
+    BodyRun r;
+    std::optional<float> last;
+    std::optional<std::uint64_t> was;
+    if (carried) CoopPose::SetAsShown(1u << 1);
+    for (int i = 0; i < 60; ++i, now += 16) {
+        real += walk;
+        auto at = g.guest.Get<std::array<float, 3>>(kActor + addr::kActorPosition);
+        if (!t.native_parked) at[0] += walk;  // the real Player's own move
+        g.guest.Set(kActor + addr::kActorPosition, at);
+        t.position = {real - late_by, 0, 0};
+        t.newest = CoopPuppet::Vec3{real, 0, 0};
+        t.native_parked = i >= 15 && i < 35;
+        d.SetInput(Wants({t}));
+        FrameBlocks(d, g, now, heaps);
+        // The one drawn: the real Player once it is back and shown (one frame after its park ends).
+        const bool stands_in = i >= 15 && i < 36;
+        const std::uint64_t body = stands_in ? kActor2 : kActor;
+        const float shown = x(body);
+        if (i >= 5) {
+            if (last) {
+                r.worst = std::max(r.worst, shown - *last);
+                r.back = std::max(r.back, *last - shown);
+            }
+            if (was && *was != body) ++r.changes;
+            last = shown;
+            was = body;
+        }
+    }
+    if (carried) CoopPose::SetAsShown(0);
+    return r;
+}
+}  // namespace
+
+TEST_CASE("native body: S8: a change between the real Player and its stand-in is no hop, either way") {
+    const float walk = 7.0f * 0.016f;
+    const BodyRun on = RunBodies(true, 0.9f);
+    CHECK(on.changes == 2);
+    CHECK(on.worst <= walk + 0.1f);
+    CHECK(on.back <= 0.01f);
+    const BodyRun off = RunBodies(false, 0.9f);  // LICHII_COOP_BODY_BLEND=0: in one frame
+    CHECK(off.changes == 2);
+    CHECK(off.back > 0.5f);
+    // Carried by another player: the place is the lift code's, no ease.
+    const BodyRun carried = RunBodies(true, 0.9f, true);
+    CHECK(carried.back > 0.5f);
+    // Past kWarpM between the two: at once.
+    const BodyRun warp = RunBodies(true, 30.0f);
+    CHECK(warp.back > 20.0f);
+}
+
 // Row 11 animations (native-look-0121 3/n): the real Player only while they move; their puppet for the rest.
 TEST_CASE("native looks (design-look-mismatch): a piece the game took off a real Player is worn again") {
     // Owner rc0130 (A 16767): our own held-item change emptied their real Player's held slot; the look compare
