@@ -14,6 +14,7 @@
 #include "coop_text_fit.h"
 
 #include "hos_coop_host.h"
+#include "options.hpp"   // (coop::server::kMinHostPasswordChars)
 
 #include <algorithm>
 #include <cctype>
@@ -1007,7 +1008,9 @@ const char* RowHelp(RowAction a) {
     case RowAction::kMoreLan: return "The next page of games.";
     case RowAction::kAutoRejoin: return "When on, co-op joins the game again by itself if the connection drops.";
     case RowAction::kShowPassword: return "Shows your game's join password, or hides it again.";
-    case RowAction::kChangePassword: return "Type a new join password. Players who join from now on need it.";
+    case RowAction::kChangePassword:
+        static_assert(coop::server::kMinHostPasswordChars == 6);   // (the text's number)
+        return "Type a new join password, at least 6 characters. Players who join from now on need it.";
     case RowAction::kChangePort: return "Type the port your game uses when you host. Hosting starts again on it.";
     case RowAction::kTypeRelay: return "Type the relay's address to see its public rooms. It is saved.";
     case RowAction::kTypeSearch: return "Type words to find rooms with them in their names.";
@@ -1690,6 +1693,7 @@ MenuList MenuLines(const CoopPauseMenu::View& menu, int tab, int top, bool list,
         out.rows[k] = i;
         out.selectable[k] = tr.kind != RowKind::kHeading && tr.kind != RowKind::kNote;
         out.lines[k].plain = tr.kind == RowKind::kNote;   // (a note draws as one: no strip, no arrow)
+        out.lines[k].unusable = tr.fixed && out.selectable[k];
         if (list && i == sel) out.picked = c;
     }
     MarkShown(&out.lines);   // (all in the player's language now: the module draws them as they are)
@@ -1772,6 +1776,7 @@ int SystemButtonOf(const std::vector<SystemButtonSeen>& seen, std::optional<std:
 PageCursor CursorAt(int row, std::uint32_t rows_shown, bool list, int line) {
     PageCursor c;
     c.list = list;
+    if (row >= 0 && row < kRows && ((rows_shown >> row) & 1u) != 0) c.open_row = row;
     if (list) {
         if (line >= 0 && line < kCursorLines) c.frame_line = line;
         return c;
@@ -1785,15 +1790,17 @@ bool MinusWordsAgain(bool lobby, bool fresh) {
 }
 
 float MinusRowAlpha(const PageCursor& c, int r) {
-    if (c.list) return 0.45f;
-    return r == c.frame_row ? 1.0f : 0.8f;
+    if (r == c.open_row) return 1.0f;
+    return c.list ? 0.7f : 0.8f;
 }
 
-float MinusLineAlpha(int i, std::uint32_t pickable, int picked, bool list) {
+float MinusLineAlpha(int i, std::uint32_t pickable, int picked, bool list, std::uint32_t unusable) {
+    // (dim; the one the cursor is on still easy to read: a guest reads the host's rules and mods there)
+    if (i >= 0 && i < 32 && ((unusable >> i) & 1u) != 0) return list && picked == i ? 0.7f : 0.45f;
     const bool pick = i >= 0 && i < 32 && ((pickable >> i) & 1u) != 0;
     if (i == 0 && !pick) return 0.7f;               // (a header, as a table's)
-    if (!pick && picked != i) return 0.55f;         // (a line of text, a heading)
-    return !list || picked == i ? 1.0f : 0.45f;
+    if (!pick && picked != i) return 0.8f;          // (a line of text, a heading)
+    return !list || picked == i ? 1.0f : 0.8f;
 }
 
 
