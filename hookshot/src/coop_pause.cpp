@@ -631,6 +631,10 @@ CoopPauseMenu::Session SessionNow() {
                    t.record,   t.shown,  t.own,   t.host_state, t.host_wave,  t.trip_busy, t.never_in,
                    t.orphan};
         s.trial.kit = t.kit;
+        s.trial.weekly = t.weekly;
+        s.trial.week_arena = t.week_arena;
+        s.trial.week_problem = t.week_problem;
+        s.trial.week_wave = t.week_wave;
         for (const auto& f : t.feats) s.trial.feats.push_back({f.id, f.have, f.done});   // design-trial-feats-0153
         // (design 4.6: Resync from host is refused in a run)
         if (s.state == State::kJoined && t.state != 0 && s.resync_held.empty()) {
@@ -2453,6 +2457,7 @@ const char* ActName(Request::Kind kind) {
     case Request::Kind::kToTitle: return "leave";
     case Request::Kind::kSaveSet: return "save set";
     case Request::Kind::kTrialStart:
+    case Request::Kind::kTrialWeek:
     case Request::Kind::kTrialAgain:
     case Request::Kind::kTrialEnd:
     case Request::Kind::kTrialLeave:
@@ -2642,6 +2647,10 @@ void Act(const Request& r) {
         break;
     case Request::Kind::kTrialStart:   // design-rogue-core P1b: the module says each step in the chat
         CoopRogueModule::MenuStart();
+        g_menu.SetNote({"Trial of Courage: close this menu to save, then the title screen."});
+        break;
+    case Request::Kind::kTrialWeek:
+        CoopRogueModule::MenuStart(true);
         g_menu.SetNote({"Trial of Courage: close this menu to save, then the title screen."});
         break;
     case Request::Kind::kTrialAgain:   // design-rogue-core P1c
