@@ -1358,8 +1358,9 @@ std::string RefusedLine(const std::string& reason) {
     return "Your friend's game turned this one away: " + ShortReason(reason) + ".";
 }
 
-void SaveWait::Start(std::uint64_t now_ms, std::string host) {
+void SaveWait::Start(std::uint64_t now_ms, std::string host, bool rows_wait) {
     phase_ = Phase::kWait;
+    rows_wait_ = rows_wait;
     host_ = Trim(host).empty() ? std::string("your friend") : std::string(Trim(host));
     last_ms_ = now_ms;
     waited_ms_ = 0;
@@ -1370,8 +1371,8 @@ SaveWait::Tick SaveWait::Step(std::uint64_t now_ms, const Input& in) {
     Tick t;
     const std::uint64_t dt = std::min<std::uint64_t>(now_ms >= last_ms_ ? now_ms - last_ms_ : 0, kStepGapMs);
     last_ms_ = now_ms;
-    if (in.in_game && watching()) {
-        phase_ = Phase::kDone;   // (Link is in: the host's save, or a file the player chose)
+    if ((in.in_game || in.hosting) && (watching() || told())) {
+        phase_ = Phase::kDone;   // (Link is in: the host's save, or a file the player chose; or no other host's save now)
         return t;
     }
     if (in.session_live) {
@@ -1379,8 +1380,8 @@ SaveWait::Tick SaveWait::Step(std::uint64_t now_ms, const Input& in) {
     } else if (live_seen_ && waiting()) {
         phase_ = Phase::kHostGone;   // (the host dropped before the save came: nothing more comes)
         return t;
-    } else if (live_seen_ && phase_ == Phase::kOwnSaves) {
-        phase_ = Phase::kDone;   // (the race session ended: the line goes with it)
+    } else if (live_seen_ && (phase_ == Phase::kOwnSaves || phase_ == Phase::kReady || phase_ == Phase::kHostNone)) {
+        phase_ = Phase::kDone;   // (the session ended: the line goes with it; the title lists our own saves again)
         return t;
     }
     if (phase_ == Phase::kChose) {
