@@ -12443,6 +12443,131 @@ TEST_CASE("objects: report 200, a copy of another game's encounter goes without 
     CHECK_FALSE(own.GoesWithoutDeath(0x700, 10 * kMs));
 }
 
+// A310 (Gerudo Fortress): player 2 was in the thief's catch scene when player 1 finished her. Player 2's copy was
+// deleted under the scene, which then never ended (a black screen for good). The delete waits for the event's end.
+TEST_CASE("objects: A310, a copy our event is with stays until the event ends when its owner ends it") {
+    constexpr const char* kThief = "Enemy_MiddleBoss_GerudoThief";
+    const proto::ObjectId id{proto::ObjectKind::placed, 0, 0x5a17c0de0b1e0310ULL};
+    const auto run = [&](const char* name, bool member, bool ours, proto::RemoveReason reason) {
+        CAPTURE(name);
+        CAPTURE(member);
+        CAPTURE(ours);
+        Sync b;
+        b.SetDeleteEvents(true);
+        b.SetPlayer(proto::Vec3{20.0f, 0.0f, 0.0f});  // (farther than the guard's 8 m: the scene moves our Link)
+        proto::ObjectSpawn relayed;
+        relayed.player_number = 1;
+        relayed.id = id;
+        relayed.actor = name;
+        relayed.state.position = proto::Vec3{1.0f, 0.0f, 0.0f};
+        Tick(b, 0, {}, 2);
+        b.Receive(relayed);
+        Tick(b, 100 * kMs, {}, 2);
+        Tick(b, 100 * kMs + kEncounterWaitUs, {}, 2);
+        Tick(b, 100 * kMs + 2 * kEncounterWaitUs, {}, 2);
+        const auto made = b.Creates();
+        REQUIRE(made.size() == 1);
+        const auto key = made[0].key;
+        Seen thief = Enemy(0x900, ~0ULL, 8, 1.0f, name);
+        std::uint64_t t = 200 * kMs + 2 * kEncounterWaitUs;
+        const auto tick = [&] {
+            b.Bind({{key, 0x900}});
+            Tick(b, t, {thief}, 2);
+        };
+        tick();
+        b.SetEvent(true, t += 10 * kMs, ours);
+        thief.event_member = member;
+        tick();
+        b.Receive(proto::ObjectRemove{1, id, 0, reason, {}});
+        const auto goes = [&] {
+            const auto r = b.Removes();
+            const auto c = b.Creates();
+            return std::find(r.begin(), r.end(), 0x900) != r.end() ||
+                   std::none_of(c.begin(), c.end(), [&](const auto& e) { return e.key == key && !e.removed; });
+        };
+        t += 10 * kMs;
+        tick();
+        CHECK(goes() == !member);
+        t += 60'000 * kMs;  // a dialog left open: no grace ends it
+        tick();
+        CHECK(goes() == !member);
+        // Its owner came back and its game made it again: never two here, and the new one is not lost.
+        if (member) {
+            b.Receive(relayed);
+            for (int i = 0; i < 4; ++i) {
+                t += kEncounterWaitUs;
+                tick();
+            }
+            CHECK(b.Creates().size() == 1);
+            CHECK_FALSE(goes());
+        }
+        b.SetEvent(false, t += 10 * kMs);
+        thief.event_member = false;
+        tick();
+        CHECK(goes());
+        if (member) {
+            t += 10 * kMs;  // the director deleted it
+            b.Bind({});
+            Tick(b, t, {}, 2);
+            Tick(b, t += kEncounterWaitUs, {}, 2);
+            Tick(b, t += kEncounterWaitUs, {}, 2);
+            const auto again = b.Creates();
+            REQUIRE(again.size() == 1);
+            CHECK(again[0].key != key);
+            CHECK_FALSE(again[0].removed);
+        }
+    };
+    for (const proto::RemoveReason reason : {proto::RemoveReason::dead, proto::RemoveReason::gone}) {
+        run(kThief, true, true, reason);
+        run(kThief, true, false, reason);  // another player's event played here binds it the same way
+        run(kThief, false, true, reason);  // not in the event: goes at once
+        run("Enemy_Wolfos", true, true, reason);
+    }
+}
+
+// The same with our game's own placed one (no director copy): killed in its owner's game, announced again meanwhile.
+TEST_CASE("objects: A310, our own one held by our event and announced again gets one copy, after the event") {
+    constexpr const char* kThief = "Enemy_MiddleBoss_GerudoThief";
+    constexpr std::uint64_t kHash = 0x5a17c0de0b1e0310ULL;
+    const proto::ObjectId id{proto::ObjectKind::placed, 0, kHash};
+    Sync b;
+    b.SetDeleteEvents(true);
+    b.SetPlayer(proto::Vec3{20.0f, 0.0f, 0.0f});
+    Seen thief = Enemy(0x900, kHash, 8, 1.0f, kThief);
+    std::uint64_t t = 100 * kMs;
+    Tick(b, t, {thief}, 2);
+    b.SetEvent(true, t += 10 * kMs, true);
+    thief.event_member = true;
+    Tick(b, t, {thief}, 2);
+    b.Receive(proto::ObjectRemove{1, id, 0, proto::RemoveReason::dead, {}});
+    Tick(b, t += 10 * kMs, {thief}, 2);
+    Tick(b, t += 60'000 * kMs, {thief}, 2);
+    const auto deleted = [&] {
+        const auto r = b.Removes();
+        return std::find(r.begin(), r.end(), 0x900) != r.end();
+    };
+    CHECK_FALSE(deleted());
+    proto::ObjectSpawn again;
+    again.player_number = 1;
+    again.id = id;
+    again.actor = kThief;
+    again.state.position = proto::Vec3{1.0f, 0.0f, 0.0f};
+    b.Receive(again);
+    for (int i = 0; i < 4; ++i) {
+        Tick(b, t += kEncounterWaitUs, {thief}, 2);
+    }
+    CHECK(b.Creates().empty());
+    CHECK_FALSE(deleted());
+    b.SetEvent(false, t += 10 * kMs);
+    thief.event_member = false;
+    Tick(b, t, {thief}, 2);
+    CHECK(deleted());
+    Tick(b, t += 10 * kMs, {}, 2);
+    Tick(b, t += kEncounterWaitUs, {}, 2);
+    Tick(b, t += kEncounterWaitUs, {}, 2);
+    CHECK(b.Creates().size() == 1);
+}
+
 // Row 212 (the owner's 0.11.8 playtest): player 2's cell guard was handed to player 1 (whose game only had a copy) by
 // the server's owner rules; it died there as player 1's own and player 1's cell logic ran the defeat event, the key
 // and the carpenter's rescue. Our own cell guard is listed with own_logic (the server keeps it with such a game); a
