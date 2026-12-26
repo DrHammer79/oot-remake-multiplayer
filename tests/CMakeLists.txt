@@ -163,6 +163,7 @@ add_executable(coop_tests
   lichii/follow_test.cpp
   lichii/rejoin_ease_test.cpp
   lichii/hit_window_test.cpp
+  lichii/own_hit_test.cpp
   lichii/scrub_talk_test.cpp
   lichii/scrub_sale_test.cpp
   lichii/shop_sale_test.cpp

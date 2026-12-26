@@ -76,6 +76,7 @@
 #include "coop_fight_count.h"
 #include "coop_flags.h"
 #include "coop_hit_window.h"  // design-boss-copies-0152 P7
+#include "coop_own_hit.h"     // design-sync-all-0152 S4
 #include "coop_hold.h"
 #include "coop_horse_guard.h"
 #include "coop_actor_events.h"
@@ -1219,6 +1220,7 @@ public:
             CoopCopyGate::TheTable().Lift(a);
             CoopCctGate::TheTable().Lift(a);  // design-boss-rally-0151 P-B: its own CCT asks run as ours at once
             CoopCopyGate::EndOldPlays(handover_, plays_, a, want_seq_, SteadyMs());
+            flinches_.Forget(a);  // design-sync-all-0152 S4: a flinch to our hit goes on by its own AI
             shown_.erase(a);
             // Issue 157 (peahat autotest 2026-11-12): the Peahat's own AI
             // started 'TakeOffAnticipation' for our Link, the copy was put
@@ -1768,14 +1770,14 @@ public:
             }
         }
         while (next_wake_ < work_wakes_.size() && block_ != 0) {
-            const auto [actor, name, index, over] = work_wakes_[next_wake_++];
+            const auto [actor, name, index, over, own_hit] = work_wakes_[next_wake_++];
             if (!Alive(guest, actor)) {
                 continue;
             }
             const u64 controller = Controller(guest, actor);
             if (controller == 0 || (index != 0 && !HasSlot(guest, controller, index)) ||
-                SlotName(guest, controller, index) == name) {
-                continue;  // its AI already plays it again
+                (!own_hit && SlotName(guest, controller, index) == name)) {
+                continue;  // its AI already plays it again (S4: each hit's flinch starts, the one before still shown or not)
             }
             if (!over.empty() && AnimationBase(SlotName(guest, controller, index)) != AnimationBase(over)) {
                 continue;  // (it left what the take-over watch saw it stuck in)
@@ -1797,9 +1799,13 @@ public:
                 continue;
             }
             played_at_.erase(index == 0 ? actor : actor ^ (static_cast<u64>(index) << 56));  // (the plays' own key)
-            ++woken_;
-            LOG_INFO(Core, "coop: objects: {:#x} became ours: plays its own AI's '{}' again (slot {}, issue 157)",
-                     actor, name, index);
+            if (own_hit) {
+                LOG_INFO(Core, "coop: objects: copy {:#x}: our hit: its own '{}' at once (sync all S4)", actor, name);
+            } else {
+                ++woken_;
+                LOG_INFO(Core, "coop: objects: {:#x} became ours: plays its own AI's '{}' again (slot {}, issue 157)",
+                         actor, name, index);
+            }
             feed_after_.Played(actor, false);
             CoopPuppet::Call c;
             c.function = main_ + kPlayAs;
@@ -1830,6 +1836,32 @@ public:
                     }
                 }
                 continue;
+            }
+            if (p.slot == 0 && p.gate && !p.boss && flinches_.Known(p.address)) {
+                // design-sync-all-0152 S4: its own flinch to our hit runs, or its owner's to the same hit would start.
+                float at = 0.0f;
+                const bool read = PlayFrame(guest, controller, at);
+                const std::string own = SlotName(guest, controller);
+                const bool ran = flinches_.Playing(p.address);
+                const std::uint64_t left_out = flinches_.LeftOut();
+                if (flinches_.Keeps(p, own, CoopCopyGate::TheTable().PassedHit(controller), read ? at : 0.0f, now_ms)) {
+                    if (!ran && flinches_.Playing(p.address)) {
+                        wanted_.erase(p.address);  // (what it asked before is over: never given back over this)
+                        LOG_INFO(Core, "coop: objects: copy {:#x}: our hit: its own '{}' runs (sync all S4)", p.address, own);
+                    }
+                    if (flinches_.LeftOut() != left_out) {
+                        LOG_INFO(Core, "coop: objects: copy {:#x}: its owner's '{}' to our hit is not started again "
+                                       "(sync all S4: {} own flinches, {} answers left out so far)",
+                                 p.address, p.name, flinches_.Shown(), flinches_.LeftOut());
+                    }
+                    // As above: known, so that nothing is started again and it is no ask of its AI.
+                    play_counts_[key] = {p.owner, p.play_count};
+                    if (!own.empty() && !IsStunAnimation(own) && !IsDeathAnimation(own)) {
+                        played_at_[key] = {own, now_ms};
+                        shown_[p.address] = own;
+                    }
+                    continue;
+                }
             }
             // Checked every game frame: the copy's own AI may have put its
             // own animation back since the last one.
@@ -2355,6 +2387,7 @@ public:
             if (r.slot != 0) {
                 continue;  // (only slot 0 is its own AI taking over)
             }
+            flinches_.Refused(r.address, r.name, now_ms);  // design-sync-all-0152 S4
             if (wanted_.size() < 256 || wanted_.contains(r.address)) {
                 wanted_[r.address] = {r.name, now_ms};  // issue 157: played once again if it becomes ours
             }
@@ -2386,6 +2419,16 @@ public:
                                                                   : CoopCopyGate::Pass::none;
                 entries.push_back({controller, p.address, pass, p.boss});  // S2: a boss's every slot
                 gated_now_.insert(p.address);
+                if (!p.boss) {
+                    // design-sync-all-0152 S4: the flinch its AI asked for in the frame of our hit, or leave for one.
+                    CoopOwnHit::Flinches::Ask ask =
+                        flinches_.Frame(p, CoopHitWindow::ThePlaying().Has(p.address), now_ms);
+                    entries.back().own_hit = ask.pass;
+                    if (!ask.give.empty()) {
+                        wanted_.erase(p.address);
+                        CoopCopyGate::QueueWake(wakes_, {p.address, std::move(ask.give), 0, {}, true});
+                    }
+                }
                 if (p.boss) {
                     if (BossAnim* const b = BossAnimOf(p); b != nullptr) {
                         b->own_refused += gate.TakeSlotRefused(controller);
@@ -2404,6 +2447,7 @@ public:
             }
         }
         handover_.Frame(now_ms);
+        flinches_.EndFrame(now_ms);
         gate.Update(entries);
         std::erase_if(refused_name_, [this](const auto& e) { return !gated_now_.contains(e.first); });
         const u64 refused = gate.RefusedTotal();
@@ -2426,6 +2470,12 @@ public:
     std::vector<std::pair<u64, std::string>> TakeTakeovers() {
         std::lock_guard lock(mutex_);
         return std::exchange(took_over_, {});
+    }
+
+    // Present thread (design-sync-all-0152 S4): the copy shows its own flinch to our hit, and its own hit flash with it.
+    bool ShowsOwnFlinch(u64 actor) {
+        std::lock_guard lock(mutex_);
+        return flinches_.Shows(actor);
     }
 
     // Present thread: the copies whose own death in slot 0 a play did not cover (row 175, CoversOwnReaction).
@@ -2819,6 +2869,7 @@ private:
     u64 gate_put_back_said_ = 0;
     u64 gate_fresh_played_ = 0;  // fix-twinrova-takeover-wait-idle-0144 R2
     u64 gate_fresh_played_said_ = 0;
+    CoopOwnHit::Flinches flinches_;    // design-sync-all-0152 S4: GateFrame, the plays' walk
     CoopCopyGate::Handover handover_;  // (R1/R2) copies made ours: Release, GateFrame
     u64 want_seq_ = 0;                 // wish lists handed in (Want)
     u64 work_seq_ = 0;                 // ... the one this walk plays
@@ -12826,7 +12877,8 @@ private:
                 h.actor = l.address;
                 if (l.look) {
                     w.look = CoopColors::Stun{l.look->stun, l.look->stun_shown};
-                    if (!CoopHitWindow::ThePlaying().Has(l.address)) {  // (P7: its own flash shows our hit)
+                    // (P7, sync all S4: its own flash shows our hit)
+                    if (!CoopHitWindow::ThePlaying().Has(l.address) && !TheMover().ShowsOwnFlinch(l.address)) {
                         h.look = CoopColors::Hurt{l.look->hurt, l.look->damage, l.look->damage_shown};
                     }
                 }
