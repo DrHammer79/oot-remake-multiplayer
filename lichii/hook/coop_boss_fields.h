@@ -72,6 +72,9 @@ public:
     // Our record of the owner's record `index` of `key` in the part's Shooter (CoopBossShooter::Table::LocalRecord).
     using LocalRecord = std::function<std::optional<std::int32_t>(std::uint64_t, std::uint32_t, std::int32_t)>;
 
+    // Whether this actor is still a live one (not destroyed; asleep counts).
+    using Listed = std::function<bool(std::uint64_t)>;
+
     // The boss parts now, with who decides them (as CoopBossShooter::Table::Publish; parts without fields are left out).
     void Publish(std::span<const Member> members);
     // The owner's list for a copy.
@@ -84,7 +87,8 @@ public:
     std::optional<Fields> OwnerFields(std::uint64_t part, std::uint64_t now_ms) const;
     // The caller at the svc cave: the owner's fields, one call at a time.
     std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
-                                         std::uint64_t main_base, std::uint64_t now_ms, const LocalRecord& local);
+                                         std::uint64_t main_base, std::uint64_t now_ms, const LocalRecord& local,
+                                         const Listed& listed);
     void Reset();  // another game: every address is gone
     Counts GetCounts() const;
     std::vector<std::string> TakeNotes();
@@ -95,6 +99,8 @@ private:
         std::uint32_t seq = 0;
         std::uint64_t shooter = 0;
         std::int32_t index = -1;
+        std::uint64_t part = 0;  // a copy's: the boss part and the shot actor, both live for a sleep call
+        std::uint64_t shot = 0;
     };
     struct Todo {
         Field field;

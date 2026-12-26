@@ -922,7 +922,7 @@ owner that does not send them, and co-op idle: every shot leaves its own, as bef
 owner's was gone while the copy's, which had caught nobody, ran its full time. The owner now also sends the seqs of
 its fields still up, and the copy puts its own to sleep (`OneShotShootableRequestSleep`, main+0x2eb26b0) when its
 seq leaves that list, when no news came for 3 s, or when the boss changes hands. Not covered: a copy's field that
-catches the copy's own Link still ends there first. Assumed, not seen in a game: a field that is over has its
+catches the copy's own Link still ends there first. The sleep is asked only while the boss part and the shot are still live actors. Assumed, not seen in a game: a field that is over has its
 record out of states 2 to 4. Code `coop_boss_fields.{h,cpp}`;
 log `coop: boss fields: ...`. Tests: boss_fields_test, codec_test (component 51), objects_test.
 

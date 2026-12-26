@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // fix-twinrova-field: the ice or fire a Twinrova shot leaves lies where the owner's lies (coop_boss_fields.h), with a
 // fake guest memory.
+#include <set>
 #include <doctest/doctest.h>
 
 #include <array>
@@ -122,12 +123,15 @@ struct Game {
         return out;
     }
     std::optional<CoopPuppet::Call> Step(bool after, std::uint64_t result, std::uint64_t now) {
-        return t.Step(g, after, result, kMain, now, [this](std::uint64_t, std::uint32_t, std::int32_t) { return local; });
+        return t.Step(
+            g, after, result, kMain, now, [this](std::uint64_t, std::uint32_t, std::int32_t) { return local; },
+            [this](std::uint64_t actor) { return !destroyed.contains(actor); });
     }
     FakeGuest g;
     Table t;
     std::uint64_t record = 0;
     std::optional<std::int32_t> local;
+    std::set<std::uint64_t> destroyed;  // no longer actors, their bytes left as they were
     std::uint32_t values = 0;  // in the shoot call's list
 };
 
@@ -232,17 +236,18 @@ TEST_CASE("a field whose shot does not fly here does not hold back the next one 
     std::memcpy(second.tail.data(), &x, sizeof x);
     sent.recent.push_back(second);
     copy.t.Receive(kPart, sent, 1000);
+    const auto live = [](std::uint64_t) { return true; };
     const auto same = [](std::uint64_t, std::uint32_t, std::int32_t index) { return std::optional(index); };
-    REQUIRE(copy.t.Step(copy.g, false, 0, kMain, 1010, same));  // (its block)
-    const auto c = copy.t.Step(copy.g, true, kBlock, kMain, 1010, same);
+    REQUIRE(copy.t.Step(copy.g, false, 0, kMain, 1010, same, live));  // (its block)
+    const auto c = copy.t.Step(copy.g, true, kBlock, kMain, 1010, same, live);
     REQUIRE(c);
     CHECK(c->function == kMain + sh::kPrepare);
     CHECK(copy.g.Get<float>(c->x[1] + sh::kPrepareTail) == x);
     // The first is still waited for, then left out.
-    REQUIRE(copy.t.Step(copy.g, true, 0, kMain, 1010, same));
-    CHECK_FALSE(copy.t.Step(copy.g, true, 1, kMain, 1010, same));
+    REQUIRE(copy.t.Step(copy.g, true, 0, kMain, 1010, same, live));
+    CHECK_FALSE(copy.t.Step(copy.g, true, 1, kMain, 1010, same, live));
     CHECK(copy.t.GetCounts().made == 1);
-    CHECK_FALSE(copy.t.Step(copy.g, false, 0, kMain, 1001 + kWaitMs, same));
+    CHECK_FALSE(copy.t.Step(copy.g, false, 0, kMain, 1001 + kWaitMs, same, live));
     CHECK(copy.t.GetCounts().missed == 1);
 }
 
@@ -333,6 +338,18 @@ TEST_CASE("a copy's field sleeps when the owner's news stops or another player d
     asleep.Area(4, 0);
     asleep.Decides(3, Role::copy);
     CHECK_FALSE(asleep.Step(false, 0, 1200));
+}
+
+TEST_CASE("no sleep is asked of a Shooter that is gone") {
+    const Fields sent = OwnersField(12.5f);
+    for (const std::uint64_t gone : {kPart, kBeam}) {
+        Game copy(Role::copy, 1);
+        MakeField(copy, sent);
+        copy.destroyed.insert(gone);  // its bytes still read 2
+        copy.t.Publish({});
+        CHECK_FALSE(copy.Step(false, 0, 1200));
+        CHECK(copy.t.GetCounts().ended == 0);
+    }
 }
 
 TEST_CASE("a field over at the owner before its copy's shot flies is not made") {
