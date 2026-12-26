@@ -3474,7 +3474,6 @@ bool EndingForSolo() noexcept {
     return s.session_over.load(std::memory_order_acquire) ||
            (s.form_live.load(std::memory_order_acquire) && !s.kept.load(std::memory_order_acquire));
 }
-}
 
 void HoldPress() noexcept {
     TheShared().press_hit.store(true, std::memory_order_release);
