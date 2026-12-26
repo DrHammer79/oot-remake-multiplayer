@@ -1278,7 +1278,7 @@ void Menu::HvLines(std::vector<Line>& out, bool guest) const {
     }
     if (page == 3) {   // more of how a round goes
         if (s.rounds) {
-            toggle("Infection", s.infection, Act::kHvInfection,
+            if (!s.seek) toggle("Infection", s.infection, Act::kHvInfection,
                    "Rounds: a Hero taken out joins the Villains until the round ends. With none left, the Villains win.");
             toggle("Bound to one area", s.round_area, Act::kHvArea,
                    "Rounds: bound to the area or dungeon the host starts in. A Hero away for 30 seconds is out.");
@@ -1316,8 +1316,10 @@ void Menu::HvLines(std::vector<Line>& out, bool guest) const {
     }
     toggle("Rounds", s.rounds, Act::kHvRounds,
            "Off: free play, no score. On: the host starts a round (/round start); the Heroes or the Villains win it.");
+    toggle("Hide and seek", s.seek, Act::kHvSeek,
+           "Rounds: Villains hide as enemies and Heroes find them. A hit on a real enemy costs half a heart.");
     if (!s.rounds) return;
-    choice("Round goal", s.goal == proto::RoundGoal::banish ? "Banish" : "Survive", Act::kHvGoal,
+    if (!s.seek) choice("Round goal", s.goal == proto::RoundGoal::banish ? "Banish" : "Survive", Act::kHvGoal,
            "Survive: the Heroes win if one is up when the time runs out. Banish: the Heroes win when every Villain "
            "has lost every life.");
     choice("Round length", std::to_string(s.round_min) + " min", Act::kHvRoundMin,
@@ -3837,6 +3839,7 @@ void Menu::Decide(Act act) {
     case Act::kHvFriendlyFire:
     case Act::kHvRounds:
     case Act::kHvGoal:
+    case Act::kHvSeek:
     case Act::kHvInfection:
     case Act::kHvAmbush:
     case Act::kHvProtect:
@@ -4211,7 +4214,7 @@ void Menu::Change(Act act, int step) {
     case Act::kHvFriendlyFire: case Act::kHvRounds: case Act::kHvGoal: case Act::kHvRoundMin: case Act::kHvEject:
     case Act::kHvLeave:
     case Act::kHvHop: case Act::kHvNear: case Act::kHvSeeHeroes: case Act::kHvShowNames:
-    case Act::kHvSides: case Act::kHvPlace: case Act::kHvInfection: case Act::kHvAmbush: case Act::kHvLock: case Act::kHvEngaged:
+    case Act::kHvSides: case Act::kHvPlace: case Act::kHvSeek: case Act::kHvInfection: case Act::kHvAmbush: case Act::kHvLock: case Act::kHvEngaged:
     case Act::kHvProtect: case Act::kHvGrace: case Act::kHvWarn: case Act::kHvWindup:
     case Act::kHvMalice: case Act::kHvMaliceStart: case Act::kHvMaliceTime: case Act::kHvMaliceLoss:
     case Act::kHvMaliceHit: {
@@ -4236,6 +4239,11 @@ void Menu::Change(Act act, int step) {
         case Act::kHvFriendlyFire: flip(s.friendly_fire); break;
         case Act::kHvRounds: flip(s.rounds); break;
         case Act::kHvInfection: flip(s.infection); break;
+        case Act::kHvSeek:   // on: a seek round needs rounds, and its own length is 3 minutes
+            flip(s.seek);
+            if (s.seek && !s.rounds) s.rounds = true;
+            if (s.seek) s.round_min = 3;
+            break;
         case Act::kHvGoal:
             s.goal = s.goal == coop::protocol::RoundGoal::survive ? coop::protocol::RoundGoal::banish
                                                                   : coop::protocol::RoundGoal::survive;

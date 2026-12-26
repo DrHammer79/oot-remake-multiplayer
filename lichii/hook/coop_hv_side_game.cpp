@@ -5,6 +5,7 @@
 #include "coop_hv_side_game.h"
 
 #include <cctype>
+#include <chrono>
 #include <mutex>
 #include <optional>
 #include <utility>
@@ -15,6 +16,7 @@
 #include "coop/net/client.hpp"
 #include "coop_hv_mode.h"
 #include "coop_hv_place_game.h"
+#include "coop_hv_seek.h"
 #include "coop_hv_side.h"
 #include "coop_link_sound.h"
 #include "coop_rogue_run.h"
@@ -29,6 +31,8 @@ struct Glue {
     CoopHvSide::Book book;
     std::uint8_t self = 0;
     std::vector<std::string> lines;
+    CoopHvSeek::LensOnce lens;    // hide and seek: our one look
+    CoopHvSeek::Mistake mistake;  // hide and seek: our wrong hits
 
     void Line(std::string text) {
         if (lines.size() < 32) lines.push_back(std::move(text));
@@ -38,6 +42,20 @@ struct Glue {
 Glue& TheGlue() {
     static Glue glue;   // (a new Book: every player a Hero, no round)
     return glue;
+}
+
+std::uint64_t NowMs() {
+    using namespace std::chrono;
+    return static_cast<std::uint64_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+}
+
+// (the glue's mutex held) Whether this Hero may see the Villain `player`: in a seek round, only disguised and through
+// the one Lens look.
+std::optional<bool> SeekShows(Glue& g, const proto::HvSettings& hv, std::uint8_t player) {
+    if (!CoopHvSeek::Hides(CoopHvSeek::Active(hv, g.book.Running()), g.book.SideOf(g.self), g.book.SideOf(player))) {
+        return std::nullopt;
+    }
+    return g.book.Possessing(player) && g.lens.Allow(CoopLinkSound::LensOn(), NowMs());
 }
 
 std::string NameOf(const coop::net::Client& client, std::uint8_t number) {
@@ -161,7 +179,8 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         const bool staged = !CoopHvMode::InForce().on;
         std::lock_guard lock(g.mutex);
         g.self = client.player_number();
-        for (auto& line : g.book.OnSides(*s, g.self, [&](std::uint8_t n) { return NameOf(client, n); }, staged)) {
+        for (auto& line : g.book.OnSides(*s, g.self, [&](std::uint8_t n) { return NameOf(client, n); }, staged,
+                                         CoopHvMode::InForce().seek)) {
             g.Line(std::move(line));
         }
         LOG_INFO(Core, "coop: hv: sides told ({} players), ours {}", s->players.size(),
@@ -175,10 +194,15 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
             g.Line(std::move(line));
         }
     } else if (const auto* r = std::get_if<proto::RoundState>(&event.message)) {
+        const bool seek = CoopHvMode::InForce().seek;
         std::lock_guard lock(g.mutex);
         const bool phase_change = r->phase != g.book.Round().phase;
-        for (auto& line : g.book.OnRound(*r, client.player_number())) {
+        if (phase_change) g.lens.Reset();
+        for (auto& line : g.book.OnRound(*r, client.player_number(), seek)) {
             g.Line(std::move(line));
+        }
+        if (phase_change && seek && r->phase == proto::RoundPhase::running) {
+            LOG_INFO(Core, "coop: hv: hide and seek on: Villain names, map marks and spirits hidden from Heroes");
         }
         if (phase_change) {
             LOG_INFO(Core, "coop: hv: round phase {} winner {} ({} s left)", static_cast<int>(r->phase),
@@ -238,6 +262,7 @@ bool TagShown(std::uint8_t player) {
     const proto::HvSettings hv = CoopHvMode::InForce();
     Glue& g = TheGlue();
     std::lock_guard lock(g.mutex);
+    if (const auto seek = SeekShows(g, hv, player)) return *seek;
     return CoopHvSide::TagShown(hv, g.book.SideOf(g.self), g.book.SideOf(player), g.book.Possessing(player),
                                 CoopLinkSound::LensOn(), g.book.Revealed(player));
 }
@@ -246,8 +271,23 @@ bool MapShown(std::uint8_t player) {
     const proto::HvSettings hv = CoopHvMode::InForce();
     Glue& g = TheGlue();
     std::lock_guard lock(g.mutex);
+    if (const auto seek = SeekShows(g, hv, player)) return *seek;
     return CoopHvSide::MapShown(hv, g.book.SideOf(g.self), g.book.SideOf(player), g.book.Possessing(player),
                                 CoopLinkSound::LensOn(), g.book.Revealed(player));
+}
+
+bool SpiritUnseen(std::uint8_t player) {
+    const proto::HvSettings hv = CoopHvMode::InForce();
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    return CoopHvSeek::Hides(CoopHvSeek::Active(hv, g.book.Running()), g.book.SideOf(g.self), g.book.SideOf(player));
+}
+
+bool WrongHit(std::string_view enemy) {
+    const proto::HvSettings hv = CoopHvMode::InForce();
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    return g.mistake.Costs(CoopHvSeek::Active(hv, g.book.Running()), g.book.SideInForce(g.self, hv.on), enemy, NowMs());
 }
 
 }  // namespace CoopHvSideGame

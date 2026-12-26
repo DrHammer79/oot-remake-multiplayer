@@ -50,9 +50,9 @@ public:
     // the others, only this player's own side when it is not a Hero. `staged`: picked before the host's Start, so our
     // own Villain line says it counts from there.
     std::vector<std::string> OnSides(const coop::protocol::SideState& s, std::uint8_t self, const Names& name,
-                                     bool staged = false);
+                                     bool staged = false, bool seek = false);   // `seek`: the Hide and seek rule
     // ROUND_STATE: the lines to show (a start, an end, a stop, and the last minute).
-    std::vector<std::string> OnRound(const coop::protocol::RoundState& r, std::uint8_t self);
+    std::vector<std::string> OnRound(const coop::protocol::RoundState& r, std::uint8_t self, bool seek = false);
 
     // HV_SCORE: the lines under a round's end.
     static std::vector<std::string> OnScore(const coop::protocol::HvScore& s, const Names& name);

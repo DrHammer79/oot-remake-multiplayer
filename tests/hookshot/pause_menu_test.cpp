@@ -4524,7 +4524,7 @@ TEST_CASE("pause menu: Game modes > Heroes vs Villains: the setup page, More rul
     SelectRow(m, "Rounds");
     m.Press(Input::kDecide);
     CHECK(m.options().hv.rounds);
-    CHECK(Names(m) == std::vector<std::string>{"Page", "Rounds", "Round goal", "Round length"});
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Rounds", "Hide and seek", "Round goal", "Round length"});
     SelectRow(m, "Page");
     m.Press(Input::kRight);
     CHECK(Names(m) == std::vector<std::string>{"Page", "Infection", "Bound to one area", "Swap sides",

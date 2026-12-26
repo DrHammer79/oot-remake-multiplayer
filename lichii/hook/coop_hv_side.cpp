@@ -157,7 +157,8 @@ proto::HvSide Book::SideInForce(std::uint8_t player, bool on) const {
     return on ? SideOf(player) : proto::HvSide::hero;
 }
 
-std::vector<std::string> Book::OnSides(const proto::SideState& s, std::uint8_t self, const Names& name, bool staged) {
+std::vector<std::string> Book::OnSides(const proto::SideState& s, std::uint8_t self, const Names& name, bool staged,
+                                       bool seek) {
     std::vector<std::string> lines;
     std::array<proto::HvSide, proto::kMaxPlayers + 1> now{};
     now.fill(proto::HvSide::hero);
@@ -176,10 +177,13 @@ std::vector<std::string> Book::OnSides(const proto::SideState& s, std::uint8_t s
                 lines.push_back("Heroes vs Villains is off: you are a Hero again.");
             } else if (changed || (!told_ && now[p] == proto::HvSide::villain)) {
                 lines.push_back(now[p] != proto::HvSide::villain ? "You are a Hero now."
+                                : own_reason == proto::SideReason::infected && seek
+                                    ? "You were found: you seek now. A wrong hit costs you half a heart."
                                 : own_reason == proto::SideReason::infected
                                     ? "You were taken out: you are a Villain now. Run into an enemy to take it over."
                                 : staged
                                     ? "You are a Villain once the host starts: then run into an enemy to take it over."
+                                : seek ? "You hide: run into an enemy to take its shape, and act like one."
                                     : "You are a Villain: run into an enemy to take it over.");
                 if (now[p] == proto::HvSide::villain) {
                     lines.push_back("Left stick press: leave an enemy, or hop to the next Hero.");
@@ -197,7 +201,8 @@ std::vector<std::string> Book::OnSides(const proto::SideState& s, std::uint8_t s
             const bool infected = std::any_of(s.players.begin(), s.players.end(), [p](const proto::SideEntry& e) {
                 return e.player == p && e.reason == proto::SideReason::infected;
             });
-            lines.push_back(infected ? name(p) + " was taken out and joins the Villains."
+            lines.push_back(infected && seek ? name(p) + " was found and seeks now."
+                            : infected ? name(p) + " was taken out and joins the Villains."
                                      : name(p) + " is " + SideWord(now[p]) + " now.");
         }
     }
@@ -206,11 +211,14 @@ std::vector<std::string> Book::OnSides(const proto::SideState& s, std::uint8_t s
     return lines;
 }
 
-std::vector<std::string> Book::OnRound(const proto::RoundState& r, std::uint8_t self) {
+std::vector<std::string> Book::OnRound(const proto::RoundState& r, std::uint8_t self, bool seek) {
     std::vector<std::string> lines;
     const proto::RoundPhase was = round_.phase;
     const std::uint16_t was_left = round_.seconds_left;
-    if (r.phase == proto::RoundPhase::running && was != proto::RoundPhase::running) {
+    if (r.phase == proto::RoundPhase::running && was != proto::RoundPhase::running && seek) {
+        lines.push_back("Hide and seek, " + Clock(r.seconds_left) +
+                        ": the Villains hide as enemies, the Heroes find them. A wrong hit costs half a heart.");
+    } else if (r.phase == proto::RoundPhase::running && was != proto::RoundPhase::running) {
         lines.push_back(std::string("The round starts: ") +
                         (r.goal == proto::RoundGoal::banish ? "the Heroes win by banishing every Villain"
                                                             : "the Heroes win if one is up at the end") +

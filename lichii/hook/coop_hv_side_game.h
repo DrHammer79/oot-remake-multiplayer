@@ -45,4 +45,10 @@ bool TagShown(std::uint8_t player);
 // The same for the maps' marks (CoopHvSide::MapShown).
 bool MapShown(std::uint8_t player);
 
+// Hide and seek (coop_hv_seek.h). Any thread. SpiritUnseen: we are a Hero in a seek round and `player` a Villain, so
+// their spirit's fairy is not drawn here. WrongHit: our own hit landed on a real enemy named `enemy`; true when it
+// costs half a heart (the caller hurts our Link).
+bool SpiritUnseen(std::uint8_t player);
+bool WrongHit(std::string_view enemy);
+
 }  // namespace CoopHvSideGame
