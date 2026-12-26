@@ -3018,6 +3018,11 @@ CoopFresh::Stamp& TheLinkActorAt() {
     static CoopFresh::Stamp ms;
     return ms;
 }
+// When a walk last gave our Link's queued hits (GivePvp; OurLinkTakesHits).
+CoopFresh::Stamp& TheHitGiverAt() {
+    static CoopFresh::Stamp ms;
+    return ms;
+}
 // True PvP's guard probe (docs/native-puppets.md 5.3 B, U5; reports/fable-puppet-pvp-2.md step 2): our Link's two
 // guard words as the last walk read them, packed: bits 0-7 the player part's byte +0x32 (QueryDynamicEquipmentIs
 // PlayerGuardFront's bit 4), bits 8-39 the low word at EquipmentUser +0x13a0 (QueryTargetIsGuarding's bit 5), bit 63
@@ -9962,6 +9967,7 @@ private:
         const u64 now = SteadyNowMs();
         TheLinkLife().store(life);
         TheLinkLifeAt().Set(now);
+        TheHitGiverAt().Set(now);
         if (life < 0) {
             return;  // not read: nothing is given until it is
         }
@@ -13429,6 +13435,10 @@ std::optional<std::uint64_t> OurLinkActor() {
         return std::nullopt;
     }
     return actor;
+}
+
+bool OurLinkTakesHits() {
+    return !TheHitGiverAt().Old(SteadyNowMs(), kLinkLifeStaleMs);
 }
 
 std::uint64_t HeldPiece(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint32_t slot) {
