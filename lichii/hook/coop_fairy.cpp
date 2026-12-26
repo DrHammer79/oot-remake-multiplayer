@@ -77,7 +77,8 @@ bool Finite(const std::array<float, N>& v) {
 std::optional<coop::protocol::NaviSample> NaviSender::Tick(const NaviSeen& navi,
                                                            const std::optional<Vec3>& link_position,
                                                            const std::optional<CoopPuppet::Quat>& link_rotation,
-                                                           std::uint64_t now_ms, std::optional<float> nearest_m) {
+                                                           std::uint64_t now_ms, std::optional<float> nearest_m,
+                                                           bool timed) {
     namespace proto = coop::protocol;
     if (!link_position || !Finite(*link_position)) {
         return std::nullopt;
@@ -103,7 +104,7 @@ std::optional<coop::protocol::NaviSample> NaviSender::Tick(const NaviSeen& navi,
     }
     const bool changed = !sent_ || m.flags != last_.flags;
     const bool moved = Distance(*link_position, link_at_) > kStillM || Distance(m.offset, last_.offset) > kStillM;
-    const std::uint64_t every = EveryMs(moved, nearest_m);
+    const std::uint64_t every = EveryMs(moved, nearest_m, timed);
     if (!changed && now_ms < last_ms_ + every) {
         return std::nullopt;
     }
@@ -114,9 +115,15 @@ std::optional<coop::protocol::NaviSample> NaviSender::Tick(const NaviSeen& navi,
     return m;
 }
 
-std::uint64_t NaviSender::EveryMs(bool moved, std::optional<float> nearest_m) {
+std::uint64_t NaviSender::Stamp(std::uint64_t server_us) {
+    if (server_us != 0 && server_us <= stamp_us_ && stamp_us_ - server_us < kSameFrameUs) server_us = stamp_us_ + 1;
+    return stamp_us_ = server_us;
+}
+
+std::uint64_t NaviSender::EveryMs(bool moved, std::optional<float> nearest_m, bool timed) {
     const std::uint64_t base = moved ? kEveryMs : kStillEveryMs;
     if (!nearest_m || !std::isfinite(*nearest_m) || *nearest_m > kFarM) return kFarEveryMs;
+    if (timed) return *nearest_m > kNearM ? std::max(base, kTimedMidEveryMs) : base;
     if (*nearest_m > kMidM) return std::max(base, kStillEveryMs);
     if (*nearest_m > kNearM) return std::max(base, kMidEveryMs);
     return base;
@@ -158,6 +165,17 @@ void NaviSamples::Receive(const coop::protocol::NaviSample& m, std::uint64_t now
     if (!kept.empty() && now_ms < kept.back().ms) {
         kept.clear();  // the clock went back: start afresh
     }
+    if (!kept.empty()) {
+        const std::uint64_t newest = kept.back().m.time_us;
+        const bool timed = m.time_us != 0;
+        if (timed && newest != 0 && m.time_us <= newest) {
+            const bool late = m.time_us == newest || coop::protocol::late_stamp(m.time_us, newest);
+            if (late && now_ms - kept.back().ms < kStaleMs) return;
+            kept.clear();  // the sender's clock was set back
+        } else if (timed != (newest != 0)) {
+            kept.clear();  // no order between one with a time and one without
+        }
+    }
     kept.push_back(Kept{m, now_ms});
     while (kept.size() > kKeepMax || (kept.size() > 1 && now_ms - kept.front().ms > kKeepMs)) {
         kept.pop_front();
@@ -167,6 +185,7 @@ void NaviSamples::Receive(const coop::protocol::NaviSample& m, std::uint64_t now
 void NaviSamples::Forget(std::uint8_t number) {
     std::lock_guard lock(mutex_);
     kept_.erase(number);
+    eases_.erase(number);
 }
 
 namespace {
@@ -218,6 +237,59 @@ std::map<std::uint8_t, coop::protocol::NaviSample> NaviSamples::Fresh(std::uint6
         const std::uint64_t span = after->ms - before->ms;
         const float t = span == 0 ? 1.0f : static_cast<float>(at - before->ms) / static_cast<float>(span);
         out.emplace(number, Between(before->m, after->m, t));
+    }
+    return out;
+}
+
+std::map<std::uint8_t, coop::protocol::NaviSample> NaviSamples::Shown(std::uint64_t now_ms, std::uint64_t server_now_us,
+                                                                      const DelayUs& delay,
+                                                                      std::set<std::uint8_t>* past_newest) {
+    namespace blend = coop::presence::blend;
+    std::map<std::uint8_t, coop::protocol::NaviSample> out;
+    std::lock_guard lock(mutex_);
+    const auto made_us = [&](const Kept& k) {
+        const std::uint64_t ago_us = now_ms > k.ms ? (now_ms - k.ms) * 1000 : 0;
+        return k.m.time_us != 0 ? k.m.time_us : server_now_us - std::min(server_now_us, ago_us);
+    };
+    for (const auto& [number, kept] : kept_) {
+        if (kept.empty() || now_ms >= kept.back().ms + kStaleMs) {
+            eases_.erase(number);
+            continue;
+        }
+        const std::uint64_t at = server_now_us - std::min(server_now_us, delay ? delay(number) : 0);
+        // The first one made after `at` (none: she is held at the newest), and the one before it.
+        const auto after = std::find_if(kept.begin(), kept.end(), [&](const Kept& k) { return made_us(k) > at; });
+        coop::protocol::NaviSample m = after == kept.end() ? kept.back().m : after->m;
+        if (after == kept.end()) {
+            if (past_newest != nullptr && at > made_us(kept.back())) past_newest->insert(number);
+        } else if (after != kept.begin()) {
+            const std::uint64_t from = made_us(*std::prev(after));
+            m = Between(std::prev(after)->m, after->m,
+                        static_cast<float>(at - from) / static_cast<float>(made_us(*after) - from));
+        }
+        if ((m.flags & coop::protocol::kNaviShown) == 0) {
+            eases_.erase(number);  // out again: at her place at once
+            out.emplace(number, m);
+            continue;
+        }
+        // How fast her samples move and turn her here: between the two around `at`, and the two before those (a frame
+        // may pass a sample).
+        float mps = 0.0f, rad_s = 0.0f;
+        const auto pair = [&](std::deque<Kept>::const_iterator b) {
+            if (b == kept.begin() || b == kept.end()) return;
+            const auto a = std::prev(b);
+            const std::uint64_t span_us = made_us(*b) - std::min(made_us(*b), made_us(*a));
+            if (span_us == 0) return;
+            const float s = static_cast<float>(span_us) / 1e6f;
+            mps = std::max(mps, Distance(a->m.offset, b->m.offset) / s);
+            rad_s = std::max(rad_s, blend::Angle(blend::Mul(b->m.rotation, blend::Conj(a->m.rotation))) / s);
+        };
+        pair(after);
+        if (after != kept.begin()) pair(std::prev(after));
+        blend::JumpBlend& ease = eases_[number];
+        m.offset = ease.Draw(m.offset, {}, mps, now_ms * 1000, kEaseMaxM);
+        m.rotation = ease.Turn(m.rotation, rad_s, now_ms * 1000);
+        out.emplace(number, m);
     }
     return out;
 }
@@ -1147,6 +1219,13 @@ std::optional<CoopPuppet::Call> NaviStateStep(CoopPuppet::Guest& guest, bool aft
     return std::nullopt;
 }
 
+// design-sync-all-0152 S3: their Navis by their samples' own times, eased, and ours sent often enough for it; 0: by
+// arrival, and at the old rate, as before.
+bool NaviTimed() {
+    static const bool on = Env("LICHII_COOP_NAVI_TIMED") != "0";
+    return on;
+}
+
 NaviShare& TheShare() {
     static NaviShare share;
     return share;
@@ -1204,13 +1283,16 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
             on_player[number] = {state.target, CoopNaviState::Place(state, number, self, position, shown)};
         }
     }
+    // As of the moment each puppet is drawn for (CoopShowDelay).
+    const auto navis = NaviTimed() && server_now_us != 0
+                           ? TheShare().samples.Shown(SteadyMs(), server_now_us, CoopShowDelay::Us)
+                           : TheShare().samples.Fresh(SteadyMs(), [](std::uint8_t number) {
+                                 return CoopShowDelay::Us(number) / 1000;  // the puppet's lateness
+                             });
     // (row 469: a player whose copy will not come here keeps their Navi at their place, beside their name tag)
     glue.director->SetInput(glue.follower->Follow(puppets, now_ms,
                                                   CoopPuppet::LivePuppets() | CoopPuppet::NoCopyPuppets(), position,
-                                                  TheShare().samples.Fresh(SteadyMs(), [](std::uint8_t number) {
-                                                      return CoopShowDelay::Us(number) / 1000;  // the puppet's lateness
-                                                  }),
-                                                  on_player));
+                                                  navis, on_player));
 }
 
 std::vector<CoopNaviState::Body> PlayerBodies(CoopPuppet::Guest& guest) {
@@ -1464,13 +1546,13 @@ void ShareNavi(Core::System& system, std::uint64_t main_base, coop::host::Sessio
                        guest.Read(s.navi + pa::kActorRotation, seen.rotation.data(), sizeof seen.rotation);
     }
     ShareNaviState(guest, s, session, main_base, seen, now_ms);
-    auto m = s.sender.Tick(seen, link_position, link_rotation, now_ms, NearestOtherM());  // P3: by distance
+    auto m = s.sender.Tick(seen, link_position, link_rotation, now_ms, NearestOtherM(), NaviTimed());  // P3: by distance
     if (!m) {
         return;
     }
     const bool sent = session->with_client([&](coop::net::Client& c) {
         // design-sync-all-0152 SW: the stamp our Link's sample of this frame carries.
-        m->time_us = coop::host::frame_aligned_us(c.server_now_us(), CoopFrameClock::PresentAgeUs());
+        m->time_us = s.sender.Stamp(coop::host::frame_aligned_us(c.server_now_us(), CoopFrameClock::PresentAgeUs()));
         return c.send(*m);
     });
     const bool out = (m->flags & coop::protocol::kNaviShown) != 0;
