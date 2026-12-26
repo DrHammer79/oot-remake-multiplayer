@@ -702,8 +702,8 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
     const Row enhance = Toggle("Multiplayer fights", live ? session_.enhance : options_.enhance);
     out.push_back({guest ? Info(enhance) : enhance, Act::kEnhance,
                    guest ? std::string(session_.no_host ? kServerSetsThis : kHostSetsThis)
-                         : std::string("On: with two or more players, some bosses and strong enemies fight in ways made "
-                                       "for a group. Off: they fight as in the game. Counts from the next fight."),
+                         : std::string("On: a boss or enemy that has changes made for a group uses them. Off: it "
+                                       "fights without them. Counts from the next fight."),
                    false, guest});
     const Row party_wait = Toggle("Wait for the party", live ? session_.party_wait : options_.party_wait);
     out.push_back({guest ? Info(party_wait) : party_wait, Act::kPartyWait,
