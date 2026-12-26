@@ -139,6 +139,7 @@ add_executable(coop_tests
   lichii/native_input_test.cpp
   lichii/native_keep_test.cpp
   lichii/show_delay_test.cpp
+  lichii/shown_queue_test.cpp
   lichii/smooth_stats_test.cpp
   lichii/boss_smooth_test.cpp
   lichii/npc_anim_test.cpp

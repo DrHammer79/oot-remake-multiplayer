@@ -35,6 +35,8 @@
 #include "coop_puppet_own.h"
 #include "coop_copy_delay.h"
 #include "coop_show_delay.h"
+#include "coop_shown_queue.h"  // design-sync-all-0152 S6
+#include "coop_frame_clock.h"
 #include "coop_smooth_stats.h"  // design-sync-all-0152 S0
 #include "coop_ride_probe.h"  // build-epona-seat-ride-verb-b0-0144: the B0 probe's reads + fields
 #include "coop_ride.h"   // anim-sync-all P1: PoseTargets (their horse copies take their horse poses)
@@ -11487,6 +11489,7 @@ std::optional<std::uint32_t> g_own_color;                    // ours; guarded
 std::array<CoopPuppetSound::Wanted, kNumbers> g_ocarina;  // the same; guarded (issue 152)
 std::array<std::vector<CoopPuppetSound::LongEvent>, kNumbers> g_ocarina_sounds;  // the same; guarded (OCARINA_SOUND)
 std::array<std::vector<CoopLinkSound::Sound>, kNumbers> g_sounds;  // the same; guarded (LINK_SOUND)
+CoopShownQueue::Queue<std::pair<std::uint8_t, CoopLinkSound::Sound>> g_sound_waits;  // S6: not shown yet; guarded
 CoopEmote::Holds g_emotes;                                  // guarded (EMOTE, coop_emote.h)
 std::array<std::uint32_t, kNumbers> g_emote_serials{};      // goes up with each EMOTE; guarded
 std::array<std::uint32_t, kNumbers> g_emote_logged{};       // the serial last logged as played; guarded, reset with a new session
@@ -11578,6 +11581,7 @@ void OnEvent(const coop::net::Event& event) {
         g_ocarina = {};
         g_ocarina_sounds = {};
         g_sounds = {};
+        g_sound_waits.Clear();
         g_emotes.ClearAll();
         g_emote_serials = {};
         g_emote_logged = {};
@@ -11596,6 +11600,7 @@ void OnEvent(const coop::net::Event& event) {
         g_ocarina[event.player] = {};
         g_ocarina_sounds[event.player].clear();
         g_sounds[event.player].clear();
+        g_sound_waits.Forget(event.player);
         g_emotes.Clear(event.player);
     } else if (event.kind == EventKind::player_equip && event.player != 0 &&
                event.player < g_gear.size()) {
@@ -11681,7 +11686,8 @@ void OnEvent(const coop::net::Event& event) {
                 .count());
         // fix-puppet-voices-0152: their game sends their Link's sounds: their bodies here say no voice of their own.
         if (sound->piece == 0) CoopLinkSound::NoteVoiceRelayed(sound->player_number);
-        QueueSound(sound->player_number, CoopLinkSound::Sound{sound->name, now_ms, false, false, sound->piece});
+        QueueSoundAt(sound->player_number, CoopLinkSound::Sound{sound->name, now_ms, false, false, sound->piece},
+                     sound->time_us);
     } else if (const auto* effect = std::get_if<coop::protocol::LinkEffect>(&event.message);
                event.kind == EventKind::message && effect != nullptr) {
         // LINK_EFFECT (row 310): the same queue as the sounds, marked, played on the puppet's effect user.
@@ -11693,10 +11699,8 @@ void OnEvent(const coop::net::Event& event) {
                 std::chrono::steady_clock::now().time_since_epoch())
                 .count());
         const bool end = (effect->flags & coop::protocol::kLinkEffectEnd) != 0;
-        if (effect->piece != coop::protocol::kLinkEffectNavi) {  // row 316: her Navi's keys are not her Link's casts
-            CoopLinkSound::NoteEffect(effect->player_number, effect->name, end, now_ms);
-        }
-        QueueSound(effect->player_number, CoopLinkSound::Sound{effect->name, now_ms, true, end, effect->piece});
+        QueueSoundAt(effect->player_number, CoopLinkSound::Sound{effect->name, now_ms, true, end, effect->piece},
+                     effect->time_us);
     } else if (const auto* emote = std::get_if<coop::protocol::Emote>(&event.message);
                event.kind == EventKind::message && emote != nullptr) {
         // EMOTE (coop_emote.h): the puppet holds the emote's animation (Collect); a call is said by its Navi (coop_emote_body.h). An id this
@@ -12506,6 +12510,15 @@ std::vector<Remote> Collect(coop::host::Session* session, std::uint64_t server_n
     return remotes;
 }
 
+namespace {
+// A held effect of another player's Link (Nayru's Love) starts and ends on its body with the key itself.
+void NoteCast(std::uint8_t number, const CoopLinkSound::Sound& sound) {
+    if (sound.effect && sound.piece != coop::protocol::kLinkEffectNavi) {  // row 316: her Navi's keys are not her Link's casts
+        CoopLinkSound::NoteEffect(number, sound.name, sound.end, sound.at_ms);
+    }
+}
+}  // namespace
+
 void QueueSound(std::uint8_t number, CoopLinkSound::Sound sound) {
     if (number == 0 || number >= g_sounds.size()) {
         return;
@@ -12516,7 +12529,32 @@ void QueueSound(std::uint8_t number, CoopLinkSound::Sound sound) {
     queue.push_back(std::move(sound));
 }
 
+void QueueSoundAt(std::uint8_t number, CoopLinkSound::Sound sound, std::uint64_t time_us) {
+    if (number == 0 || number >= g_sounds.size()) {
+        return;
+    }
+    if (CoopShownQueue::On()) {  // design-sync-all-0152 S6: with the move it belongs to (TakeSounds)
+        const std::uint64_t now_us = CoopShownQueue::NowUs(sound.at_ms * 1000);
+        std::lock_guard lock(g_anim_mutex);
+        g_sound_waits.Push(number, time_us, now_us, {number, std::move(sound)});
+        return;
+    }
+    NoteCast(number, sound);
+    QueueSound(number, std::move(sound));
+}
+
 void TakeSounds(std::vector<Remote>& remotes) {
+    std::vector<std::pair<std::uint8_t, CoopLinkSound::Sound>> shown;
+    const std::uint64_t steady_us = CoopFrameClock::SteadyUs();
+    {
+        std::lock_guard lock(g_anim_mutex);
+        shown = g_sound_waits.Take(CoopShownQueue::NowUs(steady_us));
+    }
+    for (auto& [number, sound] : shown) {
+        sound.at_ms = steady_us / 1000;  // its age (Heard::Pop's stale limit) counts from now
+        NoteCast(number, sound);
+        QueueSound(number, std::move(sound));
+    }
     std::lock_guard lock(g_anim_mutex);
     for (auto& r : remotes) {
         if (r.number < g_sounds.size()) {
@@ -12659,6 +12697,7 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
     if (!g_configured) {
         return;  // puppets are off
     }
+    CoopShownQueue::SetClock(session != nullptr ? server_now_us : 0, CoopFrameClock::SteadyUs());  // S6: the time drawn for
     std::vector<Remote> remotes = Collect(session, server_now_us);
     {
         const std::uint32_t downed = g_downed_players.load(std::memory_order_relaxed);
