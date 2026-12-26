@@ -1271,6 +1271,16 @@ and main+0x49df468 (0x1998); any other class, or a list that is not laid out as 
 template path as before, as do shots of an older owner. A prepare's name lies in our own block (16 names, never changed:
 the game's record keeps the pointer). `LICHII_COOP_BOSS_SHOT_BODY=0` turns it off (nothing sent or used).
 
+**The fused Twinrova: a shot for every player** (`feat/twinrova-phase2-shots`, 2026-12-26; read from the game's data,
+not yet played). Her attack is one `shoot` of one bullet. The shoot's own vector (+0x1964) is 0 0 0; the bullet sets its
+speed along the vec3 `Twinrova_FireBullet_InitDir` of the shoot params' overwrite list each frame and does not home, so
+turning the vector does nothing and turning that value steers it. `Table::SetAim` turns it from where the bullet is to
+our own Link (1 m up), its length kept, in all three ways a shoot is made here: the owner's own call, a copy's own AI's
+call, and ours from the owner's list. The owner's body for the copies is read first, so the wire carries her own way.
+On when our Link is up and another living player is within 40 m of her (Heroes vs Villains: villains never count).
+Alone, or down: as the owner shot it. The bullet asks the shield that guarded it, so a catch or a guard break is each
+game's own. Its speed still goes by the distance to her target. `LICHII_COOP_TWINROVA_EACH_SHOT=0` turns it off.
+
 Log: `<boss>: shots: the owner's prepare of key ... made from the owner's body` (the first), `...: our shoot of key ... is
 sent with no body (why)` on the owner, and in the 10 s counts line `N made from the owner's body, N carried with it`.
 Tests: boss_shooter_table_test (ganon-copy-shots cases), codec_test (component 39).

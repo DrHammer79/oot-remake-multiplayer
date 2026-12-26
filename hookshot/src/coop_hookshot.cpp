@@ -916,6 +916,12 @@ void SetBossShooter() {
     // design-ganon-copy-shots-0144: LICHII_COOP_BOSS_SHOT_BODY=0: a copy needs its own AI's params blocks, as before.
     const bool bodies = Env("LICHII_COOP_BOSS_SHOT_BODY") != "0";
     t.SetBodies(bodies);
+    // feat/twinrova-phase2-shots: LICHII_COOP_TWINROVA_EACH_SHOT=0: the fused Twinrova shoots at one player, as before.
+    const bool each_shot = Env("LICHII_COOP_TWINROVA_EACH_SHOT") != "0";
+    t.SetAims(each_shot);
+    if (on && !each_shot) {
+        LOG_INFO(Core, "coop: bosses: boss shots: Twinrova shoots at one player (LICHII_COOP_TWINROVA_EACH_SHOT=0)");
+    }
     if (on && !bodies) {
         LOG_INFO(Core, "coop: bosses: boss shots: no bodies sent or used (LICHII_COOP_BOSS_SHOT_BODY=0)");
     }

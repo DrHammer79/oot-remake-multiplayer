@@ -110,6 +110,8 @@
 #include "coop_joint_costs.h"
 #include "coop_shop_sale.h"
 #include "coop_shot_reflect.h"
+#include "coop_hv_mode.h"
+#include "coop_hv_side_game.h"
 #include "coop_pvp.h"
 #include "coop_pvp_game.h"
 #include "coop_pvp_native.h"
@@ -3018,6 +3020,30 @@ CoopFresh::Stamp& TheLinkActorAt() {
     static CoopFresh::Stamp ms;
     return ms;
 }
+// feat/twinrova-phase2-shots: her shots in this game go at our own Link: we are up and on the heroes' side, and another
+// such player is in the room (kAreaM of her). Alone, or offline: never.
+bool ShotsForEach(const coop::protocol::Vec3& boss_at) {
+    if (CoopDbno::OurState() != CoopDbno::State::up || TheLinkActorAt().Old(SteadyNowMs(), 1500)) {
+        return false;
+    }
+    const bool sides = CoopHvMode::InForce().on;
+    if (sides && CoopHvSideGame::MySide() == coop::protocol::HvSide::villain) {
+        return false;
+    }
+    const std::uint32_t unfightable = CoopPuppet::UnfightablePlayers();  // downed or away
+    const std::uint8_t self = CoopBossAim::TheBoard().Self();
+    for (std::uint8_t p = 1; p <= coop::protocol::kMaxPlayers; ++p) {
+        if (p == self || (unfightable >> p & 1u) != 0 ||
+            (sides && CoopHvSideGame::SideOf(p) == coop::protocol::HvSide::villain)) {
+            continue;
+        }
+        const auto at = CoopPuppet::FightCandidatePlace(p);
+        if (at && CoopBossAim::Distance(*at, boss_at) <= CoopBossAim::kAreaM) {
+            return true;
+        }
+    }
+    return false;
+}
 // True PvP's guard probe (docs/native-puppets.md 5.3 B, U5; reports/fable-puppet-pvp-2.md step 2): our Link's two
 // guard words as the last walk read them, packed: bits 0-7 the player part's byte +0x32 (QueryDynamicEquipmentIs
 // PlayerGuardFront's bit 4), bits 8-39 the low word at EquipmentUser +0x13a0 (QueryTargetIsGuarding's bit 5), bit 63
@@ -5042,6 +5068,12 @@ public:
                                        b.owner, b.name, CoopEnemyShots::FiresGuardBall(b.name)});
                 }
                 shooter.Publish(members, SteadyNowMs());
+                // feat/twinrova-phase2-shots: the fused Twinrova's shots, one for each living player.
+                for (const CoopBossNative::Boss& b : list) {
+                    if (b.name == "Enemy_DungeonBoss_Twinrova") {
+                        shooter.SetAim(b.actor, b.position && ShotsForEach(*b.position) ? TheLinkActor().load() : 0);
+                    }
+                }
                 for (const auto& [address, state] : sync_.BossShooterIn()) {
                     shooter.Receive(address, state);
                     if (const auto* bodies = sync_.BossShooterBodiesIn(address)) {

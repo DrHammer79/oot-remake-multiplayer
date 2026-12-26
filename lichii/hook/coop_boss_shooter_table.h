@@ -92,6 +92,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -119,6 +120,16 @@ inline constexpr std::size_t kBlockSize = kNamesAt + kMaxNames * kNameRoom;
 // Guest memory on the wrap's thread; false: not read / not written.
 using Reader = std::function<bool(std::uint64_t address, void* out, std::size_t size)>;
 using Writer = std::function<bool(std::uint64_t address, const void* in, std::size_t size)>;
+
+// feat/twinrova-phase2-shots: the fused Twinrova's bullets fly along this value of the shoot params' overwrite list (the
+// shoot's own vector is 0 0 0 for them), so the game's own shoot takes a way turned there.
+inline constexpr std::string_view kTwinrovaWay = "Twinrova_FireBullet_InitDir";
+enum class Aim : std::uint8_t { turned, no_shot, no_way, no_link };
+// The shoot params at `params` (the game's node's, or our block), for record `asked` of `key` (< 0: the first prepared
+// one): kTwinrovaWay turned to go from where that shot is to `link`'s body, its length kept. Not `turned`: nothing is
+// written. `degrees`: how far it was turned.
+Aim AimShot(const Reader& read, const Writer& write, std::uint64_t shooter, std::uint64_t params, std::uint32_t key,
+            std::int32_t asked, std::uint64_t link, float* degrees);
 
 // A boss part the walk saw this round (coop_objects.cpp, with the native boss list). role: owner or copy.
 struct Member {
@@ -159,6 +170,8 @@ struct Counts {
     std::uint64_t orphan_taken = 0;   // boss-3p G3: an owner's prepare that took such a record (no call made)
     std::uint64_t orphan_put_back = 0;  // boss-3p G3: such a record put back (our AI asked again, or unclaimed)
     std::uint64_t before_list_kept = 0;  // a copy's own record from before the owner's list, kept awake as an orphan
+    std::uint64_t aimed = 0;          // shots turned to our own Link (SetAim)
+    std::uint64_t not_aimed = 0;      // SetAim was on, and the shot kept its way (AimShot said why)
     std::uint64_t body_made = 0;      // of `made`: built from the owner's body (component 39)
     std::uint64_t body_carried = 0;   // of `own_carried`: with the owner's plain words (its way)
     // design-boss-rally-0151 P-A (rally balls: one ball, the owner's).
@@ -221,6 +234,14 @@ public:
 
     void SetOn(bool on);
     bool On() const;
+    static constexpr float kAimUpM = 1.0f;    // over a Link's feet: the body
+    static constexpr float kAimFarM = 60.0f;  // a Link farther from the shot than this is not in her room (or not read)
+    // feat/twinrova-phase2-shots: every shot of `actor` made in this game, by its own AI or for its owner, flies at `link`
+    // (our own Link's actor), so each player has one to catch. 0: as the owner shot it. Kept until said again, or until
+    // the part is gone. What the copies are told stays the owner's own way.
+    void SetAim(std::uint64_t actor, std::uint64_t link);
+    // LICHII_COOP_TWINROVA_EACH_SHOT=0: SetAim does nothing.
+    void SetAims(bool on);
     // LICHII_COOP_BOSS_SHOT_BODY=0: no body is read, sent or used (the template path only).
     void SetBodies(bool on);
 
@@ -397,6 +418,7 @@ private:
         // fix-rally-ball-origin-0152: a copy: where a ball that flies here was last seen at our boss (KeepPlaces).
         std::map<RecordKey, std::array<float, 3>> last_place;
         std::map<RecordKey, Returned> returned;        // the owner: returns made; a copy: returns said
+        std::uint64_t aim_link = 0;  // SetAim (0: off)
         bool leftover = false;  // boss-3p G2: the session ended: only its put-backs are left to make (EndSession)
     };
     // fix-phantom-only-flies-r4-0152: the record's state when no ball of it flies (asleep 0 or prepared 1, read from
@@ -408,6 +430,9 @@ private:
     static std::optional<std::uint8_t> NotFlying(CoopPuppet::Guest& guest, std::uint64_t shooter, std::uint32_t key,
                                                  std::int32_t index);
     void Note(std::string text);   // (mutex_ held)
+    // (mutex_ held) A shoot about to be made with the params at `params`: AimShot when SetAim is on.
+    void AimAtOurs(const Entry& e, const Reader& read, const Writer& write, std::uint64_t shooter, std::uint64_t params,
+                   std::uint32_t key, std::int32_t asked);
     // `next`: the part's role from now on (a gap in the owner's list: still a copy). Made ours: the kept records'
     // prepares, for our first list (Publish adds them after the list is emptied).
     std::vector<Shot> Restart(Entry& e, Role next);  // (mutex_ held)
@@ -444,6 +469,7 @@ private:
 
     mutable std::mutex mutex_;
     bool on_ = false;
+    bool aims_on_ = true;    // SetAims
     bool bodies_on_ = true;
     std::vector<std::string> names_;                        // in the name area, in order
     bool names_full_ = false;                               // said once

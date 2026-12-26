@@ -539,6 +539,131 @@ void Table::Publish(std::span<const Member> members, std::uint64_t now_ms) {
     entries_ = std::move(next);
 }
 
+namespace {
+// The guest as the wrap gives it (a reader and a writer).
+class CallGuest : public CoopPuppet::Guest {
+public:
+    CallGuest(const Reader& read, const Writer& write) : read_(read), write_(write) {}
+    bool Read(std::uint64_t address, void* out, std::size_t size) override { return read_(address, out, size); }
+    bool Write(std::uint64_t address, const void* in, std::size_t size) override { return write_(address, in, size); }
+
+private:
+    const Reader& read_;
+    const Writer& write_;
+};
+
+float Length(const std::array<float, 3>& v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }
+
+// Where kTwinrovaWay's value is in the shoot params at `params` (0: not there).
+std::uint64_t WayAt(const Reader& read, std::uint64_t params) {
+    const std::uint64_t list = params + addr::kShootList;
+    std::uint64_t entries = 0;
+    std::uint32_t count = 0;
+    if (!read(list + addr::kListEntries, &entries, sizeof entries) || entries == 0 ||
+        !read(list + addr::kListCount, &count, sizeof count) || count > addr::kListCapacity) {
+        return 0;
+    }
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const std::uint64_t entry = entries + i * addr::kEntrySize;
+        std::uint32_t type = 0;
+        std::array<char, kTwinrovaWay.size() + 1> name{};
+        if (read(entry, &type, sizeof type) &&
+            type == static_cast<std::uint32_t>(coop::protocol::ShooterValueType::vec3) &&
+            read(entry + addr::kEntryText, name.data(), name.size()) && name.back() == '\0' &&
+            std::string_view(name.data(), kTwinrovaWay.size()) == kTwinrovaWay) {
+            return entry + addr::kEntryValue;
+        }
+    }
+    return 0;
+}
+}  // namespace
+
+Aim AimShot(const Reader& read, const Writer& write, std::uint64_t shooter, std::uint64_t params, std::uint32_t key,
+            std::int32_t asked, std::uint64_t link, float* degrees) {
+    std::array<float, 3> to{};
+    if (link == 0 || !read(link + addr::kActorPosition, to.data(), sizeof to)) {
+        return Aim::no_link;
+    }
+    CallGuest guest(read, write);
+    for (std::int32_t i = 0; asked < 0 && i < 16; ++i) {
+        if (CoopShotReflect::RecordState(guest, shooter, key, i) == std::optional<std::uint8_t>(1)) {
+            asked = i;
+        }
+    }
+    const std::uint64_t shot = asked < 0 ? 0 : CoopShotReflect::RecordShot(guest, shooter, key, asked);
+    std::array<float, 3> from{};
+    if (shot == 0 || !read(shot + addr::kActorPosition, from.data(), sizeof from)) {
+        return Aim::no_shot;
+    }
+    const std::uint64_t at = WayAt(read, params);
+    std::array<float, 3> way{};
+    if (at == 0 || !read(at, way.data(), sizeof way)) {
+        return Aim::no_way;
+    }
+    const float length = Length(way);
+    if (!std::isfinite(length) || length < 1e-4f) {
+        return Aim::no_way;
+    }
+    to = {to[0] - from[0], to[1] + Table::kAimUpM - from[1], to[2] - from[2]};
+    const float far = Length(to);
+    if (!std::isfinite(far) || far < 0.1f || far > Table::kAimFarM) {
+        return Aim::no_link;
+    }
+    const float cosine = (way[0] * to[0] + way[1] * to[1] + way[2] * to[2]) / (length * far);
+    for (float& v : to) {
+        v *= length / far;
+    }
+    if (!write(at, to.data(), sizeof to)) {
+        return Aim::no_way;
+    }
+    if (degrees != nullptr) {
+        *degrees = std::acos(std::clamp(cosine, -1.0f, 1.0f)) * 57.29578f;
+    }
+    return Aim::turned;
+}
+
+void Table::SetAims(bool on) {
+    std::lock_guard lock(mutex_);
+    aims_on_ = on;
+}
+
+void Table::SetAim(std::uint64_t actor, std::uint64_t link) {
+    std::lock_guard lock(mutex_);
+    if (!aims_on_) {
+        link = 0;
+    }
+    const auto it = entries_.find(actor);
+    if (it == entries_.end() || it->second.leftover) {
+        return;
+    }
+    Entry& e = it->second;
+    if ((e.aim_link != 0) != (link != 0)) {
+        Note(e.member.name + ": shots: " +
+             (link != 0 ? "each player gets their own: here they fly at our Link"
+                        : "they fly as the owner shoots them again (we are down, or nobody else is up near)"));
+    }
+    e.aim_link = link;
+}
+
+void Table::AimAtOurs(const Entry& e, const Reader& read, const Writer& write, std::uint64_t shooter,
+                      std::uint64_t params, std::uint32_t key, std::int32_t asked) {
+    if (e.aim_link == 0 || !write) {
+        return;
+    }
+    float degrees = 0.0f;
+    const Aim aim = AimShot(read, write, shooter, params, key, asked, e.aim_link, &degrees);
+    if (aim == Aim::turned) {
+        ++counts_.aimed;
+        Note(e.member.name + ": shots: the shot of key " + Hex(key) + " turned " +
+             std::to_string(std::lround(degrees)) + " degrees to our Link");
+    } else if (++counts_.not_aimed <= 8) {
+        Note(e.member.name + ": shots: the shot of key " + Hex(key) + " keeps its way: " +
+             (aim == Aim::no_shot  ? "its bullet was not found"
+              : aim == Aim::no_way ? "its params hold no way to turn"
+                                   : "our Link was not read, or is far"));
+    }
+}
+
 void Table::EndSession() {
     std::lock_guard lock(mutex_);
     std::map<std::uint64_t, Entry> left;
@@ -623,6 +748,9 @@ Answer Table::OnCall(const Reader& read, Kind kind, std::uint64_t x0, std::uint6
         return {};  // not read: the game's own call runs, nothing is kept
     }
     if (e.member.role == Role::owner) {
+        if (kind == Kind::shoot) {
+            AimAtOurs(e, read, write, x0, x1, s.key, s.asked);  // (after the body for the copies was read)
+        }
         s.valid = true;
         *seen = s;
         return {};
@@ -669,6 +797,9 @@ Answer Table::OnCall(const Reader& read, Kind kind, std::uint64_t x0, std::uint6
     if (!e.started) {
         ++counts_.copy_own_ran;
         // Before the owner's first list: our own AI's call runs, and what it holds is tracked (OnDone).
+        if (kind == Kind::shoot) {
+            AimAtOurs(e, read, write, x0, x1, s.key, s.asked);
+        }
         s.before_list = true;
         s.valid = true;
         *seen = s;
@@ -758,6 +889,7 @@ Answer Table::OnCall(const Reader& read, Kind kind, std::uint64_t x0, std::uint6
                     s.carry_body = write(x1 + addr::kShootPlain, b->plain.data(), kHead) &&
                                    write(x1 + addr::kShootPlain + kRest, b->plain.data() + kRest, b->plain.size() - kRest);
                 }
+                AimAtOurs(e, read, write, x0, x1, s.key, index);
                 s.carry = true;
                 s.owner = f.shot;
                 s.local = index;
@@ -1807,6 +1939,12 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                     ++counts_.dropped;
                     e.queue.pop_front();
                     continue;
+                }
+                if (kind == Kind::shoot) {
+                    AimAtOurs(
+                        e, [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); },
+                        [&guest](std::uint64_t a, const void* in, std::size_t n) { return guest.Write(a, in, n); },
+                        shooter, at, t.shot.key, *local);
                 }
                 c.function = main_base + (kind == Kind::prepare ? addr::kPrepare : addr::kShoot);
                 c.x[1] = at;
