@@ -1272,6 +1272,7 @@ TEST_CASE("object messages have their numbers, channels and senders") {
   CHECK(static_cast<int>(MessageType::object_present) == 18);
   CHECK(static_cast<int>(MessageType::damage) == 25);
   CHECK(channel_of(MessageType::object_sample) == kChannelObjectSamples);
+  CHECK(channel_of(MessageType::object_pose) == kChannelObjectSamples);
   CHECK(channel_of(MessageType::damage) == kChannelOwnership);
   CHECK(channel_of(MessageType::object_owner) == kChannelOwnership);
   CHECK_FALSE(allowed_on_channel(MessageType::object_sample, kChannelOwnership));
@@ -6023,4 +6024,32 @@ TEST_CASE("object spawns and samples carry a thing's Trial weapon look, componen
   m.state.shot_look = std::uint8_t{0x10};
   Bytes out;
   CHECK(encode(Message{m}, out) == Error::bad_value);
+}
+
+TEST_CASE("OBJECT_POSE: a bone past the body, an empty body and one too big are refused, no bones at all is a pose") {
+  ObjectPose p{0, test::kPlacedId, 3, {5'000'000, 9}, 0x1234u << 9 | 4u, 4, {}};
+  REQUIRE(encode(p).has_value());  // "the same as before"
+  PoseBone b;
+  b.bone = 3;
+  b.rotation = std::uint32_t{0xDFF7FDFFu};
+  p.bones = {b};
+  const auto bytes = encode(p);
+  REQUIRE(bytes.has_value());
+  Message back;
+  REQUIRE(decode(*bytes, back) == Error::none);
+  CHECK(std::get<ObjectPose>(back) == p);
+  p.bones[0].wide = true;  // (a boss's bone only)
+  p.bones[0].translation = {{1, 2, 3}};
+  const auto wide = encode(p);
+  REQUIRE(wide.has_value());
+  REQUIRE(decode(*wide, back) == Error::none);
+  CHECK(std::get<ObjectPose>(back) == p);
+  CHECK_FALSE(encode(PlayerPose{0, {5'000'000, 9}, 0x1234u << 9 | 4u, p.bones}).has_value());
+  p.bones[0].bone = 4;
+  CHECK_FALSE(encode(p).has_value());
+  p.bones.clear();
+  p.total = 0;
+  CHECK_FALSE(encode(p).has_value());
+  p.total = 513;
+  CHECK_FALSE(encode(p).has_value());
 }

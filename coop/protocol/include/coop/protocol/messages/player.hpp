@@ -476,6 +476,9 @@ struct PlayerEquip {
 // skeleton, every bone, and is written onto the piece of that skeleton.
 inline constexpr std::size_t kMaxPoseBones = 512;
 inline constexpr float kPoseUnit = 8192.0f;
+// OBJECT_POSE only (protocol 32): a wide bone's translation and scale are in units this many times coarser (+-64, 2 mm):
+// a big boss has bones over 4 m from their parent.
+inline constexpr float kPoseWide = 16.0f;
 // A PoseBone rotation's three 10-bit parts are each at most this; 1023 is refused.
 inline constexpr std::uint32_t kPoseRotationTop = 1022;
 constexpr bool valid_pose_rotation(std::uint32_t r) {
@@ -487,6 +490,7 @@ namespace pose_part {
 inline constexpr std::uint8_t rotation = 1u << 0;
 inline constexpr std::uint8_t translation = 1u << 1;
 inline constexpr std::uint8_t scale = 1u << 2;
+inline constexpr std::uint8_t wide = 1u << 3;  // the unit of the two above (kPoseWide); refused in a PLAYER_POSE
 }  // namespace pose_part
 
 struct PoseBone {
@@ -495,6 +499,7 @@ struct PoseBone {
   std::optional<std::uint32_t> rotation;
   std::optional<std::array<std::int16_t, 3>> translation;
   std::optional<std::array<std::int16_t, 3>> scale;
+  bool wide = false;  // OBJECT_POSE only: translation and scale in kPoseWide's units
   bool operator==(const PoseBone&) const = default;
 };
 
