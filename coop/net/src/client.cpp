@@ -1121,6 +1121,11 @@ void Client::on_connected_message(proto::Message message, std::uint8_t channel) 
     return;
   }
   if (peer_links_ && !peer_links_->fresh(message)) return;
+  // design-sync-all-0152 SW: an event's time that is none of ours is no time (from the server or a guest link alike).
+  if (std::uint64_t* const event = proto::event_time(message); event != nullptr && *event != 0) {
+    const std::uint64_t now = now_us();
+    *event = proto::sane_event_time(*event, apply_offset(now, used_offset_us(now)));
+  }
   // rca-trial-bystander-0144 fix 5.1 + 5.3 (coop/protocol/scene_world.hpp): each sender's world as its sample names it
   // on the wire; its clock is not taken across worlds; then every scene as this game holds it ("~" + the other's).
   // design-sync-smoothness-0152 P2: PLAYER_SAMPLE comes order-free; a late one (older than the newest from its

@@ -7447,6 +7447,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             // Another owner: its samples alone place the enemy from now on,
             // none of the old owner's are blended in. Its boss verbs too: the
             // new owner's first state is the one the copy starts from.
+            if (!o->sampled && !o->received.empty() && !o->received_seed) {
+                o->first_cleared = true;  // design-sync-all-0152 S0: its wait goes on until the next sample
+            }
             o->received.clear();
             o->received_seed = false;
             // design-boss-copy-smooth-0151 S4: the new owner's animation loops are learned anew from its samples.
@@ -7640,9 +7643,15 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                         o->owner_anim_since = t;
                     }
                     // design-sync-smoothness-0152 P0: a copy's first owner sample after our game saw it (C6).
-                    if (!std::exchange(o->sampled, true) && o->seen_us != 0 && own != owners_.end() &&
+                    // design-sync-all-0152 S0: one before its owner's news is not the end of the wait: the news clears it.
+                    if (own != owners_.end() && !std::exchange(o->sampled, true) && o->seen_us != 0 &&
                         own->second.player != self) {
-                        CoopSmoothStats::Instance().FirstSample(now_us > o->seen_us ? now_us - o->seen_us : 0);
+                        using CoopSmoothStats::First;
+                        const First why = IsBossOrPart(o->name) ? First::boss
+                                          : o->first_cleared    ? First::cleared
+                                          : t > o->seen_us      ? First::not_sampled
+                                                                : First::other;
+                        CoopSmoothStats::Instance().FirstSample(now_us > o->seen_us ? now_us - o->seen_us : 0, why);
                     }
                     if (IsBossOrPart(o->name) && own != owners_.end() && own->second.player != self &&
                         (boss_bytes_.size() < 64 || boss_bytes_.contains(o->address))) {  // design-boss-copies-0152 P0
@@ -9082,6 +9091,7 @@ void Sync::Poses(std::uint64_t now_us, std::vector<PoseWrite>& out, bool draws) 
         // animation are of one moment, and stand still for those few ms together.
         const std::uint64_t t = ShownTime(o, owner->second.player, now_us);
         const std::uint64_t behind = now_us > t ? now_us - t : 0;
+        CoopCopyDelay::Table::Drawn(owner->second.player, now_us);  // S1: its one delay covers what its copies need
         PoseWrite w;
         w.address = address;
         const Received& last = o.received.back();

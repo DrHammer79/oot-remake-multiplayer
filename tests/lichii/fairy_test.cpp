@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -14,6 +15,7 @@
 #include "coop/protocol/codec.hpp"
 #include "coop_fairy.h"
 #include "coop_pose.h"
+#include "coop_smooth_stats.h"
 
 namespace {
 
@@ -1185,4 +1187,31 @@ TEST_CASE("navi: the nearest other player's copy from our Link, none when nobody
     CHECK(*CoopFairy::NearestOtherM() == doctest::Approx(5.0f));
     CoopFairy::SetNearestOther(std::nullopt);
     CHECK_FALSE(CoopFairy::NearestOtherM());
+}
+
+TEST_CASE("navi: far away she is held past her newest sample and jumps when the next comes, counted so (sync-all S0)") {
+    // 30 m away: a sample every 150 ms, shown 65 ms late. She flies 12 m/s in a straight line.
+    const auto fly = [](std::uint64_t every) {
+        CoopSmoothStats::Instance().Forget();
+        NaviSamples k;
+        Follower f(Still());
+        const auto delay = [](std::uint8_t) -> std::uint64_t { return 65; };
+        std::uint64_t next = 1000;
+        for (std::uint64_t t = 1000; t < 3000; t += 16) {
+            if (t >= next) {
+                k.Receive(Sampled(2, {0.0f, 0.0f, 12.0f * static_cast<float>(t - 1000) / 1000.0f}), t);
+                next += every;
+            }
+            std::set<std::uint8_t> past;
+            const auto navis = k.Fresh(t, delay, &past);
+            f.Follow(Puppets(2, {10, 0, 5}), t, ~0u, std::nullopt, navis, {}, past);
+        }
+        return CoopSmoothStats::Instance().Take();
+    };
+    const auto sparse = fly(150);
+    CHECK(sparse.navi_held >= 10);
+    CHECK(sparse.navi_moved == 0);
+    CHECK(sparse.navi_body == 0);
+    const auto often = fly(33);
+    CHECK(often.navi_held + often.navi_moved + often.navi_body + often.navi_switched == 0);
 }
