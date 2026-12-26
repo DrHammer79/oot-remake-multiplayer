@@ -6172,6 +6172,9 @@ public:
         if (send.empty()) {
             return;
         }
+        for (auto& m : send) {  // design-sync-all-0152 SW: breaks, hits, cuts and doors say when, by the samples' stamp
+            if (std::uint64_t* const event = coop::protocol::event_time(m)) *event = server_now_us;
+        }
         session->with_client([&](coop::net::Client& c) {
             for (const auto& m : send) {
                 const bool sent = c.send(m);

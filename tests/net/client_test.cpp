@@ -436,6 +436,27 @@ TEST_CASE("client: handshake, ping, clock offset and messages") {
   REQUIRE(pump(client, server, [&] { return server.disconnects == 1; }));
 }
 
+TEST_CASE("client: an event's time more than 5 s from the server's now is read as 0 (design-sync-all-0152 SW)") {
+  FakeServer server;
+  Client client(config_for(server));
+  Events events;
+  REQUIRE(client.start());
+  welcome_client(client, server, 1'000'000'000);
+  REQUIRE(wait_event(client, server, events, EventKind::welcomed));
+  const std::uint64_t now = client.server_now_us();
+  for (const std::uint64_t t : {now - 100'000, now - 60'000'000, now + 60'000'000, std::uint64_t{0}}) {
+    server.send(proto::LinkSound{1, "Ocarina_D", 0, t}, proto::kChannelSession);
+  }
+  pump(client, server, [] { return false; }, 100);
+  events.drain(client);
+  std::vector<std::uint64_t> got;
+  for (const Event& e : events.all) {
+    if (e.kind != EventKind::message) continue;
+    if (const auto* sound = std::get_if<proto::LinkSound>(&e.message)) got.push_back(sound->time_us);
+  }
+  CHECK(got == std::vector<std::uint64_t>{now - 100'000, 0, 0, 0});
+}
+
 TEST_CASE("client: refusal is reported and not retried") {
   FakeServer server;
   Client client(config_for(server));

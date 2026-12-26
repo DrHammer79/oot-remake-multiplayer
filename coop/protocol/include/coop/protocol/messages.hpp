@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <variant>
 #include <vector>
 
@@ -271,6 +272,26 @@ inline std::optional<std::uint64_t> stamp_only(const Message& message) {
     stamp = pose->time.server_time_us;
   }
   return stamp != 0 ? std::optional(stamp) : std::nullopt;
+}
+
+// design-sync-all-0152 SW: the event time a message carries (kEventTimeRangeUs, base.hpp); nullptr for a type without one.
+inline std::uint64_t* event_time(Message& message) {
+  return std::visit(
+      []<class T>([[maybe_unused]] T& m) -> std::uint64_t* {
+        if constexpr (std::is_same_v<T, NaviSample> || std::is_same_v<T, LinkSound> || std::is_same_v<T, LinkEffect> ||
+                      std::is_same_v<T, RogueWave> || std::is_same_v<T, WorldBreak> || std::is_same_v<T, WorldHit> ||
+                      std::is_same_v<T, GrassCut> || std::is_same_v<T, DoorPlay> || std::is_same_v<T, EnemySound>) {
+          return &m.time_us;
+        } else {
+          return nullptr;
+        }
+      },
+      message);
+}
+// An event as its sender's game sends it: with the server time of the frame it was read in.
+inline Message stamped(Message message, std::uint64_t server_time_us) {
+  if (std::uint64_t* time = event_time(message)) *time = server_time_us;
+  return message;
 }
 
 // Whether a message of this type may arrive on this channel. False for a type
