@@ -24,6 +24,7 @@ public:
         std::string_view boss;
         std::uint64_t actor = 0;
         bool begun = false;  // his fight runs (once is enough, until the body is gone)
+        std::uint64_t group = 0;  // bodies of one fight (Koume, Kotake, Twinrova) have the same; 0: a fight of its own
     };
     // The object walk, each time: the boss bodies here. Gives the begun fights whose body is gone.
     std::vector<std::string> Walk(std::span<const Body> here);
@@ -39,12 +40,14 @@ private:
         std::uint64_t actor = 0;
         bool begun = false;
         bool on = false;
+        std::uint64_t group = 0;
     };
     mutable std::mutex mutex_;
     std::map<std::string, Fight, std::less<>> fights_;
 };
 Fights& TheFights();
 
+// (Of a group: over when no begun one of it is left.)
 // The game's side: Walk, with the option asked for every begun fight and told the ones that ended. `begun` of a boss
 // with a room of his own is read here (our boss fight's phase); the caller gives it for Ganondorf.
 void WalkFights(std::vector<Fights::Body> here);
