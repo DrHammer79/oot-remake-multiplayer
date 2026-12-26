@@ -964,8 +964,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         // bomb stand-in) is no pose target.
         if (!r.held && PoseStandIn(r.actor)) c.pose_of = r.player;
         // #239: as late as its sender's puppet (that player's show delay; 100 ms on a LAN, as before).
-        const std::uint64_t behind = std::max(CoopProjectiles::Track::kBehindUs, CoopShowDelay::Us(r.player));
-        const std::uint64_t held_behind = std::max(CoopProjectiles::kHeldBehindUs, CoopShowDelay::Us(r.player));
+        const std::uint64_t behind = CoopShowDelay::BehindUs(r.player, CoopProjectiles::Track::kBehindUs);
+        const std::uint64_t held_behind = CoopShowDelay::BehindUs(r.player, CoopProjectiles::kHeldBehindUs);
         if ((r.held || r.explode_once_made) && !r.held_path.Empty()) {
             // Issue 169: in the puppet's hands, shown as late as the puppet
             // (and blown up there when it went off in them).
@@ -1436,7 +1436,7 @@ void Sync::Adopt(std::uint64_t now_us) {
         if (r.mouth) {
             // design-boss-weak-points-0153: the copy is shown `behind` late; it is ours once it is shown where its
             // thrower let go of it, so nothing jumps. It was moved by place writes: its body gets the flight's speed.
-            const std::uint64_t behind = std::max(CoopProjectiles::Track::kBehindUs, CoopShowDelay::Us(r.player));
+            const std::uint64_t behind = CoopShowDelay::BehindUs(r.player, CoopProjectiles::Track::kBehindUs);
             if (now_us < r.track.Last().time_us + behind) {
                 ++it;
                 continue;
