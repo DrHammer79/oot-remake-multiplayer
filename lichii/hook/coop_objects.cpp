@@ -1653,6 +1653,18 @@ public:
                         }
                     }
                 }
+                // coop_story_elite.h: the Captain's death stagger, the game's own stun started and ended.
+                if (CoopStoryElite::TheStaggers().Pending()) {
+                    for (const auto& act : CoopStoryElite::TheStaggers().Due(SteadyNowMs())) {
+                        u64 vtable = 0;
+                        if (!guest.Read(act.actor, &vtable, sizeof vtable) || vtable != act.vtable) continue;
+                        const bool done = CoopStatus::RequestBit(
+                            guest, act.actor, act.start ? CoopStatus::kStartRequest : CoopStatus::kHealRequest,
+                            CoopCondProofs::kStun);
+                        LOG_INFO(Core, "coop: elite: stagger {} at {:x}{}", act.start ? "on" : "off", act.actor,
+                                 done ? "" : " (no Condition component)");
+                    }
+                }
                 // design-enemy-status-looks P3: a form's status hit on us starts the game's own condition on our
                 // shown body (our form's actor while formed, else our Link).
                 if (CoopStatus::TheSelfStarts().Pending() != 0) {
@@ -3981,11 +3993,24 @@ public:
     std::map<u64, std::string> story_elite_names_;              // this walk's: actor -> short name (the Board)
     CoopStoryElite::Deaths story_elite_deaths_;
     CoopStoryElite::Hearts story_elite_hearts_;
-    // An elite of ours died (seen alive, then no life): its heart.
-    void StoryEliteDied(std::string_view name, u64 hash, const coop::protocol::Vec3& at,
+    // An elite of ours died (seen alive, then no life): its heart, and the Captain's pack of its kind staggers.
+    void StoryEliteDied(Reader& r, u64 actor, std::string_view name, u64 hash, const coop::protocol::Vec3& at,
                         u64 now) {
         story_elite_hearts_.Add({at[0], at[1], at[2]}, now);
-        LOG_INFO(Core, "coop: elite: {} {:016x} died: a heart of our own", name, hash);
+        unsigned staggered = 0;
+        for (const auto& [other, entry] : names_) {
+            if (other == actor || entry.first != name) continue;
+            if (const auto owner = sync_.OwnerOf(other); owner != 0 && owner != sync_.Self()) continue;
+            coop::protocol::Vec3 p{};
+            for (std::size_t i = 0; i < 3; ++i) p[i] = r.Get<float>(other + kActorPosition + 4 * i).value_or(0.0f);
+            if (Apart(p, at) > CoopStoryElite::kStaggerM) continue;
+            if (const u64 vtable = r.Get<u64>(other).value_or(0); vtable != 0) {
+                CoopStoryElite::TheStaggers().Ask(other, vtable);
+                ++staggered;
+            }
+        }
+        LOG_INFO(Core, "coop: elite: {} {:016x} died: a heart of our own, {} of its kind stagger {} ms", name, hash,
+                 staggered, CoopStoryElite::kStaggerMs);
     }
     // coop_story_elite.h: the players in the session (1: alone, or no session), and the host's level. Before Collect.
     void StoryElitePlayers(coop::host::Session* session) {
@@ -9111,7 +9136,7 @@ private:
                                     CoopDifficulty::TheKinds().Mark(*component, CoopDifficulty::Kind::rogue_enemy_life,
                                                                     *elite);
                                     if (story_elite_deaths_.Step(s.hash, *life)) {
-                                        StoryEliteDied(s.name, s.hash, s.position, SteadyNowMs());
+                                        StoryEliteDied(r, a, s.name, s.hash, s.position, SteadyNowMs());
                                     }
                                 } else {
                                     CoopDifficulty::TheKinds().Mark(*component,

@@ -38,6 +38,8 @@ std::uint64_t Percents(std::string_view name, std::uint64_t hash, const CoopDiff
 
 // ---- The extras: the name on the hearts line, a heart of one's own, the gold colour, the Captain's death stagger ----
 
+inline constexpr float kStaggerM = 8.0f;                 // enemies of the elite's kind this near stagger at its death
+inline constexpr std::uint64_t kStaggerMs = 2000;        // the game's own stun, ended by us after this
 inline constexpr std::uint64_t kHeartReleaseMs = 5000;   // the heart's create is asked and then let go this long
 inline constexpr std::uint64_t kHeartKeepMs = 30000;     // and kept out of the drop share this long
 inline constexpr float kHeartLiftM = 0.5f;               // above the elite's place
@@ -88,5 +90,28 @@ private:
     std::vector<Heart> hearts_;
     std::uint64_t made_ = 0;
 };
+
+// The stuns the Captain's death asks for: the walk asks, the game's thread starts them and ends them after kStaggerMs.
+class Staggers {
+public:
+    struct Act {
+        std::uint64_t actor = 0;
+        std::uint64_t vtable = 0;  // the actor's when asked: another there since is left alone
+        bool start = false;        // else end
+    };
+    void Ask(std::uint64_t actor, std::uint64_t vtable);
+    bool Pending() const;
+    std::vector<Act> Due(std::uint64_t now_ms);
+
+private:
+    struct Entry {
+        std::uint64_t actor = 0;
+        std::uint64_t vtable = 0;
+        std::uint64_t started_ms = 0;  // 0: not yet
+    };
+    mutable std::mutex mutex_;
+    std::vector<Entry> entries_;
+};
+Staggers& TheStaggers();
 
 }  // namespace CoopStoryElite

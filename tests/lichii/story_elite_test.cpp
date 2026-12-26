@@ -82,6 +82,21 @@ TEST_CASE("story elite: the heart is above the place and kept a while") {
     CHECK(hearts.Step(1000 + CoopStoryElite::kHeartKeepMs).empty());
 }
 
+TEST_CASE("story elite: a stagger starts once and ends after two seconds") {
+    CoopStoryElite::Staggers staggers;
+    staggers.Ask(7, 9);
+    staggers.Ask(7, 9);
+    auto due = staggers.Due(500);
+    REQUIRE(due.size() == 1);
+    CHECK(due[0].start);
+    CHECK(staggers.Due(500 + CoopStoryElite::kStaggerMs - 1).empty());
+    due = staggers.Due(500 + CoopStoryElite::kStaggerMs);
+    REQUIRE(due.size() == 1);
+    CHECK_FALSE(due[0].start);
+    CHECK(due[0].vtable == 9);
+    CHECK_FALSE(staggers.Pending());
+}
+
 TEST_CASE("story elite: the board gives a name only to a listed actor") {
     CoopStoryElite::Board board;
     board.Set({{5, "Gibdo"}});
