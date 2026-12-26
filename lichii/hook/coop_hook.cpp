@@ -4913,17 +4913,22 @@ private:
                       true);
             break;
         case EventKind::refused: {
-            const std::string line = note_.starts_with("refused: ") ? "server " + note_ : note_;
+            const std::string line =
+                note_.starts_with("refused: ") ? "server " + note_ : coop::net::refuse_notice(event);
             chat_.Add(line, true);
             // design-player-left-hold-0153: taken out of a session (kicked, banned, the host ended it): why stays
-            // readable once the menu ended it, as link_loop's line does. The server's own words name who did it.
-            if (welcomed_once_) SoloNotice(event.text.empty() ? line : event.text);
+            // readable once the menu ended it, as link_loop's line does (refuse_notice names who did it).
+            if (welcomed_once_) SoloNotice(line);
             left_hold_.Clear();
             break;
         }
         case EventKind::chat:
             LOG_INFO(Core, "{}", CoopChat::ReceivedNote(event.player, ++lines_in_, false));
             if (event.player == 0) {  // the server's own line (a vote, a kick: fix-public-automod-0144)
+                if (coop::net::taken_out_words(event.text)) {   // (ours: the refusal right after it says it)
+                    LOG_INFO(Core, "coop: the server's words why this game is taken out wait for its refusal's line");
+                    break;
+                }
                 chat_.Add("server: " + event.text, true);
                 break;
             }

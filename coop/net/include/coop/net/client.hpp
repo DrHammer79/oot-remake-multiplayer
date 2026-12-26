@@ -480,6 +480,15 @@ std::string refuse_text(const Event& event, bool on_linux = kOnLinux);
 // host did (kicked, banned, did not let in, ended the session), which is no error of this game's.
 std::string refuse_line(const Event& event, bool on_linux = kOnLinux);
 
+// The server's own chat line that only says why this game is taken out ("you were kicked by a vote"), sent right before
+// REFUSED: the refusal's line says it, so the chat does not show it as "server: ...".
+bool taken_out_words(std::string_view text);
+
+// The chat's and the banner's line for a `refused` event: refuse_line, but a kick or ban as a sentence of its own ("The
+// host took you out of the game: you can join again"), by the server's words when somebody else than the host did it
+// ("You were kicked by a vote").
+std::string refuse_notice(const Event& event, bool on_linux = kOnLinux);
+
 // What the player does next after a `refused` event, one sentence for the menus' row under the reason; "" for none of
 // its own (the caller's plain "join again" words). From the menu nearly every reason has one; from the launcher only
 // those that joining again cannot help.
