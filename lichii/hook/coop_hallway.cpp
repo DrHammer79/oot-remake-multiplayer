@@ -126,6 +126,10 @@ std::optional<int> HallwayOfTurn(std::string_view event) {
     return std::nullopt;
 }
 
+std::optional<int> HallwayOfEyeAsk(std::string_view event) {
+    return event.starts_with("Dm_") ? std::nullopt : HallwayOfTurn(event);
+}
+
 std::optional<Eye> ReadEye(CoopPuppet::Guest& guest, std::uint64_t main_base, int hallway, std::string* why) {
     const auto fail = [why](std::string what) -> std::optional<Eye> {
         if (why != nullptr) *why = std::move(what);

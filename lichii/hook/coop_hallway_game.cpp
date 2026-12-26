@@ -33,7 +33,7 @@ bool RefuseAsk(std::string_view event, CoopPuppet::Guest& guest, std::uint64_t m
     if (!CoopHook::CurrentMapView(view)) {
         return false;
     }
-    if (const auto hallway = HallwayOfTurn(event); hallway && view.scene == kScene) {
+    if (const auto hallway = HallwayOfEyeAsk(event); hallway && view.scene == kScene) {
         std::string why;
         const std::optional<Eye> eye = ReadEye(guest, main_base, *hallway, &why);
         std::lock_guard lock(g_mutex);

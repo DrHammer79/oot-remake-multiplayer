@@ -43,6 +43,9 @@ bool IsTurn(std::string_view event);
 
 // The hallway a turn's event turns, by its name (west Room11 / 0005, east Room22 / 0007); none for any other event.
 std::optional<int> HallwayOfTurn(std::string_view event);
+// The hallway whose eye judges our ask of `event` (Answers): only the room's settings. The twist flows Dm_* are what an
+// accepted setting plays, so they are never judged: one asked long after the arrow would be taken for an earlier turn's.
+std::optional<int> HallwayOfEyeAsk(std::string_view event);
 
 struct Other {
     std::uint8_t number = 0;
