@@ -63,6 +63,7 @@ struct Fight {
         See();
     }
 };
+}  // namespace
 
 TEST_CASE("boss group: half rounded up, everyone at the last opening") {
     CHECK(CoopBossGroup::Need(2, false) == 1);
