@@ -571,7 +571,13 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
     const sp::Output out = g.spirit.Step(in);  // (out.release: the possession's own, coop_heroes_villains_game.h)
     g.was_formed = formed;
     if (out.hop_to != 0) {
-        if (CoopTeleport::Beside(out.hop_to, "player " + std::to_string(out.hop_to), CoopTeleport::Asker::hv_spirit)) {
+        std::string name = "player " + std::to_string(out.hop_to);   // (the trip's notices say it: their own name)
+        if (session != nullptr) {
+            session->with_client([&](coop::net::Client& c) {
+                if (const auto* p = c.find_player(out.hop_to); p != nullptr && !p->nickname.empty()) name = p->nickname;
+            });
+        }
+        if (CoopTeleport::Beside(out.hop_to, std::move(name), CoopTeleport::Asker::hv_spirit)) {
             g.hop_asked = true;
             Say("hop to player " + std::to_string(out.hop_to));
             if (g.side_due && !g.side_move) {
