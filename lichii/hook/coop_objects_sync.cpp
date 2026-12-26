@@ -3,6 +3,7 @@
 #include "coop_boss_rally.h"  // fix-phantom-ganon-rally-0152: HasRally
 #include "coop_boss_ask.h"  // design-boss-event-flag-0142 P1
 #include "coop_every.h"     // (the boss asks' own clock)
+#include "coop_child_probe.h"  // IsEachGamesOwn
 #include "coop_objects_sync.h"
 #include "coop_smooth_stats.h"  // design-sync-smoothness-0152 P0
 
@@ -2336,6 +2337,10 @@ std::vector<EnemyCopy> Sync::Creates() const {
         if (last_tick_us_ < d.prop_wait_us) {
             continue;  // (RemakeProp)
         }
+        // A boss part each game has of its own (an older build still names it by a slot): never a second one here.
+        if (d.slot && CoopChildProbe::IsEachGamesOwn(d.name)) {
+            continue;
+        }
         // Trial P2 (N4): a made id with the elite bit is a run's elite (no other id has a counter that high).
         const bool elite = d.id.kind == proto::ObjectKind::made && (d.id.value & kRogueEliteBit) != 0;
         // A Trial run's chest or pot: one that went (a pot thrown here) is broken, whatever its owner still says. The
@@ -3716,7 +3721,8 @@ void Sync::NoteDrift(std::uint64_t address, const proto::Vec3& put, const proto:
 // maker holds the child everybody sees. A maker nobody owns yet, or one not in our walk: today's rules (none).
 Sync::SlotCall Sync::SlotCallOf(std::uint8_t self, const Seen& s, std::uint64_t now_us, std::uint64_t& key,
                                 std::optional<proto::ObjectSlot>& slot) {
-    if (!child_slots_on_ || !s.child_slot || (s.hash != 0 && s.hash != kNoHash)) {
+    if (!child_slots_on_ || !s.child_slot || (s.hash != 0 && s.hash != kNoHash) ||
+        CoopChildProbe::IsEachGamesOwn(s.name)) {
         return SlotCall::none;
     }
     const auto maker = objects_.find(s.child_slot->maker);
@@ -5222,7 +5228,15 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             send.emplace_back(std::move(spawn));
             notes_.emplace_back("spawned here: shared " + s->name);
         } else {
-            o.id = {proto::ObjectKind::placed, 0, SceneSpawnId(scene_, s->name, order_[s->name]++)};
+            const unsigned order = order_[s->name]++;
+            o.id = {proto::ObjectKind::placed, 0, SceneSpawnId(scene_, s->name, order)};
+            if (CoopChildProbe::IsEachGamesOwn(s->name) && order < 20) {
+                // (compare the places in both games: the same number should be the same part, see kEachGamesOwn)
+                char at[64];
+                std::snprintf(at, sizeof at, " at %.1f %.1f %.1f", static_cast<double>(s->position[0]),
+                              static_cast<double>(s->position[1]), static_cast<double>(s->position[2]));
+                notes_.emplace_back("boss part: " + s->name + " number " + std::to_string(order) + at);
+            }
             if (IsHatchling(s->name) && CopyHatch(self, *s, now_us)) {
                 // Out of a copy egg: the owner's hatchling takes it (Apply).
                 o.own_hatch_us = now_us;
@@ -8919,6 +8933,20 @@ void Sync::ChestPlayHeld(std::uint64_t address, std::uint64_t now_us) {
     if (const auto it = chest_shown_.find(address); it != chest_shown_.end() && !it->second.took) {
         it->second.since_us = now_us;
     }
+}
+
+std::vector<CoopArmCut::Off> Sync::ArmsOff(const std::vector<PlayWish>& plays) const {
+    std::vector<CoopArmCut::Off> out;
+    const auto boss = std::find_if(objects_.begin(), objects_.end(),
+                                   [](const auto& e) { return e.second.name == CoopArmCut::kBoss; });
+    if (boss == objects_.end()) return out;
+    for (const PlayWish& p : plays) {
+        const auto o = objects_.find(p.address);
+        if (p.slot == 0 && p.name == CoopArmCut::kBreak && o != objects_.end() && o->second.name == CoopArmCut::kArm) {
+            out.push_back({p.address, boss->first, p.frame});
+        }
+    }
+    return out;
 }
 
 std::vector<CoopObstacleEnd::Ask> Sync::EndAsks(std::uint64_t now_us) const {

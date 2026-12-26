@@ -16610,6 +16610,72 @@ TEST_CASE("objects: two siblings 1 m apart bind by their slot, not by place (des
     CHECK(std::find(removes.begin(), removes.end(), 0x300) == removes.end());
 }
 
+// NEXT2-188: the slot search found one of Barinade's three arms on the first visit and none on the next, so the cut
+// arm had another id for the player who came back: it hung there again and could be cut a second time.
+TEST_CASE("objects: a player who comes back to Barinade sees the arm that is off, found in a slot or not") {
+    constexpr std::uint32_t kArmHolder = 0xb0aee05fu;  // Murmur3("Arm"), coop_holders.inc
+    const auto body = [] { return Enemy(0x100, 0x11, 20, 0.0f, "Enemy_DungeonBoss_Barinade"); };
+    const auto arm = [](std::uint64_t address, float x, bool in_slot) {
+        Seen s = Enemy(address, 0, 2, x, "Enemy_DungeonBoss_Barinade_Arm");
+        s.animation = proto::Animation{"Wait", 0.0f, 1.0f};
+        if (in_slot) s.child_slot = CoopObjects::ChildSlotSeen{0x100, kArmHolder, 2};
+        return s;
+    };
+    const proto::ObjectId boss{proto::ObjectKind::placed, 0, 0x11};
+    // Player 2 runs the fight; the search found the arm at -1 m there.
+    Sync owner;
+    Tick(owner, 10 * kMs, {body()}, 2);
+    Own(owner, boss, 2);
+    const Step first = Tick(owner, 20 * kMs, {body(), arm(0x200, -1.0f, true), arm(0x300, 0.0f, false),
+                                              arm(0x400, 1.0f, false)}, 2);
+    for (const auto& s : All<proto::ObjectSpawn>(first)) CHECK_FALSE(s.state.slot);
+    REQUIRE(owner.IdOf(0x200));
+    const proto::ObjectId cut = *owner.IdOf(0x200);
+    // Player 1 comes back; no arm of theirs is found in a slot, or another one is.
+    bool found = false;
+    SUBCASE("none in a slot") {}
+    SUBCASE("another one in a slot") { found = true; }
+    Sync back;
+    Tick(back, 10 * kMs, {body()});
+    Own(back, boss, 2);
+    const std::vector<Seen> walk{body(), arm(0x500, -1.0f, false), arm(0x600, 0.0f, found), arm(0x700, 1.0f, false)};
+    Tick(back, 20 * kMs, walk);
+    REQUIRE(back.IdOf(0x500));
+    CHECK(*back.IdOf(0x500) == cut);
+    CHECK(back.IdOf(0x600) == owner.IdOf(0x300));
+    CHECK(back.IdOf(0x700) == owner.IdOf(0x400));
+    // The owner's cut arm rests in 'Break': that arm here, and no other, is asked to play it.
+    Own(back, cut, 2);
+    proto::ObjectSample broken = EnemySample(cut, 25 * kMs, "Break", 60.0f);
+    broken.player_number = 2;
+    broken.state.position = proto::Vec3{-1.0f, 0.0f, 0.0f};
+    back.Receive(broken);
+    Tick(back, 25 * kMs, walk);
+    std::vector<PlayWish> plays;
+    back.Plays(25 * kMs, plays);
+    REQUIRE(plays.size() == 1);
+    CHECK(plays[0].address == 0x500);
+    CHECK(plays[0].name == "Break");
+    // NEXT2-215: and that arm, with her body, is named for her own cut.
+    const auto off = back.ArmsOff(plays);
+    REQUIRE(off.size() == 1);
+    CHECK(off[0].arm == 0x500);
+    CHECK(off[0].boss == 0x100);
+    CHECK(off[0].frame >= 30.0f);
+    // An older build's word for an arm in a slot: no fourth arm is made here, and none of ours is deleted.
+    proto::ObjectSpawn old;
+    old.player_number = 2;
+    old.id = {proto::ObjectKind::made, 2, 1};
+    old.actor = "Enemy_DungeonBoss_Barinade_Arm";
+    old.state.position = proto::Vec3{-1.0f, 0.0f, 0.0f};
+    old.state.slot = proto::ObjectSlot{boss, kArmHolder, 2};
+    back.Receive(old);
+    Tick(back, 30 * kMs, walk);
+    Tick(back, 30 * kMs + Sync::kSlotWaitUs + kMs, walk);
+    CHECK(back.Creates().empty());
+    CHECK(back.Removes().empty());
+}
+
 TEST_CASE("objects: a copy maker's own fill waits for the owner's word, then goes (design-child-ids-0142 P1)") {
     Sync sync;
     Tick(sync, 10 * kMs, {BigLeever()});
@@ -16723,9 +16789,8 @@ TEST_CASE("objects: Morpha's own tentacle goes back to sleep, not deleted: she c
     CHECK(CoopCopyGate::HowRemoved(0x300, {0x200}, true) == RemoveBy::none);
 }
 
-TEST_CASE("objects: Barinade's jellyfish in his slots, their maker leaves and comes back: bound, not deleted (larvae-return)") {
-    // NEXT2-181: player 2 shared three jellyfish by their slots, left, player 1 took them over. Back in, the replayed
-    // words were dropped (player 2 is their maker), and the ones its own Barinade made waited and were deleted.
+TEST_CASE("objects: Barinade's jellyfish, a player leaves and comes back: the owner's, none deleted, none twice") {
+    // NEXT2-181, NEXT2-188: every game's own Barinade makes them, so they are named by their order, not announced.
     const std::string kBoss = "Enemy_DungeonBoss_Barinade";
     const std::string kJelly = "Enemy_DungeonBoss_Barinade_Jellyfish";
     const std::string kJabu = "InsideJabuJabuBelly";
@@ -16744,13 +16809,81 @@ TEST_CASE("objects: Barinade's jellyfish in his slots, their maker leaves and co
     const proto::ObjectId boss_id = *b.IdOf(0x100);
     Own(b, boss_id, 2, 1);
     Tick(b, 50 * kMs, boss, 2, kJabu);
-    auto spawns = All<proto::ObjectSpawn>(Tick(b, 100 * kMs, walk(0x200), 2, kJabu));
-    std::erase_if(spawns, [&](const auto& s) { return s.actor != kJelly; });
-    REQUIRE(spawns.size() == 3);
+    for (const auto& s : All<proto::ObjectSpawn>(Tick(b, 100 * kMs, walk(0x200), 2, kJabu))) CHECK(s.actor != kJelly);
+    std::vector<proto::ObjectId> ids;
+    for (std::uint8_t i = 0; i < 3; ++i) {
+        REQUIRE(b.IdOf(0x200 + i));
+        ids.push_back(*b.IdOf(0x200 + i));
+        CHECK(ids.back().kind == proto::ObjectKind::placed);
+    }
 
     Tick(b, 1000 * kMs, {}, 2, "HyruleField");
     Tick(b, 5000 * kMs, boss, 2, kJabu);
     Own(b, boss_id, 1, 2);
+    const Step listed = Tick(b, 5200 * kMs, walk(0x300), 2, kJabu);
+    for (const auto& id : ids) {
+        Own(b, id, 1, 1);
+        // Listed, so the server tells who owns it, or that it was killed while we were away.
+        const auto lists = All<proto::ObjectPresent>(listed);
+        CHECK(std::any_of(lists.begin(), lists.end(), [&](const auto& p) {
+            return std::any_of(p.objects.begin(), p.objects.end(), [&](const auto& o) { return o.id == id; });
+        }));
+    }
+    const auto same = [&](std::size_t from) {
+        for (std::size_t i = from; i < ids.size(); ++i) {
+            REQUIRE(b.IdOf(0x300 + i));
+            CHECK(*b.IdOf(0x300 + i) == ids[i]);
+            CHECK(b.OwnerOf(ids[i]) == 1);
+        }
+        CHECK(b.Removes().empty());
+        CHECK(b.Creates().empty());
+    };
+    Tick(b, 5300 * kMs + Sync::kSlotWaitUs, walk(0x300), 2, kJabu);
+    same(0);
+    // One was killed while we were away: that one dies here, the other two stay.
+    proto::ObjectRemove dead;
+    dead.id = ids[0];
+    dead.player_number = 1;
+    dead.epoch = 1;
+    dead.reason = proto::RemoveReason::dead;
+    b.Receive(dead);
+    const std::uint64_t then = 5400 * kMs + Sync::kSlotWaitUs;
+    const Step died = Tick(b, then, walk(0x300), 2, kJabu);
+    CHECK(std::any_of(died.writes.begin(), died.writes.end(),
+                      [](const auto& w) { return w.address == 0x300 && w.life == 0; }));
+    for (const auto& w : died.writes) CHECK(w.address == 0x300);
+    same(1);
+}
+
+TEST_CASE("objects: a Big Leever's Leevers in its slots, their maker leaves and comes back: bound, not deleted (larvae-return)") {
+    // NEXT2-181 (seen with Barinade's jellyfish, which take no slot any more): player 2 shared three children by their
+    // slots, left, player 1 took them over. Back in, the replayed words were dropped (player 2 is their maker), and
+    // the ones its own maker made waited and were deleted.
+    const std::string kBig = "Enemy_Leever_Big";
+    const std::string kLeever = "Enemy_Leever";
+    const std::string kDesert = "HauntedWasteland";
+    const auto walk = [&](std::uint64_t at) {
+        std::vector<Seen> out{Enemy(0x100, 0x11, 15, 0.0f, kBig)};
+        for (std::uint8_t i = 0; i < 3; ++i) {
+            Seen s = Enemy(at + i, 0, 1, 2.0f + i, kLeever);
+            s.child_slot = CoopObjects::ChildSlotSeen{0x100, 0x1234u, i};
+            out.push_back(s);
+        }
+        return out;
+    };
+    Sync b;
+    const std::vector<Seen> big{Enemy(0x100, 0x11, 15, 0.0f, kBig)};
+    Tick(b, 0, big, 2, kDesert);
+    const proto::ObjectId big_id = *b.IdOf(0x100);
+    Own(b, big_id, 2, 1);
+    Tick(b, 50 * kMs, big, 2, kDesert);
+    auto spawns = All<proto::ObjectSpawn>(Tick(b, 100 * kMs, walk(0x200), 2, kDesert));
+    std::erase_if(spawns, [&](const auto& s) { return s.actor != kLeever; });
+    REQUIRE(spawns.size() == 3);
+
+    Tick(b, 1000 * kMs, {}, 2, "HyruleField");
+    Tick(b, 5000 * kMs, big, 2, kDesert);
+    Own(b, big_id, 1, 2);
     for (auto& s : spawns) {
         REQUIRE(s.state.slot);
         s.player_number = 1;
@@ -16758,9 +16891,9 @@ TEST_CASE("objects: Barinade's jellyfish in his slots, their maker leaves and co
         b.Receive(s);
         Own(b, s.id, 1, 1);
     }
-    Tick(b, 5100 * kMs, boss, 2, kJabu);
-    Tick(b, 5200 * kMs, walk(0x300), 2, kJabu);
-    Tick(b, 5300 * kMs + Sync::kSlotWaitUs, walk(0x300), 2, kJabu);
+    Tick(b, 5100 * kMs, big, 2, kDesert);
+    Tick(b, 5200 * kMs, walk(0x300), 2, kDesert);
+    Tick(b, 5300 * kMs + Sync::kSlotWaitUs, walk(0x300), 2, kDesert);
     for (std::uint8_t i = 0; i < 3; ++i) {
         REQUIRE(b.IdOf(0x300 + i));
         CHECK(b.OwnerOf(*b.IdOf(0x300 + i)) == 1);
