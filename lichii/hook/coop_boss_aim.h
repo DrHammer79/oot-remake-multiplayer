@@ -53,7 +53,8 @@ inline constexpr std::uint64_t kHitterUs = 4'000'000;
 // all (design-boss-owner-model-0144 phase 1b, switch CoopCoreSwitches::BossSteerAll, key boss_steer_all) those in
 // kSteeredAllBosses too. The one-argument form reads the switch. The server's no-turn row
 // (server/boss_turns.hpp TurnRule::steered; every boss with boss_one_owner, phase 1a) is the server's own.
-bool Steered(std::string_view actor, bool all);
+// sisters: the switch of kSisters (CoopCoreSwitches::BossSistersAim), which also needs all.
+bool Steered(std::string_view actor, bool all, bool sisters = true);
 bool Steered(std::string_view actor);
 // The bosses steered so far (one added per phase 3 commit, each a clean N4 row).
 inline constexpr std::string_view kSteeredBosses[] = {
@@ -106,6 +107,20 @@ inline constexpr std::string_view kSteeredAllBosses[] = {
     // swing still goes at its place).
     "Enemy_MiddleBoss_IronKnuckle_Nabooru",
 };
+// fix-twinrova-sisters-aim-guest-0152: Koume, Kotake and the manager that gives them their attacks. Their two reads of
+// a Player-only state of the target are met:
+// - QueryKotakeKoumeGetBattleTargetMirrorShieldState (the manager, the beam's own module) answers with the shield in use,
+//   whoever the target is (coop_boss_shield.h Fight, 0.14.1). A player who sends no shield state is no candidate
+//   (FilterShieldUnknown).
+// - QueryIsTargetHaveActionVerbAttribute 22 of slot 0 (rangedattack [49]: the target was hit) ends the beam 30 frames
+//   later (KotakeParam BeamHitEndFrame). Not seen on a copy, the beam runs to its own limit (BeamBaseFrame 110,
+//   IsBeamFrameLimit true), as a beam that hits nobody does: it always ends.
+// All three go at one player (the manager places the attack round ITS target, the sister shoots at her own).
+inline constexpr std::string_view kKotake = "Enemy_DungeonBoss_Kotake";
+inline constexpr std::string_view kKoume = "Enemy_DungeonBoss_Koume";
+inline constexpr std::string_view kSistersManager = "Enemy_KotakeKoumeBattleManager";
+inline constexpr std::string_view kSisters[] = {kKotake, kKoume, kSistersManager};
+bool SistersFight(std::string_view actor);
 // The bosses whose N4 check FAILED (phase 1b): they keep one owner unsteered (they go at the owner's Link). Said once
 // per fight in the owner's game ('boss aim: <boss> not steered').
 struct NotSteered {
@@ -114,9 +129,6 @@ struct NotSteered {
 };
 inline constexpr NotSteered kNotSteered[] = {
     {"Enemy_DungeonBoss_Twinrova", "QueryTargetGetTargetEquipedMirrorShieldAbsorbElement picks her element"},
-    {"Enemy_DungeonBoss_Kotake", "QueryKotakeKoumeGetBattleTargetMirrorShieldState picks her shot"},
-    {"Enemy_DungeonBoss_Koume", "QueryKotakeKoumeGetBattleTargetMirrorShieldState picks her shot"},
-    {"Enemy_KotakeKoumeBattleManager", "the sisters read the target's Mirror Shield state"},
     {"Enemy_DeadHand", "his hands' grab acts on the Player (PredationEatDamageToPlayer, QueryIsPlayerChild)"},
     {"Enemy_MiddleBoss_GerudoThief", "QueryPlayerGetCurrentActionVerb / TargetIsInAttackMotionLastFrame pick her counter"},
     {"Enemy_MiddleBoss_GerudoThief_02", "QueryPlayerGetCurrentActionVerb / TargetIsInAttackMotionLastFrame pick her counter"},
@@ -124,7 +136,7 @@ inline constexpr NotSteered kNotSteered[] = {
     {"Enemy_MiddleBoss_GerudoThief_04", "QueryPlayerGetCurrentActionVerb / TargetIsInAttackMotionLastFrame pick her counter"},
     {"Enemy_MiddleBoss_DarkLink", "his mirror copy runs its own AI by design (outside the owner model)"},
 };
-// Why a boss is not steered (a kNotSteered row), none for a steered or unknown name.
+// Why a boss is not steered (a kNotSteered row, or kSisters switched off), none for a steered or unknown name.
 std::optional<std::string_view> NotSteeredWhy(std::string_view actor);
 
 // One player who may be gone at. player 0 = our own Link (the owner's), else the other player's number.
@@ -711,8 +723,27 @@ inline constexpr std::uint64_t kAttackWindowUs = 500'000;
 inline constexpr std::uint64_t kAttackHoldMaxUs = 10'000'000;
 // The bosses whose other candidates must be on land (Morpha).
 bool LandOnly(std::string_view actor);
-// The root whose pick a part takes (Bongo Bongo's hands: his body), none for every other actor.
-std::optional<std::string_view> FollowsRoot(std::string_view actor);
+// The root whose pick a part takes (Bongo Bongo's hands: his body; Koume: Kotake while she is in `actors`; the sisters'
+// manager: the sister who picks), none for every other actor.
+std::optional<std::string_view> FollowsRoot(std::string_view actor, std::span<const std::string_view> actors = {});
+// What the aim gate takes for "it attacks": the attack sequence (Read::attacking), which stays on after a reaction until
+// the next attack is over. A sister hit by her own beam would keep her player through one more, so for her: this frame's.
+std::optional<bool> AttackNow(std::string_view actor, std::optional<bool> sequence, std::optional<bool> own);
+// The sisters' fight (kSisters), this frame:
+// - SistersAttack: one of the two attacks (a beam, or a reaction). Nothing: neither was read.
+// - SistersShown: whom they go at: the player slot 0 of the sister who picks holds, while they may be the target, or
+//   (beam_stays) a beam is out and slot 0 is not taken off them before its end; else the new pick. A copy has no gate for
+//   attacks of its own, so a new pick told in a beam would turn it in the other games at once.
+//   This is what the others follow and what the other games are told, so all agree before a pick is in.
+// - SistersKeep: nobody of the three changes player now: a beam is out, and its player may still be the target.
+std::optional<bool> SistersAttack(std::span<const std::pair<std::string_view, std::optional<bool>>> read);
+std::uint8_t SistersShown(std::uint8_t pick, std::optional<std::uint8_t> held, bool held_fits, bool beam_stays);
+bool SistersKeep(std::optional<bool> attack, std::optional<std::uint8_t> held, bool held_fits);
+// Every other player whose bit is not set in `known` (CoopBossShield::Table::Knows) is not ok. Our Link (0) stays.
+void FilterShieldUnknown(std::span<Candidate> candidates, std::uint32_t known);
+// All it attacks with are split shots (every game makes the beam and it hits that game's own Link), so a hit of it on
+// another player's copy here is never sent to that player: they would be hit twice.
+bool OnlySplitShots(std::string_view actor);
 // The order to pick in, as indexes into `actors`: every part that follows a root comes after all other actors, so its
 // root's pick of this frame is known (the walk lists actors by address: a hand can come before its body).
 std::vector<std::size_t> RootsFirst(std::span<const std::string_view> actors);
