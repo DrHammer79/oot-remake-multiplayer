@@ -197,15 +197,16 @@ TEST_CASE("shown queue: in the order it happened, an untimed one takes what wait
 TEST_CASE("events with the move: an effect's end stays behind its start, and a sound's age counts from when it is shown") {
     Timed on(100 * kMs);
     CoopShownQueue::SetClock(5'000'000, CoopFrameClock::SteadyUs());
-    CoopPuppet::QueueSoundAt(kThem, CoopLinkSound::Sound{"NayruLove", 1, true, false, 0}, 5'000'000);
-    CoopPuppet::QueueSoundAt(kThem, CoopLinkSound::Sound{"NayruLove", 1, true, true, 0}, 5'010'000);
+    const std::uint64_t came_ms = CoopFrameClock::SteadyUs() / kMs - 300;  // heard 0.3 s ago
+    CoopPuppet::QueueSoundAt(kThem, CoopLinkSound::Sound{"NayruLove", came_ms, true, false, 0}, 5'000'000);
+    CoopPuppet::QueueSoundAt(kThem, CoopLinkSound::Sound{"NayruLove", came_ms, true, true, 0}, 5'030'000);
     CHECK(SoundsAt(5'050'000).empty());
     const auto held = [] { return CoopLinkSound::Casting(kThem, CoopFrameClock::SteadyUs() / kMs).size(); };
     CHECK(held() == 0);  // not on their body before the cast is seen
     const auto start = SoundsAt(5'100'000);
     REQUIRE(start.size() == 1);
     CHECK_FALSE(start[0].end);
-    CHECK(start[0].at_ms > 1);
+    CHECK(start[0].at_ms >= came_ms + 300);
     CHECK(held() == 1);
     const auto end = SoundsAt(5'130'000);
     REQUIRE(end.size() == 1);
@@ -261,12 +262,15 @@ TEST_CASE("a break that waits: the owner's life 0 that passes its break is held 
     CHECK_FALSE(w.HoldsBreak(0x100, kThem, 3'000'000));
 }
 
-TEST_CASE("a break that decides the game never waits: an enemy's death, nor a kept break with no time") {
+TEST_CASE("a break that decides the game never waits: a small key's, nor a kept one with no time") {
     Timed on(140 * kMs);
     WorldSync w;
-    const std::vector<Seen> seen{Thing(0x100, 0x21, 1, "Enemy_Skulltula_Gold"), Thing(0x200, 0x22, 1, "Obj_Pot_A_01")};
+    const char* const key = "Obj_Dungeon_SmallKey_GerudoFortress_A_01";
+    REQUIRE(CoopWorld::IsLyingKey(key));
+    const std::vector<Seen> seen{Thing(0x100, 0x21, 1, key), Thing(0x200, 0x22, 1, "Obj_Pot_A_01")};
     Walk(w, 1'000'000, seen);
     w.Receive(BreakAt(3'000'000, 0x21));
     w.Receive(BreakAt(0, 0x22));
-    CHECK(Walk(w, 3'020'000, seen).lives.size() == 2);
+    CHECK(Walk(w, 3'020'000, seen).lives.size() == 1);
+    CHECK(w.Removes() == std::vector<std::uint64_t>{0x100});
 }
