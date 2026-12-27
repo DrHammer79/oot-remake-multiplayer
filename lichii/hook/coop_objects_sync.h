@@ -3050,6 +3050,7 @@ private:
         // fix-trial-p2-kills-count-0144: a run enemy (a rogue id) whose death is counted (NoteRogueDeath): the walk's
         // made list takes it as died, not lost (no re-queue of a killed enemy).
         bool rogue_death_said = false;
+        bool tallied = false;  // counted as a fallen enemy (TallyDeath)
         // An egg we own that a hatchling came out of: when it leaves the
         // walk, OBJECT_REMOVE reason gone goes out for it.
         bool hatched = false;
@@ -3161,6 +3162,7 @@ private:
                                    const std::function<bool(std::string_view)>& like) const;
     void NoteStanding(const Object& o);  // scrub-owner-change-0152 (TakeOursStanding)
     // fix-trial-p2-kills-count-0144: a rogue id's death, said by any game: one kill of the run (once per id).
+    void TallyDeath(Object& o);
     void NoteRogueDeath(Object& o);
     void DeadByWrite(Object& o, std::uint16_t epoch, std::uint64_t now_us,
                      std::vector<coop::protocol::Message>& send, const char* why);
