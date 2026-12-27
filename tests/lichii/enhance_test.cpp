@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <doctest/doctest.h>
 
+#include <algorithm>
+
 #include "coop_enhance.h"
 
 using namespace CoopEnhance;
@@ -38,6 +40,20 @@ TEST_CASE("multiplayer fights: a fight is the original until the answer, then ke
     f.Ask(boss, 1);
     f.Clear(false);   // (the connection went: nothing to tell)
     CHECK(f.TakeOut().empty());
+}
+
+TEST_CASE("multiplayer fights: clearing two fights tells each one over with its own kind and id") {
+    Fights f;
+    f.Ask({Kind::boss_room, 3}, 2);
+    f.Ask({Kind::enemy, 77}, 2);
+    f.TakeOut();
+    f.Clear(true);
+    const auto told = f.TakeOut();
+    REQUIRE(told.size() == 2);
+    for (const auto& over : {proto::EnhanceFight{Kind::boss_room, 3, proto::EnhanceState::over, false, 0},
+                             proto::EnhanceFight{Kind::enemy, 77, proto::EnhanceState::over, false, 0}})
+        CHECK(std::count(told.begin(), told.end(), over) == 1);
+    CHECK(f.size() == 0);
 }
 
 TEST_CASE("multiplayer fights: an open fight tells its first damage once and may turn from off to on") {
