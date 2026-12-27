@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "coop_boss_pieces.h"
+#include "coop_enhance.h"
 
 using namespace CoopBossPieces;
 
@@ -159,4 +160,21 @@ TEST_CASE("boss pieces: Ganon's fight is asked open, told its first lost life, a
     f.Keep({}, fight);                     // dead or gone
     f.Keep({}, fight);
     CHECK(calls == std::vector<std::string>{"over 7"});
+}
+
+TEST_CASE("boss pieces: after a load Ganon's hurt fight is over and asked anew") {
+    CoopEnhance::Fights fights;
+    const auto key = [](std::uint64_t id) { return CoopEnhance::Key{CoopEnhance::Kind::enemy, id}; };
+    const FightCalls calls{[&](std::uint64_t id) { return fights.Ask(key(id), 16, true).on; },
+                           [&](std::uint64_t id) { fights.Hurt(key(id)); },
+                           [&](std::uint64_t id) { fights.End(key(id)); }};
+    OpenFights f;
+    f.Step(7, true, calls);  // hurt: fixed
+    fights.TakeOut();
+    f.Keep({}, calls);       // the load
+    f.Step(7, false, calls);
+    const auto out = fights.TakeOut();
+    REQUIRE(out.size() == 2);
+    CHECK(out[0].state == coop::protocol::EnhanceState::over);
+    CHECK(out[1].state == coop::protocol::EnhanceState::start);
 }
