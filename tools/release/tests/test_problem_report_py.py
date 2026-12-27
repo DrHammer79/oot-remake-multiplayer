@@ -3038,5 +3038,11 @@ class SteamLobbyRefusedLine(unittest.TestCase):
             self.assertEqual(pr.line_kind(said + "Steam could not make a lobby"), "problem")
 
 
+class StuckLoadNoLinkLine(unittest.TestCase):
+    def test_logged_only_note_is_quiet_stuck_load_counts(self):
+        self.assertEqual(pr.line_kind("[hos Presentation Thread] coop: stuck load: no Link for 120 s, with no scene load and no title (a cutscene, a movie or the staff roll; a black screen here is not a load): logged only"), "")
+        self.assertEqual(pr.line_kind("[hos host] coop: stuck load: a scene load Kokiri Forest has run 120 s and not ended"), "problem")
+
+
 if __name__ == "__main__":
     unittest.main()
