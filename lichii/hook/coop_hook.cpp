@@ -76,6 +76,7 @@
 #include "coop_end_stage.h"
 #include "coop_frame_clock.h"
 #include "coop_show_delay.h"  // interactions-smooth P6: the show delay's floor
+#include "coop_shown_queue.h"  // design-sync-all-0152 S6
 #include "coop_boss_scenes.h"
 #include "coop_rush_end.h"  // build-rush-end-p1-0144: CoopRushEnd::kMaxAgeUs
 #include "coop_rogue_run.h"
@@ -164,6 +165,7 @@
 #include "coop_ocarina_sound.h"
 #include "coop_pose.h"
 #include "coop_puppet.h"
+#include "coop_boss_bones.h"  // design-boss-copies-0152 P5
 #include "coop_puppet_own.h"
 #include "coop_ride.h"
 #include "coop_ride_start.h"
@@ -172,6 +174,7 @@
 #include "coop_enemy_forms.h"
 #include "coop_enemy_forms_game.h"
 #include "coop_rogue_effects_game.h"
+#include "coop_rogue_fx_game.h"
 #include "coop_rogue_spawn.h"  // Trial of Courage P0: /rogue make, /rogue clear
 #include "coop_kill_gate.h"  // design-form-unlock-counts 2a: our scene for the hall rule
 #include "coop_enemy_forms_unlock.h"
@@ -947,6 +950,17 @@ public:
         // interactions-smooth P6: the show delay's floor (60 ms; LICHII_COOP_SHOW_DELAY_MS=100: the old delay).
         session.presence.show_delay_us = coop::presence::floor_from_ms(std::getenv("LICHII_COOP_SHOW_DELAY_MS"));
         CoopShowDelay::SetFloor(session.presence.show_delay_us);
+        // design-sync-all-0152 S1: a player's body, held things, shots, moved things and enemies with one delay.
+        const char* one = std::getenv("LICHII_COOP_ONE_DELAY");
+        session.presence.one_delay = one == nullptr || std::string_view(one) != "0";
+        CoopShowDelay::SetOne(session.presence.one_delay);
+        LOG_INFO(Core, "coop: one show delay per player {} (LICHII_COOP_ONE_DELAY=0: each thing its own floor)",
+                 session.presence.one_delay ? "on" : "off");
+        // design-sync-all-0152 S6: their sounds, effects, breaks and doors with the move that made them.
+        const char* timed = std::getenv("LICHII_COOP_EVENTS_TIMED");
+        CoopShownQueue::SetOn(timed == nullptr || std::string_view(timed) != "0");
+        LOG_INFO(Core, "coop: sounds, effects, breaks and doors at their own time {} (LICHII_COOP_EVENTS_TIMED=0: on "
+                       "arrival)", CoopShownQueue::On() ? "on" : "off");
         LOG_INFO(Core, "coop: show delay floor {} ms (LICHII_COOP_SHOW_DELAY_MS=100: the old 100 ms)",
                  session.presence.show_delay_us / 1000);
         // The player's colour goes out in PLAYER_EQUIP (docs/puppet.md, "Colour").
@@ -1370,10 +1384,19 @@ public:
         CoopPuppet::OnEvent(event);
         if (!left) {
             CoopEmote::OnEvent(event, client);  // a call (/here) is read in the chat too (coop_emote_game.h)
+            if (const auto* wave = std::get_if<coop::protocol::RogueWave>(&event.message);
+                event.kind == coop::net::EventKind::message && wave != nullptr) {
+                CoopRogueFxGame::OnWave(*wave);
+            }
         }
         CoopPose::OnEvent(event, SteadyMs());
         if (!left) {
             Chat(event, client);
+        }
+        if (const auto* bones = event.kind == coop::net::EventKind::message
+                                    ? std::get_if<coop::protocol::ObjectPose>(&event.message)
+                                    : nullptr) {
+            CoopBossBones::Receive(*bones, client.server_now_us());  // design-boss-copies-0152 P5
         }
         CoopObjects::OnEvent(event);
         CoopSpawn::OnEvent(event);
@@ -1906,7 +1929,8 @@ public:
                                                        event_result_.GivenUp(result_held_events_, SteadyMs(),
                                                                              OurLinkInEvent(reading),
                                                                              CoopEventResult::AllDead(hold_scene_),
-                                                                             link_at),
+                                                                             link_at,
+                                                                             CoopEventResult::DeadCopiesOf(hold_scene_)),
                                                        fight);
                 const std::pair<std::size_t, std::size_t> waits{result_hold.waiting_keys.size(),
                                                                 result_hold.waiting.size()};
@@ -1932,9 +1956,31 @@ public:
             const std::function<bool(std::uint32_t)> own_flag = [&memory](std::uint32_t h) {
                 return coop::host::GameFlags(*memory).get_bool(h).value_or(false);
             };
+            // Another player's turn of a Forest Temple hallway waits only while our Link is in it or in an event
+            // (coop_hallway.h TurnWaits).
+            const bool hallway_event = OurLinkInEvent(reading);
+            const std::optional<CoopHallway::Vec> hallway_at =
+                reading ? std::optional<CoopHallway::Vec>(
+                              CoopHallway::Vec{reading->position[0], reading->position[1], reading->position[2]})
+                        : std::nullopt;
+            const bool hallway_world_runs =
+                !reading || !reading->in_menu.value_or(false) || reading->menu_world_runs;
+            for (const auto& line : CoopHallway::AnswersFrame(hallway_world_runs)) {
+                LOG_INFO(Core, "coop: hallway: {}", line);
+            }
+            if (scene && *scene == CoopHallway::kScene) {
+                coop::host::GameFlags flags(*memory);
+                for (const auto& line : hallway_turns_.Frame(
+                         {.scene = *scene, .at = hallway_at, .in_event = hallway_event},
+                         {flags.get_bool(CoopHallway::kTurnFlags[0]), flags.get_bool(CoopHallway::kTurnFlags[1])})) {
+                    LOG_INFO(Core, "coop: hallway: {}", line);
+                }
+            } else {
+                hallway_turns_ = {};
+            }
             hold.emplace(*shop_view, [link, scene, talk, near, sale_here, sale_scene, sale_on, shop_on, gift_on,
                                    seed_on, seed_here, seed_unready, rewards_on, result_hold, gifts_held, quest_held,
-                                   our_room, own_flag](coop::protocol::FlagKey key) {
+                                   our_room, own_flag, hallway_at, hallway_event](coop::protocol::FlagKey key) {
                 if (key.kind == coop::protocol::FlagKeyKind::key64) {
                     // Row 98(2) trigger guards: a shared key that would raise our asker's trigger (a silver rupee
                     // counter's key, its last token, an ice block) waits until our game has played the event.
@@ -1987,6 +2033,10 @@ public:
                 }
                 if (result_hold.Waits(key.hash)) {
                     return true;  // row 98(2): it would delete our asker before our result is set
+                }
+                if (const auto hallway = CoopHallway::HallwayOfFlag(key.hash)) {
+                    return CoopHallway::TurnWaits(*hallway,
+                                                  {.scene = *scene, .at = hallway_at, .in_event = hallway_event});
                 }
                 return CoopDungeon::HoldsHere(key.hash, *scene, our_room, own_flag);
             });
@@ -3325,6 +3375,13 @@ public:
                                     reading && reading->event_running.value_or(false),
                                     reading && reading->in_menu.value_or(false), 1 + view.others.size(),
                                     report.connected ? report.server_now_us : 0, rogue_magic_most);
+        if (const auto waves = CoopRogueFxGame::TakeWaves(); !waves.empty() && report.connected) {
+            session_->with_client([&](coop::net::Client& c) {   // (our element sword's waves, coop_rogue_fx_game.h)
+                const std::uint64_t at_us =
+                    coop::host::frame_aligned_us(c.server_now_us(), CoopFrameClock::PresentAgeUs());
+                for (const auto& wave : waves) c.send(coop::protocol::stamped(wave, at_us));
+            });
+        }
         // Heroes vs Villains step 3: a Villain in no enemy is a spirit (after the forms: its fairy's SetOurs wins).
         CoopHvSpiritGame::Frame(system, view.game ? base_ : 0, view.scene, view.position, view.age,
                                 view.game && reading && !reading->event_running.value_or(false) &&
@@ -5308,6 +5365,7 @@ private:
     Notices notifier_;
     static constexpr std::chrono::milliseconds kHoldRelease{500};
     std::optional<Clock::time_point> no_link_since_;  // the first frame without our Link (the hold's debounce)
+    CoopHallway::TurnWatch hallway_turns_;  // A368: whose turn a Forest Temple hallway followed, for the log
     CoopQuests::StepLatch quest_latch_;  // design-boss-softlocks-0144 P2: shared quest steps wait from a dungeon to free
     std::string hold_scene_;       // the last scene read, for the hold
     bool title_visit_left_ = false;  // this title stay ended the visit (event_result_, live_decider_)
@@ -7474,6 +7532,7 @@ void OnFrameBody(Core::System& system) {
             g_keeper_reset.store(true);
             g_solo_view.Clear();  // row 112: the session's frame from now, and a fresh reading after it
             if (change.started) g_after_session.Stop();
+            CoopHallway::ResetAnswers();
         }
         // Left from the menu (End): every part forgets the session on a frame that is not connected (the objects'
         // owners and copies, bosses held for their owner, spawns, drops, the time, the HUD, ...), as on a drop,
@@ -7727,7 +7786,11 @@ bool CurrentMapView(MapView& out) {
     // A session's frame, but never one stopped for a code mod (issue 136: its Coop stays until Shutdown).
     if (!g_mod_refused) {
         if (auto* coop = Get()) {
-            return coop->CurrentMapView(out);
+            if (!coop->CurrentMapView(out)) {
+                return false;
+            }
+            out.solo = false;
+            return true;
         }
     }
     // Row 112 (#74): co-op idle is not "no Link": our own Link as LocalFrameOff read it, no other players. Also with
@@ -7741,6 +7804,7 @@ bool CurrentMapView(MapView& out) {
     out.adult = solo.adult;
     out.event = solo.event;
     out.link = solo.link;
+    out.solo = true;
     out.others.clear();
     return true;
 }

@@ -1205,6 +1205,25 @@ Error check_shooter_bodies(const BossShooterBodies& b) {
   return bytes <= kMaxShooterBodyBytes ? Error::none : Error::bad_value;
 }
 
+// Component 51 (fix-twinrova-field).
+Error check_shot_fields(const ShotFields& f) {
+  if (f.recent.size() > kMaxShotFields) return Error::bad_value;
+  std::uint32_t before = 0;
+  std::size_t bytes = 0;
+  for (const ShotField& o : f.recent) {
+    if (o.seq <= before || o.seq > f.seq || !ValidShotField(o)) return Error::bad_value;
+    before = o.seq;
+    bytes += ShooterBodyBytes(o.shoot);
+  }
+  if (f.live.size() > kMaxLiveShotFields) return Error::bad_value;
+  std::uint32_t live_before = 0;
+  for (const std::uint32_t seq : f.live) {
+    if (seq <= live_before || seq > f.seq) return Error::bad_value;
+    live_before = seq;
+  }
+  return bytes <= kMaxShooterBodyBytes ? Error::none : Error::bad_value;
+}
+
 Error check_object_state(const ObjectState& s) {
   if (s.position && !all_finite(*s.position)) return Error::bad_value;
   if (s.velocity && !all_finite(*s.velocity)) return Error::bad_value;
@@ -1277,6 +1296,7 @@ Error check_object_state(const ObjectState& s) {
     }
   }
   if (s.shooter_body) COOP_TRY(check_shooter_bodies(*s.shooter_body));  // design-ganon-copy-shots-0144
+  if (s.shot_fields) COOP_TRY(check_shot_fields(*s.shot_fields));      // fix-twinrova-field
   if (s.look_ik) COOP_TRY(check_look_ik(*s.look_ik));                  // fix-twinrova-beam
   if (s.shot_look && *s.shot_look > 0x0f) return Error::bad_value;    // design-trial-weapon-looks-0144 P5
   if (s.actor && *s.actor == 0) return Error::bad_value;              // fix-brain-root-null-c9a58-0152
@@ -1358,6 +1378,21 @@ void write_bsa(const BossBsa& b, Writer& w) {
       w.u8(1);
       write_boss_action(std::get<BossAction>(c.what), w);
     }
+  }
+}
+
+// One body of components 39 and 51.
+void write_shooter_body(Writer& w, const BossShooterBody& o) {
+  w.u32(o.seq);
+  w.u8(static_cast<std::uint8_t>(o.kind));
+  w.u8(o.cls);
+  w.str(o.name);
+  w.bytes(o.plain.data(), o.plain.size());  // (its size: the class's)
+  w.u8(static_cast<std::uint8_t>(o.list.size()));
+  for (const ShooterValue& v : o.list) {
+    w.u8(static_cast<std::uint8_t>(v.type));
+    w.str(v.name);
+    w.bytes(v.value.data(), ShooterValueBytes(v.type));
   }
 }
 
@@ -1541,18 +1576,22 @@ void write_object_state(const ObjectState& s, Writer& w) {
     component(ObjectComponent::shooter_body, [&] {  // design-ganon-copy-shots-0144
       w.u8(static_cast<std::uint8_t>(s.shooter_body->recent.size()));
       for (const BossShooterBody& o : s.shooter_body->recent) {
-        w.u32(o.seq);
-        w.u8(static_cast<std::uint8_t>(o.kind));
-        w.u8(o.cls);
-        w.str(o.name);
-        w.bytes(o.plain.data(), o.plain.size());  // (its size: the class's)
-        w.u8(static_cast<std::uint8_t>(o.list.size()));
-        for (const ShooterValue& v : o.list) {
-          w.u8(static_cast<std::uint8_t>(v.type));
-          w.str(v.name);
-          w.bytes(v.value.data(), ShooterValueBytes(v.type));
-        }
+        write_shooter_body(w, o);
       }
+    });
+  }
+  if (s.shot_fields) {
+    component(ObjectComponent::shot_fields, [&] {  // fix-twinrova-field
+      w.u32(s.shot_fields->seq);
+      w.u8(static_cast<std::uint8_t>(s.shot_fields->recent.size()));
+      for (const ShotField& f : s.shot_fields->recent) {
+        w.u32(f.shot_key);
+        w.u32(static_cast<std::uint32_t>(f.shot_index));
+        w.bytes(f.tail.data(), f.tail.size());
+        write_shooter_body(w, f.shoot);  // (its seq is the field's)
+      }
+      w.u8(static_cast<std::uint8_t>(s.shot_fields->live.size()));
+      for (const std::uint32_t seq : s.shot_fields->live) w.u32(seq);
     });
   }
   if (s.status) component(ObjectComponent::status, [&] { write_status(w, *s.status); });  // design-enemy-status-looks P1
@@ -1616,6 +1655,16 @@ bool ValidShooterBody(const BossShooterBody& b) {
     }
   }
   return true;
+}
+
+bool ValidShotField(const ShotField& f) {
+  if (f.shot_key == 0 || f.shot_index < 0 || f.seq != f.shoot.seq || f.shoot.kind != BossShooterKind::shoot ||
+      f.shoot.cls != 2 || !ValidShooterBody(f.shoot)) {
+    return false;
+  }
+  std::array<float, 3> at{};
+  std::memcpy(at.data(), f.shoot.plain.data() + kShotFieldPlace, sizeof at);
+  return std::all_of(at.begin(), at.end(), [](float v) { return std::isfinite(v); });
 }
 
 std::size_t ShooterBodyBytes(const BossShooterBody& b) {
@@ -1698,10 +1747,13 @@ Error encode_body(const ObjectPresent& m, Writer& w) {
 Error encode_body(const ObjectOwner& m, Writer& w) {
   COOP_TRY(check_object_id(m.id));
   if (!valid_player_or_self(m.owner)) return Error::bad_value;
+  if (m.state) COOP_TRY(check_object_state(*m.state));
   write_object_id(m.id, w);
   w.u8(m.owner);
   w.u16(m.epoch);
   w.u32(m.group);
+  w.u8(m.state ? 1 : 0);
+  if (m.state) write_object_state(*m.state, w);
   return Error::none;
 }
 
@@ -1834,8 +1886,8 @@ Error encode_body(const Damage& m, Writer& w) {
   COOP_TRY(check_object_id(m.id));
   if (m.amount < 0 || !all_finite(m.position)) return Error::bad_value;
   if (m.hit_at && !all_finite(*m.hit_at)) return Error::bad_value;
-  // Protocol 28: the rally tail only with cause rally_return, and that cause always with it.
-  if (m.rally.has_value() != (m.cause == static_cast<std::uint8_t>(DamageCause::rally_return))) return Error::bad_value;
+  // Protocol 28: the rally tail only with causes rally_return and rally_over, and those always with it.
+  if (m.rally.has_value() != names_rally_ball(m.cause)) return Error::bad_value;
   if (m.rally && (!std::isfinite(m.rally->link_distance) || m.rally->link_distance < 0.0f)) return Error::bad_value;
   w.u8(m.player_number);
   write_object_id(m.id, w);
@@ -1862,24 +1914,24 @@ Error encode_body(const Damage& m, Writer& w) {
 // Bones in increasing order; per bone u16 bone, u8 parts, u8 flags, then the
 // parts it has: rotation u32 (smallest three; a 10-bit part of 1023 is refused),
 // translation 3 x s16, scale 3 x s16.
-Error encode_body(const PlayerPose& m, Writer& w) {
-  if (!valid_player_or_self(m.player_number)) return Error::bad_value;
-  if (m.bones.size() > kMaxPoseBones) return Error::bad_value;
-  for (std::size_t i = 0; i < m.bones.size(); ++i) {
-    const PoseBone& b = m.bones[i];
-    if (b.bone >= kMaxPoseBones) return Error::bad_value;
-    if (i > 0 && b.bone <= m.bones[i - 1].bone) return Error::bad_value;
+Error check_pose_bones(const std::vector<PoseBone>& bones, std::size_t below, bool wide) {
+  if (bones.size() > kMaxPoseBones) return Error::bad_value;
+  for (std::size_t i = 0; i < bones.size(); ++i) {
+    const PoseBone& b = bones[i];
+    if (b.bone >= below) return Error::bad_value;
+    if (i > 0 && b.bone <= bones[i - 1].bone) return Error::bad_value;
     if (b.rotation && !valid_pose_rotation(*b.rotation)) return Error::bad_value;
+    if (b.wide && !wide) return Error::bad_value;
   }
-  w.u8(m.player_number);
-  w.u64(m.time.server_time_us);
-  w.u32(m.time.sequence);
-  w.u32(m.skeleton);
-  w.u16(static_cast<std::uint16_t>(m.bones.size()));
-  for (const PoseBone& b : m.bones) {
+  return Error::none;
+}
+
+void write_pose_bones(const std::vector<PoseBone>& bones, Writer& w) {
+  w.u16(static_cast<std::uint16_t>(bones.size()));
+  for (const PoseBone& b : bones) {
     const std::uint8_t parts =
         (b.rotation ? pose_part::rotation : 0) | (b.translation ? pose_part::translation : 0) |
-        (b.scale ? pose_part::scale : 0);
+        (b.scale ? pose_part::scale : 0) | (b.wide ? pose_part::wide : 0);
     w.u16(b.bone);
     w.u8(parts);
     w.u8(b.flags);
@@ -1887,6 +1939,32 @@ Error encode_body(const PlayerPose& m, Writer& w) {
     if (b.translation) for (std::int16_t v : *b.translation) w.u16(static_cast<std::uint16_t>(v));
     if (b.scale) for (std::int16_t v : *b.scale) w.u16(static_cast<std::uint16_t>(v));
   }
+}
+
+Error encode_body(const PlayerPose& m, Writer& w) {
+  if (!valid_player_or_self(m.player_number)) return Error::bad_value;
+  COOP_TRY(check_pose_bones(m.bones, kMaxPoseBones, false));
+  w.u8(m.player_number);
+  w.u64(m.time.server_time_us);
+  w.u32(m.time.sequence);
+  w.u32(m.skeleton);
+  write_pose_bones(m.bones, w);
+  return Error::none;
+}
+
+Error encode_body(const ObjectPose& m, Writer& w) {
+  if (!valid_player_or_self(m.player_number)) return Error::bad_value;
+  COOP_TRY(check_object_id(m.id));
+  if (m.total == 0 || m.total > kMaxPoseBones) return Error::bad_value;
+  COOP_TRY(check_pose_bones(m.bones, m.total, true));
+  w.u8(m.player_number);
+  write_object_id(m.id, w);
+  w.u16(m.epoch);
+  w.u64(m.time.server_time_us);
+  w.u32(m.time.sequence);
+  w.u32(m.skeleton);
+  w.u16(m.total);
+  write_pose_bones(m.bones, w);
   return Error::none;
 }
 // ---------------------------------------------------------------- bodies: decode
@@ -2087,6 +2165,7 @@ Error encode_body(const NaviSample& m, Writer& w) {
   w.u8(m.flags);
   for (float f : m.offset) w.f32(f);
   for (float f : m.rotation) w.f32(f);
+  w.u64(m.time_us);
   return Error::none;
 }
 
@@ -2096,6 +2175,7 @@ Error decode_body(Reader& r, NaviSample& m) {
   COOP_READ(r.u8(m.flags));
   for (float& f : m.offset) COOP_READ(r.f32(f));
   for (float& f : m.rotation) COOP_READ(r.f32(f));
+  COOP_READ(r.u64(m.time_us));
   return check_navi_sample(m);
 }
 
@@ -2714,6 +2794,32 @@ Error read_keyed(Reader& c, KeyedValues& k) {
   return Error::none;
 }
 
+Error read_shooter_body(Reader& c, BossShooterBody& o) {
+  std::uint8_t kind = 0;
+  std::uint8_t values = 0;
+  COOP_READ(c.u32(o.seq));
+  COOP_READ(c.u8(kind));
+  COOP_READ(c.u8(o.cls));
+  o.kind = static_cast<BossShooterKind>(kind);
+  const std::optional<std::size_t> plain = ShooterPlainBytes(o.kind, o.cls);
+  if (!plain) return Error::bad_value;
+  COOP_TRY(c.str(o.name, kMaxShooterBodyName));
+  o.plain.resize(*plain);
+  for (std::uint8_t& v : o.plain) COOP_READ(c.u8(v));
+  COOP_READ(c.u8(values));
+  if (values > kMaxShooterBodyValues) return Error::bad_value;
+  for (std::uint8_t k = 0; k < values; ++k) {
+    ShooterValue& v = o.list.emplace_back();
+    std::uint8_t type = 0;
+    COOP_READ(c.u8(type));
+    if (type < 2 || type > 5) return Error::bad_value;
+    v.type = static_cast<ShooterValueType>(type);
+    COOP_TRY(c.str(v.name, kMaxShooterBodyValueName));
+    for (std::size_t n = 0; n < ShooterValueBytes(v.type); ++n) COOP_READ(c.u8(v.value[n]));
+  }
+  return Error::none;
+}
+
 Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& known) {
   known = true;
   switch (id) {
@@ -2925,30 +3031,30 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
       if (count > kMaxBossShooterCalls) return Error::bad_value;
       for (std::uint8_t i = 0; i < count; ++i) {
         BossShooterBody& o = b.recent.emplace_back();
-        std::uint8_t kind = 0;
-        std::uint8_t values = 0;
-        COOP_READ(c.u32(o.seq));
-        COOP_READ(c.u8(kind));
-        COOP_READ(c.u8(o.cls));
-        o.kind = static_cast<BossShooterKind>(kind);
-        const std::optional<std::size_t> plain = ShooterPlainBytes(o.kind, o.cls);
-        if (!plain) return Error::bad_value;
-        COOP_TRY(c.str(o.name, kMaxShooterBodyName));
-        o.plain.resize(*plain);
-        for (std::uint8_t& v : o.plain) COOP_READ(c.u8(v));
-        COOP_READ(c.u8(values));
-        if (values > kMaxShooterBodyValues) return Error::bad_value;
-        for (std::uint8_t k = 0; k < values; ++k) {
-          ShooterValue& v = o.list.emplace_back();
-          std::uint8_t type = 0;
-          COOP_READ(c.u8(type));
-          if (type < 2 || type > 5) return Error::bad_value;
-          v.type = static_cast<ShooterValueType>(type);
-          COOP_TRY(c.str(v.name, kMaxShooterBodyValueName));
-          for (std::size_t n = 0; n < ShooterValueBytes(v.type); ++n) COOP_READ(c.u8(v.value[n]));
-        }
+        COOP_TRY(read_shooter_body(c, o));
       }
       return check_shooter_bodies(b);
+    }
+    case ObjectComponent::shot_fields: {  // fix-twinrova-field
+      ShotFields& b = s.shot_fields.emplace();
+      std::uint8_t count = 0;
+      COOP_READ(c.u32(b.seq));
+      COOP_READ(c.u8(count));
+      if (count > kMaxShotFields) return Error::bad_value;
+      for (std::uint8_t i = 0; i < count; ++i) {
+        ShotField& f = b.recent.emplace_back();
+        std::uint32_t index = 0;
+        COOP_READ(c.u32(f.shot_key));
+        COOP_READ(c.u32(index));
+        f.shot_index = static_cast<std::int32_t>(index);
+        for (std::uint8_t& v : f.tail) COOP_READ(c.u8(v));
+        COOP_TRY(read_shooter_body(c, f.shoot));
+        f.seq = f.shoot.seq;
+      }
+      COOP_READ(c.u8(count));
+      if (count > kMaxLiveShotFields) return Error::bad_value;
+      for (std::uint8_t i = 0; i < count; ++i) COOP_READ(c.u32(b.live.emplace_back()));
+      return check_shot_fields(b);
     }
     case ObjectComponent::shots: {
       BossShots& b = s.shots.emplace();
@@ -3155,11 +3261,16 @@ Error decode_body(Reader& r, ObjectGroup& m) {
 }
 
 Error decode_body(Reader& r, ObjectOwner& m) {
+  m = ObjectOwner{};
   COOP_TRY(read_object_id(r, m.id));
   COOP_READ(r.u8(m.owner));
   COOP_READ(r.u16(m.epoch));
   COOP_READ(r.u32(m.group));
   if (!valid_player_or_self(m.owner)) return Error::bad_value;
+  std::uint8_t has_state = 0;
+  COOP_READ(r.u8(has_state));
+  if (has_state > 1) return Error::bad_value;
+  if (has_state == 1) return read_object_state(r, m.state.emplace());
   return Error::none;
 }
 
@@ -3233,7 +3344,7 @@ Error decode_body(Reader& r, Damage& m) {
   // 28: 16 more at the end for a rally_return's ball (16, 28, 168, 180; none of them one of the others).
   constexpr std::size_t kRecordBytes = kHitRecordWords * 4;
   constexpr std::size_t kRallyBytes = 16;
-  const bool rally = m.cause == static_cast<std::uint8_t>(DamageCause::rally_return);
+  const bool rally = names_rally_ball(m.cause);
   std::size_t tail = r.left();
   if (rally) {
     if (tail < kRallyBytes) return Error::bad_value;
@@ -3482,6 +3593,7 @@ Error encode_body(const LinkSound& m, Writer& w) {
   w.u8(m.player_number);
   w.str(m.name);
   w.u8(m.piece);  // build-sync-net-lanes-0144 (protocol 27): 0 the Link, kLinkEffectNavi her Navi's voice
+  w.u64(m.time_us);
   return Error::none;
 }
 
@@ -3490,6 +3602,7 @@ Error decode_body(Reader& r, LinkSound& m) {
   COOP_READ(r.u8(m.player_number));
   COOP_TRY(r.str(m.name, kMaxLinkSoundChars));
   COOP_READ(r.u8(m.piece));
+  COOP_READ(r.u64(m.time_us));
   return check_link_sound(m);
 }
 
@@ -3499,6 +3612,7 @@ Error encode_body(const EnemySound& m, Writer& w) {
   w.u8(m.player_number);
   write_object_id(m.id, w);
   w.str(m.name);
+  w.u64(m.time_us);
   return Error::none;
 }
 
@@ -3507,8 +3621,44 @@ Error decode_body(Reader& r, EnemySound& m) {
   COOP_READ(r.u8(m.player_number));
   COOP_TRY(read_object_id(r, m.id));
   COOP_TRY(r.str(m.name, kMaxLinkSoundChars));
+  COOP_READ(r.u64(m.time_us));
   if (!valid_player_or_self(m.player_number) || !valid_link_sound_name(m.name)) return Error::bad_value;
   return Error::none;
+}
+
+// ROGUE_WAVE: u8 player, u8 element (not 0), u8 serial, start and end 3 x f32 each (finite, within kMaxWavePlace),
+// u8 lean (any).
+Error check_rogue_wave(const RogueWave& m) {
+  const auto ok = [](float v) { return std::isfinite(v) && std::abs(v) <= kMaxWavePlace; };
+  if (!valid_player_or_self(m.player_number) || m.element == 0 || !std::all_of(m.start.begin(), m.start.end(), ok) ||
+      !std::all_of(m.end.begin(), m.end.end(), ok)) {
+    return Error::bad_value;
+  }
+  return Error::none;
+}
+
+Error encode_body(const RogueWave& m, Writer& w) {
+  COOP_TRY(check_rogue_wave(m));
+  w.u8(m.player_number);
+  w.u8(m.element);
+  w.u8(m.serial);
+  for (const float v : m.start) w.f32(v);
+  for (const float v : m.end) w.f32(v);
+  w.u8(m.lean);
+  w.u64(m.time_us);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, RogueWave& m) {
+  m = RogueWave{};
+  COOP_READ(r.u8(m.player_number));
+  COOP_READ(r.u8(m.element));
+  COOP_READ(r.u8(m.serial));
+  for (float& v : m.start) COOP_READ(r.f32(v));
+  for (float& v : m.end) COOP_READ(r.f32(v));
+  COOP_READ(r.u8(m.lean));
+  COOP_READ(r.u64(m.time_us));
+  return check_rogue_wave(m);
 }
 
 Error check_link_effect(const LinkEffect& m) {
@@ -3525,6 +3675,7 @@ Error encode_body(const LinkEffect& m, Writer& w) {
   w.u8(m.flags);
   w.u8(m.piece);
   w.str(m.name);
+  w.u64(m.time_us);
   return Error::none;
 }
 
@@ -3534,6 +3685,7 @@ Error decode_body(Reader& r, LinkEffect& m) {
   COOP_READ(r.u8(m.flags));
   COOP_READ(r.u8(m.piece));
   COOP_TRY(r.str(m.name, kMaxLinkSoundChars));
+  COOP_READ(r.u64(m.time_us));
   return check_link_effect(m);
 }
 
@@ -3580,6 +3732,7 @@ Error encode_body(const GrassCut& m, Writer& w) {
   for (const Vec3& v : m.sweep) {
     for (float f : v) w.f32(f);
   }
+  w.u64(m.time_us);
   return Error::none;
 }
 
@@ -3594,6 +3747,7 @@ Error decode_body(Reader& r, GrassCut& m) {
   for (Vec3& v : m.sweep) {
     for (float& f : v) COOP_READ(r.f32(f));
   }
+  COOP_READ(r.u64(m.time_us));
   return check_grass_cut(m);
 }
 
@@ -3623,6 +3777,7 @@ Error encode_body(const WorldBreak& m, Writer& w) {
   w.u64(m.hash);
   for (float f : m.position) w.f32(f);
   w.u8(m.flags);
+  w.u64(m.time_us);
   return Error::none;
 }
 
@@ -3633,6 +3788,7 @@ Error decode_body(Reader& r, WorldBreak& m) {
   COOP_READ(r.u64(m.hash));
   for (float& f : m.position) COOP_READ(r.f32(f));
   COOP_READ(r.u8(m.flags));
+  COOP_READ(r.u64(m.time_us));
   COOP_TRY(check_world(m.player_number, m.scene, m.hash));
   if (!all_finite(m.position) || (m.flags & ~(world_break::restored | world_break::kept)) != 0 ||
       (m.flags & world_break::restored && m.flags & world_break::kept)) return Error::bad_value;
@@ -3705,6 +3861,7 @@ Error encode_body(const WorldHit& m, Writer& w) {
   w.u64(m.hash);
   for (float f : m.at) w.f32(f);
   for (float f : m.from) w.f32(f);
+  w.u64(m.time_us);
   return Error::none;
 }
 
@@ -3715,6 +3872,7 @@ Error decode_body(Reader& r, WorldHit& m) {
   COOP_READ(r.u64(m.hash));
   for (float& f : m.at) COOP_READ(r.f32(f));
   for (float& f : m.from) COOP_READ(r.f32(f));
+  COOP_READ(r.u64(m.time_us));
   COOP_TRY(check_world(m.player_number, m.scene, m.hash));
   if (!all_finite(m.at) || !all_finite(m.from)) return Error::bad_value;
   return Error::none;
@@ -3767,6 +3925,7 @@ Error encode_body(const DoorPlay& m, Writer& w) {
   w.u8(m.player_number);
   w.u64(m.placement);
   w.u32(m.command);
+  w.u64(m.time_us);
   return Error::none;
 }
 
@@ -3775,6 +3934,7 @@ Error decode_body(Reader& r, DoorPlay& m) {
   COOP_READ(r.u8(m.player_number));
   COOP_READ(r.u64(m.placement));
   COOP_READ(r.u32(m.command));
+  COOP_READ(r.u64(m.time_us));
   return check_door_play(m);
 }
 
@@ -5949,27 +6109,23 @@ Error decode_body(Reader& r, BossRoom& m) {
   return Error::none;
 }
 
-Error decode_body(Reader& r, PlayerPose& m) {  m = PlayerPose{};
-  COOP_READ(r.u8(m.player_number));
-  if (!valid_player_or_self(m.player_number)) return Error::bad_value;
-  COOP_READ(r.u64(m.time.server_time_us));
-  COOP_READ(r.u32(m.time.sequence));
-  COOP_READ(r.u32(m.skeleton));
+Error read_pose_bones(Reader& r, std::vector<PoseBone>& bones, std::size_t below, bool wide) {
   std::uint16_t count = 0;
   COOP_READ(r.u16(count));
   if (count > kMaxPoseBones) return Error::bad_value;
   if (r.left() < std::size_t{count} * 4) return Error::truncated;
-  m.bones.resize(count);
-  for (std::size_t i = 0; i < m.bones.size(); ++i) {
-    PoseBone& b = m.bones[i];
+  bones.resize(count);
+  for (std::size_t i = 0; i < bones.size(); ++i) {
+    PoseBone& b = bones[i];
     std::uint8_t parts = 0;
     COOP_READ(r.u16(b.bone));
     COOP_READ(r.u8(parts));
     COOP_READ(r.u8(b.flags));
-    if (b.bone >= kMaxPoseBones || (i > 0 && b.bone <= m.bones[i - 1].bone)) {
+    if (b.bone >= below || (i > 0 && b.bone <= bones[i - 1].bone)) {
       return Error::bad_value;
     }
-    if ((parts & ~(pose_part::rotation | pose_part::translation | pose_part::scale)) != 0) {
+    b.wide = wide && (parts & pose_part::wide) != 0;
+    if ((parts & ~(pose_part::rotation | pose_part::translation | pose_part::scale | (wide ? pose_part::wide : 0))) != 0) {
       return Error::bad_value;
     }
     if (parts & pose_part::rotation) {
@@ -5980,6 +6136,30 @@ Error decode_body(Reader& r, PlayerPose& m) {  m = PlayerPose{};
     if (parts & pose_part::scale) COOP_TRY(read_s16s(r, b.scale.emplace()));
   }
   return Error::none;
+}
+
+Error decode_body(Reader& r, PlayerPose& m) {
+  m = PlayerPose{};
+  COOP_READ(r.u8(m.player_number));
+  if (!valid_player_or_self(m.player_number)) return Error::bad_value;
+  COOP_READ(r.u64(m.time.server_time_us));
+  COOP_READ(r.u32(m.time.sequence));
+  COOP_READ(r.u32(m.skeleton));
+  return read_pose_bones(r, m.bones, kMaxPoseBones, false);
+}
+
+Error decode_body(Reader& r, ObjectPose& m) {
+  m = ObjectPose{};
+  COOP_READ(r.u8(m.player_number));
+  if (!valid_player_or_self(m.player_number)) return Error::bad_value;
+  COOP_TRY(read_object_id(r, m.id));
+  COOP_READ(r.u16(m.epoch));
+  COOP_READ(r.u64(m.time.server_time_us));
+  COOP_READ(r.u32(m.time.sequence));
+  COOP_READ(r.u32(m.skeleton));
+  COOP_READ(r.u16(m.total));
+  if (m.total == 0 || m.total > kMaxPoseBones) return Error::bad_value;
+  return read_pose_bones(r, m.bones, m.total, true);
 }
 
 template <typename T>
@@ -6028,7 +6208,7 @@ std::size_t save_part_size(std::uint32_t total_size, std::uint16_t index) {
 }
 
 MessageType type_of(const Message& message) {
-  static constexpr MessageType kTypes[] = {
+  static constexpr MessageType kTypes[] = {  // in the order of Message's alternatives
       MessageType::hello,         MessageType::welcome,     MessageType::refused,
       MessageType::player_joined, MessageType::player_left, MessageType::ping,
       MessageType::pong,          MessageType::player_status, MessageType::chat,
@@ -6102,6 +6282,7 @@ MessageType type_of(const Message& message) {
       MessageType::malice_state, MessageType::raise_ask,
       MessageType::save_offer, MessageType::save_offer_answer, MessageType::kill_owed,
       MessageType::report_offer,
+      MessageType::rogue_wave, MessageType::object_pose,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
@@ -6134,6 +6315,7 @@ std::string type_name(std::uint16_t type) {
     case MessageType::handover_state: return "HANDOVER_STATE";
     case MessageType::object_spawn: return "OBJECT_SPAWN";
     case MessageType::object_sample: return "OBJECT_SAMPLE";
+    case MessageType::object_pose: return "OBJECT_POSE";
     case MessageType::object_remove: return "OBJECT_REMOVE";
     case MessageType::damage: return "DAMAGE";
     case MessageType::player_pose: return "PLAYER_POSE";
@@ -6201,6 +6383,7 @@ std::string type_name(std::uint16_t type) {
     case MessageType::link_sound: return "LINK_SOUND";
     case MessageType::link_effect: return "LINK_EFFECT";
     case MessageType::enemy_sound: return "ENEMY_SOUND";
+    case MessageType::rogue_wave: return "ROGUE_WAVE";
     case MessageType::boss_scene: return "BOSS_SCENE";
     case MessageType::boss_heart: return "BOSS_HEART";
     case MessageType::boss_alive: return "BOSS_ALIVE";
@@ -6309,6 +6492,7 @@ std::uint8_t channel_of(MessageType type) {
     case MessageType::flag_digest_ask:
       return kChannelProgress;
     case MessageType::object_sample:
+    case MessageType::object_pose:
     case MessageType::world_move:
     case MessageType::platform_clock:
     case MessageType::platform_counter:
@@ -6419,6 +6603,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::link_sound:
     case MessageType::link_effect:
     case MessageType::enemy_sound:
+    case MessageType::rogue_wave:
     case MessageType::emote:
     case MessageType::player_form:
     case MessageType::kill_credit:
@@ -6465,6 +6650,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::lift_place:
       return channel == kChannelPlayerSamples;
     case MessageType::object_sample:
+    case MessageType::object_pose:
     case MessageType::world_move:
     case MessageType::platform_clock:
     case MessageType::platform_counter:
@@ -6589,6 +6775,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::handover_state:
     case MessageType::object_spawn:
     case MessageType::object_sample:
+    case MessageType::object_pose:
     case MessageType::object_remove:
     case MessageType::damage:
     case MessageType::time_of_day:
@@ -6634,6 +6821,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::link_sound:
     case MessageType::link_effect:
     case MessageType::enemy_sound:
+    case MessageType::rogue_wave:
     case MessageType::boss_scene:
     case MessageType::boss_heart:
     case MessageType::boss_alive:
@@ -6676,7 +6864,7 @@ auto* player_field(M& message) {
                       std::is_same_v<T, PlayerEquip> || std::is_same_v<T, ObjectPresent> ||
                       std::is_same_v<T, HandoverState> || std::is_same_v<T, ObjectSpawn> ||
                       std::is_same_v<T, ObjectSample> || std::is_same_v<T, ObjectRemove> ||
-                      std::is_same_v<T, Damage> || std::is_same_v<T, PlayerPose> ||
+                      std::is_same_v<T, ObjectPose> || std::is_same_v<T, Damage> || std::is_same_v<T, PlayerPose> ||
                       std::is_same_v<T, TimeOfDay> || std::is_same_v<T, GrassCut> ||
                       std::is_same_v<T, ObjectGroup> || std::is_same_v<T, FishLure> ||
                       std::is_same_v<T, WorldBreak> || std::is_same_v<T, WorldMove> ||
@@ -6700,6 +6888,7 @@ auto* player_field(M& message) {
                       std::is_same_v<T, ModList> || std::is_same_v<T, ModSettings> ||
                       std::is_same_v<T, ModData> ||
                       std::is_same_v<T, LinkSound> || std::is_same_v<T, LinkEffect> || std::is_same_v<T, EnemySound> ||
+                      std::is_same_v<T, RogueWave> ||
                       std::is_same_v<T, BossScene> || std::is_same_v<T, BossHeart> ||
                       std::is_same_v<T, BossAlive> || std::is_same_v<T, Emote> || std::is_same_v<T, PlayerLook> || std::is_same_v<T, LiftAsk> ||
                       std::is_same_v<T, LiftAnswer> || std::is_same_v<T, LiftPlace> ||
@@ -6841,6 +7030,7 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::link_sound: return decode_as<LinkSound>(body, out);
     case MessageType::link_effect: return decode_as<LinkEffect>(body, out);
     case MessageType::enemy_sound: return decode_as<EnemySound>(body, out);
+    case MessageType::rogue_wave: return decode_as<RogueWave>(body, out);
     case MessageType::player_look: return decode_as<PlayerLook>(body, out);
     case MessageType::save_ask: return decode_as<SaveAsk>(body, out);
     case MessageType::save_part: return decode_as<SavePart>(body, out);
@@ -6865,6 +7055,7 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::handover_state: return decode_as<HandoverState>(body, out);
     case MessageType::object_spawn: return decode_as<ObjectSpawn>(body, out);
     case MessageType::object_sample: return decode_as<ObjectSample>(body, out);
+    case MessageType::object_pose: return decode_as<ObjectPose>(body, out);
     case MessageType::object_remove: return decode_as<ObjectRemove>(body, out);
     case MessageType::damage: return decode_as<Damage>(body, out);
     case MessageType::player_pose: return decode_as<PlayerPose>(body, out);
@@ -6987,7 +7178,7 @@ std::optional<RefuseReason> check_hello(const Hello& hello,
 }
 
 bool GrassCut::operator==(const GrassCut& o) const {
-  if (player_number != o.player_number || scene != o.scene || flags != o.flags ||
+  if (player_number != o.player_number || scene != o.scene || flags != o.flags || time_us != o.time_us ||
       !same_float(radius, o.radius)) {
     return false;
   }

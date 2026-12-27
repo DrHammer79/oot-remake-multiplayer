@@ -56,10 +56,12 @@ $script:ProblemRoutine = 'coop: mods: .+ \([^()\s]+ [^()]*\): (?:on|off)(?:, gam
     'coop: hv preflight: .+ fail\s*$|' +
     'coop: copy ctx: .*\(seen, not refused\)\s*$|' +
     'coop: puppet: P\d+ \S+: carried: its player''s AS variables \(row 307\) are not written while carried|' +
+    # quiet-stuck-load-nolink-0152 (row 2660): no Link with no scene load and no title is a cutscene or movie, logged only
+    'coop: stuck load: no Link for \d+ s, with no scene load and no title|' +
     'coop: boss aim guess: |coop: objects: look guess: |coop: enemy form: form (shot|water|wall|root) guess: |' +
     'coop: navi: our Npc_Navi (?:is not on the actor list|is not out), sending NAVI_SAMPLE \(not sent\)\s*$|coop: drops: asked for the drops of .+ \(not sent\)\s*$|coop: objects: rolled \S+ shared as made \d+ \(not sent\)\s*$|' +
     'coop: ocarina heard: .*: note, not sent \(our command is not playing the Ocarina\)\s*$|' +
-    'coop: objects: boss copy anim .*\bgave up 0, own asks refused (?:0\b|\d+;.*: extrapolated 0%, starved 0%;)|' +
+    'coop: objects: boss copy anim .*\bgave up 0, own asks refused (?:0\b|\d+;.*: (?:extrapolated|choppy) 0%, starved 0%[;,])|' +
     'coop: boss aim: \S+ not steered \(N4 failed: .*\): one owner, it goes at the owner''s Link\s*$|' +
     # quiet-mod-label-refused-0152 (row 2194): a code mod's own bad label call, a note for the mod's author
     'coop: mod [a-z0-9][a-z0-9._-]{0,47}: label_set refused: .*\(said once\)\s*$|' +
@@ -90,7 +92,9 @@ $script:ProblemRoutine = 'coop: mods: .+ \([^()\s]+ [^()]*\): (?:on|off)(?:, gam
 # fix-client-disconnect-why-0152: why each link to the host ended, and each failed rejoin try: kept with a report (its
 # "link keeps ending" warning, the same cause again and again, is the problem).
 # filter-45 (0152): the Trial's "menu stayed open" message to the player
-$script:ProblemContext = 'coop: rogue: the menu stayed open, so your game could not save: no run\. Press Start run again and close the menu\.\s*$|' +
+# PR 543 (0152): an autosave our game took but has not made yet (a long cutscene does it too)
+$script:ProblemContext = 'warning: coop: save: our game has held an autosave ask for \d+ s: |' +
+    'coop: rogue: the menu stayed open, so your game could not save: no run\. Press Start run again and close the menu\.\s*$|' +
     'coop: link ended: |coop: rejoin try \d+ failed: |coop: look: the \S+ wardrobe''s step failed \(bad allocation\): tried again at the next step|coop: look: the look worker''s pass failed \(bad allocation\): tried again at the next one|' +
     'warning: coop: the game was not started with Start Squadala|warning: coop: memory: low: |warning: coop: this game''s network thread ran \d+ ms late|warning: coop: host: the server''s thread ran \d+ ms late|' +
     'warning: coop: no packets from the server for \d+ ms|warning: coop: connection lost; reconnecting|coop: host: player \d+ left: .*\(timed out|' +
@@ -222,7 +226,7 @@ $script:ProblemPairRx = New-Object regex $script:ProblemPair, 'Compiled'
 # dumps left out. No routine or context rule is asked about them (as problem_report.py CRASH_LINE).
 $script:ProblemCrashLineRx = New-Object regex '^\s*(?:\[[^\]]*\]\s*)+CRASH:', 'Compiled'
 $script:ProblemCrashDumpRx = New-Object regex 'CRASH:\s+(?:x\d+\b|\[x\d+)', 'Compiled'
-$script:ProblemCrashPartRx = [regex]'CRASH: (?:host backtrace|guest backtrace|host registers|thread )'   # (what follows a crash's first line)
+$script:ProblemCrashPartRx = [regex]'CRASH: (?:host backtrace|guest backtrace|host registers|host code|thread )'   # (what follows a crash's first line)
 $script:ProblemCrashFrameRx = [regex]'([^\s/\\]+)\+(0x[0-9a-fA-F]+)'
 
 # The CRASH lines of a run (masked, in order) as one group per crash: a new one starts at each first line. Each group is
