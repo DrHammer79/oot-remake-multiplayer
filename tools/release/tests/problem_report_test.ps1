@@ -575,6 +575,8 @@ foreach ($c in @(
     @{ l = '[gst guest] warning: coop: server refused: the host plays another randomizer seed than this game (or none, or this game plays one the host does not): only games on the host''s seed join'; r = $true }
     @{ l = '[gst guest] coop: multiplayer tab: the join was turned away (the host plays another randomizer seed than this game (or none, or this game plays one the host does not)): co-op stopped, the Join rows again'; r = $true }
     @{ l = '[gst guest] coop: multiplayer tab: the pause menu''s Multiplayer page says: Turned away: the host plays another randomizer seed than this game (or none, or this game plays one the host does not)'; r = $true }
+    @{ l = '[gst guest] warning: coop: server refused: the host plays another randomizer seed than this game (or none): only games on the host''s seed join'; r = $true }
+    @{ l = '[gst guest] coop: multiplayer tab: the pause menu''s Multiplayer page says: Turned away: the host plays another randomizer seed than this game (or none) Only games on the host''s seed can join.'; r = $true }
     @{ l = '[gst guest] warning: coop: rando: the host plays another randomizer seed than this game could not be applied'; r = $false }
 )) { Check ((Test-ProblemLine $c.l) -eq (-not $c.r)) "filter-19 seed routine=$($c.r): $($c.l)" }
 

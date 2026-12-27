@@ -333,6 +333,7 @@ TEST_CASE("coop i18n walk: the Lobby tab has no English left in Chinese") {
                 Lobby l;
                 l.connected = connected;
                 l.hosting = hosting;
+                l.public_game = true;   // (a public game's own row: Vote to kick)
                 l.max_players = 4;
                 Player me;
                 me.number = 1, me.name = "Saria", me.self = true, me.host = hosting;
