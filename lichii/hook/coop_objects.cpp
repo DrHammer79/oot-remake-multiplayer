@@ -2476,9 +2476,10 @@ public:
                     continue;
                 }
                 // enemy-sync phase 6: a boss's own stun passes until its bound (keep_own_stun), then nothing does.
-                const CoopCopyGate::Pass pass = !p.boss           ? CoopCopyGate::Pass::plain_stun
-                                                : p.keep_own_stun ? CoopCopyGate::Pass::boss_stun
-                                                                  : CoopCopyGate::Pass::none;
+                const CoopCopyGate::Pass pass = !p.boss            ? CoopCopyGate::Pass::plain_stun
+                                                : !p.keep_own_stun ? CoopCopyGate::Pass::none
+                                                : p.fall_is_move   ? CoopCopyGate::Pass::boss_stun_no_fall
+                                                                   : CoopCopyGate::Pass::boss_stun;
                 entries.push_back({controller, p.address, pass, p.boss});  // S2: a boss's every slot
                 gated_now_.insert(p.address);
                 if (!p.boss) {
@@ -15718,7 +15719,7 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
             look.actor = s.address;
             look.life = s.life->life;
             look.max = s.life->max;
-            look.down = s.animation && IsStunAnimation(s.animation->name);
+            look.down = s.animation && IsStunFor(s.name, s.animation->name);  // (Twinrova's own 'Fall' is no opening)
             look.ours = std::find(g_bosses_ours.begin(), g_bosses_ours.end(), s.address) != g_bosses_ours.end();
             look.reaction = s.animation && CoopBossDown::IsHitReaction(s.animation->name);
             look.too_few = !CoopBossGroup::TheCounter().Enough(s.name, now_ms);

@@ -298,6 +298,7 @@ struct PlayWish {
     // is not covered (CoversOwnReaction), so that stun has one writer.
     bool keep_own_death = false;
     bool keep_own_stun = false;
+    bool fall_is_move = false;  // its 'Fall' is its own move, no stun (anim::FallIsOwnMove: Twinrova, Dark Link)
     // enemy-sync phase 1 (reports/design-enemy-sync.md, coop_copy_gate.h): a plain enemy's copy (Enemy_, not a boss
     // or its part, not a guard or townsperson) shown from fresh owner samples, outside an event here, and not dying by
     // its own animation (`keep_own_death`): the Mover gates its slot 0, so its own AI's plays are refused at the game's
@@ -936,7 +937,8 @@ bool IsStunAnimation(std::string_view name);
 // ganondorf-hang-0153: a sword hit now would hang this boss for good. Ganondorf's and Twinrova's small hit reaction
 // (action verb InterruptSmallHit) is the shared module Bokoblin.action.interruptsmallhit, which ends when the
 // animation 'SmallDamage' has played, and their animation tables have none: the verb never ends and the boss hangs in
-// its last pose. No sword reaches them there in a one-player game; their downs (IsStunAnimation) take it. The other
+// its last pose. No sword reaches them there in a one-player game; their downs (IsStunAnimation) take it, not
+// Twinrova's own 'Fall' (IsOwnFall). The other
 // bosses have that animation or a small hit module of their own. An empty (unread) animation: false.
 bool SwordHitHangs(std::string_view actor, std::string_view animation);
 // The same bosses, whatever they play: their InterruptSmallHit / InterruptMediumHit never ends once it runs.
@@ -947,11 +949,16 @@ bool ReactionNeverEnds(std::string_view actor);
 // Not 'Down', 'Fall', 'Chance' or 'Freeze': a plain enemy's own moves or a hit's reaction that takes life.
 bool IsPlainStunAnimation(std::string_view name);
 
-// The stun rule for an enemy of this name: IsStunAnimation for a boss or its part, else IsPlainStunAnimation.
 // design-sync-all-0152 S2: an animation a hit gives (a flinch, a stun, a death), of any actor.
 bool IsHitReaction(std::string_view name);
 // design-sync-all-0152 S4: a hit reaction that is neither a stun, a down nor a death.
 bool IsFlinch(std::string_view name);
+
+// This boss's 'Fall' is a move of its own, no knock-down (anim::FallIsOwnMove: Twinrova, Dark Link).
+bool IsOwnFall(std::string_view actor, std::string_view animation);
+
+// The stun rule for an enemy of this name: IsStunAnimation (without IsOwnFall) for a boss or its part, else
+// IsPlainStunAnimation.
 bool IsStunFor(std::string_view actor, std::string_view animation);
 
 // An animation name without its level-of-detail suffix ("Wait_ModelOnlyLOD"
