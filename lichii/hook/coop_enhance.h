@@ -52,8 +52,9 @@ public:
     void Answer(const coop::protocol::EnhanceFight& m);   // (one we no longer wait for, or a later one but the turn to on: ignored)
     void End(const Key& key);
     void Clear(bool tell);   // our Link left the scene (the server is told), or a new session
-    // Our Link's scene, each frame; none while a game loads. Any change ends the fights, a load too: Try Again into
-    // the same scene asks anew.
+    // Our Link's scene, each frame; none while a game loads. Another scene ends the fights at once. None ends them
+    // after kNoSceneFrames in a row, once: that is a load (Try Again into the same scene asks anew).
+    static constexpr int kNoSceneFrames = 30;
     void Scene(const std::optional<std::string>& scene);
     // The same session again after a lost connection: the server may have forgotten us or everything, so each fight is
     // asked for again, with the values it had.
@@ -71,6 +72,7 @@ private:
     std::map<Key, Entry> fights_;
     std::vector<coop::protocol::EnhanceFight> out_;
     std::string scene_;
+    int none_ = 0;   // frames in a row without a scene
 };
 
 }  // namespace CoopEnhance
