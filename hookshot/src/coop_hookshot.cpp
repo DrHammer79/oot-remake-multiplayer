@@ -94,6 +94,7 @@
 #include "coop_boss_orders.h"
 #include "coop_boss_shield.h"
 #include "coop_boss_shooter_table.h"
+#include "coop_shield_shots.h"
 #include "coop_boss_shots.h"
 #include "coop_boss_watch.h"  // design-boss-target-steer-0142 phase 0: TheAimContacts
 #include "coop_every.h"
@@ -922,9 +923,11 @@ void SetBossShooter() {
         return;
     }
     t.SetOn(on);
+    CoopShieldShots::TheShields().SetOn(on);  // twinrova-beam-both: the players' Mirror Shields, by the same wraps
     // design-ganon-copy-shots-0144: LICHII_COOP_BOSS_SHOT_BODY=0: a copy needs its own AI's params blocks, as before.
     const bool bodies = Env("LICHII_COOP_BOSS_SHOT_BODY") != "0";
     t.SetBodies(bodies);
+    CoopShieldShots::TheShields().SetBodies(bodies);
     if (on && !bodies) {
         LOG_INFO(Core, "coop: bosses: boss shots: no bodies sent or used (LICHII_COOP_BOSS_SHOT_BODY=0)");
     }
@@ -1649,7 +1652,7 @@ void RunCalls(void* ctx) {
         const std::uint64_t at = has ? g_api->scratch(ctx, nullptr, 0) : 0;
         CoopCallers::SetResultPlace(at != 0 ? at + 0x110 : 0);
     }
-    CoopCallers::RunFrame(guest, SteadyMs(), CoopSvc::kCallsPerFrame, [ctx, &guest](const CoopPuppet::Call& c) {
+    const std::size_t made = CoopCallers::RunFrame(guest, SteadyMs(), CoopSvc::kCallsPerFrame, [ctx, &guest](const CoopPuppet::Call& c) {
         if (Refused(c)) {
             return std::optional<std::uint64_t>(0);  // as the game refusing it: asked again later
         }
@@ -1671,6 +1674,13 @@ void RunCalls(void* ctx) {
             return std::optional<std::uint64_t>(x0);
         });
     });
+    // twinrova-beam-both: the callers after this one got no turn in this frame (their looks and shots wait unseen).
+    static int said = 0;
+    if (made >= CoopSvc::kCallsPerFrame && said < 5) {
+        ++said;
+        LOG_WARNING(Core, "coop: {} game calls in one frame, the most there may be: the callers after order {} wait",
+                    made, CoopCallers::CurrentOrder());
+    }
 }
 
 // Case 1 of a join's state (player reports 107, 129, 132): a guest asked for our save while our file is played, and
@@ -6812,6 +6822,10 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         thread_local std::vector<std::pair<std::uint32_t, CoopBossShooter::Seen>> seen;
         // fix-twinrova-field (coop_boss_fields.h): the same for a boss shot's own Shooter.
         thread_local std::vector<std::pair<std::uint32_t, CoopBossFields::Seen>> fields;
+        // twinrova-beam-both: the same for the players' Mirror Shields. A shooter is in one table at most, so at most
+        // one of the two answers in the game's place.
+        thread_local std::vector<std::pair<std::uint32_t, CoopBossShooter::Seen>> shield_seen;
+        CoopShieldShots::Shields& shields = CoopShieldShots::TheShields();
         CoopShooterProbe::Probe& probe = CoopShooterProbe::TheProbe();
         CoopBossShooter::Table& table = CoopBossShooter::TheTable();
         const CoopShooterProbe::Reader read = [](std::uint64_t a, void* out, std::size_t n) {
@@ -6836,6 +6850,7 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                                                    : id == HOS_COOP_WRAP_SHOOTER_SHOOT ? CoopBossShooter::Kind::shoot
                                                                                        : CoopBossShooter::Kind::sleep;
                 CoopBossShooter::Seen s{};
+                CoopBossShooter::Seen shield{};
                 const CoopBossShooter::Writer write = [](std::uint64_t at, const void* in, std::size_t n) {
                     return CoopRuntime::Write(at, in, n);
                 };
@@ -6845,6 +6860,10 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                 if (!a.skip && !s.valid) {
                     a = CoopBossFields::TheTable().OnCall(read, kind, x[0], x[1], t_own_call, CoopRuntime::MainBase(),
                                                           &f);
+                }
+                if (!a.skip && !s.valid && !f.valid) {
+                    a = shields.OnCall(read, kind, x[0], x[1], x[2], t_own_call, &shield, write,
+                                       CoopRuntime::MainBase());
                 }
                 if (a.skip) {
                     if (probe.On() && !calls.empty() && calls.back().first == id) {
@@ -6857,6 +6876,10 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                 }
                 seen.emplace_back(id, s);
                 fields.emplace_back(id, std::move(f));
+                if (shield_seen.size() >= 8) {
+                    shield_seen.clear();
+                }
+                shield_seen.emplace_back(id, shield);
             }
             return 0;
         }
@@ -6874,6 +6897,11 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             const CoopBossFields::Seen f = std::move(fields.back().second);
             fields.pop_back();
             CoopBossFields::TheTable().OnDone(f, x[0], SteadyMs());
+        }
+        if (!shield_seen.empty() && shield_seen.back().first == id) {
+            const CoopBossShooter::Seen s = shield_seen.back().second;
+            shield_seen.pop_back();
+            shields.OnDone(s, x[0], SteadyMs());
         }
         return 0;
     }

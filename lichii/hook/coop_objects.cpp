@@ -59,6 +59,7 @@
 #include "coop_magic_record.h"
 #include "coop_dungeon.h"
 #include "coop_life_gauge.h"
+#include "coop_shield_shots.h"
 #include "coop_strike.h"
 #include "coop_enhance_game.h"
 #include "coop_bongo_hands.h"
@@ -4583,6 +4584,25 @@ public:
                                                       vtable == TheBossMain().load() + kActorVtable;
                                            });
                                    });
+                // twinrova-beam-both: the others' Mirror Shield beams (coop_shield_shots.h).
+                CoopSvc::AddCaller(CoopShieldShots::Shields::kCallerOrder,
+                                   [](CoopPuppet::Guest& guest, bool after_call,
+                                      std::uint64_t result, std::uint64_t now_ms) {
+                                       std::vector<CoopShieldShots::Wearer> others;
+                                       const auto& director = CoopPuppet::TheDirector();
+                                       for (std::uint8_t n = 1; !after_call && n <= coop::protocol::kMaxPlayers; ++n) {
+                                           std::uint64_t body = director.LiveSeenActor(n);
+                                           if (body == 0) {
+                                               body = director.LivePvpActor(n);
+                                           }
+                                           if (body != 0) {
+                                               others.push_back({n, body});
+                                           }
+                                       }
+                                       return CoopShieldShots::TheShields().Step(
+                                           guest, after_call, result, TheBossMain().load(), now_ms,
+                                           OurLinkActor().value_or(0), others);
+                                   });
                 // design-boss-owner-model-0144 P2: boss copies held unhittable with their owner's (coop_boss_guard.h).
                 CoopSvc::AddCaller(CoopBossGuard::Table::kCallerOrder,
                                    [](CoopPuppet::Guest& guest, bool after_call,
@@ -5339,6 +5359,9 @@ public:
                 for (const std::string& note : CoopBossLook::TheTable().TakeNotes()) {
                     LOG_INFO(Core, "coop: boss look: {}", note);
                 }
+            }
+            for (const std::string& note : CoopShieldShots::TheShields().TakeNotes()) {
+                LOG_INFO(Core, "coop: shield shots: {}", note);
             }
             // Rows 222, 286 (coop_boss_shooter_table.h): the same parts' Shooter calls, then the owner's.
             CoopBossShooter::Table& shooter = CoopBossShooter::TheTable();
@@ -7158,6 +7181,7 @@ private:
             CoopBossShooter::TheTable().Reset();  // rows 222, 286: its block, templates and records too
             CoopBossFields::TheTable().Reset();   // fix-twinrova-field: its block too
             CoopBossLook::TheTable().Reset();     // fix-twinrova-beam: its block too
+            CoopShieldShots::TheShields().Reset();  // twinrova-beam-both: its block and shields too
             CoopBrainState::TheTable().Reset();   // row 149: its block and blackboards too
             CoopShooterProbe::TheProbe().Reset();
             CoopBossShots::TheTable().Reset();   // its block and bosses were the old game's
