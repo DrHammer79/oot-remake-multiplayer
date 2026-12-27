@@ -308,8 +308,8 @@ class Masking(unittest.TestCase):
                 ("[gst guest] warning: coop: server refused: the host plays another randomizer seed than this game (or none, or this game plays one the host does not): only games on the host's seed join", True),
                 ("[gst guest] coop: multiplayer tab: the join was turned away (the host plays another randomizer seed than this game (or none, or this game plays one the host does not)): co-op stopped, the Join rows again", True),
                 ("[gst guest] coop: multiplayer tab: the pause menu's Multiplayer page says: Turned away: the host plays another randomizer seed than this game (or none, or this game plays one the host does not)", True),
-                ("[gst guest] warning: coop: server refused: the host plays another randomizer seed than this game (or one has none): only games on the host's seed join", True),
-                ("[gst guest] coop: multiplayer tab: the pause menu's Multiplayer page says: Turned away: the host plays another randomizer seed than this game (or one has none) Only games on the host's seed can join.", True),
+                ("[gst guest] warning: coop: server refused: the host plays another randomizer seed than this game (or none): only games on the host's seed join", True),
+                ("[gst guest] coop: multiplayer tab: the pause menu's Multiplayer page says: Turned away: the host plays another randomizer seed than this game (or none) Only games on the host's seed can join.", True),
                 ("[gst guest] warning: coop: rando: the host plays another randomizer seed than this game could not be applied", False),]:
             self.assertEqual(pr.is_problem(line), not routine, line)
 
