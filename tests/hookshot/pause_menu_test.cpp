@@ -848,6 +848,10 @@ TEST_CASE("pause tab: on the title, co-op that came with the game's start has Le
     s.state = State::kJoined;
     s.host_now = false;
     m.SetSession(s);
+    // Local co-op's page does not name a page the title cannot reach
+    m.Open(Page::kLocal);
+    CHECK(Has(m, "Leave this game first."));
+    CHECK_FALSE(Has(m, "Leave this game first (Your game page)."));
     m.Open(Page::kJoin);
     SelectRow(m, "Leave the game");
     m.Press(Input::kDecide);   // a question first, No under the cursor

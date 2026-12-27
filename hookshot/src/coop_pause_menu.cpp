@@ -2038,7 +2038,8 @@ void Menu::LocalLines(std::vector<Line>& out) const {
     }
     const bool local = local_.asked > 0;   // (this game hosts a local session)
     if (InSession() && !local) {   // (a friend's game or an online one of this game's: local co-op starts its own)
-        out.push_back({Note("Leave this game first (Your game page)."), Act::kNone, {}});
+        // (the title has no way to the Your game page: not named there)
+        out.push_back({Note(title_ ? "Leave this game first." : "Leave this game first (Your game page)."), Act::kNone, {}});
         out.push_back({Note("Local co-op hosts a game of its own."), Act::kNone, {}});
         return;
     }
