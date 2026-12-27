@@ -337,6 +337,25 @@ TEST_CASE("own hit: handed over in the middle, it is not played again") {
         CHECK(f.Flinched().size() == 1);
         CHECK(f.slot == "Walk");
     }
+    SUBCASE("while its old owner's answer is shown: that answer runs on (S5), still as the one left out") {
+        Fight f;
+        f.hits = {kHitMs};
+        f.hurts = {{kHitMs + 150, kHitMs + 1500}};
+        f.Run(kHitMs + 600);
+        const auto wish = [&f] {
+            std::vector<PlayWish> plays;
+            f.sync.Plays(f.now * kMs, plays);
+            return plays.empty() ? PlayWish{} : plays[0];
+        };
+        const PlayWish was = wish();
+        REQUIRE(was.name == "Damage");
+        REQUIRE(was.owner_hurt != 0);
+        f.sync.Receive(proto::ObjectOwner{f.id, 3, 5, 0});
+        f.Walk(f.now);
+        CHECK(wish().name == "Damage");
+        CHECK(wish().owner_hurt == was.owner_hurt);
+        CHECK(f.flinches.Keeps(wish(), "Damage", 0, 0.0f, f.now));
+    }
     SUBCASE("to us") {
         Fight f;
         f.hits = {kHitMs};

@@ -413,6 +413,10 @@ struct SessionConfig {
   // near-player rule or a hit) until this long after the change. A frozen owner, a group's root,
   // a fish and a boss follow their own rules. 0: off.
   std::uint64_t handover_back_us = 15'000'000;
+  // design-sync-all-0152 S5: a player who comes to an object gets its owner's newest state inside OBJECT_OWNER, a boss
+  // and its parts too (place, life and animation only). false (LICHII_COOP_ENTRY_STATE=0 in the host's environment): in
+  // an OBJECT_SAMPLE of its own after it, none for a boss, as before.
+  bool entry_state = true;
   // design-boss-softlocks-0144 4a: how long a boss row 303 gave to an unready finder stays there, its intro running
   // in that game, against the unready rule (which would hand her back to a ready game on the next tick). 0: off.
   std::uint64_t boss_finder_intro_us = 30'000'000;
@@ -938,7 +942,7 @@ struct Stats {
   std::uint64_t handover_back_held = 0;    // not handed back so soon (handover_back_us)
   std::uint64_t fish_to_lure = 0;         // a fish asked over to the nearest lure (issue 151)
   std::uint64_t spawns_replayed = 0;      // OBJECT_SPAWN sent again to a player entering
-  std::uint64_t samples_replayed = 0;     // an object's newest OBJECT_SAMPLE given to a player who came to it (P6)
+  std::uint64_t samples_replayed = 0;     // an object's newest state given to a player who came to it (P6, S5)
   std::uint64_t same_scene_reloads = 0;   // a load that ended in the scene it began in: spawns replayed (0152)
   std::uint64_t owners_refreshed = 0;     // OBJECT_OWNER repeated (owner_refresh_us)
   std::uint64_t owners_held = 0;          // objects given their first owner after owner_hold_us
@@ -1915,7 +1919,13 @@ class Session {
                  std::uint64_t now_us);
   // Sends a player who entered a scene the OBJECT_SPAWNs still alive in it.
   void replay_spawns(ConnectionId id, const Connection& c);
-  // Sends a player whose game just listed `oid` its owner's newest sample (design-sync-smoothness-0152 P6).
+  // The state of `o` for a player whose game just listed it (design-sync-all-0152 S5): its owner's newest sample of this
+  // ownership, without what was said once; of a boss or its part only where it is, its life and its animation. None: not
+  // sampled yet, dying, or that player had kSampleReplaysMax of them in this window.
+  std::optional<protocol::ObjectState> entry_state(Connection& c, const Object& o, std::uint64_t now_us);
+  // It is a boss or a battle manager, or a part of one.
+  bool boss_or_part(const Object& o) const;
+  // That state in an OBJECT_SAMPLE of its own (design-sync-smoothness-0152 P6; only with SessionConfig::entry_state off).
   void replay_sample(ConnectionId id, Connection& c, const protocol::ObjectId& oid, const Object& o,
                      std::uint64_t now_us);
   // The player no longer has the object loaded (unload, scene change, leave):

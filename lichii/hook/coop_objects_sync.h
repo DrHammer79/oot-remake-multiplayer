@@ -2463,6 +2463,11 @@ public:
     // LICHII_COOP_BOSS_SHOWN_TIME=0: a boss copy's animation, verbs, orders and look on arrival, as before P2.
     static bool BossShownTimeOn();
     bool boss_shown_time = BossShownTimeOn();
+    // design-sync-all-0152 S5. LICHII_COOP_ENTRY_STATE=0: a sample that came before the news of its owner is lost with
+    // it, and a copy that changes hands has no animation until its new owner's first sample, as before. (A state inside
+    // OBJECT_OWNER is always taken: the host's own switch says whether it sends one.)
+    static bool EntryStateOn();
+    bool entry_state = EntryStateOn();
     // design-sync-all-0152 S2, LICHII_COOP_ENEMY_SHOWN_TIME=0: the same of every other copy its owner animates (enemies,
     // townspeople, animals, things).
     static bool EnemyShownTimeOn();
@@ -2658,6 +2663,18 @@ private:
         std::optional<coop::protocol::ShotFields> shot_fields{};
         float loop = 0.0f;
         std::vector<float> slot_loop{};  // (as `slots`)
+    };
+    // design-sync-all-0152 S5: what the old owner's samples showed on a copy as it changed hands. It runs on (Plays) while
+    // `received` has only the hand-over's stand-in, which has no animation: with no wish the copy's own AI played its own.
+    struct KeptPlay {
+        Received shown{};
+        std::optional<Received> before{};  // the sample before it (how fast it ran)
+        std::uint8_t owner = 0;            // whose play it is (its play counts are that owner's)
+        std::int64_t age = 0;              // how old `shown` was where the copy was drawn at `since` (PlayAge)
+        std::uint64_t since = 0;
+        float loop = 0.0f;                 // the loops learned from that owner
+        std::uint64_t hurt_since = 0;      // S4 (HurtSince): since when that owner showed it as a hit reaction (0: none)
+        std::vector<std::pair<std::uint8_t, CoopNpcAnim::Loop>> slot_loops{};
     };
     struct Object {
         coop::protocol::ObjectId id;
@@ -2967,6 +2984,7 @@ private:
         // Row 392: `received` holds only our hand-over stand-in (where the copy stood here when it changed hands),
         // until the new owner's first real sample; one stamped no later than the stand-in replaces it.
         bool received_seed = false;
+        std::optional<KeptPlay> kept_play{};  // S5: with that stand-in (none: nothing was shown)
         // Our own hit took its life to 0 here (the DAMAGE resend's mark).
         std::uint64_t killed_at = 0;
         // fix-discord-u16-b1-3 (BossesWithPartsDying): read alive (life > 0) on our walk once, and when our walk
@@ -3377,6 +3395,14 @@ private:
     std::vector<std::uint64_t> ours_now_;     // copies that became ours (TakeOursNow)
     std::vector<std::uint64_t> ours_standing_;  // copies our AI runs now, that stood still (TakeOursStanding)
     std::vector<HandedState> handed_states_;  // design-boss-copies-0152 P2 (TakeHandedStates)
+    // design-sync-all-0152 S5: the newest sample of an object from an owner we have not been told of yet (the two channels
+    // do not keep the order). The news of that owner starts the copy anew, then takes it.
+    static constexpr std::size_t kEarlySamplesMax = 512;
+    std::map<coop::protocol::ObjectId, coop::protocol::ObjectSample> early_samples_;
+    // Which of o's samples its animation is taken from now, and how old that one is where the copy is drawn.
+    std::size_t PlayedAt(const Object& o, std::uint8_t owner, std::uint64_t now_us) const;
+    static std::int64_t PlayAge(const Object& o, std::size_t at, std::uint8_t owner, std::uint64_t now_us);
+    std::optional<KeptPlay> KeepPlay(const Object& o, std::uint8_t owner, std::uint64_t now_us) const;
     std::vector<std::uint64_t> own_stuns_;                          // row 169 (TakeOwnStuns)
     std::map<std::uint64_t, Decided> decided_;  // by director key
     // Report 99: late encounters other games announced that we lack, held
