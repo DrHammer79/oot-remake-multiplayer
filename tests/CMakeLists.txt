@@ -242,6 +242,7 @@ add_executable(coop_tests
   lichii/brain_state_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_brain_state.cpp
   lichii/boss_shooter_table_test.cpp
   lichii/boss_fights_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_fights.cpp
+  lichii/shield_shots_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_shield_shots.cpp
   lichii/boss_down_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_down.cpp
   lichii/boss_group_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_group.cpp
   lichii/boss_sisters_hold_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_sisters_hold.cpp
