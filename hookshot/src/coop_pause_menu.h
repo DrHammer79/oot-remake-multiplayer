@@ -677,10 +677,21 @@ public:
     void Saved() { shown_ = options_; }
     // The settings as last put in force in the running game: Save puts in force only what differs from them
     // (Options::LiveChanges), then PutInForce takes the menu's. Apart from shown(), which moves on only when the file was
-    // written: after a failed write a setting changed back still counts. The first Show reads what the game started with;
-    // a later one (each opening) leaves them.
+    // written: after a failed write a setting changed back still counts. StartedWith gives what the game started with
+    // (the module's start); without it the first Show does. A later Show leaves them.
     const CoopTitleMenu::Options& in_force() const { return in_force_; }
+    void StartedWith(const CoopTitleMenu::Options& options) { in_force_ = options, in_force_read_ = true; }
     void PutInForce() { in_force_ = options_; }
+    // After a Show: what the files say now and the running game does not do yet (another game of this PC saved it: the
+    // file is one for all of them), for the caller to put in force, so the rows never say other than the game does. The
+    // name stays Save's (it also tells the session).
+    CoopTitleMenu::Options::Live Follow() {
+        const auto changed = options_.LiveChanges(in_force_);
+        const std::string name = in_force_.name;
+        in_force_ = options_;
+        in_force_.name = name;
+        return changed;
+    }
     // A setting changed from outside the rows (the overlay's Relay, Room name, ...): as a row's change, saved by the next
     // Save; the base stays the one Show read.
     void Edit(const CoopTitleMenu::Options& options) { options_ = options; }

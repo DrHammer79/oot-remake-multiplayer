@@ -762,6 +762,7 @@ const std::string& ExefsList() {
 void LocalAsked(std::string_view text);
 
 namespace {
+void ShowFiles(const CoopTitleMenu::Options& files);   // the menu takes the files' settings, and the game with it (below)
 
 void RefreshSession(bool now) {
     if (now || NowMs() >= g_next_session_ms) {
@@ -1192,7 +1193,7 @@ void Follow(const HosCoopStatus& st) {
         const auto code = CoopTitleMenu::IniGet(ReadText(CoopIni()), "last_invite");
         LOG_INFO(Core, "coop: multiplayer tab: auto-rejoin: the last game again ({})", g_rejoin.Why());
         if (code && !code->empty()) {
-            g_menu.Show(ReadOptions());   // (the files' settings: the name, the relay; not the menu's defaults)
+            ShowFiles(ReadOptions());   // (the files' settings: the name, the relay; not the menu's defaults)
             g_auto_join = true;
             // (refused or failed: the next try, if any, comes on its own. A drop's try keeps the game being played,
             // unless that is the player's own file: saved first then, as for their own Join; the start's join is a
@@ -1827,6 +1828,34 @@ void MicRows() {
     VoiceStatusRows();
 }
 
+// The settings that count at once, each that `changed` names put in force in the running game (Save, ShowFiles).
+void ApplyLive(const CoopTitleMenu::Options& now, const CoopTitleMenu::Options::Live& changed) {
+    if (changed.voice) {   // voice chat and its mode
+        CoopVoice::SetMode(!now.voice      ? coop::voice::Mode::off
+                           : now.voice_ptt ? coop::voice::Mode::push_to_talk
+                                           : coop::voice::Mode::open_mic);
+    }
+    if (changed.voice_mic) CoopVoice::SetMicrophone(now.voice_mic);   // and its microphone
+    if (changed.chat_key) CoopHookshot::SetChatKey(now.chat_key);
+    if (changed.map) CoopHookshot::SetMapOptions(now.map_players, now.map_names);
+    if (changed.name_tags) CoopHook::SetNameTags(now.name_tags);   // (player-markers-toggle-0144: this screen only)
+    if (changed.aim_stick) CoopAimStick::Seats::SetAll(now.aim_stick);   // (design-n64-aim-stick-0152: this game only)
+    if (changed.dpad) CoopDpad::SetChoices(now.dpad);   // (the D-pad page: the same)
+    if (changed.enemy_hearts) CoopHookshot::SetEnemyHearts(now.enemy_hearts);   // (design-enemy-health-display P3)
+    if (changed.party_bar) CoopHookshot::SetPartyBar(now.party_bar);   // (Party health)
+    if (changed.come_back) CoopTeleport::SetComeBack(now.come_back);   // design-join-load-place-0142 phase 3
+}
+
+// The menu takes the files' settings, and the running game what another game of this PC saved in them since (hearts-timer:
+// a row read "Enemy hearts On" in a game that had them off).
+void ShowFiles(const CoopTitleMenu::Options& files) {
+    g_menu.Show(files);
+    const CoopTitleMenu::Options::Live changed = g_menu.Follow();
+    if (changed == CoopTitleMenu::Options::Live{}) return;
+    LOG_INFO(Core, "coop: multiplayer tab: the settings file has changes of another game: they count here now");
+    ApplyLive(g_menu.options(), changed);
+}
+
 // Original game as this run had it (v4): off at the module's start (it stays off in Original game), then as saved.
 bool g_original_was_on = false;
 
@@ -1889,24 +1918,11 @@ void Save() {
     const CoopTitleMenu::Options& now = g_menu.options();
     const CoopTitleMenu::Options::Live changed = now.LiveChanges(g_menu.in_force());
     g_menu.PutInForce();
-    if (changed.voice) {   // voice chat and its mode
-        CoopVoice::SetMode(!now.voice      ? coop::voice::Mode::off
-                           : now.voice_ptt ? coop::voice::Mode::push_to_talk
-                                           : coop::voice::Mode::open_mic);
-    }
-    if (changed.voice_mic) CoopVoice::SetMicrophone(now.voice_mic);   // and its microphone
+    ApplyLive(now, changed);
     MicRows();   // (voice just turned on: the Microphone row's list)
-    if (changed.chat_key) CoopHookshot::SetChatKey(now.chat_key);
     CoopHvMode::SetChoice(now.hv);   // Heroes vs Villains: a host's change counts at once
     CoopRogueKits::SetChoice(now.trial_kit);   // our own kit of the next Trial run
-    if (changed.map) CoopHookshot::SetMapOptions(now.map_players, now.map_names);
-    if (changed.name_tags) CoopHook::SetNameTags(now.name_tags);   // (player-markers-toggle-0144: this screen only)
-    if (changed.aim_stick) CoopAimStick::Seats::SetAll(now.aim_stick);   // (design-n64-aim-stick-0152: this game only)
-    if (changed.dpad) CoopDpad::SetChoices(now.dpad);   // (the D-pad page: the same)
-    if (changed.enemy_hearts) CoopHookshot::SetEnemyHearts(now.enemy_hearts);   // (design-enemy-health-display P3)
-    if (changed.party_bar) CoopHookshot::SetPartyBar(now.party_bar);   // (Party health)
     g_auto_rejoin_on = now.auto_rejoin;   // (the Auto-rejoin row: as the files have it now)
-    if (changed.come_back) CoopTeleport::SetComeBack(now.come_back);   // design-join-load-place-0142 phase 3
     CoopDifficulty::SetDamageTaken(g_menu.options().damage_taken);
     g_reconnect_on = g_menu.options().reconnect;
     {   // Original game (coop_original.h): the mods list follows the switch now; the rest counts from the next start
@@ -2128,7 +2144,7 @@ void FeedCharacterAges() { FeedCharacterAges(CoopPuppetConfig::Characters()); }
 
 // A page opens: the menu takes what was read (Opening) for its rows.
 void OpenRows(const Opening& o) {
-    g_menu.Show(o.options);
+    ShowFiles(o.options);
     g_menu.SetLook(CoopLook::Shown());   // the Customize page opens on the look waiting, else the one worn
     FeedCharacterAges(o.characters);
     g_menu.SetNgPlus(CoopNgPlus::Level(), CoopNgPlus::Unlocked(), CoopNgPlus::Hearts());   // (Navi) New Game+
@@ -2781,7 +2797,7 @@ void LanJoinStep(std::uint64_t now) {
         CoopLanNet::Look(false, now);
         // (the files' settings first, the player's name above all: the menu's own are its defaults until it opens,
         // and a join as "Player" was refused, the host's own name, a test run 2026-11-20; as auto-rejoin does)
-        g_menu.Show(ReadOptions());
+        ShowFiles(ReadOptions());
         const std::string line = pick->address + ":" + std::to_string(pick->game.port);
         if (!Join(line)) LOG_INFO(Core, "coop: multiplayer tab: join_lan: the join did not start");
         return;
@@ -2811,7 +2827,7 @@ void LocalHostStep() {
         LOG_INFO(Core, "coop: multiplayer tab: local co-op: co-op is on already in this game: not hosting");
         return;
     }
-    g_menu.Show(ReadOptions());   // (the files' settings, the player's name above all, as LanJoinStep)
+    ShowFiles(ReadOptions());   // (the files' settings, the player's name above all, as LanJoinStep)
     CoopTitleMenu::Options o = g_menu.options();
     o.host_port = port;
     o.password = password;
@@ -4349,7 +4365,7 @@ void JoinLooked() {
 
 // The menu on its main page, the settings as the files have them now (Host reads them from the menu), no note.
 void FreshMain() {
-    g_menu.Show(ReadOptions());
+    ShowFiles(ReadOptions());
     g_menu.Open(CoopPauseMenu::Page::kMain);
     RefreshSession(true);
 }
@@ -4430,9 +4446,14 @@ bool ListRoom() {
     return ReadOptions().list_room;   // (the files' setting: the menu's are defaults until it opens)
 }
 
+void StartedWith(const CoopTitleMenu::Options& options) {
+    MenuLock lock(__func__);
+    g_menu.StartedWith(options);
+}
+
 void SetListRoom(bool on) {
     MenuLock lock(__func__);
-    g_menu.Show(ReadOptions());   // (the files' settings: Save writes what differs from them)
+    ShowFiles(ReadOptions());   // (the files' settings: Save writes what differs from them)
     CoopTitleMenu::Options o = g_menu.options();
     o.list_room = on;
     g_menu.Edit(o);   // (this menu's change, as its own rows make them)
@@ -4457,7 +4478,7 @@ bool AutoRejoining() {
 bool SetHostPort(int port) {
     MenuLock lock(__func__);
     if (port < 1 || port > 65535) return false;
-    g_menu.Show(ReadOptions());   // (the files' settings: Save writes what differs from them)
+    ShowFiles(ReadOptions());   // (the files' settings: Save writes what differs from them)
     CoopTitleMenu::Options o = g_menu.options();
     o.host_port = static_cast<std::uint16_t>(port);
     g_menu.Edit(o);   // (this menu's change, as its own rows make them)
@@ -4476,7 +4497,7 @@ std::string RoomName() {
 bool SetRoomName(const std::string& name) {
     MenuLock lock(__func__);
     if (!name.empty() && !CoopTitleMenu::RoomNameOk(name)) return false;
-    g_menu.Show(ReadOptions());   // (the files' settings: Save writes what differs from them)
+    ShowFiles(ReadOptions());   // (the files' settings: Save writes what differs from them)
     CoopTitleMenu::Options o = g_menu.options();
     o.relay_room = name;
     g_menu.Edit(o);   // (this menu's change, as its own rows make them)
@@ -4494,7 +4515,7 @@ bool SetJoinPassword(const std::string& typed, std::string* why) {
 bool SetRelay(const std::string& relay) {
     MenuLock lock(__func__);
     if (!relay.empty() && !CoopTitleMenu::RelayOk(relay)) return false;
-    g_menu.Show(ReadOptions());   // (the files' settings: Save writes what differs from them)
+    ShowFiles(ReadOptions());   // (the files' settings: Save writes what differs from them)
     CoopTitleMenu::Options o = g_menu.options();
     o.relay = relay;
     g_menu.Edit(o);   // (this menu's change, as its own rows make them)
@@ -4505,7 +4526,7 @@ bool SetRelay(const std::string& relay) {
 
 void SetAutoRejoin(bool on) {
     MenuLock lock(__func__);
-    g_menu.Show(ReadOptions());   // (the files' settings: Save writes what differs from them)
+    ShowFiles(ReadOptions());   // (the files' settings: Save writes what differs from them)
     CoopTitleMenu::Options o = g_menu.options();
     o.auto_rejoin = on;
     g_menu.Edit(o);   // (this menu's change, as its own rows make them)
