@@ -162,8 +162,10 @@ them on needs no new pack. Solo and in a session alike (nothing needs Host or Jo
   An enemy closer than that distance in front of the form would be behind him, so on the press (until the game gets
   ZL) the nearest enemy ahead inside it is offered as a player is: he stands half-way to it (newer than 0.14.2; the
   line says `enemy <name> ... Link half-way to it`). Exits, caves, loading zones and areas see Link by his area sensor
-  (`Player_ForArea`, layer Player, no attack layer in its mask): under a live form it keeps its hit (before this, a form
-  stopped at an exit). While ZL holds him out it takes no hit, so an exit ahead of the form does not take him: walking
+  (`Player_ForArea`, layer Player). It is found by its name in his sensor list (`[[[actor+0x270]+0x50]+0x20]`: items of
+  0x18 bytes, body +8, name hash +0x10; `ForArea` is 0xe644ddf0), not by its mask: body+0x120 only says which layers
+  are switched on, and reads 0x7ffffff (all) on every sensor. Under a live form its attack layers are switched off
+  first, and once that reads back our no-hit comes off it (`anchor: exits` lines in the log). While ZL holds him out it takes no hit, so an exit ahead of the form does not take him: walking
   into an exit with ZL held waits for ZL up. A Heroes vs Villains possession or spirit keeps it no-hit, as before. The
   line's `area sensors no-hit <set>/<all>` counts the sensors left no-hit on the frames he stood out.
   A swap with ZL held keeps a lock the game already holds (newer than 0.15.0 rc 3): turning from Link into a form, or

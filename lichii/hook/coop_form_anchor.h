@@ -1,7 +1,7 @@
 // Squadala co-op: row 342 P-ANCHOR (reports/forms-design-342.md section 3): our real Link while the player is in an
 // enemy form. He stays in the world (hearts, items, the save, "the player" for scenes, the camera and Navi) but:
 // - hidden (his model bits, ef::BodyHide, and his gear pieces, CoopCharColours::HideGear),
-// - taking no hit on his sensor bodies (the game's no-hit state, ef::NoHit), the area sensor apart (IsAreaSensor),
+// - taking no hit on his sensor bodies (the game's no-hit state, ef::NoHit), the area sensor apart (kAreaSensorName),
 // - his BODY no longer touching the form: the Character entity layer (the layer every enemy body is on) cleared from
 //   each ENTITY body's layer mask by the game's own layer-mask setter, kept masks given back on leave (EntityOff);
 //   every other layer is kept (ground, floor switches' player check), and his SENSOR bodies are kept, so loading
@@ -108,6 +108,8 @@ inline constexpr std::uint64_t kNoHitSetter = 0x158d40;
 // active bit 6 and the +0x120 mask test; bodies on layer 14 / 18 exempt). Read back the frame after (reviewer cond. 2).
 inline constexpr std::uint64_t kBodyFlags = 0x70;
 inline constexpr std::uint64_t kBodyNoHitBit = 1ull << 11;
+// A body's own transform, 3x4 rows at +0x80 / +0x90 / +0xa0: its place is the fourth float of each (read for the log).
+inline constexpr std::array<std::uint64_t, 3> kBodyPlace{0x8c, 0x9c, 0xac};
 inline constexpr std::uint64_t kBodyPendingNoHit = 0xf8;           // u32 in [body+0x60], bit 0 = the queued flag
 inline constexpr std::uint64_t kBodyPendingNoHitBit = 1ull << 19;  // [[body+0x60]+0x100]: a no-hit change queued
 // design-fix-492 F1b: our FORM's main body (its first entity body on entity layer Character) put on entity layer Player
@@ -736,16 +738,20 @@ inline constexpr std::uint64_t kSensorAttackBits =
 inline constexpr std::uint64_t kSensorObjectBit = 1ull << 0;  // LayerSensorCollection [0] Object (log only)
 // BUILD GUESS (design N5, logged by "anchor: Link's Tgt sensor ..."): his Player_Tgt_Body is the sensor on layer Player
 // whose mask holds an attack layer; Player_ForArea (also layer Player) has only HitToArea = Area, Dust, LocationArea
-// (F2), so it never matches (IsAreaSensor below is its rule).
+// (F2) but its mask reads all on too, so it is left out by its name (kAreaSensorName below).
 inline bool IsTgtSensor(std::optional<std::uint32_t> layer, std::uint64_t mask) {
     return layer && *layer == addr::kLayerPlayer && (mask & kSensorAttackBits) != 0;
 }
-// fix-form-exit (NEXT2-390): the area sensor, Player_ForArea: on layer Player like the hurt sensors, but with no attack
-// layer in its mask, so the no-hit protected him from nothing there and hid him from every exit, cave and area zone (a
-// form stopped at an exit). Under a live form it keeps its hit. An unread or empty mask: not one (stays no-hit).
-inline bool IsAreaSensor(std::optional<std::uint32_t> layer, std::uint64_t mask) {
-    return layer && *layer == addr::kLayerPlayer && mask != 0 && (mask & kSensorAttackBits) == 0;
-}
+// fix-form-exit (NEXT2-390, NEXT2-401): the area sensor, Player_ForArea: what exits, caves and areas see Link by. Our
+// no-hit on it stopped a form at every exit. It cannot be told by its mask: body+0x120 is only the layers switched on,
+// all 27 (0x7ffffff) by default on every sensor; its HitToArea is a sub-layer mask, not in that word. So it is found as
+// the player's own code finds it: by the name hash of its item in the sensor list (murmur3 of "ForArea", seed 0).
+inline constexpr std::uint32_t kAreaSensorName = 0xe644ddf0;
+struct SensorItem {
+    std::uint64_t body = 0;
+    std::uint32_t name = 0;  // item +0x10 (0: unread)
+};
+std::vector<SensorItem> SensorItemsOf(CoopPuppet::Guest& guest, std::uint64_t actor);
 class TgtOpen {
 public:
     static constexpr int kMaxReasks = 4;  // the game put an attack layer back this often in a spell: failed
@@ -875,6 +881,7 @@ public:
     // Hidden Link's own life went down while formed (the mirror's N3 loss, coop_enemy_forms_game.cpp MirrorHearts):
     // with his Tgt open that may be an attack that reached him, so it closes for the session (logged). True: closed.
     bool TgtLoss(std::int32_t lost);
+    TgtOpen::St AreaState() const { return area_.State(); }  // (fix-form-exit)
     TgtOpen::St TgtState() const { return tgt_.State(); }
     // design-form-world-parity-0143 phase 4, before Begin (that Begin only; not set: off): our no-hit bit on the live
     // form's hurt sensors (its sensor bodies on layer Player) this frame (ef::HitSpacing says when). Off: ours taken
@@ -1022,7 +1029,10 @@ private:
     // design-forms-known-issues-0141 phase 1 (the ZL hold)
     bool zl_set_ = false;                                // SetZl, this Begin's only
     bool zl_now_ = false;                                // this Begin's ZL (Hide: Link may stand out)
-    bool area_said_ = false;                             // fix-form-exit: the switch-on line, once a spell
+    // fix-form-exit: his area sensor's steps (as his Tgt's: attack layers off, read back, then our no-hit off)
+    TgtOpen area_;
+    bool area_said_ = false;                             // the switch-on line, once a spell
+    int area_open_frames_ = 0;                           // frames it was open this spell (AreaCheck's lines)
     std::optional<std::array<float, 3>> target_set_, target_at_;  // SetLockTarget, and this frame's
     LockReach reach_;                                    // SetLockR
     struct Hold {
@@ -1106,6 +1116,8 @@ private:
     static std::optional<EntityOff::Body> BodyRead(CoopPuppet::Guest& guest, std::uint64_t body);
     // This frame's Tgt read (remembered body, else the first candidate on his sensor list) and its step's calls.
     TgtOpen::Do TgtStep(CoopPuppet::Guest& guest);
+    TgtOpen::Do AreaStep(CoopPuppet::Guest& guest);        // fix-form-exit: the area sensor's step this frame
+    void AreaCheck(CoopPuppet::Guest& guest);              // its flag and place against Link's, a moment after (log)
     // design-form-world-parity-0143 phase 4
     bool form_no_hit_set_ = false;               // SetFormNoHit, this Begin's only
     CoopEnemyForms::NoHit form_no_hit_;          // the form's hurt sensors that are keys of its no-hit map, our bit

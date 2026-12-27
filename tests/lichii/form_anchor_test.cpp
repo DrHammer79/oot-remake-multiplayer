@@ -2107,7 +2107,11 @@ TEST_CASE("form anchor: hv-link-never-shown review: the possession's end never c
 namespace {
 constexpr std::uint64_t kTgtMask = 0x1 | 0x4 | (1ull << 7) | (1ull << 8) | (1ull << 10) | (1ull << 16) | (1ull << 19);
 constexpr std::uint64_t kTgtWant = 0x1 | 0x4 | (1ull << 19);
-constexpr std::uint64_t kForAreaMask = (1ull << 12) | (1ull << 13) | (1ull << 21);  // (no attack layer)
+// What the game was read to hold on every one of Link's sensors, Tgt and area alike (run NEXT2-401): all 27 layers on.
+constexpr std::uint64_t kRealMask = 0x7ffffff, kRealWant = 0x7fef87f;
+constexpr std::uint64_t kNoAttackMask = (1ull << 12) | (1ull << 13) | (1ull << 21);  // (made up: no attack layer)
+constexpr std::uint32_t kForAreaName = 0xe644ddf0, kBodyTgtName = 0x4c37a661;  // the sensor list's name hashes
+constexpr std::uint64_t kSensorName = 0x6310;                                  // the one item's name in Lay
 void LayTgt(Mem& g, std::uint64_t mask = kTgtMask) {
     Lay(g);
     g.Put<std::uint64_t>(kSensor + addr::kBodyLayerInfo, 0x30000);
@@ -2129,7 +2133,7 @@ std::vector<CoopPuppet::Call> CallsOn(const std::vector<CoopPuppet::Call>& calls
 
 TEST_CASE("form world parity P3: IsTgtSensor, a Player-layer sensor whose mask has an attack layer") {
     CHECK(IsTgtSensor(addr::kLayerPlayer, kTgtMask));
-    CHECK_FALSE(IsTgtSensor(addr::kLayerPlayer, kForAreaMask));  // Player_ForArea: areas only, stays no-hit
+    CHECK_FALSE(IsTgtSensor(addr::kLayerPlayer, kNoAttackMask));  // Player_ForArea: areas only, stays no-hit
     CHECK_FALSE(IsTgtSensor(std::nullopt, kTgtMask));            // unread layer: never
     CHECK_FALSE(IsTgtSensor(addr::kLayerPlayerAttack, kTgtMask));
     CHECK((kTgtWant & kSensorAttackBits) == 0);
@@ -2141,7 +2145,7 @@ TEST_CASE("form world parity P3: TgtOpen asks, opens only after the read-back, g
     TgtOpen t;
     // Unsettled or attack-free bodies are never asked.
     CHECK_FALSE(t.Step(EntityOff::Body{0xc0, kTgtMask, false}).set);
-    CHECK_FALSE(t.Step(EntityOff::Body{0xc0, kForAreaMask, true}).set);
+    CHECK_FALSE(t.Step(EntityOff::Body{0xc0, kNoAttackMask, true}).set);
     CHECK(t.Step(std::nullopt).no_hit);
     auto d = t.Step(EntityOff::Body{0xc0, kTgtMask, true});
     REQUIRE(d.set);
@@ -2251,19 +2255,19 @@ TEST_CASE("form world parity P3: the Anchor masks Link's Tgt, takes its no-hit o
     CHECK(a.TgtState() == TgtOpen::St::none);
 }
 
-TEST_CASE("form world parity P3: not allowed (no SetTgtOpen, a possession) or a ForArea-only sensor: no mask") {
-    for (const bool allowed : {false, true}) {
+TEST_CASE("form world parity P3: not allowed (no SetTgtOpen, a possession): today's no-hit, no mask") {
+    for (const std::uint32_t name : {kBodyTgtName, kForAreaName}) {
         Mem g;
-        LayTgt(g, allowed ? kForAreaMask : kTgtMask);
+        LayTgt(g, kRealMask);
+        g.Put<std::uint32_t>(kSensorName, name);
         Anchor a([](const std::string&) {});
         for (int f = 0; f < 3; ++f) {
-            const auto calls = TgtFrame(g, a, kForm, allowed);
+            const auto calls = TgtFrame(g, a, kForm, false);
             CHECK(CallsOn(calls, addr::kLayerMaskSetter, kSensor).empty());
-            CHECK(CallsOn(calls, addr::kNoHitSetter, kSensor).size() == (f == 0 && !allowed ? 1u : 0u));
+            CHECK(CallsOn(calls, addr::kNoHitSetter, kSensor).size() == (f == 0 ? 1u : 0u));
         }
         CHECK(a.TgtState() == TgtOpen::St::none);
-        // (fix-form-exit: under an allowed live form the ForArea sensor is never made no-hit)
-        CHECK(((g.Get<std::uint32_t>(kValue) & CoopEnemyForms::NoHit::kOurBit) != 0u) == !allowed);
+        CHECK((g.Get<std::uint32_t>(kValue) & CoopEnemyForms::NoHit::kOurBit) != 0u);
     }
 }
 
@@ -2568,32 +2572,83 @@ TEST_CASE("form swap camera 0144: with no live lock the hold faces nobody and st
     CHECK(HoldRows(true, at, turning, first, HoldFaceTarget(false, std::array<float, 3>{0, 0, -0.1f})) == first);
 }
 
-TEST_CASE("form exit: Link's area sensor keeps its hit in a form, so exits see him: no-hit again while ZL stands him out") {
-    CHECK(IsAreaSensor(addr::kLayerPlayer, kForAreaMask));
-    CHECK_FALSE(IsAreaSensor(addr::kLayerPlayer, kTgtMask));  // hurt sensors stay no-hit
-    CHECK_FALSE(IsAreaSensor(addr::kLayerPlayer, 0));
-    CHECK_FALSE(IsAreaSensor(std::nullopt, kForAreaMask));
-    CHECK_FALSE(IsAreaSensor(addr::kLayerPlayerAttack, kForAreaMask));
-
+// Two sensors with the game's own values (run NEXT2-401): his Tgt and his area sensor, both on layer Player, both with all
+// 27 layers on. Only the name in the sensor list tells them apart.
+TEST_CASE("form exit: Link's area sensor is found by name and opened after its attack layers are off, then ZL, a loss, leaving") {
+    constexpr std::uint64_t kArea = 0xd000, kAreaValue = 0x7204;
     Mem g;
-    LayTgt(g, kForAreaMask);
+    LayTgt(g, kRealMask);
+    g.Put<std::uint32_t>(kSensorName, kBodyTgtName);
+    g.Put<std::int32_t>(0x6210, 2);  // the group's items: Tgt, then ForArea
+    g.Put<std::uint64_t>(0x6320, kArea);
+    g.Put<std::uint32_t>(0x6328, kForAreaName);
+    g.Put<std::uint64_t>(kArea + addr::kBodyLayerInfo, 0x30000);
+    g.Put<std::uint64_t>(kArea + addr::kBodyMask, kRealMask);
+    g.Put<std::int32_t>(0x7000 + CoopBossNative::addr::kNoHitSlots, 2);
+    g.Put<std::uint64_t>(0x7108, kArea);
     std::vector<std::string> said;
     Anchor a([&](const std::string& s) { said.push_back(s); });
-    const auto ours = [&] { return (g.Get<std::uint32_t>(kValue) & CoopEnemyForms::NoHit::kOurBit) != 0u; };
-    CHECK(CallsOn(TgtFrame(g, a, kForm), addr::kNoHitSetter, kSensor).empty());
-    CHECK_FALSE(ours());
-    CHECK(std::count_if(said.begin(), said.end(), [](const std::string& s) {
-              return s.find("(fix-form-exit)") != std::string::npos;
-          }) == 1);
-    a.SetZl(true);  // ZL: Link stands out, no-hit the same frame
+    const auto ours = [&](std::uint64_t value) {
+        return (g.Get<std::uint32_t>(value) & CoopEnemyForms::NoHit::kOurBit) != 0u;
+    };
+    const auto lines = [&](const char* text) {
+        return std::count_if(said.begin(), said.end(),
+                             [&](const std::string& s) { return s.find(text) != std::string::npos; });
+    };
+    // Frame 1: no-hit on both, and both asked for a mask without the attack layers.
     auto calls = TgtFrame(g, a, kForm);
-    REQUIRE(CallsOn(calls, addr::kNoHitSetter, kSensor).size() == 1);
-    CHECK(CallsOn(calls, addr::kNoHitSetter, kSensor)[0].x[1] == 1);
-    calls = TgtFrame(g, a, kForm);  // ZL up: he is only now set back, still no-hit this frame
-    CHECK(CallsOn(calls, addr::kNoHitSetter, kSensor).empty());
-    CHECK(ours());
+    auto masks = CallsOn(calls, addr::kLayerMaskSetter, kArea);
+    REQUIRE(masks.size() == 1);
+    CHECK(masks[0].x[1] == kRealWant);
+    CHECK(CallsOn(calls, addr::kLayerMaskSetter, kSensor).size() == 1);
+    CHECK(ours(kAreaValue));
+    CHECK(lines("(fix-form-exit): Link's area sensor is sensor body 2 of 2") == 1);
+    // Not read back yet: it stays no-hit (an enemy hits only the form).
     calls = TgtFrame(g, a, kForm);
-    REQUIRE(CallsOn(calls, addr::kNoHitSetter, kSensor).size() == 1);
-    CHECK(CallsOn(calls, addr::kNoHitSetter, kSensor)[0].x[1] == 0);
-    CHECK_FALSE(ours());
+    CHECK(CallsOn(calls, addr::kNoHitSetter, kArea).empty());
+    CHECK(ours(kAreaValue));
+    // Read back: our no-hit off it.
+    g.Put<std::uint64_t>(kSensor + addr::kBodyMask, kRealWant);
+    g.Put<std::uint64_t>(kArea + addr::kBodyMask, kRealWant);
+    calls = TgtFrame(g, a, kForm);
+    REQUIRE(CallsOn(calls, addr::kNoHitSetter, kArea).size() == 1);
+    CHECK(CallsOn(calls, addr::kNoHitSetter, kArea)[0].x[1] == 0);
+    CHECK_FALSE(ours(kAreaValue));
+    // A moment later, once: its flag and its place against Link's.
+    for (int f = 0; f < 40; ++f) TgtFrame(g, a, kForm);
+    CHECK(lines("after 30 open frames no-hit flag clear") == 1);
+    // ZL: Link stands out, no-hit the same frame; ZL up: a frame later open again.
+    a.SetZl(true);
+    calls = TgtFrame(g, a, kForm);
+    REQUIRE(CallsOn(calls, addr::kNoHitSetter, kArea).size() == 1);
+    CHECK(CallsOn(calls, addr::kNoHitSetter, kArea)[0].x[1] == 1);
+    TgtFrame(g, a, kForm);
+    CHECK(ours(kAreaValue));
+    TgtFrame(g, a, kForm);
+    CHECK_FALSE(ours(kAreaValue));
+    // A loss of hidden Link's own closes his Tgt first, a second one the area sensor.
+    CHECK(a.TgtLoss(4));
+    TgtFrame(g, a, kForm);
+    CHECK_FALSE(ours(kAreaValue));
+    CHECK(a.TgtLoss(4));
+    TgtFrame(g, a, kForm);
+    CHECK(ours(kAreaValue));
+    // Leaving: its own mask back.
+    calls = TgtFrame(g, a, 0, false);
+    masks = CallsOn(calls, addr::kLayerMaskSetter, kArea);
+    REQUIRE(masks.size() == 1);
+    CHECK(masks[0].x[1] == kRealMask);
+    CHECK_FALSE(ours(kAreaValue));
+}
+
+TEST_CASE("form exit: no area sensor by name: nothing opened, said once with the names read") {
+    Mem g;
+    LayTgt(g, kRealMask);
+    g.Put<std::uint32_t>(kSensorName, kBodyTgtName);
+    std::vector<std::string> said;
+    Anchor a([&](const std::string& s) { said.push_back(s); });
+    for (int f = 0; f < 40; ++f) TgtFrame(g, a, kForm);
+    CHECK(std::count_if(said.begin(), said.end(), [](const std::string& s) {
+              return s.find("no area sensor by name among Link's 1 sensors (names 0x4c37a661)") != std::string::npos;
+          }) == 1);
 }

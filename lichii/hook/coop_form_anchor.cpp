@@ -352,6 +352,7 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
         layers_said_ = false;  // another form (or none): its sensor layers are logged afresh (design-form-attack A1 step 4)
         link_layers_said_ = false;  // owner8 P3: Link's sensor layers line again for the next spell
         area_said_ = false;
+        area_open_frames_ = 0;
         switch_body_ = 0;      // design-fix-492 F1b: the new form's body is asked afresh (nothing given back: deleted)
         switch_wait_ = 0;
         // design-form-world-parity-0143 phase 4: the old form's bodies went with it (nothing given back: deleted).
@@ -911,6 +912,8 @@ void Anchor::Hide(CoopPuppet::Guest& guest) {
     // fix-form-exit: under a live form (never a possession or a spirit: they allow no open) his area sensor keeps its
     // hit, so exits and areas see him. Not while ZL has him standing out, ahead of the form: an exit there would take him.
     const bool areas_open = form_ != 0 && tgt_open_ && !zl_now_ && !out_;
+    TgtOpen::Do area_do;
+    if (form_ != 0 && tgt_open_) area_do = AreaStep(guest);
     // Our no-hit off a sensor (the setter only when our bit was all that held it, as Show; a game requester's bit stays).
     const auto open_sensor = [&](const Slot& slot) {
         std::uint32_t was_ours = 0;
@@ -944,17 +947,10 @@ void Anchor::Hide(CoopPuppet::Guest& guest) {
             open_sensor(slot);
             continue;
         }
-        if (areas_open && slot.body != tgt_.Body()) {
-            if (const auto b = BodyRead(guest, slot.body); b && IsAreaSensor(layer, b->mask)) {
-                ++kept;
-                open_sensor(slot);
-                if (!area_said_) {
-                    area_said_ = true;
-                    say_("anchor: Link's area sensor (mask " + Hex(b->mask) +
-                         ") keeps its hit in the form: exits and areas see him (fix-form-exit)");
-                }
-                continue;
-            }
+        if (areas_open && !area_do.no_hit && slot.body == area_.Body()) {
+            ++kept;
+            open_sensor(slot);
+            continue;
         }
         ++held;
         // (design-form-lockon-enemies-0143 phase 2: the flag as it stands, for the hold line)
@@ -980,6 +976,14 @@ void Anchor::Hide(CoopPuppet::Guest& guest) {
              " kept hitting: the attention receiver's, owner8 P3, or the area's / Tgt's; `all` on the attn gate lines)");
         say_(SensorsLine(layers));  // (design-form-lockon-enemies-0143 phase 1, not proven 4)
     }
+    if (area_do.set) {
+        CoopPuppet::Call c;  // (fix-form-exit: the area sensor's mask without the attack layers)
+        c.function = main_ + addr::kLayerMaskSetter;
+        c.x[0] = area_do.set->first;
+        c.x[1] = area_do.set->second;
+        calls_.push_back(c);
+    }
+    if (areas_open && !area_do.no_hit) AreaCheck(guest);
     if (tgt_do.set) {
         CoopPuppet::Call c;  // (design-form-world-parity-0143 phase 3: his Tgt's mask without the attack layers)
         c.function = main_ + addr::kLayerMaskSetter;
@@ -1037,8 +1041,8 @@ void Anchor::Hide(CoopPuppet::Guest& guest) {
     }
 }
 
-std::vector<std::uint64_t> SensorBodiesOf(CoopPuppet::Guest& guest, std::uint64_t actor) {
-    std::vector<std::uint64_t> out;
+std::vector<SensorItem> SensorItemsOf(CoopPuppet::Guest& guest, std::uint64_t actor) {
+    std::vector<SensorItem> out;
     std::uint64_t table = 0, physics = 0, lists = 0, list = 0;
     std::int32_t n = 0;
     if (actor == 0 || !guest.Read(actor + kActorComponents, &table, sizeof table) || table == 0 ||
@@ -1058,12 +1062,20 @@ std::vector<std::uint64_t> SensorBodiesOf(CoopPuppet::Guest& guest, std::uint64_
             continue;
         }
         for (std::int32_t j = 0; j < m; ++j) {
-            std::uint64_t body = 0;
-            if (guest.Read(items + 0x18 * static_cast<std::uint64_t>(j) + 8, &body, sizeof body) && body != 0) {
-                out.push_back(body);
+            const std::uint64_t at = items + 0x18 * static_cast<std::uint64_t>(j);
+            SensorItem item;
+            if (guest.Read(at + 8, &item.body, sizeof item.body) && item.body != 0) {
+                if (!guest.Read(at + 0x10, &item.name, sizeof item.name)) item.name = 0;
+                out.push_back(item);
             }
         }
     }
+    return out;
+}
+
+std::vector<std::uint64_t> SensorBodiesOf(CoopPuppet::Guest& guest, std::uint64_t actor) {
+    std::vector<std::uint64_t> out;
+    for (const SensorItem& item : SensorItemsOf(guest, actor)) out.push_back(item.body);
     return out;
 }
 
@@ -1173,6 +1185,23 @@ void Anchor::Show(CoopPuppet::Guest& guest) {
         }
     } else {
         tgt_.Back(std::nullopt);
+    }
+    // fix-form-exit: his area sensor's kept mask back, the same way.
+    {
+        std::optional<EntityOff::Body> b;
+        if (area_.Body() != 0) {
+            const auto sensors = SensorBodiesOf(guest, link_);
+            if (std::find(sensors.begin(), sensors.end(), area_.Body()) != sensors.end()) {
+                b = BodyRead(guest, area_.Body());
+            }
+        }
+        if (const auto set = area_.Back(b)) {
+            CoopPuppet::Call c;
+            c.function = main_ + addr::kLayerMaskSetter;
+            c.x[0] = set->first;
+            c.x[1] = set->second;
+            calls_.push_back(c);
+        }
     }
     const std::size_t kept = entities_.Kept();
     const auto back = entities_.Back(entities_now);
@@ -1414,6 +1443,7 @@ void Anchor::Failed(std::uint32_t bit, const char* what) {
 
 void Anchor::Drop() {
     failed_ = 0;
+    area_.Forget();  // (fix-form-exit: as his Tgt's)
     tgt_.Forget();  // (design-form-world-parity-0143 phase 3: another Link or game, nothing of ours on his bodies)
     form_no_hit_.Reset();  // (phase 4: never a call on an old form's bodies)
     form_direct_.clear();
@@ -1578,13 +1608,16 @@ std::optional<EntityOff::Body> Anchor::BodyRead(CoopPuppet::Guest& guest, std::u
 }
 
 TgtOpen::Do Anchor::TgtStep(CoopPuppet::Guest& guest) {
-    const std::vector<std::uint64_t> bodies = SensorBodiesOf(guest, link_);
+    const std::vector<SensorItem> items = SensorItemsOf(guest, link_);
+    std::vector<std::uint64_t> bodies;
+    for (const SensorItem& item : items) bodies.push_back(item.body);
     std::optional<EntityOff::Body> tgt;
     std::size_t at = 0;
     if (tgt_.Body() != 0) {
         if (std::find(bodies.begin(), bodies.end(), tgt_.Body()) != bodies.end()) tgt = BodyRead(guest, tgt_.Body());
     } else if (tgt_.State() == TgtOpen::St::none) {
         for (std::size_t i = 0; i < bodies.size(); ++i) {
+            if (items[i].name == kAreaSensorName) continue;  // (fix-form-exit: its mask reads all on too)
             std::optional<std::uint32_t> layer;
             if (const auto l = SensorLayers(guest, {bodies[i]}); l && l->size() == 1) layer = l->front();
             const auto b = BodyRead(guest, bodies[i]);
@@ -1633,8 +1666,77 @@ TgtOpen::Do Anchor::TgtStep(CoopPuppet::Guest& guest) {
     return d;
 }
 
+TgtOpen::Do Anchor::AreaStep(CoopPuppet::Guest& guest) {
+    const std::vector<SensorItem> items = SensorItemsOf(guest, link_);
+    const auto it = std::find_if(items.begin(), items.end(),
+                                 [](const SensorItem& item) { return item.name == kAreaSensorName; });
+    std::optional<EntityOff::Body> area;
+    if (it != items.end()) area = BodyRead(guest, it->body);
+    const TgtOpen::St was = area_.State();
+    const TgtOpen::Do d = area_.Step(area);
+    const TgtOpen::St now = area_.State();
+    using St = TgtOpen::St;
+    // Once a spell: which sensor, its layer and mask as read, and what became of it; also when it is not found.
+    if (!area_said_ && (now != St::none || formed_ >= addr::kReadBackFrames)) {
+        area_said_ = true;
+        std::string line = "anchor: exits (fix-form-exit): ";
+        if (it == items.end()) {
+            line += "no area sensor by name among Link's " + std::to_string(items.size()) + " sensors (names";
+            for (const SensorItem& item : items) line += " " + Hex(item.name);
+            line += "): a form stops at exits as before";
+        } else {
+            const auto layer = SensorLayers(guest, {it->body});
+            line += "Link's area sensor is sensor body " + std::to_string(it - items.begin() + 1) + " of " +
+                    std::to_string(items.size()) + ", layer " +
+                    (layer && layer->size() == 1 ? std::to_string(layer->front()) : std::string("unread")) + ", mask " +
+                    (area ? Hex(area->mask) + (area->settled ? "" : " pending") : std::string("unread"));
+            line += now == St::asked  ? "; attack layers off -> " + Hex(area_.Want()) + ", then its no-hit off"
+                    : now == St::open ? "; already without attack layers, its no-hit off"
+                    : now == St::none ? "; not changed (unread, pending or no attack layer in it): stays no-hit"
+                                      : "; given up earlier this session: stays no-hit";
+        }
+        say_(line);
+    }
+    if (was != now && now == St::open) {
+        say_("anchor: exits: the area sensor's mask " + Hex(area_.Want()) + " read back, our no-hit off it: exits and "
+             "areas see Link in the form");
+    } else if (was != now && now == St::failed) {
+        say_("anchor: exits: the area sensor given up (now " + (area ? Hex(area->mask) : std::string("unread")) +
+             ", wanted " + Hex(area_.Want()) + "): no-hit for the session, a form stops at exits");
+    }
+    return d;
+}
+
+// The two things a second failure must tell apart: did the flag go, and did the sensor follow Link (its controller does
+// not track while it is no-hit). Written after 30 and after 300 open frames of a spell.
+void Anchor::AreaCheck(CoopPuppet::Guest& guest) {
+    ++area_open_frames_;
+    if (area_open_frames_ != 30 && area_open_frames_ != 300) return;
+    std::uint64_t flags = 0;
+    std::array<float, 3> link{}, at{};
+    const bool flag_read = guest.Read(area_.Body() + addr::kBodyFlags, &flags, sizeof flags);
+    bool places = guest.Read(link_ + kActorPosition, link.data(), sizeof link);
+    for (std::size_t i = 0; i < 3; ++i) {
+        places = guest.Read(area_.Body() + addr::kBodyPlace[i], &at[i], sizeof(float)) && places;
+    }
+    char text[256];
+    std::snprintf(text, sizeof text,
+                  "anchor: exits: after %d open frames no-hit flag %s; Link %.2f %.2f %.2f, area sensor %.2f %.2f %.2f%s",
+                  area_open_frames_, !flag_read ? "unread" : (flags & addr::kBodyNoHitBit) != 0 ? "SET" : "clear",
+                  static_cast<double>(link[0]), static_cast<double>(link[1]), static_cast<double>(link[2]),
+                  static_cast<double>(at[0]), static_cast<double>(at[1]), static_cast<double>(at[2]),
+                  places ? "" : " (a place unread)");
+    say_(text);
+}
+
 bool Anchor::TgtLoss(std::int32_t lost) {
-    if (!tgt_.Fail()) return false;
+    if (!tgt_.Fail()) {
+        // (fix-form-exit: his Tgt was not open, so the area sensor is the only one of his that could have been hit)
+        if (!area_.Fail()) return false;
+        say_("anchor: exits: hidden Link lost " + std::to_string(lost) +
+             " with only his area sensor open: no-hit for the session, a form stops at exits");
+        return true;
+    }
     TgtSay("anchor: hidden Link lost " + std::to_string(lost) +
            " while his Tgt sensor was open: no-hit again for the session (phase 3 fallback: an attack may have reached "
            "him)");
