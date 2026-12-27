@@ -2822,6 +2822,26 @@ TEST_CASE("pause tab: A on a button with no page (Title screen, Restart to wear 
     CHECK_FALSE(p.MinusInList());
 }
 
+TEST_CASE("pause tab: a page the module opens keeps the pad before the tab's lines are read (Let in, Players)") {
+    Page p = UsablePage();
+    p.SetMinusTabsUsable(true);
+    p.MinusHoldList();
+    CHECK_FALSE(p.MinusInList());   // (a game's tab: no list of ours)
+    const std::uint64_t now = 1000;
+    p.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode), now);
+    p.OnPad(kPadR, now + 2), p.OnPad(0, now + 4);
+    REQUIRE(p.MinusTab() == 0);
+    p.MinusShowTab(1);
+    p.MinusEnterList();
+    CHECK_FALSE(p.MinusInList());   // (no lines yet)
+    p.MinusHoldList();
+    CHECK(p.MinusInList());
+    p.SetMinusRows(0b111), p.SetMinusLines(0b110, true);   // (the words come: the list keeps the pad)
+    CHECK(p.MinusInList());
+    p.MinusShowTab(0);
+    CHECK_FALSE(p.MinusInList());
+}
+
 TEST_CASE("pause tab (design-menu-ux G3a): the list is the page of the button under the cursor, the page A opens") {
     for (const CoopPauseMenu::Session& s : {CoopPauseMenu::Session{}, TreeHosting()}) {
         const CoopPauseMenu::Menu m = TreeMenu(s);
