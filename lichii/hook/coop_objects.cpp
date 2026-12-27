@@ -98,6 +98,7 @@
 #include "coop_enemy_shots.h"
 #include "coop_boss_shots.h"
 #include "coop_difficulty.h"
+#include "coop_rogue_run.h"            // RunOn: a Trial's fights are the game's own (FightCount)
 #include "coop_rogue_effects_game.h"  // Trial of Courage: DevOn (LICHII_COOP_ROGUE_DEV)
 #include "coop_rogue_items.h"         // ShotCauseOfWord: which shot of ours a hit record names (PvP's copy hits)
 #include "coop_rogue_items_game.h"    // design-rogue-item-upgrades-0144 P2: our item hit's cause (TakeHitCause)
@@ -4073,7 +4074,7 @@ public:
         }
         in.in_boss_room = room != nullptr;
         in.multiplayer = fight_option_.Keep(CoopEnhance::On(), in.self_up, in.in_boss_room || !in.fights.empty()) &&
-                         in.multiplayer;
+                         in.multiplayer && CoopFightCount::GroupFights(CoopRaceMode::InForce(), CoopRogue::RunOn());
         const std::map<u8, coop::protocol::Vec3> places = sync_.OtherPlacesHere(server_now_us);
         session->with_client([&](coop::net::Client& c) {
             for (const auto& p : c.players()) {
