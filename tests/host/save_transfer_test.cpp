@@ -1957,6 +1957,20 @@ TEST_CASE("save transfer: the game dying between any two steps of a slot's write
   }
 }
 
+#ifndef _WIN32
+TEST_CASE("save transfer: a slot that cannot be looked at is never removed for its older .old") {
+  TempDir dir("coop_tests_save_cut_unread");
+  const fs::path coop = save::coop_dir_of(dir.path / "0400486024DEC000"), slot = coop / "slot_00";
+  const auto older = Slot(40);
+  for (const auto& f : older.files) WriteFile(coop / "slot_00.old" / f.name, f.bytes);
+  WriteFile(slot / "caption.sav", older.files[0].bytes);
+  fs::create_symlink("progress.sav", slot / "progress.sav");   // (a link to itself: the look at it fails, also as root)
+  CHECK(save::restore_cut_slots(coop) == 0);
+  CHECK(fs::exists(slot / "caption.sav"));
+  CHECK(fs::exists(coop / "slot_00.old" / "progress.sav"));
+}
+#endif
+
 TEST_CASE("group saves: a slot only as .old is kept through a join whose host save never comes") {
   // The host's save written, played on, then a write cut between its two renames: slot_02.old is the only copy.
   const auto cut = [](GroupFolders& f) {
