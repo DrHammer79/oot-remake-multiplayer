@@ -1381,7 +1381,8 @@ TEST_CASE("pause tab: Settings: name, Link's look, players and voice chat (off b
     m.Open(Page::kSetControls);
     CHECK(Names(m) == std::vector<std::string>{"Commands", "D-pad", "Aim with the left stick"});   // (no patch 0015: no input rows)
     m.Open(Page::kSetYou);
-    CHECK(Names(m) == std::vector<std::string>{"Your name", "Link's look", "Chat key"});
+    CHECK(Names(m) == std::vector<std::string>{"Your name", "Link's look", "Chat key", "Chat background"});
+    CHECK_FALSE(m.view().rows[3].on);   // (Chat background: off unless turned on)
     v = m.view();
     CHECK(v.rows[0].value == "Saria");
     CHECK(v.rows[1].value == "By player number");
@@ -1778,6 +1779,27 @@ TEST_CASE("pause tab: a session that changes keeps the same row selected") {
     CHECK(Selected(m) == "Settings");
     m.SetSession(Session{});
     CHECK(Selected(m) == "Settings");
+}
+
+TEST_CASE("pause tab: Settings > You > Chat background: off unless turned on, A turns it, Left off, Right on, saved") {
+    for (const bool title : {false, true}) {
+        Menu m;
+        m.Show(CoopTitleMenu::Options{});
+        m.SetTitle(title);
+        m.Open(Page::kSettings);
+        SelectRow(m, "Chat background");
+        CHECK(m.page() == Page::kSetYou);
+        CHECK_FALSE(m.options().chat_background);
+        for (const auto& [input, on] : {std::pair{Input::kDecide, true}, std::pair{Input::kLeft, false}, std::pair{Input::kRight, true},
+                                        std::pair{Input::kDecide, false}}) {
+            m.Press(input);
+            CHECK(m.options().chat_background == on);
+            CHECK(m.view().rows[static_cast<std::size_t>(m.view().selected)].on == on);
+            const auto r = m.TakeRequest();
+            REQUIRE(r.has_value());
+            CHECK(r->kind == Request::Kind::kSave);
+        }
+    }
 }
 
 TEST_CASE("pause tab: Settings: the chat key goes round the keys, Off among them, and is saved") {
@@ -5134,8 +5156,9 @@ TEST_CASE("pause tab: what another game saved before this menu first opened is p
     o.party_bar = !o.party_bar;
     o.come_back = !o.come_back;
     o.dpad = CoopDpadSlots::Read("adult.l+up:Bow");
+    o.chat_background = !o.chat_background;
     const Live all{.voice = true, .voice_mic = true, .chat_key = true, .map = true, .name_tags = true, .aim_stick = true,
-                   .enemy_hearts = true, .party_bar = true, .come_back = true, .dpad = true};
+                   .enemy_hearts = true, .party_bar = true, .come_back = true, .dpad = true, .chat_background = true};
     CoopTitleMenu::Options file = o;
     file.name = "Bea";
     m.Show(file);
@@ -5170,8 +5193,9 @@ TEST_CASE("pause tab: a setting changed back after a failed save is put in force
     o.party_bar = !o.party_bar;
     o.come_back = !o.come_back;
     o.dpad = CoopDpadSlots::Read("adult.l+up:Bow");
+    o.chat_background = !o.chat_background;
     const Live all{.voice = true, .voice_mic = true, .chat_key = true, .map = true, .name_tags = true, .aim_stick = true,
-                   .enemy_hearts = true, .party_bar = true, .come_back = true, .dpad = true};
+                   .enemy_hearts = true, .party_bar = true, .come_back = true, .dpad = true, .chat_background = true};
     m.Edit(o);
     CHECK(m.options().LiveChanges(m.in_force()) == all);
     m.PutInForce();   // (the file could not be written: no Saved)
@@ -5726,6 +5750,7 @@ const MapLine kMapMultiplayer[] = {
     {"Settings > You > Your name", MapSet::kNone, "D4 A A", "D4 A A", "D3 A A"},
     {"Settings > You > Link's look", MapSet::kNone, "D4 A A D", "D4 A A D", "D3 A A D"},
     {"Settings > You > Chat key", MapSet::kNone, "D4 A A D2", "D4 A A D2", "D3 A A D2"},
+    {"Settings > You > Chat background", MapSet::kNone, "D4 A A D3", "D4 A A D3", "D3 A A D3"},
     {"Settings > Voice > Proximity voice chat", MapSet::kNone, "D4 A D A", "D4 A D A", "D3 A D A"},
     {"Settings > Voice > Voice mode", MapSet::kVoice, "D4 A D A D2", "D4 A D A D2", "D3 A D A D2"},
     {"Settings > Voice > Microphone", MapSet::kVoice, "D4 A D A D", "D4 A D A D", "D3 A D A D"},

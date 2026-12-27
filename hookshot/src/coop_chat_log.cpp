@@ -47,6 +47,21 @@ int PartState(CoopPartyHud::Game& game, std::uint64_t part) {
     return part != 0 && ReadValue(game, part + kLayoutState, s) ? s : -1;
 }
 
+// What the game's SetSize does to `pane`: the size kept at +0x58, then the game's own "size changed". Not a call of
+// SetSize itself: it takes the size in s0 and s1, and a call of ours gives s0 alone. False when it was not kept.
+bool SizePane(CoopPartyHud::Game& game, std::uint64_t pane, const std::array<float, 2>& size) {
+    if (pane == 0 || !game.Write(pane + ui::addr::kPaneSizeAt, size.data(), sizeof size)) return false;
+    std::array<float, 2> back{-1.0f, -1.0f};
+    return game.Call(game.At(hud::kPaneSizeDirty), {pane, 0, 0, 0, 0}) &&
+           game.Read(pane + ui::addr::kPaneSizeAt, back.data(), sizeof back) && back == size;
+}
+
+// The band's part made ready: its own text hidden, its picture at full alpha (stored at 0.5, too light on snow).
+bool ReadyBand(CoopPartyHud::Game& game, std::uint64_t picture, std::uint64_t text) {
+    return picture != 0 && text != 0 && game.Call(game.At(hud::kPaneShow), {text, 0, 0, 0, 0}) &&
+           game.CallFloat(game.At(hud::kPaneAlpha), picture, 1.0f);
+}
+
 std::string RowPart(std::size_t i) { return i < kRows ? "Pa_CoopChatText_" + std::to_string(i) : "Pa_CoopChatInput_0"; }
 std::string NamePart(std::size_t i) { return "Pa_CoopChatName_" + std::to_string(i); }
 
@@ -227,11 +242,16 @@ std::vector<std::pair<std::string, std::uint32_t>> BoxRows(const std::vector<Lin
     return out;
 }
 
-std::optional<CoopPartyHud::Backing> BandOf(const std::vector<Row>& rows, const Row* typing, bool box) {
+Band BandFor(float left, float right, float bottom, float top) {
+    const float width = right - left, height = top - bottom + 2.0f * kBandPad;
+    return {{(left + right) / 2.0f, (bottom + top) / 2.0f}, {width / kBandInnerX, height / kBandInnerY}};
+}
+
+std::optional<Band> BandOf(const std::vector<Row>& rows, const Row* typing, bool box) {
     constexpr float half = CoopPartyHud::kLabelHeight / 2.0f;
     if (box) {
-        return CoopPartyHud::BackingFor(kLeft, kLeft + kRoom, kTypingY - half,
-                                        kLowestY + kRowGap * static_cast<float>(kRows - 1) + half);
+        return BandFor(kLeft, kLeft + kRoom, kTypingY - half,
+                       kLowestY + kRowGap * static_cast<float>(kRows - 1) + half);
     }
     if (rows.empty() && typing == nullptr) return std::nullopt;
     float right = kLeft, bottom = 0.0f, top = 0.0f;
@@ -244,7 +264,7 @@ std::optional<CoopPartyHud::Backing> BandOf(const std::vector<Row>& rows, const 
     };
     for (const Row& r : rows) add(r);
     if (typing != nullptr) add(*typing);
-    return CoopPartyHud::BackingFor(kLeft, right, bottom, top);
+    return BandFor(kLeft, right, bottom, top);
 }
 
 float ThumbAt(std::size_t back, std::size_t total) {
@@ -441,10 +461,10 @@ void Log::Bind(CoopPartyHud::Game& game, std::uint64_t screen, std::vector<std::
     back_ = Pane{};
     band_now_.reset();
     const std::string band = "Pa_CoopChatBack_0";
-    band_ = PathPane(game, layout_, band + CoopPartyHud::kBackPicture, nullptr);
+    band_ = PathPane(game, layout_, band + kBandPicture, nullptr);
     // (its own text hidden before it is ever lit; an older pack has no band: the rows as before)
-    if (const std::uint64_t text = PathPane(game, layout_, band + CoopPartyHud::kBackText, nullptr);
-        CoopPartyHud::ReadyBack(game, band_, text)) {
+    if (const std::uint64_t text = PathPane(game, layout_, band + kBandText, nullptr);
+        ReadyBand(game, band_, text)) {
         back_.pane = PathPane(game, layout_, "Pa_CoopChatBack_0", nullptr);
         if (back_.pane != 0) ReadValue(game, back_.pane + hud::kPartLayout, back_.part);
     }
@@ -634,10 +654,10 @@ void Log::SetPart(CoopPartyHud::Game& game, Pane& p, bool want, const std::array
 }
 
 // The dark band: sized and placed to `want`, shown dark the first time and lit the step after (as a row).
-void Log::SetBand(CoopPartyHud::Game& game, const std::optional<CoopPartyHud::Backing>& want, float alpha) {
+void Log::SetBand(CoopPartyHud::Game& game, const std::optional<Band>& want, float alpha) {
     if (back_.pane == 0) return;
     if (want && band_now_ != want) {
-        const bool set = CoopPartyHud::SizePane(game, band_, want->size) && MovePane(game, back_.pane, want->at);
+        const bool set = SizePane(game, band_, want->size) && MovePane(game, back_.pane, want->at);
         band_now_ = set ? want : std::nullopt;
     }
     if (!want || !band_now_) {   // (never at a size not ours)
@@ -721,9 +741,10 @@ void Log::Step(CoopPartyHud::Game& game, const std::vector<Row>& rows, const Box
     }
     float lit = box.backing || typing != nullptr ? 1.0f : 0.0f;   // (as bright as the brightest row: it fades with the last)
     for (const Row& r : rows) lit = std::max(lit, r.alpha);
-    SetBand(game, BandOf(rows, typing, box.backing), lit);
-    // (the dialogue log's panel is a faint light tint: only where there is no band, an older pack)
-    SetPart(game, bg_, box.backing && back_.pane == 0, {kBackX, kBackY});
+    // (Settings > You > Chat background, off by default: off, the band is put out in this same step)
+    SetBand(game, band_on_ ? BandOf(rows, typing, box.backing) : std::nullopt, lit);
+    // (the dialogue log's panel is a faint light tint: only where the band does not show, off or an older pack)
+    SetPart(game, bg_, box.backing && !(band_on_ && back_.pane != 0), {kBackX, kBackY});
     SetPart(game, scroll_, box.scroll, {kScrollX, kScrollY});
     if (box.scroll && thumb_ != 0 && (!thumb_placed_ || thumb_at_[1] != box.thumb)) {
         const std::array<float, 2> at{thumb_at_[0], box.thumb};

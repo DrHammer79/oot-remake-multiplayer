@@ -296,7 +296,7 @@ struct ViewDefault {
 constexpr ViewDefault kViewKeys[] = {
     {"LICHII_COOP_HUD", "1"},          {"LICHII_COOP_CHAT_KEY", "T"}, {"LICHII_COOP_SHOW_PLAYERS", "0"},
     {"LICHII_COOP_MAP", "1"},          {"LICHII_COOP_MAP_NAMES", "1"},    {"LICHII_COOP_OTHERS_MODELS", "1"},
-    {"LICHII_COOP_NAME_TAGS", "1"},
+    {"LICHII_COOP_NAME_TAGS", "1"},    {"LICHII_COOP_CHAT_BACKGROUND", "0"},
 };
 
 // The value `text` gives a view key: its line's, else the default.
@@ -551,6 +551,7 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini, b
     o.others_models = !Off(IniGet(options_ini, "LICHII_COOP_OTHERS_MODELS"));   // (on unless 0: design-custom-models-0145)
     o.enemy_hearts = On(IniGet(options_ini, "LICHII_COOP_ENEMY_HEARTS"));   // (off unless on: design-enemy-health-display)
     o.party_bar = On(IniGet(options_ini, "LICHII_COOP_PARTY_BAR"));   // (hearts unless on)
+    o.chat_background = On(IniGet(options_ini, "LICHII_COOP_CHAT_BACKGROUND"));   // (off unless on)
     // The relay lines Host.bat reads too (coop-options.ini, "Advanced: relay"): the Multiplayer tab's Host uses them
     // the same way. Read only: the menu writes none of them.
     o.relay = std::string(Trim(IniGet(options_ini, "relay").value_or(kDefaultRelay)));
@@ -727,6 +728,7 @@ void Options::Write(std::string& coop_ini, std::string& options_ini) const {
     o = others_models ? IniUnset(o, "LICHII_COOP_OTHERS_MODELS") : IniSet(o, "LICHII_COOP_OTHERS_MODELS", "0", false);
     o = enemy_hearts ? IniSet(o, "LICHII_COOP_ENEMY_HEARTS", "1", false) : IniUnset(o, "LICHII_COOP_ENEMY_HEARTS");
     o = party_bar ? IniSet(o, "LICHII_COOP_PARTY_BAR", "1", false) : IniUnset(o, "LICHII_COOP_PARTY_BAR");
+    o = chat_background ? IniSet(o, "LICHII_COOP_CHAT_BACKGROUND", "1", false) : IniUnset(o, "LICHII_COOP_CHAT_BACKGROUND");
     options_ini = std::move(o);
 }
 
@@ -777,6 +779,7 @@ Options::Live Options::LiveChanges(const Options& base) const {
     c.party_bar = party_bar != base.party_bar;
     c.come_back = come_back != base.come_back;
     c.dpad = dpad != base.dpad;
+    c.chat_background = chat_background != base.chat_background;
     return c;
 }
 
@@ -799,6 +802,7 @@ std::vector<std::pair<std::string, std::string>> Options::Environment() const {
         {"LICHII_COOP_OTHERS_MODELS", others_models ? "" : "0"},
         {"LICHII_COOP_ENEMY_HEARTS", enemy_hearts ? "1" : ""},
         {"LICHII_COOP_PARTY_BAR", party_bar ? "1" : ""},
+        {"LICHII_COOP_CHAT_BACKGROUND", chat_background ? "1" : ""},
         {"LICHII_COOP_COME_BACK", !come_back ? "0" : come_back_start ? "start" : ""},
     };
 }

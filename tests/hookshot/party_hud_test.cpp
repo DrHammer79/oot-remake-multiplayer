@@ -61,8 +61,6 @@ struct FakeGame final : party::Game {
     bool pack = true;
     int pack_slots = 3;                                  // party_hud.py SLOTS
     bool foe_pack = true;                                // the enemy hearts' set (party_hud.py foe_names, phase 3)
-    std::map<std::uint64_t, int> size_told;              // pane -> "size changed" calls
-    bool back_pack = true;                               // the dark bands (party_hud.py back_names)
     bool bar_pack = true;                                // the health bars (party_hud.py bar_names)
     bool functional_listed = true;                       // the game's lookup lists the gauge's code-made animations
     std::int32_t gauge_last = 100;
@@ -192,7 +190,6 @@ struct FakeGame final : party::Game {
             }
             if (!pack || name.rfind("Pa_Coop", 0) != 0) return 0;
             if (!foe_pack && name.rfind("Pa_CoopFoe", 0) == 0) return 0;
-            if (!back_pack && (name == "Pa_CoopBack_0" || name == "Pa_CoopFoeBack_0")) return 0;
             if (!bar_pack && name.rfind("Pa_CoopBar_", 0) == 0) return 0;
             for (const char* slotted : {"Pa_CoopHeart_", "Pa_CoopGauge_", "Pa_CoopName_", "Pa_CoopBar_"}) {
                 const std::size_t n = std::string(slotted).size();
@@ -253,7 +250,6 @@ struct FakeGame final : party::Game {
             Write(x[0] + party::addr::kPaneFlags, &flags, sizeof flags);
             return 0;
         }
-        if (f == At(party::addr::kPaneSizeDirty)) size_told[x[0]]++;
         if (f == At(0x152b220)) {   // (the game's SetSize: w, h in s0, s1, which this call does not give: 0)
             const float size[2] = {};
             Write(x[0] + ui::addr::kPaneSizeAt, size, sizeof size);
@@ -282,12 +278,6 @@ struct FakeGame final : party::Game {
             if (part != parts.end() && part->second == "Pa_HeartGauge_00" &&
                 (name.rfind("Pa_NoGauge_", 0) == 0 || name.rfind("Pa_Gauge_", 0) == 0 || name == "Pa_Born_00")) {
                 const std::string path = part->second + "/" + name;   // (row 434 watch: the game's own heart parts)
-                if (panes.count(path) == 0) panes[path] = kPanes + 0x800 + 0x1000 * panes.size();
-                return panes[path];
-            }
-            if (part != parts.end() && (name == "P_MessageBase_00" || name == "T_Message_00")) {   // (the dark band's picture, texts)
-                const std::string path = part->second + "/" + name;
-                if (part->second != "Pa_CoopBack_0" && part->second != "Pa_CoopFoeBack_0") return 0;
                 if (panes.count(path) == 0) panes[path] = kPanes + 0x800 + 0x1000 * panes.size();
                 return panes[path];
             }
@@ -1631,50 +1621,22 @@ TEST_CASE("party hud: row 434 watch, ours or the game's: a heart drawn at the ca
     CHECK(log.back().find("pause closed: 1 of our HUD parts") != std::string::npos);
 }
 
-TEST_CASE("party hud: the dark band is behind the foe's line alone, never the list, and an older pack has none") {
-    const party::Backing b = party::BackingFor(100.0f, 700.0f, -300.0f, -100.0f);
-    CHECK(b.at[0] == doctest::Approx(400.0f));
-    CHECK(b.at[1] == doctest::Approx(-200.0f));
-    CHECK(b.size[0] * party::kBackInnerX == doctest::Approx(600.0f));
-    CHECK(b.size[1] * party::kBackInnerY == doctest::Approx(200.0f + 2.0f * party::kBackPad));
-    CHECK(party::BackingFor(0.0f, 10.0f, 0.0f, 50.0f).size[0] < 20.0f);   // (a short text: no wider than it needs)
-    // The picture (alpha over its width: 0.64 of full at a tenth, 0.73 at 14%, even from a quarter in): both ends of the
-    // text lie where it is at least 0.7 dark, and no part of its height is in the clear rows (33 of 240 above, 31 below).
-    CHECK((1.0f - party::kBackInnerX) / 2.0f >= 0.14f - 1e-4f);
-    CHECK((1.0f - party::kBackInnerY) / 2.0f >= 33.0f / 240.0f - 1e-3f);
-
+// The owner, 0.15.2: no dark band behind the players' list nor behind the enemy's line and hearts. The pack still has both
+// parts, stored at alpha 0: they stay so because the module never even looks for them.
+TEST_CASE("party hud: no dark band behind the list nor the foe's line and hearts, whatever the pack has") {
     FakeGame game;
     game.Hud();
     party::Hud hud;
-    std::vector<party::Block> blocks = {{"Saria", Quarters(11, 12)}};
-    const party::Foe foe{Quarters(8, 8), 2, 77};
-    const auto size = [&](const char* part) {
-        std::array<float, 2> s{};
-        game.Read(game.panes.at(std::string(part) + "/P_MessageBase_00") + CoopNativeUi::addr::kPaneSizeAt, s.data(), sizeof s);
-        return s;
-    };
-    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 0, {}, &foe));
+    std::vector<party::Block> blocks = {{"Saria", Quarters(11, 12)}, {"Ruto", Quarters(12, 12)}};
+    const party::Foe foe{Quarters(8, 8), 2, 77}, plain{Quarters(8, 8), 1, 78};
+    std::uint64_t now = 0;
+    for (const party::Foe* f : {&foe, &plain, static_cast<const party::Foe*>(nullptr), &foe}) {
+        for (int i = 0; i < 2; ++i) REQUIRE(hud.Step(game, blocks, 0.15, nullptr, now += 100, {}, f));
+        for (const auto& [name, pane] : game.panes) CHECK_MESSAGE(name.find("Back_0") == std::string::npos, name);
+    }
     CHECK(game.Shown("Pa_CoopName_0"));
-    CHECK(game.panes.count("Pa_CoopBack_0") == 0);   // (the pack has it; not even looked for, so it stays at alpha 0)
-    CHECK(game.Shown("Pa_CoopFoeBack_0"));
-    CHECK(game.shown[game.panes.at("Pa_CoopFoeBack_0/T_Message_00")] == 0);   // (the band's own text hidden)
-    CHECK(game.alphas[game.panes.at("Pa_CoopFoeBack_0/P_MessageBase_00")] == 1.0f);   // (stored at 0.5: too light on snow)
-    CHECK(game.size_told[game.panes.at("Pa_CoopFoeBack_0/P_MessageBase_00")] == 1);   // (the game told of the size)
-    const float one = size("Pa_CoopFoeBack_0")[0];
-    blocks.push_back({"Ruto", Quarters(12, 12)});
-    const party::Foe wider{Quarters(8, 8), 200, 77};
-    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 100, {}, &wider));
-    CHECK(size("Pa_CoopFoeBack_0")[0] > one);   // (wider with a longer line)
-    CHECK(game.panes.count("Pa_CoopBack_0") == 0);
-    REQUIRE(hud.Step(game, {}, 0.15, nullptr, 200));
-    CHECK_FALSE(game.Shown("Pa_CoopFoeBack_0"));
-
-    FakeGame old;
-    old.back_pack = false;
-    old.Hud();
-    party::Hud h;
-    REQUIRE(h.Step(old, blocks, 0.15, nullptr));
-    CHECK(old.Shown("Pa_CoopName_0"));   // (the list as before)
+    CHECK(game.Shown("Pa_CoopFoeName_0"));   // (the line and the hearts themselves as before)
+    CHECK(game.Shown("Pa_CoopFoeHeart_00"));
 }
 
 // design-enemy-health-display: our Z-target's hearts (the foe) in the pack's own enemy hearts' set (phase 3), top middle.

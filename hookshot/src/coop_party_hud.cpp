@@ -218,23 +218,6 @@ std::string FitLabel(const std::string& text, float room_units) {
     return out + "...";
 }
 
-Backing BackingFor(float left, float right, float bottom, float top) {
-    const float width = right - left, height = top - bottom + 2.0f * kBackPad;
-    return {{(left + right) / 2.0f, (bottom + top) / 2.0f}, {width / kBackInnerX, height / kBackInnerY}};
-}
-
-bool SizePane(Game& game, std::uint64_t pane, const std::array<float, 2>& size) {
-    if (pane == 0 || !game.Write(pane + CoopNativeUi::addr::kPaneSizeAt, size.data(), sizeof size)) return false;
-    std::array<float, 2> back{-1.0f, -1.0f};
-    return game.Call(game.At(addr::kPaneSizeDirty), {pane, 0, 0, 0, 0}) &&
-           game.Read(pane + CoopNativeUi::addr::kPaneSizeAt, back.data(), sizeof back) && back == size;
-}
-
-bool ReadyBack(Game& game, std::uint64_t picture, std::uint64_t text) {
-    return picture != 0 && text != 0 && game.Call(game.At(addr::kPaneShow), {text, 0, 0, 0, 0}) &&
-           game.CallFloat(game.At(addr::kPaneAlpha), picture, 1.0f);
-}
-
 float LabelX(const std::string& fitted) {
     return kLabelLeft + static_cast<float>(CoopNativeUi::Width(fitted)) * kLabelEm / 200.0f;
 }
@@ -333,7 +316,6 @@ bool Hud::Find(Game& game, std::uint64_t layout, std::vector<std::string>* log) 
     gauges_ = {};
     glows_ = {};
     labels_ = {};
-    foe_back_ = {};
     // Enemy hearts lit may still be: the same layout can come back after a load. Put out by the next Step, foe or not.
     foe_left_ = foe_left_ || foe_lit_;
     foe_looked_ = foe_found_ = foe_lit_ = false;   // (the enemy hearts' set: looked for at the first foe on this layout)
@@ -1218,7 +1200,6 @@ bool Hud::FindFoe(Game& game, std::vector<std::string>* log) {
         line.boxes[k] = TextPane(game, layout_, LabelPart(kFoeLine) + (k == 0 ? "/T_Text_00" : "/T_Text_01"), why);
     }
     foe_found_ = all && line.pane != 0;
-    if (foe_found_) FindBack(game, foe_back_, "Pa_CoopFoeBack_0");
     if (log) {
         log->push_back(std::string(kSay) +
                        (foe_found_ ? "the enemy hearts' own parts found (Pa_CoopFoe*: 20 hearts, the part heart, the line)"
@@ -1229,33 +1210,10 @@ bool Hud::FindFoe(Game& game, std::vector<std::string>* log) {
     return foe_found_;
 }
 
-// The band's part, its picture, and its own text hidden: the part is stored at alpha 0, so that never shows.
-void Hud::FindBack(Game& game, Back& back, const char* part) {
-    back = {};
-    const std::uint64_t n = ignore_pack_ ? 0 : Name(game, part);
-    const auto p = n == 0 ? std::nullopt : game.Call(game.At(CoopNativeUi::addr::kPaneByName), {layout_, n, 0, 0, 0});
-    if (!p || *p == 0) return;
-    std::string why;
-    const std::uint64_t text = PathPane(game, layout_, std::string(part) + kBackText, why);
-    back.picture = PathPane(game, layout_, std::string(part) + kBackPicture, why);
-    if (!ReadyBack(game, back.picture, text)) return;
-    back.pane = *p;
-}
-
-void Hud::SetBack(Game& game, Back& back, const std::optional<Backing>& want) {
-    if (back.pane == 0) return;
-    if (want && back.now != want) {
-        const bool set = SizePane(game, back.picture, want->size) && MovePane(game, back.pane, want->at);
-        back.now = set ? want : std::nullopt;
-    }
-    Light(game, back.pane, back.lit, back.alpha, want && back.now ? 1.0f : 0.0f);   // (never at a size not ours)
-}
-
 void Hud::HideFoe(Game& game) {
     for (Pane& p : hearts_[kFoe]) Hide(game, p);
     Hide(game, gauges_[kFoe]);
     Hide(game, labels_[kFoeLine]);
-    SetBack(game, foe_back_, std::nullopt);
     glows_[kFoe] = {};
 }
 
@@ -1274,12 +1232,9 @@ void Hud::StepFoe(Game& game, const Foe& foe, std::uint64_t now_ms, std::vector<
     foe_where_ = place.where;
     if (text.empty()) {
         Hide(game, labels_[kFoeLine]);
-        SetBack(game, foe_back_, std::nullopt);
     } else {   // (centred over the hearts' first row)
         const float row = kStepX * static_cast<float>(std::clamp(hearts, 1, kPerRow));
         SetLabel(game, kFoeLine, text, top - kLabelHeight / 2.0f, 1.0f, nullptr, left + row / 2.0f);
-        const float half = static_cast<float>(CoopNativeUi::Width(text)) * kLabelEm / 200.0f, x = left + row / 2.0f;
-        SetBack(game, foe_back_, BackingFor(x - half, x + half, top - kLabelHeight, top));
     }
     if (hearts > 0) {   // (what the rows and the line take, parent units to the canvas: covered()'s way)
         const float row = kStepX * static_cast<float>(std::min(hearts, kPerRow)), middle = left + row / 2.0f;

@@ -12,6 +12,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "coop_chat_log.h"
@@ -329,6 +330,7 @@ TEST_CASE("chat log: rows set, shown dark then lit, faded and the screen closed,
     FakeGame g;
     ui::SetChatLogMark(MarkIn(g));
     cl::Log log;
+    log.ShowBand(true);   // (Settings > You > Chat background)
     std::vector<std::string> said;
     const auto rows = cl::Plan(Lines({{"Saria: hi", 1000}, {"you: yo", 1100}}), 1200, {});
     log.Step(g, rows, 1200, &said);
@@ -395,6 +397,7 @@ TEST_CASE("chat-row-stuck: a row up when a load begins is dark and its screen sh
     FakeGame g;
     ui::SetChatLogMark(MarkIn(g));
     cl::Log log;
+    log.ShowBand(true);   // (Settings > You > Chat background)
     std::vector<std::string> said;
     const auto rows = cl::Plan(Lines({{"Saria: hi", 1000}}), 1200, {});
     log.Step(g, rows, 1200, &said);
@@ -442,6 +445,7 @@ TEST_CASE("chat log: a row and its dark band left pale after a load are worked o
     FakeGame g;
     ui::SetChatLogMark(MarkIn(g));
     cl::Log log;
+    log.ShowBand(true);   // (Settings > You > Chat background)
     std::vector<std::string> said;
     const auto rows = cl::Plan(Lines({{"Saria: hi", 1000}}), 1200, {});
     log.Step(g, rows, 1200, &said);
@@ -473,6 +477,61 @@ std::vector<cl::Line> History(int n, const char* who = "Saria") {
 }
 }  // namespace
 
+TEST_CASE("chat log: the band's picture is larger than what it covers, as its clear edges need") {
+    const cl::Band b = cl::BandFor(100.0f, 700.0f, -300.0f, -100.0f);
+    CHECK(b.at[0] == doctest::Approx(400.0f));
+    CHECK(b.at[1] == doctest::Approx(-200.0f));
+    CHECK(b.size[0] * cl::kBandInnerX == doctest::Approx(600.0f));
+    CHECK(b.size[1] * cl::kBandInnerY == doctest::Approx(200.0f + 2.0f * cl::kBandPad));
+    CHECK(cl::BandFor(0.0f, 10.0f, 0.0f, 50.0f).size[0] < 20.0f);   // (a short text: no wider than it needs)
+    // The picture (alpha over its width: 0.64 of full at a tenth, 0.73 at 14%, even from a quarter in): both ends of the
+    // text lie where it is at least 0.7 dark, and no part of its height is in the clear rows (33 of 240 above, 31 below).
+    CHECK((1.0f - cl::kBandInnerX) / 2.0f >= 0.14f - 1e-4f);
+    CHECK((1.0f - cl::kBandInnerY) / 2.0f >= 33.0f / 240.0f - 1e-3f);
+}
+
+// The owner, 0.15.2: the chat's dark background is a switch (Settings > You > Chat background), off by default.
+TEST_CASE("chat log: no dark band unless Chat background is on: rows, open box and typing line, switched while they show") {
+    FakeGame g;
+    ui::SetChatLogMark(MarkIn(g));
+    cl::Log log;
+    std::vector<std::string> said;
+    const std::uint64_t band = g.Pane(kChatLayout, "Pa_CoopChatBack_0");
+    const std::uint64_t bg = g.Pane(kChatLayout, "Pa_CoopChatBg_0");
+    const auto lit = [&g](std::uint64_t pane) { return g.shown.count(pane) && g.shown[pane] == 1 && g.alpha[pane] > 0.0f; };
+    std::vector<cl::Row> rows;
+    cl::Box box;
+    std::optional<cl::Row> typing;
+    bool open_box = false;
+    SUBCASE("the passive rows") { rows = cl::Plan(Lines({{"Saria: hi", 1000}, {"you: yo", 1100}}), 1200, {}); }
+    SUBCASE("the open box and the typing line") {
+        std::tie(rows, box) = cl::PlanBox(History(3), 0, true);
+        typing = cl::TypingRow("All", "hello", false, "(not sent)", 0x40a0ffu);
+        open_box = true;
+    }
+    std::uint64_t now = 1200;
+    const auto step = [&] { log.Step(g, rows, box, now += 33, &said, typing ? &*typing : nullptr); };
+    const std::uint64_t row0 = g.Pane(kChatLayout, "Pa_CoopChatText_0");
+    for (int i = 0; i < 3; ++i) step();
+    CHECK(lit(row0));
+    CHECK_FALSE(lit(band));          // (as it comes: off)
+    CHECK(lit(bg) == open_box);      // (the open box's own panel, as before the band)
+    log.ShowBand(true);
+    step();
+    step();                          // (shown dark the first step, lit the next)
+    CHECK(lit(band));
+    CHECK_FALSE(lit(bg));
+    log.ShowBand(false);
+    step();                          // (off: gone in the same step)
+    CHECK_FALSE(lit(band));
+    CHECK(lit(bg) == open_box);
+    CHECK(lit(row0));
+    log.ShowBand(true);
+    step();
+    CHECK(lit(band));
+    ui::SetChatLogMark(0);
+}
+
 TEST_CASE("chat log: the dark band covers every shown row and the typing line, the open box keeps one size") {
     CHECK_FALSE(cl::BandOf({}, nullptr, false).has_value());
     const auto [few, few_box] = cl::PlanBox(History(2), 0, true);
@@ -480,7 +539,7 @@ TEST_CASE("chat log: the dark band covers every shown row and the typing line, t
     CHECK(cl::BandOf(few, nullptr, true) == cl::BandOf(many, nullptr, true));
     const auto passive = cl::BandOf(few, nullptr, false);
     REQUIRE(passive.has_value());
-    const float half = passive->size[1] * CoopPartyHud::kBackInnerY / 2.0f;
+    const float half = passive->size[1] * cl::kBandInnerY / 2.0f;
     for (const auto& r : few) {
         CHECK(r.y + CoopPartyHud::kLabelHeight / 2.0f <= passive->at[1] + half);
         CHECK(r.y - CoopPartyHud::kLabelHeight / 2.0f >= passive->at[1] - half);
@@ -491,7 +550,7 @@ TEST_CASE("chat log: the dark band covers every shown row and the typing line, t
     const auto long_rows = cl::PlanBox({{"Saria: " + std::string(200, 'W'), 0x40a0ff, 0}}, 0, true).first;
     const auto wide = cl::BandOf(long_rows, nullptr, false);
     REQUIRE(wide.has_value());
-    const float reach = wide->size[0] * CoopPartyHud::kBackInnerX / 2.0f;
+    const float reach = wide->size[0] * cl::kBandInnerX / 2.0f;
     CHECK(wide->at[0] - reach <= cl::kLeft + 0.1f);
     for (const auto& r : long_rows) {
         CHECK(r.x + static_cast<float>(ui::Width(r.text)) * cl::kEm / 200.0f <= wide->at[0] + reach + 0.1f);
@@ -685,6 +744,7 @@ TEST_CASE("chat log: the open box has the dark band alone, not the dialogue log'
     FakeGame g;
     ui::SetChatLogMark(MarkIn(g));
     cl::Log log;
+    log.ShowBand(true);   // (Settings > You > Chat background)
     std::vector<std::string> said;
     const auto [rows, box] = cl::PlanBox(History(3), 0, true);
     log.Step(g, rows, box, 1000, &said);
@@ -700,6 +760,7 @@ TEST_CASE("chat log P4: the box shows the backing (split lines hidden) and the s
     g.layout_panes[kChatLayout].erase("Pa_CoopChatBack_0");   // (an older pack: no band, the dialogue log's panel)
     ui::SetChatLogMark(MarkIn(g));
     cl::Log log;
+    log.ShowBand(true);   // (Settings > You > Chat background)
     std::vector<std::string> said;
     const auto [rows, planned] = cl::PlanBox({}, 0, true);
     CHECK_FALSE(planned.scroll);   // (no history: nothing to scroll, no mark; fix-chat-scroll-0144)
