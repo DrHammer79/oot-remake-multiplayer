@@ -579,7 +579,11 @@ public:
 
     // map_event false: no event of ours, the request waits for the player's
     // own talk or sign (LICHII_COOP_TELEPORT_EVENT=0).
-    explicit Trip(bool map_event = false) : map_event_(map_event) {}
+    // place_name: a scene's name as the notices say it (the game glue gives CoopHud::PlaceName, the game's own names);
+    // none: the scene's name made readable. A notice never says the game's inner map name.
+    using PlaceNamer = std::string (*)(std::string_view scene);
+    explicit Trip(bool map_event = false, PlaceNamer place_name = nullptr)
+        : map_event_(map_event), place_name_(place_name) {}
     bool map_event() const { return map_event_; }
 
     struct Actions {
@@ -640,7 +644,9 @@ private:
     Vec at_{};                    // travelling: the first answer's place, the fallback
     std::uint64_t since_us_ = 0;  // travelling: since the first ask
     std::uint64_t asked_us_ = 0;  // travelling: the last ask
+    std::string Place(std::string_view scene) const;
     bool map_event_ = false;      // the game's map change event carries the trip (else a talk or sign)
+    PlaceNamer place_name_;
     bool same_only_ = false;      // this trip: an answer from another scene ends it (Start's same_scene_only)
     std::uint64_t event_us_ = 0;  // travelling: the last map change event asked
     int event_asks_ = 0;          // travelling: map change events asked in this trip

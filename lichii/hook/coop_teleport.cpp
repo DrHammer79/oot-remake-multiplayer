@@ -14,6 +14,7 @@
 
 #include "coop_boss.h"
 #include "coop_dungeon.h"
+#include "coop_hud_places.h"
 #include "coop_kill_gate.h"
 #include "coop_quests.h"
 #include "coop_rooms.h"
@@ -619,6 +620,10 @@ bool Trip::LoadDue(const Local& local) const {
     return map_event_ && requested_ && !local.loading_banc && LoadReserved(local) && *local.reserved_banc == scene_;
 }
 
+std::string Trip::Place(std::string_view scene) const {
+    return place_name_ != nullptr ? place_name_(scene) : CoopHudPlaces::Name({}, scene);
+}
+
 Trip::Actions Trip::Start(std::uint8_t number, std::string name, const Local& local, std::uint64_t now_us,
                           bool same_scene_only) {
     Actions a;
@@ -670,7 +675,7 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
             a.lines.push_back("teleport: next to " + name_);
         } else {
             a.move = at_;  // they left that scene meanwhile: where they were
-            a.lines.push_back("teleport: " + name_ + " has gone on to " + target.scene +
+            a.lines.push_back("teleport: " + name_ + " has gone on to " + Place(target.scene) +
                               "; you are where they were. Type /teleport again to follow");
         }
         return a;
@@ -688,7 +693,7 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     }
     if (same_only_ && !same) {
         // design-unstuck-row-0143 phase 2: the fall loop's Beside never loads; the asker falls back to its own target
-        a.lines.push_back("teleport: " + name_ + " is in " + target.scene + " now: not moved there");
+        a.lines.push_back("teleport: " + name_ + " is in " + Place(target.scene) + " now: not moved there");
         return a;
     }
     // design-darklink-black-after-win-0144: never between a rematch stage and another scene (the gear swap is the
@@ -703,7 +708,7 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     }
     const auto theirs = AgeOfScene(target.scene);
     if (theirs && local.age && *theirs != *local.age) {
-        a.lines.push_back("teleport: " + name_ + " is in " + target.scene + ", a place for " + AgeName(*theirs) +
+        a.lines.push_back("teleport: " + name_ + " is in " + Place(target.scene) + ", a place for " + AgeName(*theirs) +
                           " Link; yours is " + AgeName(*local.age));
         return a;
     }
@@ -721,7 +726,7 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     }
     const auto start = NearestStart(target.scene, to);
     if (!start) {
-        a.lines.push_back("teleport: " + name_ + " is in " + target.scene +
+        a.lines.push_back("teleport: " + name_ + " is in " + Place(target.scene) +
                           ", a place /teleport cannot load (no start point known there)");
         return a;
     }
@@ -750,7 +755,7 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     a.scene = scene_;
     a.start = start_;
     a.start_event = event_now;  // no event runs here (Accepted refuses during one)
-    a.lines.push_back("teleport: going to " + name_ + " in " + scene_);
+    a.lines.push_back("teleport: going to " + name_ + " in " + Place(scene_));
     if (!map_event_) {
         a.lines.push_back("teleport: talk to someone or read a sign within a minute to go there");
     }
@@ -950,7 +955,7 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
             settle_us_ = 0;  // still loading, or the arrival's own event (running, or still to come)
         } else if (*local.scene != scene_) {
             phase_ = Phase::idle;
-            a.lines.push_back("teleport: stopped: you left " + scene_);
+            a.lines.push_back("teleport: stopped: you left " + Place(scene_));
         } else if (settle_us_ == 0) {
             settle_us_ = now_us;
         } else if (now_us - settle_us_ >= kSettleUs) {
