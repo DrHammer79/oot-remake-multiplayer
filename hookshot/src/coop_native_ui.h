@@ -241,6 +241,10 @@ public:
     // A page Next gave that could not be shown yet: first again, and the banner not busy.
     void PutBack(Shown line);
     bool Busy(std::uint64_t now_ms) const { return now_ms < busy_until_; }
+    // The page on the banner was hidden for `ms` (Banner::Hold): the next one waits as much longer.
+    void Hold(std::uint64_t ms) {
+        if (busy_until_ != 0) busy_until_ += ms;
+    }
     std::size_t waiting() const { return waiting_.size(); }
     // Others' chat lines dropped since the last call (too many waiting, or stale when their turn came): never shown,
     // history only. Our own ("you") and notices are not counted (msg-notice-0131).
@@ -418,11 +422,23 @@ private:
 void HoldBanner(std::string_view text);   // held, or its text changed
 void EndBanner();                         // let go: the banner closes, chat goes on
 std::optional<std::string> HeldBanner();  // the held text, if any
+// trial-hud-look: a timed line (a run's countdown, a wave's start, its result) takes the banner at once, ahead of the
+// pages that wait, and lets go by itself at `until_ms` of the game's clock (CoopGameClock::NowMs: a held game's
+// countdown waits, and so does its line). As notices they waited out each other's 3 to 6 s, and the Trial's "3, 2, 1"
+// showed into wave 1. A new one replaces it. From any thread.
+void CueBanner(std::string_view text, std::uint64_t until_ms);
+void EndCue();
+std::optional<std::string> CuedBanner(std::uint64_t now_ms);   // the timed line, while its time is not over
 // design-host-approval-unanswered P2: which line holds the banner this frame. Down but not out first (when its
-// BannerHold wants it), then a knock (a player asks to join this host), then the enemy-forms strip; none: let go.
-enum class HeldSource { kNone, kDbno, kKnock, kStrip };
-constexpr HeldSource PickHeld(bool dbno_wants, bool knock, bool strip) {
-    return dbno_wants ? HeldSource::kDbno : knock ? HeldSource::kKnock : strip ? HeldSource::kStrip : HeldSource::kNone;
+// BannerHold wants it), then a timed line (seconds long: a knock waits for it), then a knock (a player asks to join
+// this host), then the enemy-forms strip; none: let go.
+enum class HeldSource { kNone, kDbno, kKnock, kStrip, kCue };
+constexpr HeldSource PickHeld(bool dbno_wants, bool knock, bool strip, bool cue = false) {
+    return dbno_wants ? HeldSource::kDbno
+           : cue      ? HeldSource::kCue
+           : knock    ? HeldSource::kKnock
+           : strip    ? HeldSource::kStrip
+                      : HeldSource::kNone;
 }
 // fix-form-swap-screen-0144: the open forms strip's line is held on the banner (top of the screen) only when the native
 // swap screen (coop_form_swap_screen.h, which names the slot under the cursor at the bottom) cannot show: a pack
@@ -481,6 +497,11 @@ public:
     // gives the game's own colour back once the banner is not ours. True while a held line is up or waits for the
     // game's own banner to end (pages wait).
     bool Step(Game& game, TextRing& ring, const std::optional<std::string>& held, std::uint64_t now_ms);
+    // Nobody could see the banner for `ms` (hidden behind a result card, coop_card_cover.h): our page gets that time
+    // back. Before the frame's Step.
+    void Hold(std::uint64_t ms) {
+        if (page_) until_ += ms;
+    }
     bool up() const { return up_; }              // the held line is up
     bool showing() const { return page_; }       // a page of ours is up
     // Any text on the banner: a page, the held line (down, watching, a knock, the forms strip) or the game's own line,

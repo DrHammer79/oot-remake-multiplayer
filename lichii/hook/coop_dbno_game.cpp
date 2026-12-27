@@ -10,6 +10,7 @@
 // - the Life step (Hookshot patch 0007) asks the guard for our Link only.
 
 #include "coop_dbno_game.h"
+#include "coop_deeds.h"
 #include "coop/protocol/scene_place.hpp"
 #include "coop_hallway.h"
 #include "coop_hv_mode.h"
@@ -48,6 +49,7 @@
 #include "coop_teleport_game.h"
 #include "coop_pad_claims.h"  // design-form-buttons-0143 R3-R5a
 #include "coop_rogue_chest.h" // Opening: our Link opens a run's chest
+#include "coop_rogue_effects_make.h"  // BlastShield
 #include "coop_rogue_run.h"   // design-rogue-core P1c: the run's rules
 #include "coop_mod_data.h"    // audit-trial-run-0144 F8: each player's trial_me
 #include "coop_local_net.h"   // design-trial-seats-0145 S3: our seats' numbers and envelopes
@@ -309,6 +311,10 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         const std::uint8_t reviver = was ? was->reviver : 0;
         if (auto line = TheirLine(was, *s, NameOf(client, s->player_number), NameOf(client, reviver))) {
             g.Line(std::move(*line));
+        }
+        if (was && was->state == State::downed && s->state == State::up && reviver != 0 &&
+            reviver == CoopModData::MyNumber()) {
+            ++CoopDeeds::Tally().revives;  // the dungeon report card
         }
         if (!was || was->state != s->state) {
             LOG_INFO(Core, "coop: dbno: P{} is {}", s->player_number, StateName(s->state));
@@ -669,7 +675,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                                                                   CoopEventShield::GateLive().load(std::memory_order_relaxed),
                                                                   held) ||
                                        CoopRogue::TripSafe() || CoopRogueChest::Opening(),
-                                   now_ms);
+                                   now_ms) ||
+                        CoopRogueMake::TheBlastShield().On(CoopPvp::On());  // (an effect bomb at his feet: no tail)
         CoopEventShield::ShieldOn().store(body.shielded, std::memory_order_relaxed);
     }
     body.emitter = g.emitter.load(std::memory_order_acquire);

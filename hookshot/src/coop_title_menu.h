@@ -123,6 +123,7 @@ struct Options {
     std::string chat_key = "T";    // LICHII_COOP_CHAT_KEY
     bool show_players = false;     // LICHII_COOP_SHOW_PLAYERS (the list always shown)
     bool pvp = true;               // pvp (the host's; no line: on, row 309)
+    bool enhance = true;           // enhance = off (the host's: the fights' multiplayer changes; no line: on)
     bool party_wait = true;        // party_wait = off (the host's: wait for the party, docs/party-wait.md; no line: on)
     std::string local_layout;      // local_layout, local_fit (the Local co-op page's Layout and Picture rows;
     std::string local_fit;         // local-coop.ps1 reads them). "": no line, or a word it does not know (tile, fill)
@@ -442,8 +443,10 @@ std::vector<std::string> VpnLines(const std::vector<LanAddress>& vpn, std::uint1
 //   save" until Link is in the game (done).
 // - own saves: race mode is on, so no host's save comes (row 378b): the line says whose save Continue plays, until
 //   Link is in the game or the session ends. Nothing waits.
-// - host none: the host has no save yet. host gone: the session ended while it
-//   waited. done: Link is in the game.
+// - host none: the host has no save yet (until the session ends or Link is in the game). host gone: the session ended
+//   while it waited (until Link is in the game). done: Link is in the game.
+// Ready ends with the session too (CoopSave's HomeFrame puts the game back on its own saves then), and every line ends
+// once this game hosts itself (the host left, the others stayed): no line outlives what it says.
 class SaveWait {
 public:
     static constexpr std::uint64_t kWaitSaveMs = 60000;    // title time with nothing coming, before "late"
@@ -457,9 +460,12 @@ public:
         bool title_up = false;          // the title's menu is up (TitleUp)
         bool in_game = false;           // Link is in the game
         bool session_live = true;       // the co-op session is on (CoopSave::SessionLive)
+        bool hosting = false;           // this game is the session's host now (CoopSave::HostsSession)
     };
 
-    void Start(std::uint64_t now_ms, std::string host);
+    // `rows_wait`: the title's co-op rows wait too (a Join from them). Not for a guest back on the title (A303): Leave
+    // and the other rows stay open to it.
+    void Start(std::uint64_t now_ms, std::string host, bool rows_wait = true);
     void Stop() { phase_ = Phase::kOff; }
     // The host has no save yet (a new game): stop waiting, say so.
     void NoSave() {
@@ -470,11 +476,13 @@ public:
         if (waiting()) phase_ = Phase::kOwnSaves;
     }
     // Waiting with nothing late yet (the title's co-op rows wait).
-    bool active() const { return phase_ == Phase::kWait; }
+    bool active() const { return phase_ == Phase::kWait && rows_wait_; }
     // Step is called: wait, late, chose, ready or own saves.
     bool watching() const {
         return waiting() || phase_ == Phase::kChose || phase_ == Phase::kReady || phase_ == Phase::kOwnSaves;
     }
+    // An end that is said until it is no longer so: host none or host gone. Step is called for it too.
+    bool told() const { return phase_ == Phase::kHostNone || phase_ == Phase::kHostGone; }
     // For the host's save: wait or late.
     bool waiting() const { return phase_ == Phase::kWait || phase_ == Phase::kLate; }
     // The player picked a file on the title while it waited: no line (their choice), until Link is in the game or
@@ -506,6 +514,7 @@ private:
     enum class Phase { kOff, kWait, kLate, kChose, kReady, kDone, kOwnSaves, kHostNone, kHostGone };
     Phase phase_ = Phase::kOff;
     std::string host_;
+    bool rows_wait_ = true;
     std::uint64_t last_ms_ = 0;          // the last look
     std::uint64_t waited_ms_ = 0;        // wait: title time with nothing coming
     std::uint64_t back_ms_ = 0;          // chose: title time since it came back

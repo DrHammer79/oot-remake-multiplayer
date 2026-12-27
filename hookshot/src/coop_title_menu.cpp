@@ -462,6 +462,7 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini, b
     // Row 309: PvP is on by default (no pvp line: on, as the kit's Read-KitServerAccess); a line says on or off.
     const auto pvp_line = IniGet(options_ini, "pvp");
     o.pvp = !pvp_line || On(pvp_line);
+    o.enhance = !Off(IniGet(options_ini, "enhance"));
     o.party_wait = !Off(IniGet(options_ini, "party_wait"));   // (on unless turned off: owner 2026-11-29)
     o.approve_joins = On(IniGet(options_ini, "approve_joins"));
     o.public_approve_joins = !Off(IniGet(options_ini, "public_approve_joins"));
@@ -645,6 +646,7 @@ void Options::Write(std::string& coop_ini, std::string& options_ini) const {
     if (!local_fit.empty() && LocalFitWord(IniGet(o, "local_fit")) != local_fit) {
         o = IniSet(o, "local_fit", local_fit, true);
     }
+    o = enhance ? IniUnset(o, "enhance") : IniSet(o, "enhance", "off", true);   // (on, the default: no line)
     o = party_wait ? IniUnset(o, "party_wait") : IniSet(o, "party_wait", "off", true);   // (on, the default: no line)
     if (On(IniGet(o, "approve_joins")) != approve_joins) {   // (Co-op settings' Approve joins; unchanged: as written)
         o = approve_joins ? IniSet(o, "approve_joins", "on", true) : IniUnset(o, "approve_joins");
@@ -1358,8 +1360,9 @@ std::string RefusedLine(const std::string& reason) {
     return "Your friend's game turned this one away: " + ShortReason(reason) + ".";
 }
 
-void SaveWait::Start(std::uint64_t now_ms, std::string host) {
+void SaveWait::Start(std::uint64_t now_ms, std::string host, bool rows_wait) {
     phase_ = Phase::kWait;
+    rows_wait_ = rows_wait;
     host_ = Trim(host).empty() ? std::string("your friend") : std::string(Trim(host));
     last_ms_ = now_ms;
     waited_ms_ = 0;
@@ -1370,8 +1373,8 @@ SaveWait::Tick SaveWait::Step(std::uint64_t now_ms, const Input& in) {
     Tick t;
     const std::uint64_t dt = std::min<std::uint64_t>(now_ms >= last_ms_ ? now_ms - last_ms_ : 0, kStepGapMs);
     last_ms_ = now_ms;
-    if (in.in_game && watching()) {
-        phase_ = Phase::kDone;   // (Link is in: the host's save, or a file the player chose)
+    if ((in.in_game || in.hosting) && (watching() || told())) {
+        phase_ = Phase::kDone;   // (Link is in: the host's save, or a file the player chose; or no other host's save now)
         return t;
     }
     if (in.session_live) {
@@ -1379,8 +1382,8 @@ SaveWait::Tick SaveWait::Step(std::uint64_t now_ms, const Input& in) {
     } else if (live_seen_ && waiting()) {
         phase_ = Phase::kHostGone;   // (the host dropped before the save came: nothing more comes)
         return t;
-    } else if (live_seen_ && phase_ == Phase::kOwnSaves) {
-        phase_ = Phase::kDone;   // (the race session ended: the line goes with it)
+    } else if (live_seen_ && (phase_ == Phase::kOwnSaves || phase_ == Phase::kReady || phase_ == Phase::kHostNone)) {
+        phase_ = Phase::kDone;   // (the session ended: the line goes with it; the title lists our own saves again)
         return t;
     }
     if (phase_ == Phase::kChose) {
