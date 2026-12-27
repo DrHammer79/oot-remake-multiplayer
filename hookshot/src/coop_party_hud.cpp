@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The other players' hearts on the game's own HUD (coop_party_hud.h).
 #include "coop_party_hud.h"
+#include "coop_pane_alpha.h"
 #include "coop_rogue_hud.h"
 
 #include <algorithm>
@@ -54,10 +55,12 @@ std::string LabelPart(std::size_t index) {
                                                      : std::string("Pa_CoopSelf_0");
 }
 
+}  // namespace
+
 // As the game's pane mover (f_8022a3e0, coop_native_tags.cpp MovePane): x, y at +0x6c, then the layout is told.
-bool MovePane(Game& game, std::uint64_t pane, const std::array<float, 2>& at) {
+bool MovePane(CoopNativeUi::Game& game, std::uint64_t pane, const std::array<float, 2>& at) {
     std::uint32_t flags = 0;
-    if (pane == 0 || !ReadValue(game, pane + addr::kPaneFlags, flags)) return false;
+    if (pane == 0 || !game.Read(pane + addr::kPaneFlags, &flags, sizeof flags)) return false;
     if (!game.Write(pane + addr::kPaneXY, at.data(), sizeof(float) * 2)) return false;
     if ((flags & (1u << 20)) == 0) return true;
     std::uint32_t word[2] = {};
@@ -70,8 +73,6 @@ bool MovePane(Game& game, std::uint64_t pane, const std::array<float, 2>& at) {
     }
     return game.Call(game.At(addr::kPaneMarkB), {pane, 0, 0, 0, 0}).has_value();
 }
-
-}  // namespace
 
 Plan PlanHearts(const std::vector<int>& quarters) {
     Plan p;
@@ -332,7 +333,7 @@ bool Hud::Find(Game& game, std::uint64_t layout, std::vector<std::string>* log) 
     gauges_ = {};
     glows_ = {};
     labels_ = {};
-    back_ = {}, foe_back_ = {};
+    foe_back_ = {};
     // Enemy hearts lit may still be: the same layout can come back after a load. Put out by the next Step, foe or not.
     foe_left_ = foe_left_ || foe_lit_;
     foe_looked_ = foe_found_ = foe_lit_ = false;   // (the enemy hearts' set: looked for at the first foe on this layout)
@@ -392,7 +393,9 @@ bool Hud::Find(Game& game, std::uint64_t layout, std::vector<std::string>* log) 
     if (!keep) Drop(game);
     gauge_part_ = parent_ = 0;
     source_at_ = {};
+    own_hearts_ = 0;   // (own_hearts_alpha_ is kept: the same layout can come back after a load with the row still out)
     if (const std::uint64_t src = pane("Pa_HeartGauge_00"); src != 0) {
+        own_hearts_ = src;
         ReadValue(game, src + addr::kPartLayout, gauge_part_);
         game.Read(src + addr::kPaneXY, source_at_.data(), sizeof(float) * 2);
         parent_ = pane("N_ScaleL_00");
@@ -461,7 +464,6 @@ bool Hud::Find(Game& game, std::uint64_t layout, std::vector<std::string>* log) 
     }
     all = slots_ > 0;
     labels_[kMore].pane = pane(LabelPart(kMore));
-    FindBack(game, back_, "Pa_CoopBack_0");
     labels_[kSelf].pane = pane(LabelPart(kSelf));   // (an older pack without it: no own line, the hearts still show)
     // The run-time slots' name lines, made as their hearts are: the pack's line of the game's text (PaEnemyLocation_00);
     // without the pack the game's own line of the same two text panes, the pause menu's category title (MenuOverlay_00's
@@ -751,6 +753,7 @@ void Hud::Light(Game& game, std::uint64_t pane, Lit& lit, float& alpha, float wa
     if (lit.vis == 2 && steps_ > lit.primed) lit.vis = 1;
     if (want > 0.0f && lit.vis == 1) {
         Alpha(game, pane, alpha, want);
+        CoopPaneAlpha::Refresh(game, game.At(0), pane);   // (A277: lit while the HUD still faded in)
         return;
     }
     Alpha(game, pane, alpha, 0.0f);   // (out, or not calculated yet)
@@ -812,7 +815,7 @@ void Hud::SetLabel(Game& game, std::size_t index, const std::string& line, float
     if (l.pane == 0) return;
     // Fitted each frame (cheap: one Width unless cut), so a font measured after the line was first set counts too.
     const std::string text = FitLabel(line, LabelRoom(frame_));
-    if (!centre) {   // (a centred line, the foe's, is not in the tags' keep-out box: covered() unchanged)
+    if (!centre) {   // (a centred line, the foe's, is not in covered(): foe_covered() has it)
         cover_right_ = std::max(cover_right_, kLabelLeft + static_cast<float>(CoopNativeUi::Width(text)) * kLabelEm / 100.0f);
     }
     const std::array<float, 2> at{centre ? *centre : LabelX(text), y};
@@ -1274,6 +1277,14 @@ void Hud::StepFoe(Game& game, const Foe& foe, std::uint64_t now_ms, std::vector<
         const float half = static_cast<float>(CoopNativeUi::Width(text)) * kLabelEm / 200.0f, x = left + row / 2.0f;
         SetBack(game, foe_back_, BackingFor(x - half, x + half, top - kLabelHeight, top));
     }
+    if (hearts > 0) {   // (what the rows and the line take, parent units to the canvas: covered()'s way)
+        const float row = kStepX * static_cast<float>(std::min(hearts, kPerRow)), middle = left + row / 2.0f;
+        const float half = std::max(row, static_cast<float>(CoopNativeUi::Width(text)) * kLabelEm / 100.0f) / 2.0f;
+        const float high = text.empty() ? top - kLabelHeight : top;
+        const float low = HeartAt(top, hearts - 1)[1] - kStepY / 2.0f;
+        foe_covered_ = Covered{frame_.left + (middle - half) * frame_.scale_x, frame_.left + (middle + half) * frame_.scale_x,
+                               frame_.top + low * frame_.scale_y, frame_.top + high * frame_.scale_y};
+    }
     // (the glow keyed by the target: another enemy starts at rest; no part-heart log lines, the probe logs its life)
     ShowHearts(game, kFoe, foe.hearts, "(foe " + std::to_string(foe.id) + ")", top, left + kStepX / 2.0f - kFirstX, 1.0f,
                false, now_ms, nullptr);
@@ -1283,6 +1294,7 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
                std::vector<std::string>* log, std::uint64_t now_ms, const std::string& own, const Foe* foe) {
     ++steps_, now_ms_ = now_ms;   // (row 411: the line slots' clock; now_ms 0: the steps alone)
     covered_.reset();
+    foe_covered_.reset();
     cover_right_ = 0.0f;
     foe_shown_ = false;
     // The status screen is called into only while it is live (CoopNativeUi::ScreenLive, party-hud-crash-c126): not
@@ -1300,10 +1312,24 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
     const std::uint64_t layout = CoopNativeUi::ScreenLayout(game, screen);
     if (layout == 0) {
         layout_ = 0;   // (the HUD is gone: its panes with it; found again when it is back)
+        own_hearts_ = 0;
         native_ = false;
         return false;
     }
     if (layout != layout_ && !Find(game, layout, log)) return false;
+    if (own_hearts_ != 0) {
+        // The game's own pane: the game may set its alpha back (seen after a warp), so put out again each frame while
+        // hidden, and lit once when that ends (a load between the two or not).
+        if (hide_own_) own_hearts_alpha_ = -1.0f;
+        Alpha(game, own_hearts_, own_hearts_alpha_, hide_own_ ? 0.0f : 1.0f);
+        // Its visible flag too: we run after the layout's calc and before its draw, so an alpha the game sets in its calc
+        // (seen lit in the first frames after a warp) is drawn whatever we set here, a hidden pane is not. Not row 434's
+        // stale place: it was calculated where it belongs before it was hidden.
+        if (hide_own_ || own_hearts_hidden_) {
+            const bool done = game.Call(game.At(addr::kPaneShow), {own_hearts_, hide_own_ ? 0u : 1u, 0, 0, 0}).has_value();
+            if (hide_own_ || done) own_hearts_hidden_ = hide_own_;
+        }
+    }
     if (!native_) return false;
     const bool own_shown = !own.empty() && !blocks.empty();
     // Row 326: N_ScaleL_00's frame as Longshot placed it for the picture's shape (moved to the corner of a narrower one)
@@ -1414,9 +1440,6 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
     if (cover_right_ > 0.0f && top < first_top) {   // (tag-hud-0130: something shown; parent units to the canvas)
         covered_ = Covered{frame_.left, frame_.left + cover_right_ * frame_.scale_x, frame_.top + top * frame_.scale_y,
                            frame_.top + first_top * frame_.scale_y};
-        SetBack(game, back_, BackingFor(kLabelLeft, cover_right_, top, first_top));
-    } else {
-        SetBack(game, back_, std::nullopt);
     }
     if (log && primed_ > 0 && !said_primed_) {   // (row 434: an older pack, once per layout)
         said_primed_ = true;

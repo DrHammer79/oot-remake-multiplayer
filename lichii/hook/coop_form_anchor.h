@@ -740,6 +740,13 @@ inline constexpr std::uint64_t kSensorObjectBit = 1ull << 0;  // LayerSensorColl
 inline bool IsTgtSensor(std::optional<std::uint32_t> layer, std::uint64_t mask) {
     return layer && *layer == addr::kLayerPlayer && (mask & kSensorAttackBits) != 0;
 }
+// A402 (a spirit walked and flew through the Deku Tree's way out, nothing loaded): exits and areas see Link by
+// Player_ForArea, and our no-hit drops it from every pair (above). While a Heroes vs Villains spirit flies, his sensors
+// on layer Player whose mask holds no attack layer keep their hit: no attack can touch them. A mask unread, 0 or with an
+// attack layer: no-hit as before. Not under a form or a possession (they keep today's rule).
+inline bool IsAreaSensor(std::optional<std::uint32_t> layer, std::uint64_t mask) {
+    return layer && *layer == addr::kLayerPlayer && mask != 0 && (mask & kSensorAttackBits) == 0;
+}
 class TgtOpen {
 public:
     static constexpr int kMaxReasks = 4;  // the game put an attack layer back this often in a spell: failed
@@ -839,7 +846,8 @@ public:
     // as under a form (Hide), with no placing; false: shown again (Show). `free` (with `hide`; fix-hv-spirit-415-0141):
     // his controller in the game's Free move state too, as under a form (MoveState: asked again when the game changes
     // it, given back to the ground when the spirit ends), so neither the ground state's snap nor a fall owns his
-    // height and the flight's speed (X up, B down) is his. Next then gives its calls.
+    // height and the flight's speed (X up, B down) is his; and his area sensors keep their hit (IsAreaSensor), so exits
+    // and areas see him. Next then gives its calls.
     void BeginHidden(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t link, bool hide, bool free = false);
     // The next game call this frame (none: nothing more this frame).
     std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest);
@@ -1074,6 +1082,8 @@ private:
     Gap gap_;
     bool hidden_ = false;
     bool spirit_free_ = false;  // BeginHidden's `free` this frame (fix-hv-spirit-415-0141)
+    bool area_open_set_ = false, area_open_ = false;  // A402: his area sensors keep their hit (the next / this Begin)
+    std::string area_said_;                           // the last "area sensors" line (said when it changes)
     int frees_ = 0;  // Free asks made (logged: the first few; more than one a spell = the game set it back)
     // fix-hv-link-never-shown-0143 (line L3): frames this spell whose model bits the game had set again while we held
     // Link hidden (hidden again that frame; logged: the first few, the count on "anchor: off").

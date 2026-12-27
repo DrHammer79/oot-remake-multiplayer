@@ -225,7 +225,10 @@ public:
     void SetBodies(bool on);
 
     // now_ms: when (a kept record's prepare put in our first list is timed by it).
-    void Publish(std::span<const Member> members, std::uint64_t now_ms = 0);
+    // `leaving`: copies no longer listed whose actor is still in the game (a player's shield on a body not shown any
+    // more): what they hold prepared goes back as at a session's end.
+    void Publish(std::span<const Member> members, std::uint64_t now_ms = 0,
+                 std::span<const std::uint64_t> leaving = {});
     // boss-3p G2: the session ended with our game still in its scene. Each copy part is made ours as a hand-over to
     // us would (Restart): a record our own AI's Prepare node holds is kept for it, every other record prepared for
     // the old owner goes back by the game's own sleep (awake for good, they used up the part's records: our own AI
@@ -247,6 +250,13 @@ public:
     std::optional<Shots> OwnerShots(std::uint64_t actor, std::uint64_t now_ms) const;
     // Ours: the bodies of its newest shots (nothing: none to send).
     std::optional<Bodies> OwnerBodies(std::uint64_t actor, std::uint64_t now_ms) const;
+    // A copy's record for the owner's record `index` of `key` (nothing: not a copy's, or not known).
+    std::optional<std::int32_t> LocalRecord(std::uint64_t actor, std::uint32_t key, std::int32_t index) const;
+    // Ours: a shot that ended with no sleep call (Shields: a player's reflected beam), listed as a sleep.
+    void ShotOver(std::uint64_t actor, std::uint32_t key, std::int32_t index, std::uint64_t now_ms);
+    // A copy's: its owner sends no list any more. Nothing queued is made, what we hold prepared goes back. Calc
+    // thread, between frames (no call of ours in flight).
+    void OwnerGone(std::uint64_t actor);
     // A copy's: the owner's list from its samples, then the bodies that came (joined by seq, in any order).
     void Receive(std::uint64_t actor, const Shots& shots);
     void ReceiveBodies(std::uint64_t actor, const Bodies& bodies);
@@ -293,6 +303,11 @@ public:
     // fix-shield-nut-r3-0152: the copy whose guard shot `ball` is (0: a boss's, an enemy of ours, a
     // Scrub Brother's, not known).
     std::uint64_t GuardCopyOf(CoopPuppet::Guest& guest, std::uint64_t ball) const;
+    // fix-rally-ball-waits-for-player-0152, the owner: another game says the ball of `r` ended there with no return
+    // (rally_over) -> our ball of that shoot. 0: it is another shoot's, or it was sent back already.
+    std::uint64_t OverBall(CoopPuppet::Guest& guest, std::uint64_t actor, const coop::protocol::RallyReturn& r) const;
+    // A ball of record `index` of `key` of `actor` is in flight now (shot or sent back).
+    static bool Flies(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint32_t key, std::int32_t index);
     // fix-rally-ball-dies-on-copy-0152: the shot actor in record `index` of `key` of our boss `actor` (0: none).
     static std::uint64_t BallOf(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint32_t key, std::int32_t index);
     // Our Link sent back `ball` (the walk: its Shootable state went to Reflected, or our Link's hit is in its lists).
@@ -305,6 +320,8 @@ public:
     struct Return {
         std::uint64_t actor = 0;
         coop::protocol::RallyReturn rally;
+        bool over = false;       // fix-rally-ball-waits-for-player-0152: not sent back: the ball ended here (SayOver)
+        std::uint64_t ball = 0;  // (over) the shot actor: the caller says it for a rally ball only
     };
     std::vector<Return> TakeReturns();
     // The owner: held returns the game never let us end (kHeldKeepMs): the ball flies on, so the shoot may be returned
@@ -381,6 +398,7 @@ private:
         std::deque<Todo> queue;
         std::deque<Todo> parked;              // a copy: owner's shoots waiting for our own AI's shoot to carry them
         IndexMap records;                     // a copy: the owner's records -> ours
+        IndexMap shot_before;                 // a copy: those shot before the owner's list began again (its sleep ends them)
         std::map<RecordKey, Held> held;       // prepared for the owner and not shot yet -> our record
         std::set<std::int32_t> given;         // records of `held` already answered to our own AI's prepare
         std::set<RecordKey> own_open;         // ours: (key, record) our own AI prepared and has not shot or slept
@@ -397,6 +415,7 @@ private:
         // fix-rally-ball-origin-0152: a copy: where a ball that flies here was last seen at our boss (KeepPlaces).
         std::map<RecordKey, std::array<float, 3>> last_place;
         std::map<RecordKey, Returned> returned;        // the owner: returns made; a copy: returns said
+        std::map<RecordKey, std::uint32_t> over_said;  // a copy: the shoot whose end here was looked at (SayOver)
         bool leftover = false;  // boss-3p G2: the session ended: only its put-backs are left to make (EndSession)
     };
     // fix-phantom-only-flies-r4-0152: the record's state when no ball of it flies (asleep 0 or prepared 1, read from
@@ -412,6 +431,9 @@ private:
     // prepares, for our first list (Publish adds them after the list is emptied).
     std::vector<Shot> Restart(Entry& e, Role next);  // (mutex_ held)
     void EraseHeld(Entry& e, RecordKey record);      // shot or slept (mutex_ held)
+    // Our game refused the owner's shoot, made by us or carried by our own AI: the record stays prepared, so it stays
+    // held and a restart puts it back (its body stayed for good). Not prepared again if our game puts it back itself.
+    void ShootRefused(Entry& e, RecordKey record);   // (mutex_ held)
     // boss-3p G3 (mutex_ held): a copy's orphans each Step (taken by the owner's prepare, or put back unclaimed).
     void TakeOrphans(Entry& e, std::uint64_t now_ms);
     void PutBackOrphan(Entry& e, const Orphan& o);
@@ -430,6 +452,9 @@ private:
     // (late against the owner's) still has a place on its line: his root is 2 m under it, and a leg shot from there
     // goes into the floor before the player.
     void KeepPlaces(CoopPuppet::Guest& guest, Entry& e);
+    // fix-rally-ball-waits-for-player-0152 (mutex_ held): once a frame, a copy: a shot of the owner's that flies here no
+    // more and that nobody sent back is over (it hit our Link, or missed): listed once for the owner (TakeReturns).
+    void SayOver(CoopPuppet::Guest& guest, Entry& e);
     bool AskAgain(Entry& e, Todo t, std::uint64_t now_ms, bool front_in_flight);
     // Row 2297 (mutex_ held): once a frame, a copy: the shot that keeps a refused prepare's key full is put to sleep.
     void EndOldShot(CoopPuppet::Guest& guest, Entry& e, std::uint64_t now_ms);

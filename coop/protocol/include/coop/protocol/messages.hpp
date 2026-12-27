@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <variant>
 #include <vector>
 
@@ -56,7 +57,8 @@ enum class MessageType : std::uint16_t {
   player_pose = 26,
   time_of_day = 27,
   grass_cut = 28,
-  object_group = 29,  // 30, 31: kept for enemy ownership
+  object_group = 29,
+  object_pose = 30,  // protocol 32: a boss's bones (31: kept for enemy ownership)
   world_break = 32,
   world_move = 33,
   world_place = 34,
@@ -121,6 +123,7 @@ enum class MessageType : std::uint16_t {
   link_sound = 500,  // 500 to 509: the other Links' sounds (docs/protocol.md, "Link sounds")
   link_effect = 501,  // the other Links' effects (row 310; docs/protocol.md, "Link effects")
   enemy_sound = 502,  // build-sync-net-lanes-0144: a shared enemy's sound, by its owner (docs/protocol.md, "Enemy sounds")
+  rogue_wave = 503,  // an element sword's wave (docs/protocol.md, "Sword waves"; 504 to 509 kept)
   boss_scene = 520,  // 520 to 524: boss intro and death cutscenes (docs/protocol.md, "Boss cutscenes")
   boss_heart = 521,
   boss_alive = 522,
@@ -173,6 +176,9 @@ enum class MessageType : std::uint16_t {
   steam_path = 669,
   mirror_body = 670,  // 670 to 674: the other players' Dark Links (docs/protocol.md, "Mirror bodies"; 671 to 674 kept)
   report_offer = 675,  // 675 to 679: problem reports from the game (docs/protocol.md, "Problem reports together", protocol 31; 676 to 679 kept)
+  enhance_mode = 680,   // 680 to 684: the fights' multiplayer changes (docs/protocol.md, "Multiplayer fights"; 683 and 684 kept)
+  enhance_fight = 681,
+  boss_ring = 682,
 };
 
 using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
@@ -200,7 +206,7 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              HvReady, HvPreflight, HvSetup, GrabState, EventRing, EnemySound,
                              PeerOffer, PeerLink, PeerEnd, SteamHere, SteamPath, MirrorBody,
                              LobbyBans, LobbyBanEdit, MaliceState, RaiseAsk, SaveOffer, SaveOfferAnswer, KillOwed,
-                             ReportOffer>;
+                             ReportOffer, RogueWave, ObjectPose, EnhanceMode, EnhanceFight, BossRing>;
 
 MessageType type_of(const Message& message);
 // A message type's name as docs/protocol.md writes it (PLAYER_POSE); "type N" for a number this build does not name.
@@ -234,8 +240,8 @@ std::uint8_t channel_of(MessageType type);
 // every player's samples and poses, channel 4 every object's samples: one reorder cost some other stream its sample.
 // True only for a type whose every receiver places a message by its own stamp or drops one older than the newest it
 // took (late_stamp), so a late one is never taken as the newest: presence (server time + sequence), the object copies
-// (epoch + time), the pose tracks, the platform clocks (server time), voice (its jitter buffer by sequence), and the
-// server's own state for PLAYER_SAMPLE and OBJECT_SAMPLE. NAVI_SAMPLE, LIFT_PLACE, PLAYER_INPUT, PLAYER_RIDE,
+// (epoch + time), the pose tracks (a player's and a boss's), the platform clocks (server time), voice (its jitter buffer by sequence), the
+// players' Navis (event time), and the server's own state for PLAYER_SAMPLE and OBJECT_SAMPLE. LIFT_PLACE, PLAYER_INPUT, PLAYER_RIDE,
 // MIRROR_BODY, FORM_MOVES, LOCAL_SAMPLE, WORLD_MOVE, PLATFORM_COUNTER stay sequenced (no such receiver check yet).
 // Flip a type here and nowhere else; no protocol change (the flag is per packet, an older receiver takes it).
 constexpr bool order_free(MessageType type) {
@@ -243,8 +249,10 @@ constexpr bool order_free(MessageType type) {
     case MessageType::player_sample:
     case MessageType::player_pose:
     case MessageType::object_sample:
+    case MessageType::object_pose:
     case MessageType::platform_clock:
     case MessageType::voice_frame:
+    case MessageType::navi_sample:
       return true;
     default:
       return false;
@@ -252,20 +260,44 @@ constexpr bool order_free(MessageType type) {
 }
 
 // fix-late-stamp-title-0152: the stamp of a stream's message whose receivers tell a late one by the stamp alone (no
-// sequence to say it was sent later: OBJECT_SAMPLE, PLATFORM_CLOCK, PLATFORM_COUNTER, a PLAYER_POSE that is not Link's
-// body); nullopt for any other message, and for one with no stamp. A sender whose server time stepped back would have these dropped.
+// sequence to say it was sent later: OBJECT_SAMPLE, PLATFORM_CLOCK, PLATFORM_COUNTER, NAVI_SAMPLE, a PLAYER_POSE that is
+// not Link's body); nullopt for any other message, and for one with no stamp. A sender whose server time stepped back would have these dropped.
 inline std::optional<std::uint64_t> stamp_only(const Message& message) {
   std::uint64_t stamp = 0;
   if (const auto* object = std::get_if<ObjectSample>(&message)) {
     stamp = object->state.time.server_time_us;
+  } else if (const auto* bones = std::get_if<ObjectPose>(&message)) {
+    stamp = bones->time.server_time_us;
   } else if (const auto* platform = std::get_if<PlatformClock>(&message)) {
     stamp = platform->server_time_us;
   } else if (const auto* counter = std::get_if<PlatformCounter>(&message)) {
     stamp = counter->server_time_us;
+  } else if (const auto* navi = std::get_if<NaviSample>(&message)) {
+    stamp = navi->time_us;
   } else if (const auto* pose = std::get_if<PlayerPose>(&message); pose != nullptr && pose->time.sequence == 0) {
     stamp = pose->time.server_time_us;
   }
   return stamp != 0 ? std::optional(stamp) : std::nullopt;
+}
+
+// design-sync-all-0152 SW: the event time a message carries (kEventTimeRangeUs, base.hpp); nullptr for a type without one.
+inline std::uint64_t* event_time(Message& message) {
+  return std::visit(
+      []<class T>([[maybe_unused]] T& m) -> std::uint64_t* {
+        if constexpr (std::is_same_v<T, NaviSample> || std::is_same_v<T, LinkSound> || std::is_same_v<T, LinkEffect> ||
+                      std::is_same_v<T, RogueWave> || std::is_same_v<T, WorldBreak> || std::is_same_v<T, WorldHit> ||
+                      std::is_same_v<T, GrassCut> || std::is_same_v<T, DoorPlay> || std::is_same_v<T, EnemySound>) {
+          return &m.time_us;
+        } else {
+          return nullptr;
+        }
+      },
+      message);
+}
+// An event as its sender's game sends it: with the server time of the frame it was read in.
+inline Message stamped(Message message, std::uint64_t server_time_us) {
+  if (std::uint64_t* time = event_time(message)) *time = server_time_us;
+  return message;
 }
 
 // Whether a message of this type may arrive on this channel. False for a type

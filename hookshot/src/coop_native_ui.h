@@ -20,6 +20,7 @@
 // tests/hookshot/native_ui_test.cpp runs them on a pretend game.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -196,6 +197,13 @@ struct ChatIn {            // CoopHook::ChatLine, without the hook (a notice alr
     // design-chat-global-private-0143 P3: a private line (CoopChat::Channel::whisper), and one we wrote ("you -> ...")
     bool whisper = false;
     bool mine = false;
+    bool keep = false;         // who won (CoopHvSide::EndLine): not stale before kKeepMs, nor pushed out by later lines
+    bool hold = false;         // the match's loss line: also waits for free play (Next's `hold`)
+    // Lines of one topic (0: none) that the next set of it makes wrong (CoopHvSide::OwnSideLine): `fresh` begins a set,
+    // and the pages of that topic still waiting go; one on the banner makes way.
+    std::uint8_t topic = 0;
+    bool fresh = false;
+    bool quiet = false;        // a notice for the chat's history only, never the banner (CoopHvSide::MatchLine)
     bool held = false;   // CoopDbno::BannerUse::held: the held line says it, so it is no page (Update's `take`)
 };
 
@@ -207,6 +215,9 @@ struct Shown {
     float seconds = 0.0f;       // how long the banner shows it
     std::uint64_t came_ms = 0;  // when it came (ChatFeed)
     std::uint32_t colour = 0;   // the speaker's, 0xRRGGBB; 0: the game's own
+    bool keep = false;          // ChatIn's
+    bool hold = false;          // ChatIn's
+    std::uint8_t topic = 0;     // ChatIn's
 };
 
 // The page as the banner's line: "speaker: text", or the text alone.
@@ -222,6 +233,7 @@ public:
     static constexpr std::size_t kWaiting = 16;
     static constexpr std::uint64_t kSameMs = 500;
     static constexpr std::uint64_t kStaleMs = 20000;
+    static constexpr std::uint64_t kKeepMs = 300000;   // a ChatIn::keep line's own stale time (a Game Over left standing)
     // A line that came longer ago than this is never taken as new (its seen mark is forgotten; the hook still serves
     // its last lines at any age).
     static constexpr std::uint64_t kForgetMs = 10 * kStaleMs;
@@ -234,13 +246,19 @@ public:
     using Take = std::function<bool(const ChatIn&)>;
     void Update(const std::vector<ChatIn>& lines, std::uint64_t now_ms, const Take& take = {});
     // The next page to show once the banner is free at `now_ms`; it is then busy for that page's seconds.
-    std::optional<Shown> Next(std::uint64_t now_ms);
+    // `hold`: a ChatIn::hold line stays where it is and the lines after it go on (the Game Over is up: unread there).
+    std::optional<Shown> Next(std::uint64_t now_ms, bool hold = false);
+    bool Holds() const { return std::any_of(waiting_.begin(), waiting_.end(), [](const Shown& s) { return s.hold; }); }
     // chat-box-340 (H): these lines again from `now_ms`, in place of what waits, whether seen or not (the last few
     // of the history, asked for).
     void Again(const std::vector<ChatIn>& lines, std::uint64_t now_ms);
     // A page Next gave that could not be shown yet: first again, and the banner not busy.
     void PutBack(Shown line);
     bool Busy(std::uint64_t now_ms) const { return now_ms < busy_until_; }
+    // The page on the banner was hidden for `ms` (Banner::Hold): the next one waits as much longer.
+    void Hold(std::uint64_t ms) {
+        if (busy_until_ != 0) busy_until_ += ms;
+    }
     std::size_t waiting() const { return waiting_.size(); }
     // Others' chat lines dropped since the last call (too many waiting, or stale when their turn came): never shown,
     // history only. Our own ("you") and notices are not counted (msg-notice-0131).
@@ -254,6 +272,7 @@ private:
     std::set<std::pair<std::string, std::uint64_t>> seen_;
     std::deque<Shown> waiting_;
     std::uint64_t busy_until_ = 0;
+    std::uint8_t showing_ = 0;   // the topic of the page Next gave last
     bool primed_ = false;  // the lines there before the first Update are not shown again
     bool talk_ = false;
     std::size_t dropped_ = 0;
@@ -401,7 +420,9 @@ std::uint64_t PaneTextBox(Game& game, std::uint64_t screen, std::uint64_t pane_n
 class TextTint {
 public:
     bool Set(Game& game, const TextRing& ring, std::uint64_t screen, std::uint64_t pane_name, std::uint32_t rgb);
-    bool Restore(Game& game, const TextRing& ring);
+    // The game's own colours again, only on a box that is still the screen's own. No screen (the title, a load): the
+    // box may be freed, so nothing is written and it stays tinted(): asked again once the screen is back.
+    bool Restore(Game& game, const TextRing& ring, std::uint64_t screen, std::uint64_t pane_name);
     bool tinted() const { return tinted_; }
 
 private:
@@ -418,11 +439,23 @@ private:
 void HoldBanner(std::string_view text);   // held, or its text changed
 void EndBanner();                         // let go: the banner closes, chat goes on
 std::optional<std::string> HeldBanner();  // the held text, if any
+// trial-hud-look: a timed line (a run's countdown, a wave's start, its result) takes the banner at once, ahead of the
+// pages that wait, and lets go by itself at `until_ms` of the game's clock (CoopGameClock::NowMs: a held game's
+// countdown waits, and so does its line). As notices they waited out each other's 3 to 6 s, and the Trial's "3, 2, 1"
+// showed into wave 1. A new one replaces it. From any thread.
+void CueBanner(std::string_view text, std::uint64_t until_ms);
+void EndCue();
+std::optional<std::string> CuedBanner(std::uint64_t now_ms);   // the timed line, while its time is not over
 // design-host-approval-unanswered P2: which line holds the banner this frame. Down but not out first (when its
-// BannerHold wants it), then a knock (a player asks to join this host), then the enemy-forms strip; none: let go.
-enum class HeldSource { kNone, kDbno, kKnock, kStrip };
-constexpr HeldSource PickHeld(bool dbno_wants, bool knock, bool strip) {
-    return dbno_wants ? HeldSource::kDbno : knock ? HeldSource::kKnock : strip ? HeldSource::kStrip : HeldSource::kNone;
+// BannerHold wants it), then a timed line (seconds long: a knock waits for it), then a knock (a player asks to join
+// this host), then the enemy-forms strip; none: let go.
+enum class HeldSource { kNone, kDbno, kKnock, kStrip, kCue };
+constexpr HeldSource PickHeld(bool dbno_wants, bool knock, bool strip, bool cue = false) {
+    return dbno_wants ? HeldSource::kDbno
+           : cue      ? HeldSource::kCue
+           : knock    ? HeldSource::kKnock
+           : strip    ? HeldSource::kStrip
+                      : HeldSource::kNone;
 }
 // fix-form-swap-screen-0144: the open forms strip's line is held on the banner (top of the screen) only when the native
 // swap screen (coop_form_swap_screen.h, which names the slot under the cursor at the bottom) cannot show: a pack
@@ -481,6 +514,11 @@ public:
     // gives the game's own colour back once the banner is not ours. True while a held line is up or waits for the
     // game's own banner to end (pages wait).
     bool Step(Game& game, TextRing& ring, const std::optional<std::string>& held, std::uint64_t now_ms);
+    // Nobody could see the banner for `ms` (hidden behind a result card, coop_card_cover.h): our page gets that time
+    // back. Before the frame's Step.
+    void Hold(std::uint64_t ms) {
+        if (page_) until_ += ms;
+    }
     bool up() const { return up_; }              // the held line is up
     bool showing() const { return page_; }       // a page of ours is up
     // Any text on the banner: a page, the held line (down, watching, a knock, the forms strip) or the game's own line,
@@ -576,6 +614,7 @@ public:
 
 private:
     bool page_ = false;
+    bool left_open_ = false;   // a page of ours was up when a load took the window: still to be shut
     std::uint64_t ours_ = 0;   // T_Message_00's text pointer after our last set
     std::uint64_t since_ = 0, until_ = 0;
     TextTint tint_;            // the name plate's colour

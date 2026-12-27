@@ -194,6 +194,8 @@ struct Local {
     std::vector<Place> others_at;
     // boss-door-2: the asks our save has played already (PlayedAsks; HeldAsks' layout): never held.
     std::uint32_t played_asks = 0;
+    // hv-spirit-all-doors: as CoopBoss::Local::lone_villain: our Link is in no fight, wherever he is.
+    bool lone_villain = false;
 };
 
 // One of our game's own event requests since the last tick.
@@ -261,9 +263,29 @@ std::atomic<std::uint32_t>& HeldAsks();
 // asked again by name, and the requester drops a played name (Requester::Expire): the starter got no boss. Without the
 // asks that go through a boss's own performer (StarterBody): those are never dropped.
 std::uint32_t PlayedAsks(const std::function<bool(std::string_view)>& played);
+// hv-spirit-all-doors: the boss rows (bit b) whose room we, a Villain, are in the scene of with no Hero past its door
+// (CoopHvSpiritGame::Frame's): RefuseAsk refuses their intro asks, so a spirit alone in there starts nothing. The room
+// asks again; the glue keeps those refused asks from the Director (DropLoneAsks), which would start the fight for them.
+std::atomic<std::uint32_t>& LoneRooms();
+bool LoneAsk(std::string_view name, std::uint32_t rooms);
+// Whether Ganondorf's intro or fight is on in the area as of the last Tick (Director::phase of his row, the glue's).
+std::atomic<bool>& HallFight();
+// `rooms`: LoneRooms now and at the last Tick (an ask refused just before a Hero came in).
+void DropLoneAsks(std::vector<Request>& ours, std::uint32_t rooms);
 // Whether our game's ask of `name` is refused now: the death (flow or setting) of a boss in RefusedDeaths,
 // or the intro of a fight our game is in already.
 bool RefuseAsk(std::string_view name);
+// A402: `name` is a story scene's ask (docs/heroes-villains.md: a Villain changes no story flag): a Dm_ cutscene or a
+// story setting of another name. Never an arrival, an exit, a warp or another system scene, and never a boss's own
+// (those have their rules above).
+bool StoryName(std::string_view name);
+// Whether `name` is a story scene the game asks on the player's own arrival in a map (coop_story_requests.inc, "own"):
+// one refused is said as such in the log, as nobody has seen yet whether the arrival then ends well.
+bool ArrivalStory(std::string_view name);
+// Whether our game's ask of `name` is refused now because we are a spirit (CoopLiveEvents::TheSpiritStory). Not while
+// the event manager is busy (CoopLiveEvents::ManagerBusy): the event it waits for ends the loading picture, a running
+// event goes on to its next part by an ask, and the game itself refuses any other ask then. Asked once per request.
+bool RefuseStory(std::string_view name, bool manager_busy);
 // fix-phantom-intro-replay-0152: the "the game asked the event" lines. A room whose ask is refused asks again every
 // frame (18,229 lines in 6 minutes): an event's refusal is said once, and again only when who refused it changed
 // (`by_us`: RefuseAsk) or the event was taken in between. A taken ask is always said. One caller thread.
@@ -277,6 +299,7 @@ private:
 // fix-ganon-p2-starter-0144 P1: the boss body whose performer must ask `setting` in our game, as the boss's own
 // StartEvent does (its flow finds an anchor through the starter's links; by name alone it waits there, black):
 // GetMasterSword -> Enemy_DungeonBoss_Ganon; BossDie_2 and BossBind0 -> Enemy_DungeonBoss_Ganon_SecondHalfBattle.
+// guest-black-0153: the eight room bosses' death settings too (EventPlayerWarpToStarterLinkAnchor, IsWaitEnd).
 // Empty: any other setting, asked as before.
 std::string_view StarterBody(std::string_view setting);
 // fix-held-intro-asker-0153: the place of the room's EventRequestActor that asks `setting`, a boss's own appear setting
@@ -351,6 +374,9 @@ public:
     Actions Tick(const Local& local, const std::vector<Request>& ours, std::uint64_t now_us);
     // Disconnected: every fight forgotten (a new session starts again).
     void Reset();
+    // guest-black-0153: our ask of a room boss's own death setting was dropped before it reached the game (its
+    // performer gone, or busy too long): as a refused one, its death flow alone, once (WaitForLost).
+    void Lost(std::string_view name);
     // design-boss-door-entry-0142: where our game has not made the boss, its rooms in CoopBossDoor::RowFor take our
     // Link in through the door's own event. Off by default (boss-door-2): that event, asked by us, led Link away from
     // the door in every logged run and held him; the player's own A at the door leads in. Off: the walk-in line.
@@ -519,6 +545,7 @@ private:
         // or that wait (once a fight: a held ask is refused every frame); refused asks of it seen (lines bounded).
         std::uint64_t own_wait_since = 0;
         bool flow_fallback = false;
+        bool ask_lost = false;  // Lost: the flow alone once no event runs
         std::uint32_t not_taken = 0;
         bool death_due = false;  // design-final-intro-late-0153 phase 2 (Boss::own_intro only): DeathDue
         std::vector<std::uint8_t> death_done_by;  // ... whose games played that death: their next intro is a new fight
@@ -545,6 +572,7 @@ private:
     void Join(std::uint8_t b, Kind kind, const Local& local, std::uint64_t now_us, Actions& out);
     void WaitForCopy(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out);
     void WaitForOwnAsk(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out);
+    void WaitForLost(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out);
     void LetAsk(std::uint8_t b, const Local& local, Actions& out) const;
     bool Here(std::uint8_t b, const Local& local) const;
     std::int32_t Base(const Local& local) const;

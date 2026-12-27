@@ -12,6 +12,7 @@
 #include "coop_match_host.h"
 #include "coop_start_env.h"
 #include "coop_steam_link.h"
+#include "coop_i18n.h"
 #include "coop_title_menu.h"
 #include "hos_coop_host.h"
 
@@ -384,6 +385,18 @@ void Run(SaveWait& a, std::uint64_t from, std::uint64_t to, const SaveWait::Inpu
 }
 }  // namespace
 
+TEST_CASE("title menu: a guest back on the title waits for the host's save with its co-op rows open (A303)") {
+    SaveWait a;
+    a.Start(1000, "Saria", false);
+    CHECK(a.waiting());
+    CHECK_FALSE(a.active());   // (Leave stays in reach)
+    CHECK(a.Line() == "Getting Saria's save: don't load a save yet...");
+    a.Step(3000, Look(true, true));
+    CHECK(a.Line() == "Saria's save is in: load any save.");
+    a.Start(4000, "Saria");   // (a Join: the rows wait again)
+    CHECK(a.active());
+}
+
 TEST_CASE("title menu: after Join the title says what the host's save does, and presses nothing") {
     // Tick has nothing that presses: only rearm (the host's save offered again).
     static_assert(sizeof(SaveWait::Tick) == sizeof(bool));
@@ -570,20 +583,64 @@ TEST_CASE("title menu: the host drops while the save is awaited: it stops waitin
     CHECK_FALSE(a.watching());
     CHECK(a.Line() == "Saria's game ended before the save came: Continue plays your own save, New Game starts a "
                       "new one.");
+    // our own Leave (A303): stopped before the session goes, so nobody's game "ended"
+    SaveWait left;
+    left.Start(0, "Saria", false);
+    Run(left, 100, 3000, Look(false, true));
+    left.Stop();
+    left.Step(3100, off);
+    CHECK_FALSE(left.watching());
+    CHECK(left.Line().empty());
     // late: the same
     SaveWait late;
     late.Start(0, "Saria");
     Run(late, 100, SaveWait::kWaitSaveMs + 2000, Look(false, true));
     late.Step(SaveWait::kWaitSaveMs + 3000, off);
     CHECK_FALSE(late.watching());
-    // once the save is in, a drop does not take the line away (the folder is already the host's)
+    // that line ends too once Link is in the game (it came back on every later title)
+    CHECK(a.told());
+    a.Step(5000, off);
+    CHECK_FALSE(a.Line().empty());
+    a.Step(6000, Look(false, false, false, true));
+    CHECK(a.Line().empty());
+    // once the save is in, the session's end takes the line away: the title is back on this game's own saves
     SaveWait in;
     in.Start(0, "Saria");
     in.Step(100, Look(true, true));
+    CHECK(in.Line() == "Saria's save is in: load any save.");
     SaveWait::Input gone = Look(true, true);
     gone.session_live = false;
     in.Step(200, gone);
-    CHECK(in.Line() == "Saria's save is in: load any save.");
+    CHECK(in.Line().empty());
+}
+
+TEST_CASE("title menu: no line about the host's save outlives the session or a change of host") {
+    SaveWait::Input off = Look(false, true);
+    off.session_live = false;
+    SaveWait none;   // the host has no save yet, then the session ends
+    none.Start(0, "Saria");
+    none.Step(100, Look(false, true));
+    none.NoSave();
+    none.Step(200, Look(false, true));
+    CHECK(none.Line() == "Saria has no save yet: New Game starts one, Continue plays your own.");
+    none.Step(300, off);
+    CHECK(none.Line().empty());
+    // the host left and this game hosts now: nothing comes from Saria any more, in any state
+    SaveWait::Input host = Look(false, true);
+    host.hosting = true;
+    SaveWait wait;
+    wait.Start(0, "Saria", false);
+    Run(wait, 100, 1000, Look(false, true));
+    wait.Step(1000, host);
+    CHECK_FALSE(wait.waiting());
+    CHECK(wait.Line().empty());
+    SaveWait gone;
+    gone.Start(0, "Saria", false);
+    gone.Step(100, Look(false, true));
+    gone.Step(200, off);
+    REQUIRE(gone.told());
+    gone.Step(300, host);
+    CHECK(gone.Line().empty());
 }
 
 TEST_CASE("Same network or VPN: the addresses a friend can use, and the line Join takes") {
@@ -807,6 +864,12 @@ TEST_CASE("title menu: aim with the left stick (design-n64-aim-stick-0152): off 
         }
     }
     CHECK(seen == 1);
+    CHECK_FALSE(IniGet(opt, "LICHII_COOP_DPAD").has_value());   // (the D-pad page: the same way)
+    REQUIRE(o.dpad.Set(CoopDpadSlots::kAdult, CoopDpadSlots::kWithL, CoopDpadSlots::kUp, CoopDpadSlots::Item("Bow")));
+    o.Write(c, opt);
+    CHECK(IniGet(opt, "LICHII_COOP_DPAD") == "adult.l+up:Bow");
+    CHECK(Options::Read("", opt).dpad == o.dpad);
+    CHECK(PlayerKey("LICHII_COOP_DPAD"));
     CHECK(Options::Read("", "LICHII_COOP_AIM_STICK=on\r\n").aim_stick[0] == Mode::kOn);
     // Several games sharing one kit: it goes with the controller, each game's own, never another game's.
     CHECK(PlayerKey("LICHII_COOP_AIM_STICK"));
@@ -982,7 +1045,7 @@ TEST_CASE("title menu: a join told to connect says joining until the session's w
     h.refused = "the host banned you from this game";
     h.banned = true;
     CHECK(PlainStatus(h) ==
-          std::vector<std::string>{"Your friend's game turned this one away: the host banned you from this game.",
+          std::vector<std::string>{"The host banned you from this game.",
                                    "Press Leave."});
     h.banned = false;
     h.refused.clear();
@@ -994,8 +1057,28 @@ TEST_CASE("title menu: a refusal's row keeps the part before the first ':'") {
     CHECK(ShortReason("the session is full") == "the session is full");
     CHECK(ShortReason("a: b: c") == "a");
     CHECK(RefusedLine("x: y") == "Your friend's game turned this one away: x.");
-    CHECK(RefusedLine("The connection to the host keeps dropping (timeout)") ==
-          "The connection to the host keeps dropping (timeout).");
+    // kicked or banned: what the host did, a sentence that does not read like an error
+    CHECK(RefusedLine("the host took you out of the game: you can join again") == "The host took you out of the game.");
+    CHECK(TurnedAwayLine("the host took you out of the game: you can join again") == "The host took you out of the game.");
+    CHECK(TurnedAwayLine("the host banned you from this game") == "The host banned you from this game.");
+    CHECK(TurnedAwayLine("server full") == "Turned away: server full");
+    CHECK(IsHostSentence("The host took you out of the game."));
+    // (a vote's, an admin's or the server's own kick: never "the host took you out" on the page)
+    CHECK(TurnedAwayLine("you were kicked by a vote") == "You were kicked by a vote.");
+    CHECK(RefusedLine("you were kicked by a vote") == "You were kicked by a vote.");
+    CHECK(TurnedAwayLine("you were taken out: idle for 11 minutes, and the game is full") == "You were taken out.");
+    CHECK(IsHostSentence("You were kicked by a vote."));
+    CHECK_FALSE(IsHostSentence("You were kicked by a vote"));
+    CHECK_FALSE(IsHostSentence("The host ended the session."));
+    CHECK_FALSE(IsHostSentence(""));
+    for (const char* code : {"zh-Hans", "zh-Hant"}) {
+        for (const char* line : {"The host took you out of the game.", "The host banned you from this game.",
+                                 "You can Join again.", "Session ended"}) {
+            CHECK(CoopI18n::Tr(CoopI18n::ForCode(code), line) != line);
+        }
+    }
+    CHECK(RefusedLine("The connection keeps dropping (timeout)") ==
+          "The connection keeps dropping (timeout).");
 }
 
 TEST_CASE("title menu: the voice's microphone in coop-options.ini") {
