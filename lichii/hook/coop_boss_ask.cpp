@@ -12,17 +12,6 @@
 
 namespace CoopBossAsk {
 
-namespace {
-// A scene of one Link only (a Gerudo thief caught him): each game's own, never held and no owner's ask.
-bool PerPlayer(const CoopBossWatch::AskScene& s) { return s.key == "Arrest"; }
-
-bool HasPerPlayer(std::string_view actor) {
-    return std::any_of(CoopBossWatch::kAskScenes.begin(), CoopBossWatch::kAskScenes.end(), [&](const auto& s) {
-        return PerPlayer(s) && CoopBossWatch::SceneOf(actor, s.setting).has_value();
-    });
-}
-}  // namespace
-
 std::string_view VerdictName(Verdict v) {
     switch (v) {
         case Verdict::pass: return "pass";
@@ -103,11 +92,8 @@ std::vector<std::uint64_t> Book::TakeHeldAppears() {
 
 void Book::OwnerRose(std::uint64_t key, std::uint64_t now_us) {
     std::lock_guard lock(mutex_);
-    // The rise may be a thief's Arrest of our Link alone: her death's mark comes from Gate, which sees the scene's name.
-    if (std::any_of(bosses_.begin(), bosses_.end(),
-                    [key](const Boss& b) { return b.key == key && HasPerPlayer(b.actor); })) {
-        return;
-    }
+    const auto b = std::find_if(bosses_.begin(), bosses_.end(), [key](const Boss& x) { return x.key == key; });
+    if (b != bosses_.end() && CoopBossWatch::AsksOneLinksOwn(b->actor)) return;
     Owned& o = owned_[key];
     o.seq = ++next_seq_;
     o.rose_at = std::max<std::uint64_t>(now_us, 1);
@@ -186,8 +172,8 @@ Verdict Book::Gate(std::string_view request, std::uint64_t now_us) {
     std::vector<std::uint64_t> appears;  // fix-gohma-one-starter-0152: the live copies whose Appear this is
     for (const Boss& b : bosses_) {
         const auto scene = CoopBossWatch::SceneOf(b.actor, setting);
-        if (!scene) continue;
-        if (PerPlayer(*scene)) return Verdict::pass;
+        // A thief's catch is one Link's own: a copy's is not held, an owner's is no word to her copies.
+        if (!scene || CoopBossWatch::OneLinksOwn(*scene)) continue;
         if (!b.copy) {
             // Ours (or one of ours of that name): the game's own ask. fix-boss-end-hold-0144: it is its owner's ask
             // too (the flag's rise is not always read: rca-twinrova-downed-end-0144 (1) 6), so its copies may play it.
