@@ -133,6 +133,7 @@ inline std::vector<Message> object_messages() {
   all.push_back(Emote{2, 5});
   all.push_back(Emote{0, 1});
   all.push_back(PlayerName{2, "Zelda"});
+  all.push_back(ReportOffer{2, {0x5f, 0x0c, 0x2a, 0x7b, 0xe1, 0x9d, 0x4c, 0x3f, 0x8a, 0x61, 0xd2, 0xe4, 0xb7, 0x09, 0x3c, 0x15}});
   all.push_back(PlayerLook{0, {}});
   all.push_back(PlayerLook{3, {{0, 0xC83020}, {4, 0x2050FF}, {63, 0}}});
   all.push_back(DropSpawn{0, kMadeId, "Graveyard", "Obj_Rupee_Green", {1.0f, 2.0f, 3.0f}, 123456789, drop_spawn::owned});
@@ -146,6 +147,10 @@ inline std::vector<Message> object_messages() {
   all.push_back(PvpMode{2, false});
   all.push_back(PartyWaitMode{0, true});
   all.push_back(PartyWaitMode{1, false});
+  all.push_back(EnhanceMode{0, true});
+  all.push_back(EnhanceMode{1, false});
+  all.push_back(EnhanceFight{EnhanceKind::boss_room, 7, EnhanceState::start, true, 3});
+  all.push_back(EnhanceFight{EnhanceKind::enemy, 0x1234567890abcdefull, EnhanceState::over, false, 0});
   all.push_back(Difficulty{});
   all.push_back(Difficulty{3, false, DifficultyPreset::custom, {500, 25, 300}});
   all.push_back(Difficulty{1, true, DifficultyPreset::custom, {150, 125, 200}, {175, 150, 125, 200, 75}});

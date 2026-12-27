@@ -1777,6 +1777,17 @@ TEST_CASE("bad object messages are refused") {
   CHECK(std::get<ObjectRemove>(back).breaker == 0);
   REQUIRE(decode(named, back) == Error::none);
   CHECK(std::get<ObjectRemove>(back).breaker == 3);
+  CHECK_FALSE(std::get<ObjectRemove>(back).own_hit);
+  // By his own hit: the same bytes but the reason (hit), which a game that does not know it reads too.
+  Bytes own;
+  const ObjectRemove hit{2, test::kMadeId, 1, RemoveReason::dead, {1, 2, 3}, 3, true};
+  REQUIRE(encode(hit, own) == Error::none);
+  CHECK(own.size() == named.size());
+  REQUIRE(decode(own, back) == Error::none);
+  CHECK(std::get<ObjectRemove>(back) == hit);
+  CHECK(encode(ObjectRemove{2, test::kMadeId, 1, RemoveReason::dead, {}, 0, true}, out) == Error::bad_value);
+  CHECK(encode(ObjectRemove{2, test::kMadeId, 1, RemoveReason::gone, {}, 3, true}, out) == Error::bad_value);
+  CHECK(encode(ObjectRemove{2, test::kMadeId, 1, RemoveReason::hit, {}, 3}, out) == Error::bad_value);
   CHECK(encode(ObjectRemove{0, test::kMadeId, 0, RemoveReason::dead, {}, kMaxPlayers + 1}, out) == Error::bad_value);
   ObjectSample s{0, test::kMadeId, 0, {}};
   s.state.fuse = nan;
@@ -2472,6 +2483,31 @@ TEST_CASE("an emote has its number, channel and layout, and only a known range o
   CHECK(encode(Emote{17, 1}, out) == Error::bad_value);
 }
 
+TEST_CASE("a report offer has its number, channel and layout, and an id") {
+  CHECK(static_cast<int>(MessageType::report_offer) == 675);
+  CHECK(channel_of(MessageType::report_offer) == kChannelSession);
+  CHECK_FALSE(allowed_on_channel(MessageType::report_offer, kChannelProgress));
+  CHECK(may_send(Sender::client, MessageType::report_offer));
+  CHECK(may_send(Sender::server, MessageType::report_offer));
+  CHECK(type_name(675) == "REPORT_OFFER");
+  ReportOffer o{0, {}};
+  for (std::size_t i = 0; i < o.id.size(); ++i) o.id[i] = static_cast<std::uint8_t>(i);
+  Message n = o;
+  CHECK(check_received(n, Sender::client, kChannelSession) == Error::none);
+  CHECK(check_received(n, Sender::server, kChannelSession) == Error::wrong_sender);
+  CHECK(set_sender(n, 7));
+  CHECK(sender_of(n) == 7);
+  const Bytes b = must_encode(n);
+  REQUIRE(b.size() == kHeaderSize + 17);
+  Message back;
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(back == n);
+  Bytes out;
+  CHECK(encode(ReportOffer{0, {}}, out) == Error::bad_value);
+  o.player_number = 17;
+  CHECK(encode(o, out) == Error::bad_value);
+}
+
 TEST_CASE("a name change has its number, channel and layout, and holds a name") {
   CHECK(static_cast<int>(MessageType::player_name) == 630);
   CHECK(channel_of(MessageType::player_name) == kChannelSession);
@@ -3138,6 +3174,31 @@ TEST_CASE("party wait mode: type 560, protocol 19, the session channel, both sid
   bad.back() = 2;  // a mode other than 0 or 1
   CHECK(decode(bad, back) != Error::none);
   CHECK(encode(PartyWaitMode{kMaxPlayers + 1, true}, b) == Error::bad_value);
+}
+
+TEST_CASE("multiplayer fights: types 680 and 681, the session channel, both sides, bad values refused") {
+  CHECK(static_cast<int>(MessageType::enhance_mode) == 680);
+  CHECK(static_cast<int>(MessageType::enhance_fight) == 681);
+  for (MessageType type : {MessageType::enhance_mode, MessageType::enhance_fight}) {
+    CHECK(channel_of(type) == kChannelSession);
+    CHECK(may_send(Sender::client, type));
+    CHECK(may_send(Sender::server, type));
+  }
+  const Message fight = EnhanceFight{EnhanceKind::enemy, 0x0102030405060708ull, EnhanceState::start, true, 5};
+  const Bytes b = must_encode(fight);
+  REQUIRE(b.size() == kHeaderSize + 12);
+  Message back;
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(back == fight);
+  for (const auto& [at, value] : std::vector<std::pair<std::size_t, int>>{{0, 0}, {0, 3}, {9, 3}, {10, 2}, {11, kMaxPlayers + 1}}) {
+    CAPTURE(at);
+    Bytes bad = b;
+    bad[kHeaderSize + at] = static_cast<std::uint8_t>(value);
+    CHECK(decode(bad, back) != Error::none);
+  }
+  Bytes out;
+  CHECK(encode(EnhanceMode{kMaxPlayers + 1, true}, out) == Error::bad_value);
+  CHECK(encode(EnhanceFight{EnhanceKind::boss_room, 256, EnhanceState::start, false, 1}, out) == Error::bad_value);
 }
 
 TEST_CASE("pvp messages: types 241 to 243, mode on the session channel, hits and hurts on ownership") {

@@ -172,6 +172,10 @@ enum class MessageType : std::uint16_t {
   steam_here = 668,
   steam_path = 669,
   mirror_body = 670,  // 670 to 674: the other players' Dark Links (docs/protocol.md, "Mirror bodies"; 671 to 674 kept)
+  report_offer = 675,  // 675 to 679: problem reports from the game (docs/protocol.md, "Problem reports together", protocol 31; 676 to 679 kept)
+  // PLACEHOLDER NUMBERS (680, 681): the maintainer gives the real ones at the merge.
+  enhance_mode = 680,   // 680 to 684: the fights' multiplayer changes (docs/protocol.md, "Multiplayer fights"; 682 to 684 kept)
+  enhance_fight = 681,
 };
 
 using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
@@ -198,7 +202,8 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              FlagDelta, FlagDeltaAck,
                              HvReady, HvPreflight, HvSetup, GrabState, EventRing, EnemySound,
                              PeerOffer, PeerLink, PeerEnd, SteamHere, SteamPath, MirrorBody,
-                             LobbyBans, LobbyBanEdit, MaliceState, RaiseAsk, SaveOffer, SaveOfferAnswer, KillOwed>;
+                             LobbyBans, LobbyBanEdit, MaliceState, RaiseAsk, SaveOffer, SaveOfferAnswer, KillOwed,
+                             ReportOffer, EnhanceMode, EnhanceFight>;
 
 MessageType type_of(const Message& message);
 // A message type's name as docs/protocol.md writes it (PLAYER_POSE); "type N" for a number this build does not name.
