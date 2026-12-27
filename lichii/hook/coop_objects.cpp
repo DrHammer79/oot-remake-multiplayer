@@ -137,6 +137,8 @@
 #include "coop_hv_spirit_game.h"
 #include "coop_ride.h"
 #include "coop_pvp_native_game.h"
+#include "coop_form_freeze.h"  // Heroes vs Villains: the ice arrow's freeze of our form
+#include "coop_hv_mode.h"
 #include "coop_pvp_stun.h"  // kPvpHitWaitMs (shared with the boomerang's stun, design-pvp-nut-stun phase 4)
 #include "coop_pvp_stun_game.h"
 #include "coop_navi_override.h"
@@ -1732,6 +1734,16 @@ public:
                     for (const auto& line : CoopStatus::TheSelfStarts().Run(guest, body)) {
                         LOG_INFO(Core, "coop: objects: {}", line);
                     }
+                }
+                {  // Heroes vs Villains: an ice arrow's freeze, the game's own Frozen on our form's actor
+                    CoopFormFreeze::FormFreeze::Body body;
+                    body.allowed = CoopHvMode::InForce().on;
+                    body.actor = CoopEnemyFormsGame::OurFormActor();
+                    body.kind = CoopEnemyFormsGame::CameraKind();
+                    if (const auto life = CoopEnemyFormsGame::OurFormLifePair()) body.life = life->life;
+                    const auto out = CoopFormFreeze::Ours().Run(guest, body, alive, CoopStatus::BoardNowMs());
+                    for (const auto& line : out.lines) LOG_INFO(Core, "coop: {}", line);
+                    if (out.flinch) CoopEnemyFormsGame::AskReaction();
                 }
                 const std::uint64_t looks_now = CoopEvery::NowUs();
                 stun_looks_.Show(guest, stun_wants_, alive, looks_now);
