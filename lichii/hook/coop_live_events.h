@@ -29,6 +29,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <span>
@@ -87,6 +88,7 @@ inline constexpr std::uint64_t kPerformerActor = 16;       // the performer's ac
 inline constexpr std::uint64_t kPerformerState = 40;       // u32; 3: busy (0x27fe410 does not ask then)
 inline constexpr std::uint64_t kEventStatePtr = 0x4e94840;  // as coop_boss_game.cpp
 inline constexpr std::uint64_t kEventSession = 0x68;        // set while an event runs
+inline constexpr std::uint64_t kEventPending = 0xc0;        // char*: the event the manager waits for ("": none)
 inline constexpr std::uint64_t kSessionCount = 0xeb0;       // u32, as coop_boss_game.cpp
 inline constexpr std::uint64_t kSessionEvents = 0xeb8;      // -> event pointers
 inline constexpr std::uint64_t kSessionCurrent = 0xf18;     // u32
@@ -357,6 +359,8 @@ public:
                 continue;
             }
             notes_.push_back("live event " + it->name + " dropped before it was asked (" + why + ")");
+            const bool left = !scene.empty() && !it->scene.empty() && it->scene != scene;
+            if (!left && !it->body.empty() && !it->asker_at) lost_.push_back(it->name);
             it = wanted_.erase(it);
         }
     }
@@ -382,6 +386,8 @@ public:
                                          std::uint64_t main);
     // Log lines since the last call.
     std::vector<std::string> TakeNotes();
+    // guest-black-0153: WantByBody's asks dropped for good while our Link is still in their scene.
+    std::vector<std::string> TakeLost() { return std::exchange(lost_, {}); }
     std::uint64_t Block() const { return block_; }
     // G1: called with the event's name on the calc thread when the game took one of our asks
     // (the hook logs it). Not set: no call (the teleport's own trip).
@@ -431,6 +437,7 @@ private:
     Next next_ = Next::none;  // the call made last, whose return comes next
     bool malloc_failed_ = false;
     std::vector<std::string> notes_;
+    std::vector<std::string> lost_;
     std::function<void(const std::string&)> on_taken_;
 };
 
@@ -500,6 +507,88 @@ private:
     std::deque<GameRequest> kept_;  // the reader's side
     std::uint64_t last_ = 0;        // requests taken out of the ring so far
 };
+
+// A402: while a Villain's spirit flies (coop_hv_spirit_game.cpp) its game's own asks for a story scene are
+// refused. What the module asks itself (a Hero's scene we join, a room's event) passes: the Requester notes it here.
+class SpiritStory {
+public:
+    bool On() const { return on_.load(std::memory_order_acquire); }
+    // A change of `on` forgets what was asked and said.
+    void Set(bool on) {
+        if (on_.load(std::memory_order_acquire) == on) return;
+        std::lock_guard lock(mutex_);
+        ours_.clear();
+        said_.clear();
+        refused_.clear();
+        lines_.clear();
+        on_.store(on, std::memory_order_release);
+    }
+    void Ours(std::string_view name) {
+        if (!On()) return;
+        std::lock_guard lock(mutex_);
+        ours_.emplace(name);
+    }
+    // Whether the ask of the story scene `name` is refused; the first refusal of a name is kept for the log.
+    bool Refuses(std::string_view name) {
+        if (!On()) return false;
+        std::lock_guard lock(mutex_);
+        if (ours_.find(name) != ours_.end()) {
+            if (const auto it = refused_.find(name); it != refused_.end()) refused_.erase(it);
+            return false;
+        }
+        refused_.emplace(name);
+        if (said_.emplace(name).second) lines_.emplace_back(name);
+        return true;
+    }
+    // The ask of `name` went to the game.
+    void Passed(std::string_view name) {
+        std::lock_guard lock(mutex_);
+        if (const auto it = refused_.find(name); it != refused_.end()) refused_.erase(it);
+    }
+    // The game took the event `name`: a later ask of it is the game's own again.
+    void Taken(std::string_view name) {
+        if (!On()) return;
+        std::lock_guard lock(mutex_);
+        if (const auto it = ours_.find(name); it != ours_.end()) ours_.erase(it);
+    }
+    // Our own ask of `name` came back, taken or not: one the game did not take does not stay allowed.
+    void Answered(std::string_view name) { Taken(name); }
+    // Whether the last ask of `name` was refused by us (for the log).
+    bool WasRefused(std::string_view name) {
+        if (!On()) return false;
+        std::lock_guard lock(mutex_);
+        return refused_.find(name) != refused_.end();
+    }
+    std::vector<std::string> TakeRefused() {
+        std::lock_guard lock(mutex_);
+        return std::exchange(lines_, {});
+    }
+
+private:
+    std::atomic<bool> on_{false};
+    std::mutex mutex_;
+    std::set<std::string, std::less<>> ours_, said_, refused_;
+    std::vector<std::string> lines_;
+};
+
+// Whether the event manager (x0 of the game's request) runs an event (+0x68) or waits for one (+0xc0, its name): the
+// game's own "busy" (docs/scenes.md "A refused map change"). Not readable: busy, so nothing is refused by a guess.
+template <typename ReadFn>
+bool ManagerBusy(ReadFn&& read, std::uint64_t manager) {
+    std::uint64_t running = 0, name = 0;
+    char first = 0;
+    if (manager == 0 || !read(manager + addr::kEventSession, &running, sizeof running) ||
+        !read(manager + addr::kEventPending, &name, sizeof name)) {
+        return true;
+    }
+    if (running != 0) return true;
+    return name != 0 && (!read(name, &first, sizeof first) || first != 0);
+}
+
+inline SpiritStory& TheSpiritStory() {
+    static SpiritStory story;
+    return story;
+}
 
 inline GameRequests& TheGameRequests() {
     static GameRequests requests;

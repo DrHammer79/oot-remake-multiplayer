@@ -315,7 +315,9 @@ public:
               std::vector<coop::protocol::Message>& send, std::vector<Create>& creates,
               std::vector<Remove>& removes);
 
-    void Reset();
+    // `keep_unloaded`: the session ended but the scene did not, so its unloaded actors can still be listed again.
+    void Reset(bool keep_unloaded = false);
+    void ForgetUnloaded();
 
     // design-drop-owner-roll-0142 P1: our game's own rolls that passed the create wrap's verdict (Makers::TakeRolls),
     // before Tick: a fresh own drop of that name at that place (kRollAtM) is announced sourced.
@@ -479,6 +481,7 @@ private:
         Vec3 position{};
     };
     std::map<std::uint64_t, Unloaded> unloaded_;
+    std::string unloaded_scene_;  // the scene they are of, once the session ended there
     static constexpr std::size_t kMaxUnloaded = 1024;
     std::uint64_t counter_ = 0;
     std::uint64_t next_key_ = 1;

@@ -44,6 +44,9 @@ struct SetupFacts {
 // difficulty Normal seed none mods 2" (one line; "test alone" after the number with that flag, "ready to start" for a
 // staged setup).
 std::string SetupLine(const SetupFacts& f);
+// What the players are told of an HV_SETUP, in one banner page ("" nothing new): the setup line above is for the log and
+// Copy setup only (on the banner it was several pages and held back every line after it).
+std::string PlayerLine(coop::protocol::HvStage was, std::uint32_t was_number, const coop::protocol::HvSetup& now);
 
 // The checks that turned red since the last HV_PREFLIGHT (none before: every one is new), each
 // "hv preflight: <name> <check> fail"; name_of names a player number.
@@ -83,5 +86,10 @@ std::string FirstFail(const coop::protocol::HvPreflight& p, std::uint8_t flags, 
 
 // This player's own failing checks of an HV_PREFLIGHT, as the page and chat word them, first failing first, each once.
 std::vector<std::string> OwnLines(const coop::protocol::HvPreflight& p, std::uint8_t self);
+// The banner's lines for an HV_PREFLIGHT: the own failing lines not in told yet, only with asked (the setup page is open
+// here, or this game's Start waits for its answer): in the middle of the game a check says nothing. told: the lines said
+// that still fail; one not said is not in it, so it is said when asked later.
+std::vector<std::string> LinesToTell(const coop::protocol::HvPreflight& p, std::uint8_t self, bool asked,
+                                     std::vector<std::string>& told);
 
 }  // namespace CoopHvSetup

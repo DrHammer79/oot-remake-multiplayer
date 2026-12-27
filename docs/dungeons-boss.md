@@ -101,6 +101,11 @@ A player test (Gohma): the boss only ever followed and attacked player 1, its ow
 
 **A boss handed over in the wait its old owner left it in fights on (branch `fix/pr-511-r3-0152`; unit tests, the fault seen in both games of a two-game run).** A dungeon boss's brain waits for a target in verb 1 and goes to its fight verb (12, Ganondorf 14) only when its perception finds a *new* target. When the owner's Link leaves the room, the brain of King Dodongo, Volvagia, Morpha and Bongo Bongo goes back to verb 1, and the copies follow. Made ours in that wait, our Link was in the boss's target slot already: nothing new to find, so she kept 'Wait' for good. The re-choice (at a take-over, by the stuck watch, at the session's end) set the verb she was in again, which was that same wait. Now a boss whose fight has begun (`Entry::fought`) and whose brain is in verb 1 (`LostFight`) gets its fight verb (`FightBrainOf`), at the hand-over and in every later re-choice. If no Link is in its territory, those four bosses go back to the wait by themselves. Log: `made ours in its wait for a target` and `brain 12 set, not its wait 1 again`.
 
+**The mid-bosses in that wait (branch `fix/flare-lizalfos-takeover-wait-0152`; unit tests, from the game's AI files and players' problem reports, not yet seen in a game).** The Lizalfos, Dead Hand and the Gerudo thieves share the plain enemies' wait (`Bokoblin.brain.wait.module`), in verb 1 and in 18 (did not get home); it ends only on a new target, with the verb their root names: 12, the Lizalfos' 56. The Flare Dancer's verb 1 is only his wait before the fight; his search asks 12 once, so a copy whose ask was skipped never asks again. All of them are in `FightBrainOf` now, and an own ask of that verb counts as a fight begun. Three rules:
+- Made ours in that wait after its fight began, or after its own search as a copy found our Link: its fight verb is set at once (`LostFight`).
+- A boss of ours in that wait with a player in its target slot 0 for 3 s is woken too (`OldTargetWatch`). Natively it leaves the wait in the frame it finds one, so that player's wake was never made (for example, found during our own event).
+- A mid-boss that nobody has come near yet is no stuck boss: the stuck watch leaves it alone. The reports' Flare Dancer lines (`'Wait'`, `brain ? owner 1`) were this wait. A Lizalfos that stands by for its fighting partner (verb 20), or cannot reach its target (44), is judged after 8 s, not 3 s.
+
 **No hand-over in a boss's finish (server, `Session::keeps_finish`; tracker row 215).** In the owner's 0.11.8 playtest, three players' Ganon at life 0 went P2 → P1 → P4 → P2 → P1 during his finish: each copy's hit (the stab attempts) asked him over to its hitter. Each new owner's verbs then drove the other games' copies out of their own finish, and nobody could stab him. The cause was that no rule checked for a dying boss except boss turns (`next_turn`). Now every rule that moves an object asks through `ask_handover` (the hitter, boss turns, the near player, the chase and distance rules out of a fight, an unfit owner, an unready owner, a group member to its root), and that one place refuses to move a boss root, or any part of its group, while its owner's last state says life 0 or a death animation (`anim::IsDeath`). An answer to an ask made while the boss was alive, which comes back at life 0, is refused the same way in `finish_handover`. A part may still go to its dying boss's own owner (the group stays together), and a part's own death (a Bongo Bongo hand, a Barinade arm) does not hold its boss. The check reads the boss's current life, not a flag that stays set, so a boss whose next phase refills its life in the same actor (Ganondorf, Twinrova) is handed over as before once it lives again. Only an owner that leaves or unloads the boss gives it on (`drop_presence`), because no other game is running it then. This covers every boss the game flags (Gohma, King Dodongo, Barinade, Phantom Ganon, Volvagia, Morpha, Bongo Bongo, Twinrova with Koume and Kotake, Ganondorf, Ganon) and any mid-boss with the boss flag. Log: `boss finish: <actor> in <scene> at life 0 stays with player N (not to player M): no hand-over until it is gone (row 215)`, once per finish; stat `boss_finish_kept`, also at the end of the server's counts line (`coop_server: enemies: ...; boss finishes kept N`, `HostService::say_counts`). Tested in `tests/server/session_test.cpp` (row 215 cases); in game by the bridge test `tools/autotest/ingame/test_row215.py` (Twinrova's finish on the live-twinrova-room boot: the owner kills her, the copy's Link stands at her and strikes her at life 0; no hand-over, one keep line, the count rises).
 
 ## One owner for the fight, the eye guard copied (branch gohma-sync, issue 150)
@@ -315,13 +320,15 @@ A boss's intro and death play for everyone in the **boss's area** at the same mo
 
 **The names the game asks (boss-intro, 2026-11-14).** The wrap names the *event setting* the game asks for (RSDB `EventSetting`), not always the flow that plays. Gohma's own logic (`DungeonBossCommonParam`, `EventStartParameters`) asks `InsideTheDekuTree_BossAppear` (the `Boss_Appear` entry of `Get_StoneOfForest`), and that flow plays `Dm_Deku_BossIn` as a sub-event the wrap never sees: in the 0.11 run the old rules saw the intro, but the area rules never did, and B never played it. Each boss in the table now also lists the settings its logic asks (`intro_asks`, `outro_asks`): Gohma's appear and death (`InsideTheDekuTree_BossDie`, `_DreamWorld`), and every boss's death setting (Dodongo `Get_StoneOfFire_DefeatBoss`, Barinade `Get_StoneOfWater_DestroyBoss`, Phantom Ganon `ForestTemple_SageOfForest_PhantomGanonDefeat`, Volvagia `SageOfFire_DefeatBoss`, Morpha `Demo_SageOfWater_BossDefeat`, Bongo Bongo `ShadowTemple_BossWin`, Twinrova `SageOfSpirit_BossEnd`, Ganondorf `InsideGanonCastle_Dungeon_BossDie_1`, Ganon `InsideGanonCastle_Dungeon_BossDie_2`; Ganon's `..._Boss_GetMasterSword` at 1% life is mid-fight and not listed). The other games still play the flow (`Dm_*_BossIn` / `Dm_*_BossOut`, the movie), not the setting, which would start the fight's own steps again in their game. The log names the flow: `Dm_Deku_BossIn: our game started it: ... (asked as InsideTheDekuTree_BossAppear)`.
 
-**Gohma's intro is not asked by name at all (0.11 runs, 2026-11-14).** With every request logged (`coop: boss: the game asked the event '...'`, `LICHII_COOP_DEBUG_BOSS=1`; since fix-phantom-intro-replay-0152 an event refused every frame is said once, again only when who refused it changed or it was taken in between), Gohma's game asked only `InsideTheDekuTree_BossArea_ShutIn` (the door) in the boss room; neither `InsideTheDekuTree_BossAppear` nor `Dm_Deku_BossIn` went through the wrap, and a search of the running event for the flow names found nothing either. The older rules above see the intro anyway (`intro started (Dm_Deku_BossIn, after the wait)`, or past the door during the intro) and the boss's death (`boss beaten`): those readings (`CoopBoss::Actions::intro_here` / `beaten_here`) now go to the area rules as an event seen with no name (`our game runs Dm_Deku_BossIn (seen without a request naming it)`). Such a find starts only a fresh intro (no fight known, none beaten here) or the death of a fight not over, in the boss's own scene; a door's event before the door tells nothing.
+**Gohma's intro is not asked by name at all (0.11 runs, 2026-11-14).** (Outdated: in the December 2026 runs her game did ask `InsideTheDekuTree_BossAppear` through the wrap, on every frame while it was held there.) With every request logged (`coop: boss: the game asked the event '...'`, `LICHII_COOP_DEBUG_BOSS=1`; since fix-phantom-intro-replay-0152 an event refused every frame is said once, again only when who refused it changed or it was taken in between), Gohma's game asked only `InsideTheDekuTree_BossArea_ShutIn` (the door) in the boss room; neither `InsideTheDekuTree_BossAppear` nor `Dm_Deku_BossIn` went through the wrap, and a search of the running event for the flow names found nothing either. The older rules above see the intro anyway (`intro started (Dm_Deku_BossIn, after the wait)`, or past the door during the intro) and the boss's death (`boss beaten`): those readings (`CoopBoss::Actions::intro_here` / `beaten_here`) now go to the area rules as an event seen with no name (`our game runs Dm_Deku_BossIn (seen without a request naming it)`). Such a find starts only a fresh intro (no fight known, none beaten here) or the death of a fight not over, in the boss's own scene; a door's event before the door tells nothing.
 
 **Test kill.** The autotest's `kill` gave a boss its whole life as a replayed sword hit, which the boss's damage rules refuse outside its weak point (Gohma on the ceiling: life stayed 21, no death). A test kill now goes straight into the game's Life step (patch 0007, `LifeWrite::direct`), so the game still runs its own death and its death event. Seen in game: the Life step took Gohma from 21 to 1 and no further (the game keeps her at 1 outside her weak point and chance time), so she does not die from a test kill; only a weak-point hit during her stun finishes her.
 
 **A non-owner's finishing hit (boss-intro).** A hit on a copy reached the owner as an amount only, and the owner's replay put a Kokiri Sword hit (`kHitTemplate`) at the boss's feet (actor position + 1). Gohma's damage (`Life/DamageParameters/Enemy_DungeonBoss_Gohma`: `CalcWeakPointActorDamage`, a `HeadshotDamageParameters` check against the bone `Eyelid_Down`, radius 1.0, hit radius 0.5) is judged from where the hit lands, so such a hit never counted as her eye, and she held at life 1. Now a boss copy's walk reads one named field of its game's own new hit: the hit's place in the record (Life +0x27c; the Life's last hit id at +0x1b18 moved, not to an id we replayed; finite and within 12 units of the boss, `CheckedHitPlace`). `DAMAGE` carries it (`hit_at`, protocol 12). The owner's replay is still its own template hit, landing there (`exact`), and the owner's game's own damage step (the Life step, `0x49d8c0`, which takes the hit record; the headshot test is the game's damage calculator for those parameters, address not looked up) judges it against its own Gohma. Nothing else of the hitter's game is copied. The place is kept only with the life drop of the same walk while the boss is a copy, and dropped with the sum (sent, or owner change). A boss's life is never written when its game refuses a replayed hit (the 400 ms life write stays for other enemies). The test kill (`direct`) goes through the Life step or does nothing. The older rules tell the area rules a death (`beaten_here`) only when the walk read the boss gone. Scenario: B stuns Gohma with the slingshot (she goes to B), A hits her in the stun (a non-owner's hits), then the kill.
 
 **A short weak point and a late hit (B-OPEN).** Row 178 holds another player's hit on our boss while its own game takes no hit (`HitGuard::TakesNoHit`): life only, through its Life step, no reaction. A non-owner sees the boss late (their copy is shown `BehindUs` behind the owner) and the `DAMAGE` takes the line back, so a hit on a weak point that is open for a moment (Bongo Bongo's eye, a stunned boss getting up) often reached the owner just after it closed, and only the owner's own hits made the reaction. Now the owner keeps its own boss's guard reads for 1.5 s (`Sync::NoteOwnGuard`, changes only). A held hit whose boss was open at some time in the last `2 x BehindUs(hitter) + 100 ms` (at most 1.5 s; `Sync::OpenLately`) is replayed after all, with bit 6 of the Life's flags (+0x1d18, the game's own "hit through invincibility") set with the write and cleared at the next game frame (`CoopHitReplay::Hit::through_guard`); a bit 6 the game set itself is left alone, and our own bit 6 is not read back as the boss being open (`Replayer::IsOpened`). A boss whose guard was not read since the window began is not let through. Log: `closed now, open N ms ago or less (B-OPEN): replayed through its invincibility`. A stun with no life (a Deku Seed in Gohma's eye, `Sync::ReplayStuns`) gets the same bit when the boss takes no hit now but was open in that window (looking back `kStunReplayUs` more, as the stun is replayed that late), so the game does not skip its record. `LICHII_COOP_BOSS_LATE_OPEN=0` turns it off. A boss whose rigid bodies are all in no-hit mode may still skip the record (its Life step waits for contact): not known without a game run.
+
+**A sword hit that hangs Ganondorf (ganondorf-hang-0153).** Ganondorf's and Twinrova's `InterruptSmallHit` is the shared module `Bokoblin.action.interruptsmallhit`: it ends when the animation `SmallDamage` has played. Their animation tables have no `SmallDamage`, so the verb never ends (seen in a game for Ganondorf: a test hit while he hovered in `BasicAttack_Loop` left him in verb 134 for the rest of the fight; Twinrova read from the files only). His guard reads open in the air, so row 178 does not hold such a hit. Now the hit runs the game's own damage step on the owner's boss (flash, sparks, sound, life), and the reaction's action request (verb 134 or 135) is changed to his own `Provoke` (verb 80), which ends when its animation has played; both bosses have it (`Table::JudgeReaction`, `ProvokeInstead`). So are the repeats his AI asks every frame, also for a reaction the game took in the first frame after a down. The down's animation name can stay, as the reaction plays none: after 3 s of the reaction asked with no other move between, it is changed too. In the first 3 frames of a down's own request the reaction is left out instead (answered as taken), so it cannot end the down. After a knock-down we asked was taken and until its fall is seen, the reaction goes to the game as the fall's own repeat (`KnockFallRepeat`, verb 139), so the fall runs on until it is seen; it is left out only if it cannot be given that way. A reaction still asked with its interrupt flag after that is let in as before: by reading it cuts the fall, and he stands up to 3 s before the Provoke. The copies are sent the Provoke. All these asks count for the stall check. Log, once per hit: `past its down: its reaction (verb 134) that never ends, its Provoke instead`. Not proven in a game: that he laughs once and goes on, that the node that asked the reaction stops when the Provoke has ended, and what the hit shows on both screens. The play-test hit is refused there (`CoopStrike::OutOfReachWhy`). Phantom Ganon, Gohma and Volvagia have the animation; Ganon, Bongo Bongo, Morpha, King Dodongo, Barinade, Kotake and Koume have small hit modules of their own. King Dodongo's, Morpha's and Bongo Bongo's `InterruptMediumHit` is that shared module too, but no cell of their `ExternalDamageReaction` tables (nor of Ganondorf's and Twinrova's) asks it. Twinrova's table asks no small hit either: only the light beam's `InterruptWeakPointHit`; she is covered in case another path asks it. His life stopping at 14 of 70 is the game's: only the end of a down at 14 or less opens the last phase.
 
 **Not proven (read this before trusting the hit place).** That Gohma's weak point is judged from the record's hit place is a reading of her `DamageParameters`, not of the game's code: the headshot calculator was not looked up (no lifted C of the game is kept on this PC). And the place only helps if the owner's Gohma has her eye where the copy's had it: the headshot check radius is 1.0, so a copy whose pose lags the owner's by more than about 1 unit sends a place that misses the owner's eye, and the hit is still refused. The big run decides it: the owner's log `copy ... replays a hit of N (id ..., where it landed in the hitter's game)` followed by her life falling. If the line comes and her life does not fall, look up the headshot calculator (the caller of `CalcWeakPointActorDamage` in the next build's lifted C) and send the place relative to her eye bone (`Eyelid_Down`) instead of a world place.
 
@@ -332,7 +339,7 @@ A copy that dies in its own game (its hit judged lethal there, refused by the ow
 - **Intro.** The first game whose own game takes the intro event (`Dm_<Dungeon>_BossIn`) is the starter: it sends `BOSS_SCENE` intro started. Every game in the area asks its own game for the same event at once (the live-event requester, as shared story cutscenes; it waits up to 3 s for a free moment) and its Link is put at its own spot of the room's start (`ArrivalFor`, 16 spots), so nobody is left behind the door when it shuts. The starter is never moved. Two games that start it together: the lower player number leads in both.
 - **One start time (design-boss-rally-0151 P-D).** The starter's game holds its own intro ask at the event-request wrap and sends intro started with `start_in_ms` = its largest round trip to the area's members + 150 ms (at most 600). At that time every game of the area asks the event: a game whose boss is made asks the flow; a game with no boss made is not moved and asks nothing: its player gets the line "walk in through the boss door" (boss-door-2; the old way, put at its `ArrivalFor` spot in the room and the appear setting (`intro_asks`) asked there, only with `LICHII_COOP_BOSS_ROOM_ASK=1`). Only the starter's intro end ends the others' intros; a non-starter's end and a nameless event end nobody's. A player who arrives after the start and whose game has the boss stands at the door with a chat line until the starter's end, then is moved in; one whose game has not made it gets the "walk in" line at once and is not moved; one already past the door is left alone. A death is the same: the game that takes the death event holds it, and every game of the area asks it at the shared time; a held death not taken 1 s after that time is asked again at once. A copy's own ask of its boss event passes once per owner ask (C1); a copy that asks first sends it to the owner, who starts it for the area (C2); a skip skips the others' cutscene only when both started within 2 s (C3); a cutscene played 60 s ago or less is skipped, not replayed (C4). If the held ask is not taken 3.5 s after the start, holds are off for the rest of the run. **A held appear setting is asked through its room's asker (fix-held-intro-asker-0153).** The room's `EventRequestActor` asks its setting again while it is refused, so at the shared start its own ask and ours race. Ours was by name, with no starter actor. In the run where ours came first (Phantom Ganon, 12-24) the event was taken but never went on to `Dm_ForestTemple_BossIn`: the starter stood in a black screen for good, and nobody had a fight. In a Volvagia run the asker's own ask came first and the intro played. Now ours goes through that asker's performer (`CoopBossScenes::StarterAsker`, places from `BossDoors()`; `Requester::WantByAsker`), so either way the asker is the starter; no asker there: not asked. King Dodongo, Phantom Ganon, Volvagia, Morpha, Bongo Bongo and Koume and Kotake go this way. Barinade's is her door's own ask and is never held, Gohma's is asked by herself, Ganon's is each game's own. Not seen in the game yet. Tests: `boss_scenes_test.cpp`, `boss_ask_test.cpp`.
 - **A fight all have left is over (boss-fight-reset).** The fight's record used to end only with the boss's death, the host's save load or the session's end: after everybody walked out, or a party wipe and Try Again, the next Link at the door was taken for a late arrival and the retry had no shared start. Now every game, also one elsewhere, keeps who is in each fight (`Director::Settle`): our own Link by the boss door's plane, the others by `BOSS_ROOM` (`intro_start` or `intro_end`: in; `left`: out; `in_room` alone: by where presence shows them, in while that is not known) and by `PLAYER_LEFT`. A dropped connection (`timed_out`) stays in for the 30 s the server keeps the seat, or until presence shows the player elsewhere: they may come back inside the running fight. When somebody was in and nobody is any more, the record goes back to none with its stages and the intro's 60 s replay time. A player in a load or a menu is silent and stays in; the title says `left` at once, the load after a death once our dead Link has had no scene read for 1 s (`kDeadLoadUs`; a single frame that cannot be read, as may come in a bottled fairy's revive, does not count), both in `Sync::Step`, so a wipe counts also when the game puts the Links back inside. A fight in a boss rush stage (`DodongoStage`) is judged as Ganondorf's. Ganondorf has no room and no `BOSS_ROOM`: a player counts as in within 60 units of the starter in his scene, so a wipe there whose retry starts nearer than that is not seen for the other players; and one still fighting farther than that from the starter counts as out, so a fight could end early in the record. With no `BOSS_ROOM` there, only his starter is known to be in once out of sight: a joiner who fights on alone and whose connection drops is not kept for the 30 s. A dead Link counts as in until its own load: when one player is back past the door before the other presses Try Again, the fight was never empty, so there is no reset and the intro is skipped, as before. Ganon's intro is each game's own and needs none of this. Not proven in game: the retry itself. Tests: `boss_scenes_test.cpp`, `boss_test.cpp` ("boss-fight-reset").
-- **Mid-fight stage changes at one time (E2).** Twinrova's merge and Ganon's sword and bind moments start like an intro: the owner's game holds its own ask and sends the start with `start_in_ms`, and every game of the area asks the event by name at that time. A copy that asks first sends it to the owner (C2). A held stage change not taken 1 s after the start is asked again at once, never dropped. Not proven: that the game asks a refused stage change again. Tests: `boss_scenes_test.cpp`.
+- **Mid-fight stage changes at one time (E2).** Twinrova's merge and Ganon's sword and bind moments start like an intro: the owner's game holds its own ask and sends the start with `start_in_ms`, and every game of the area asks the event by name at that time. A copy that asks first sends it to the owner (C2). Once a copy has heard the start, its own ask stays held until that time too (fix-stage-change-start-0152); then our code asks it, so an ask made only once is not lost. The ten bosses' own intros are let through on hearing the start, as before: there our code asks the flow alone, not the setting that starts the fight, and a door or room may ask that setting only once. In the sisters' merge a copy's catch-up ("the others are past it") asks only 2 s after a start it did not take; before, it asked on hearing the start. The owner's own ask refused at the start is asked again on each tick for 1 s (log: `the shared start's ask was not taken`), then once more with no hold, never dropped. In the log, `re-asked: taken` ends with `the game's own ask` when we had asked nothing; otherwise a `live event ... (result 1)` line beside it says it was ours. Open: why each game refuses the ask for some hundred ms at first. These rules do not explain the 0.57 s between the two starts seen in a run, so a gap may stay. Not proven in a game. Tests: `boss_scenes_test.cpp`.
 - **Skipping (decided):** every intro ends when the starter's ends, played out or skipped: the others' games then skip the rest of theirs (the game's own skip). A player who skips alone just waits in the room; the boss itself starts with its owner's fight (native boss sync). So "all in the area skipped" and "the starter skipped" both end it for everyone, and nobody is ever held in a cutscene by a slower player.
 - **Late arrivals** go straight into the fight: a game whose own intro starts while the area's fight is on skips it at once (a game that never heard the start, as one that joined the session later, is told by the games already fighting). One who stands in the area outside the room during the fight is moved in (3 tries).
 - **Never past the door of a boss our game has not made (row 361).** meeshmouse, 3 players: the host and player 2 fought Barinade while player 3's room was empty. Every boss placement but Gohma's (and the merged Twinrova's) is `IsIntendedForEventAppear` (romfs `Banc/<dungeon>_Static`): a game has the boss only once its own game ran the boss's appear setting. Jabu-Jabu's boss shutter asks `Get_StoneOfWater_BossAppear` both ways (`NomralEvent`, `ShutterEvent`), King Dodongo's `Get_StoneOfFire_AppearBoss` makes him with a create request (`EventWaitForActorPresence`), and the others are `ForestTemple_SageOfForest_PhantomGanonAppearance`, `SageOfFire_BossAppear`, `Demo_SageOfWater_BossAppears`, `ShadowTemple_BossAppear` and `SageOfSpirit_BossStart` (Koume and Kotake). The intro movie alone (`Dm_*_BossIn`, the flow the others play) did not make King Dodongo (kd-roll run 074938), nor did a place into his room (runs 070704-080820). The area's move (intro and fight) and the older dungeon-wide pull put a Link past that door, so that game never made its boss. Now (`CoopBoss::AppearBodies`, `MayMoveIn`) a Link is moved in only when our walk reads the room's appear bodies alive (`Local::boss_made`); otherwise the log says `not moving in ... walk in through it` once per fight, and the joiner walks through the door, whose event makes the boss here (since fix-boss-intro-unmade-0143 it no longer plays the intro from the antechamber: below). The quest steps stay each game's own inside a dungeon (`CoopQuests`, coop_hook.cpp), so the door still asks the appear setting after another game's. Same cause, also covered: a player back from a Game Over or a reload during the fight, a session joiner, a player who arrives after the intro, every event-appear boss (King Dodongo, Barinade, Phantom Ganon, Volvagia, Morpha, Bongo Bongo, Koume and Kotake). Not covered: Twinrova after the merge for a game that never had the sisters; Ganondorf and Ganon (no room, nobody is moved). Gohma (placed) is moved as before. Tests: `boss_test.cpp`, `boss_scenes_test.cpp` (row 361).
@@ -419,6 +426,18 @@ game could never finish: a black screen, no fade back, no warp.
   whole life (`max(sum, life)`): the next step ends it. A refused hit on a dying boss goes to its Life step after the
   wait, as for any enemy. The list empties on scenes off, a new fight and Reset. Log: `its death has begun: the copy's
   own Life step lets it die now`; totals `N ended in their death`.
+- **A copy's life in step (fix-boss-life-late-parts-0152; unit tests, not seen in a game yet).** Players' v0.15.1 logs
+  had copies off their owner's life for 2 to 88 s (`boss watch` lines, both ways). Four causes, for every boss:
+  - *Its own life stop.* A boss's stop keeps its life at a phase's edge until its game has played that phase's move.
+    Volvagia's is 20 of 60 (`MinLifeBeforeFallRock`): three logs show the copy at 20 with the owner at 14, 11 and 1. The
+    owner's life for a copy (`LifeWrite::owner_life`) now passes the stops, as its death did. Below a stop the game's step
+    records the crossing on its next frame and cuts that frame's sum to 0 (main+0x49ece4, never a raise).
+  - *A combo.* Each hit started the wait for the replay anew, so nothing was given until 0.4 s after the last one. Now
+    each hit has its own wait (`Object::hurt_steps`), also for other players' hits on our own boss.
+  - *A give lost, or our own hit in the wait.* Nothing was given again for that life. Now the owner's newest life is
+    given when the wait ends, and again every `kHurtLateUs` while ours is above it. The hit itself is never replayed again.
+  - *Too low.* The copy took a hit of ours that the owner's game did not. After the answer's hold and `kLowLifeUs` it takes
+    its owner's life back, as after a refill (else the owner's next hits did not show here).
 - **The life stops (the Life-1 clamp, review-boss-0114 risk 2).** In hs-gohma-death 20261115-191432 the copy was
   released (`its death has begun`) and its own Life step was given her whole life (`21 given ... (its death has
   begun)`), but her game took her `21 -> 1` and held her at 1 against every `1 given` after it, while the owner's
@@ -500,6 +519,15 @@ game could never finish: a black screen, no fade back, no warp.
   nothing asked again`), and that player's warp does nothing until their Link leaves the dungeon (#88). A copy
   deleted by its owner's dead remove (gone, not dead here) reads removed alive (row 114 below), so it never gets a
   setting that would wait for it. Our own game taking the death setting itself ends the wait.
+- **The death setting is asked by the boss itself (guest-black-0153, all eight room bosses).** The setting's flow has
+  the step `EventPlayerWarpToStarterLinkAnchor`, which finds its anchor through the event's starter and is waited for.
+  Asked by name alone there is no starter: in the one stuck run read, the guest's game asked it so and the event never
+  ended (a black screen). It is now asked through our own boss's event performer (`StarterBody`, `WantByBody`), as her
+  own AI does. No boss actor here any more, or its performer busy for 3 s (`kJoinUs`): the ask is dropped (one log
+  line) and the death flow alone plays, once, when no event runs (`Director::Lost`, `WaitForLost`; no quest step, no
+  warp here), and the beaten set waits for it (`DeathHold`). Ganondorf's, Nabooru's and the sisters' merge settings
+  have no such step. Seen in game for Gohma only, on an older build with the guest's own ask refused by a test change;
+  not the other seven, not the fallback.
 - **One death cutscene per game (review-boss-0114 risk 3).** The first version asked the setting again when the copy
   died after the flow alone, so its death cutscene played a second time. That re-ask is gone, and nothing else may
   play it twice: once our game took a boss's death (the flow or a setting, ours or its own logic's: `death_played`),
@@ -618,8 +646,8 @@ reload brought the fight back with no container to win (#241, row 52).
   | King Dodongo | Get_StoneOfFire_AppearBoss | Get_StoneOfFire BossBattle | DungeonStart | Enemy_DungeonBoss_Dodongo_BossAppear = 0 |
   | Barinade | Get_StoneOfWater_BossAppear | Get_StoneOfWater Step13_01 | Step13 | Barrinade_ChageEnvPallet = 0 |
   | Phantom Ganon | ForestTemple_SageOfForest_PhantomGanonAppearance | SageOfForest Step08 | Step06_2 (an area in the room sets Step07, A256) | ForestTemple_SageOfForest_BossAppearance = 0, SageOfForest_IsBefore_Step08 = 1 |
-  | Volvagia | SageOfFire_BossAppear | (no step: room 26's logic moves MeetBoss -> DefeatBoss as Link walks in; DefeatBoss arms the NoEscape box, row 1949) | SageOfFire MeetBoss | Enemy_DungeonBoss_Volvagia_BossAppear = 0 |
-  | Morpha | Demo_SageOfWater_BossAppears | SageOfWater Step07_2 | Step07_1_Safety | |
+  | Volvagia | SageOfFire_BossAppear | (no step: room 26's logic moves MeetBoss -> DefeatBoss as Link walks in; DefeatBoss arms the NoEscape box, row 1949, before he is made: a respawn there stays in place, `CoopQuests::FightBoxes`) | SageOfFire MeetBoss | Enemy_DungeonBoss_Volvagia_BossAppear = 0 |
+  | Morpha | Demo_SageOfWater_BossAppears | SageOfWater Step07_2 | Step07_1_Safety (arms the room's NoEscape box already: `CoopQuests::FightBoxes`) | |
   | Bongo Bongo | ShadowTemple_BossAppear | SageOfShadow DefeatBoss | BeforeBossRoom | ShadowTemple_Level_StartBossBattle = 0 |
   | Twinrova | SageOfSpirit_BossStart | SageOfSpirit Step09_01 | Step09 | SageOfSpirit_BossIn = 0 |
 - **Ganondorf and Ganon** (bosses-next-a-2, 2026-11-17). Root: the record, the proof and the "never in its own scene"
@@ -901,6 +929,39 @@ Not proven in a game yet: the probe run (two games, hs-twinrova-native) must sho
 `N owner's put in, M own skipped` in the copy's, and both games' sisters in the same attack through a forced
 hand-over.
 
+## The fields Twinrova's shots leave (fix-twinrova-field)
+
+**Seen** (two games, phase 1): the owner's 21 ice beams left 18 fields of ice on the floor, the other game's 20 left one.
+Fire: 15 fields there from 22 beams, but 1.5 to 5 m from the owner's.
+
+**Cause (read from main, build e0f3ccfa, and from the logs).** The beams and the balls are split shots: every game makes its
+own. The field is an actor of the shot's own Shooter (key `ChemicalArea`, node OneShotShooterShootShockwave,
+main+0x2941170), left by the shot's own AI under what it hit, or where it met the floor. A copy's shot does not hit the
+owner's Link: it flies on, so a field came only from the floor behind that Link, and the owner's was never sent. Not
+known: why the ice beam's floor hit leaves nothing in the copy (the fix does not need it).
+
+**Fix (module, OBJECT_SAMPLE component 51, no version change).** The owner sends each field its shot left, with the
+shot's record. A copy's shot leaves none of its own (prepare and shoot are answered as taken, so its AI goes on); the
+copy's caller makes the owner's with the same two verbs of the copy's own shot's Shooter (prepare main+0x2eb1ed0, shoot
+main+0x2eb2a40), at the owner's place. If that shot does not fly here within 1.5 s the field is left out and logged. An
+owner that does not send them, and co-op idle: every shot leaves its own, as before.
+
+**The end of a field (seen: two games, A399).** A field ends early in the game whose own Link it catches, so the
+owner's was gone while the copy's, which had caught nobody, ran its full time. The owner now also sends the seqs of
+its fields still up, and the copy puts its own to sleep (`OneShotShootableRequestSleep`, main+0x2eb26b0) when its
+seq leaves that list, when no news came for 3 s, or when the boss changes hands. Not covered: a copy's field that
+catches the copy's own Link still ends there first. The sleep is asked only while the boss part and the shot are still live actors. Assumed, not seen in a game: a field that is over has its
+record out of states 2 to 4. Code `coop_boss_fields.{h,cpp}`;
+log `coop: boss fields: ...`. Tests: boss_fields_test, codec_test (component 51), objects_test.
+
+| Case | Covered |
+|---|---|
+| Koume's fire beam, Kotake's ice beam | yes |
+| A beam a Mirror Shield sends back | no: it is the reflecting player's own shot, made in that game only, and so is what it leaves |
+| Twinrova's fire and ice balls | yes, the same key; not checked in a game |
+| `GuardBreakBullet` of the beams and balls | no: it acts on the Link that guards, in that player's own game (assumed) |
+| Ganon's and Phantom Ganon's thunder (`Child`, `Shockwave`) | no: made where the shot itself strikes, not under a player |
+
 ## Where a boss's bones look: the sisters' broom and their beams (fix-twinrova-beam)
 
 **Seen** (two games, Twinrova phase 1, the guest watching): Kotake's ice beam goes into the owner's Mirror Shield and
@@ -948,16 +1009,62 @@ Tests: boss_look_test, codec_test (component 45).
 | Volvagia's fire breath | not yet: the same node (controller `Default`), but only the sisters' look is sent (`SendsLook`) until it was seen in a game |
 | Nabooru's Iron Knuckle | no: its node (ExecuteLookIKArbiterActivateByTargetSlot) follows a target slot of its own game and holds no place |
 | Barinade's beam | not this cause: it is steered in each game. Her aim uses the same node on her copies too, so her look is not sent (`SendsLook`) |
-| The beam a Mirror Shield sends back | **no**, see below |
+| The beam a Mirror Shield sends back | not by this: by its own way, see below |
 | A beam taken in by a player who does not own the sister | it flies the owner's line, so it reaches a player who stands on that line, in their own game (one hit: the owner's game sends none for a boss that is not steered); not seen in a game yet |
 | A sister aiming at a player who does not own her | **no**: both sisters run in one game (`boss_parts_follow_root`) and go at that game's own Link; they go at the other player when that one owns the fight (the owner down, dead or away) |
 
-**The reflected beam is not shown to the others.** The shield of the player who reflects makes it, in that game only
-(`Twinrova_Bullet_IceBeam_MirrorShieldReflect` and the fire one; nodes SelectorMirrorShieldReflectAndAbsorb,
-ExecuteMirrorShieldReflect main+0x2733da0). It is no shot of the boss's Shooter, `coop_enemy_shots.cpp` knows no such
-name, and `spawn_guard.cpp` refuses to make one: it needs the reflecting Link's shield, which a puppet does not have.
-The shots a copy can send back (`coop_shot_reflect`, [objects.md](objects.md) "Shots sent back") are balls, not beams.
-Its hit on the sister does reach every game (row 178). Showing it needs its own design.
+## Mirror Shield beams: a player's reflect is shown to everybody (twinrova-beam-both)
+
+**Cause (read from main, build e0f3ccfa).** The reflected beam (`Twinrova_Bullet_IceBeam_MirrorShieldReflect` and the
+fire one) is shot by the shield of the player who reflects: its own AI (ExecuteMirrorShieldReflect main+0x2733da0) calls
+prepare, shoot and sleep on the shield's Shooter and gives it a new target each frame (Shooter SetTarget
+main+0x2eb3c70). The copy of that player in another game wears a real shield, but its AI never comes there.
+
+**Fix (module, PLAYER_SAMPLE components 14 and 15, no version change).** The shields go by the way of the bosses' shots
+("Boss shots" below), with a table of their own. The reflecting player's game sends its shield's calls and, while a beam
+is out, its target; every other game makes the calls on the shield their copy wears and gives it the target each frame.
+
+- **Hits.** Before the shown beam is shot its body goes on the game's NoHit sensor layer, and the shot waits (70 ms at
+  least) until that holds. A body not found in 500 ms: the beam is not shown. Only the reflecting player's own beam hits
+  the sister, and that hit reaches her owner once, as before (DAMAGE, row 178).
+- **Late.** A player who comes while a beam is out does not see that one, and sees the next.
+- **End.** A beam that ends by itself makes no sleep call: its player's game sees the record free and lists a sleep. A
+  list that is gone or starts again (the shield taken off or changed) ends the shown beam with the game's sleep.
+  Seen on 2026-12-23: a shown beam's actor stayed about 55 s after its owner's was gone. A beam whose record
+  cannot be read began its 500 ms wait anew each frame, so its shoot was never given up and the sleep behind it never
+  made. This is the only such wait found in the code; that run's log does not show whether it happened. The wait runs on
+  now (log: `not shown ... state not read`), and the owner lists the end too when the record of its beam cannot be read
+  any more. A record that sleeps before its shot does not hang: it is prepared again once, its new body goes on NoHit
+  first, and the beam is shown and ended.
+- **The first prepared one (twinrova-beam-both-5).** Seen in two games: no reflect was shown on the other screen, either
+  way. The shield's AI asks its shoot for record -1, "the first prepared one". The copy looked for the body of record -1,
+  found none and gave up after 500 ms. It now finds the first prepared record and names it in the call.
+- **What is open is always closed (twinrova-beam-both-5).** A copy's body that was hidden for a moment dropped its shield's
+  list, and the list began again with a beam still open; a shoot given up left its record prepared. The shield's list is
+  now kept for 1 s without the body, a shield no longer listed has its beam ended, and a refused shoot's record is put
+  back. Why a player's own list ends in the middle of a fight is not known; the log says it (`our shield's list ends`).
+- **A long frame is not a gap (twinrova-beam-both-5-2).** Seen in two games: a shown beam stayed until the end of the
+  phase. Our Link counts as not known once its last sight is 1.5 s old, so one frame of 2 to 3 s ended our shield's list
+  with the beam out. The end of the beam was then the first call of a new list and named a record the copy no longer held
+  (log: `not made: no such record is held here`). Our shield now keeps its list for 1 s without our Link, and a frame
+  counts for 0.1 s at most in all three gaps (our Link, a hidden copy, nobody else seen). On the copy, a shown beam is
+  asked to sleep each frame until its record says it sleeps, and is not forgotten when its record is not read for a
+  moment. Why the copy's own end of an old list's beam did not work in that run is not known: nothing was logged. It logs
+  now (`is put to sleep`, `still out after`).
+- **Boss shots too.** A copy that hears a list begin again kept nothing of the shots already in the air, so the owner's
+  sleep of one was not made. It keeps their records now until they are slept or prepared anew, for the same owner only.
+- **Alone** nothing is kept, sent or asked.
+- Code `coop_shield_shots.{h,cpp}`. Log: `coop: shield shots: ...`. Tests: shield_shots_test, codec_test (components 14
+  and 15), sampler_test. Shown in two games on 2026-12-25 (before the merge with the look controllers): a reflect
+  each way seen on the other screen and gone on both about 3 s after.
+
+| Case | Covered |
+|---|---|
+| Kotake's and Koume's beams sent back | yes |
+| The charged blast against Twinrova (ExecuteMirrorShieldMaxAbsorbShoot) | yes, the same Shooter calls; whether it sets a target was not read |
+| A Beamos beam sent back | yes, the same shield node |
+| Nabooru's Iron Knuckle, Barinade | not this cause (table above) |
+| Phantom Ganon's and Ganondorf's balls | shared already, another way ([objects.md](objects.md) "Shots sent back") |
 
 ## Mirror Shield state: the manager reads the shield of the player who reflected (fix-twinrova-0140, 0.14.0)
 
@@ -1386,6 +1493,69 @@ Phase4_St with no crash, and the host's log shows `boss part kills to its Life s
   Dodongo's babies, Twinrova's sisters, the mid-bosses' parts). Test: objects_test ("a boss is named from the step its
   part's death is decided here").
 
+## Barinade's arm that another game cut (NEXT2-215, NEXT303, `lichii/hook/coop_arm_cut.h`)
+
+**Seen.** A player who left Barinade's room and came back saw the arm that was cut still hanging from her mouth to the
+floor. The player who stayed did not. The returner's log: the arm played the owner's `Break`, and then stood 6.6 m off
+its put on every walk (1.7 m on the first visit).
+
+**Which arm (NEXT2-342).** The arms were numbered by their place when first seen. On a return all three stand at one
+point at first, so the number of the cut arm named another one and the cut one hung again. They are now named by their
+item in her holder (`CoopArmCut::Namer`, [objects.md](objects.md)), which is the same arm in every game: the items below
+go with a fixed bone each. In a game (2026-12-26) the cut arm was item 0 on both visits, so the name holds, but the arm
+**still hung there after the return**: the naming was not the whole cause.
+
+**Read from main** (build e0f3ccfa, base 0x80020000). Her cut is `OneshotBarinadeCutArm` (main+0x295d8a0, her verb 134).
+For one arm (item 0, 1, 2 of her ActorHolder `Arm`) it calls:
+- main+0x295e4e0 (Barinade, node, part 4/5/6, item, &`Up_Arm_7_C`/`_L`/`_R`): switches that part in her physics
+  component, finds the Arm actor in the holder (main+0x942c00, the entry's slot 0xa8), plays its `Break`, unbinds it from
+  her bone (its ModelBind, main+0x960340), sets its place and throws it;
+- main+0x295e7b0 (node, &`TgtUpperArmN`, &`TgtArmN`, item): those two targets and the arm's hit off;
+- main+0x2022a0, the play request, twice on Barinade herself: `Down_Tentacle_St` on the partial `Tentacle_Back`/`_Left`/
+  `_Right` (her slots 2, 4, 5), and `Break_Tentacle_Back`/`_Left`/`_Right` on the slots of those names (9, 10, 11 of her
+  13, from main+0xacd6d0). That command runs the bone visibility animation `Uparm_A`/`_B`/`_C` of her own model: her
+  upper arm goes and the stump shows. Nothing else plays on those slots, so it stays.
+
+**Why a copy does not have it** (the slots and the cut's test are read from main and her animation data):
+- The cut takes the arm from bits 4 to 6 of her damage component's +0x132c, and cuts nothing with none of them set. The
+  hit was in the owner's game, so a copy has none when the owner's verb runs on it. That last part is inferred: what
+  writes the word was not found, and the log line below gives it. So the arm hung there for a player who had been in the
+  room all along too (NEXT303). One who comes back never gets the verb.
+- A sample carries slots 1 to 8 (`kMaxObjectSlots`), so `Break_Tentacle_*` on 9 to 11 never arrives. She is the only actor
+  of the game with more than nine slots.
+- What hangs there is mostly **her own upper arm**, a piece of her model, not the Arm actor (NEXT2-223: the first fix made
+  only the first two calls). The second fix played `Break_Tentacle_*` on slot 0, where her body's animation took its
+  place in the next frame (NEXT303).
+
+**Now.** An arm copy whose owner shows `Break` and whose ModelBind still holds here gets the two calls and her
+`Break_Tentacle_*` play on its own slot, once, on the game's own thread. Both are needed: the calls for the Arm actor
+(unbound, its targets and hit off), the play for her model. It works for a player who is there.
+
+**A player who comes back** gets the cut as they walk in, and then her intro. The intro plays its own moves on her slots
+9 to 11 and ends on `NotBreak_Tentacle_*`, which shows her upper arm again (seen in a game 2026-12-26; hiding the Arm
+actor did not take it away, `Break_Tentacle_Back` played once more did). So every arm cut here is watched while it is here
+and off: `NotBreak_Tentacle_*` on its slot, or, with no event running (an intro that was skipped or cut short),
+any other animation than its `Break_Tentacle_*`, gets the `Break_Tentacle_*` again, at most 10 times for one arm. It does
+not need the owner or a session for that; a load forgets it. The intro's own moves stay: her upper arm may be seen while it runs. Log: `coop: bosses:
+Barinade's arm <item> ..., cut here, showed her upper arm again (...)`. Seen in a two-player game on 2026-12-26: a player
+who came back saw the back arm stay gone, then the back and the right arm. A skipped intro has not been played.
+
+The owner's verb goes first (3 of the owner's `Break` frames, not time), for the case that our own hit named the
+arm; an arm off by then is left alone. Open risk, to be seen in a game: a verb that comes after ours, with our own
+hit's arm bits set, may cut the same arm again (a second fall). The guard of patches-v4 0096 stops only an arm with no
+ModelBind at all, and the unbind was not seen to take the ModelBind away, only what it holds. Log: `coop: bosses:
+Barinade's arm <item> ..., is cut by her own cut`, the arms our own last hit named, then `... her upper arm is hidden
+by her own Break_Tentacle`. `LICHII_COOP_ARM_CUT=0` turns it off. Solo has no copies, so nothing is asked.
+
+**Other bosses.** Barinade's is the only boss cut or break verb in the game's own verb names. Her jellyfish end by their
+own death (rows 257/258 above). No other boss's part is known to be unbound from her or him and left lying.
+
+**Tests.** `arm_cut_test`, `objects_test` ("a player who comes back to Barinade ..."). In a game with two players
+(2026-12-25 and 26): without the fix the cut arm hangs on the other screen; with it the arm is off on both at the cut and
+5 seconds later (the back arm, one cut). After the other player left and came back it hung there again until the watch
+above; with it the back arm, and the right arm cut while that player was away, stayed gone. Solo up to her first cut: as
+usual. Not seen: the left arm, all three cut, her later forms after a return, a skipped intro.
+
 ## Shooter probe: what wakes a kept bullet (row 286, log only, not a fix)
 
 A copy of Twinrova plays the attack and no bullet comes. A boss's bullets are made once with the room and kept asleep; its **Shooter** component wakes, shoots and puts them back (read from the game's code, build e0f3ccfaf50065ae):
@@ -1529,13 +1699,14 @@ perception ids):
 
 | Boss | Carried keys |
 |---|---|
-| King Dodongo | `CurrentTargetCornerNum`, `IsReverse`, `IsAfterRollingSpawn` |
+| King Dodongo | `CurrentTargetCornerNum`, `IsReverse`, `IsAfterRollingSpawn`; `IsInvincible` (his guard) on a copy only, never put in at a hand-over (fix-king-dodongo-roll-hits-0152) |
 | Volvagia | `BattleState`, `ContinuousGroundActionNum`, `HoldingAppearHoleIndex`, `ForceSkyAttackType`, `IsTurnLeft`, `IsActFirstSkyAttack`, `IsInfinitySkyAttack`, `IsAppearFromCenter`, `IsOnceAppearSign`, `IsActFallRockOnce` |
 | Gohma | `EggIndex`, `GroundModeEnterLife`, `IsForceLandBattle`, `IsForceClimb`, `IsForceCeilingBattle`, `IsClimbFromOutside`, `IsJumpOffImmediately`, `IsStartSpawnEgg`, `IsLeaveMove`, `IsFinishClimb` (all `DungeonBossGohma_`) |
 | Phantom Ganon | `Ganondorf_Common_ShootLioghtBallIndex`, `_CurrentDarknessAuraType`, `_IsCompletedFirstRally`, `_IsFirstAttackSecondHalfBattle`, `_IsDoFirstAttackAfterForceSpecialAttack`, `_IsForceSpecialAttack`, `DamageCountInLandBattle`, `IsFlyingBattleEnv`, `IsEstablishDisappear` (the sky or ground battle he is in, his ground fight's vanish; design-boss-sync-adult1 P6) |
 | Ganondorf | the same `Ganondorf_Common_` keys, his own `ShootLioghtBallIndex`, `FinalPhaseAttackActionNum`, `UseForceSpecialAttack`, `IsFinalPhaseStart`, `IsUnlockedBasicAttack` |
 | Morpha | `CheapCount`, `NextTentacleAttack`, `NowTentacleAttack`, `IsHalfPhase`, `IsHalfPhaseStart`, `IsHalfPhaseStartExecuted`, `IsFirstAttackExeced`, `IsSlamCleared`, `IsSpinCleared` |
-| Bongo Bongo | `ForceAttackCommand`, `IsForceRightHand`, `IsForceLeftHand`, `IsForceWait`, `LeftHandState`, `RightHandState` (the order each hand got last; design-boss-sync-adult2 P1) |
+| Bongo Bongo | `ForceAttackCommand`, `IsForceRightHand`, `IsForceLeftHand`, `IsForceWait`, `LeftHandState`, `RightHandState` (the order each hand got last; design-boss-sync-adult2 P1); on a copy only (see "Guards" below): `IsWeakpointEnable`, `IsDownGlassTruth`, the hands' `IsInvincibleEnable` and `IsHideModel` |
+| Big Octo | on a copy only: `Enemy_MiddleBoss_IsWeakPointOpen` |
 | Twinrova | `Twinrova_SameElementBulletContinuityNum`, `Twinrova_PrevElement` (her element streak: shots of one element in a row and the last element; design-boss-sync-adult2 P2) |
 | Ganon | `CurrentSequenceType`, `FinalRushCurrentHitNum`, `LifeAtChanceWaitStart`, the three weak points' life and broken flags, `IsForbidChargeAttack`, `CanRushAttack` |
 | Barinade | `CurrentFormType`, `CurrentJellyfishActionType`, `IsBeamAttackAfterChanceTime`, `IsKnockBackAfterChanceTime` (not `RemainArmCount`: no AI writer, the game's own arm code counts it in every game) |
@@ -1620,15 +1791,47 @@ Solo or co-op idle: no boss is listed, nothing is read or written.
 **Fight line (design-boss-sync-adult2 P0).** Every 2 s (`kFightLineUs`) each walked boss with a carried key or a
 watched key in its blackboard logs one line, owner and copy alike: `coop: bosses: fight: <actor> <owner|copy>
 p<owner>: rows <key>=<value>...; watch <key>=<value>...; back <key>=<count>...`. `rows` are its carried keys as its
-game holds them now, `watch` the keys of `kWatchKeys` (read only, never sent or put back: Bongo Bongo's weak point and
-model, his hands' action state, Twinrova's moves and utility keys, Ganondorf's floor requests, Ganon's
+game holds them now, `watch` the keys of `kWatchKeys` (read only, never sent or put back: Bongo Bongo's forced
+model, his hands' action state and shield effect, Twinrova's moves and utility keys, Ganondorf's floor requests, Ganon's
 middle demo), `back` how often each row was put back on this copy since it was first walked. Diff two players' logs
 with `tools/boss_keys_diff.py <log A> <log B>`: keys that differ and each row's put-back rate; a row put back more
-than once a second in a fight leaves the carried keys. Tested in `brain_state_test.cpp` (design-boss-sync-adult2).
+than once a second in a fight leaves the carried keys (not a guard of `kGuards`: it is set at every frame's start, and
+its count says how often the copy's own AI wrote another value). Tested in `brain_state_test.cpp` (design-boss-sync-adult2).
 
 **Tests.** `brain_state_test` (boss-copy-sync cases: the plan's kinds and frames; the copy's writes go back through the
 setters, again after its own AI moves them, not when the owner's own change comes; nothing before the owner's values,
 while it runs its own, or for a locked key; nothing once made ours). **Not proven in game.**
+
+## Guards: a copy opens and closes with its owner's boss (fix-boss-guards-follow-owner-0152)
+
+**Why (root cause).** A boss's weak point is a key in its blackboard that one of its moves opens and closes. A copy's own
+AI does not run that move as the owner's does (it starts late, or picks another branch), so the copy lay open on the
+screen and refused its player's hits. Seen for King Dodongo; the others are from their AI modules, not seen in a log.
+
+**Now** (`CoopBrainState::kGuards`, `Table::FollowGuards`). The guard's value goes with the owner's other keys. A copy has
+it at every frame's start, before its AI reads it, so its AI's own writes cannot take turns with it and flicker. It is
+never put in at a hand-over: only the move that opened it closes it. The new owner's game puts it at rest instead
+(`GuardCloses`, `PutAfter`), after the stun if our own hit made that stun. The rest goes in before a move of ours starts
+in that frame, so what the move writes once at its start (a hand's shield) stays. A hand whose own AI goes on in its move
+keeps its guards (`GuardKeptByMove`): that move wrote them once and puts them back itself. King Dodongo keeps the put-back after 6 frames.
+
+| Boss | Key | Who opens it | Can a copy miss it |
+|---|---|---|---|
+| Bongo Bongo | `IsWeakpointEnable` | his fight sequence (both hands down), frozen, his small hit | yes: carried |
+| Bongo Bongo | `IsDownGlassTruth` (his look while down) | his small hit | yes: carried |
+| Bongo Bongo | `IsForceModelVisible` | his death, for good | no: a copy that dies runs it |
+| his hands | `IsInvincibleEnable` (shield and its glow), `IsHideModel` | clench, crush, punch, the way home; hiding | yes: carried |
+| Big Octo | `IsWeakPointOpen` | the boomerang's stun | yes: carried |
+| King Dodongo | `IsInvincible` | his inhale, the bomb's blast | yes: carried before |
+| Ganon | the hands' and head's `IsEnable...WeakPoint` | worked out every frame from carried keys or a held animation event | no |
+| Gohma | `IsEnabledGuard` | a held animation event | no |
+| Iron Knuckle | `HasArmor` | lost once, for good | carried and handed over |
+| Dark Link | `IsEnabledArmor` | his brain, every frame | no |
+
+Barinade, Phantom Ganon, Volvagia, Morpha, Twinrova, Ganondorf, Flare Dancer, Meg, Dead Hand and the Lizalfos have no
+such key. The blackboard's own lock is not used: the AI's write node remembers a key it met locked and never writes it
+again. **Not proven:** whether his AI reads the weak point before or after its fight sequence writes it; the fight line's
+`back` count shows how often the copy wrote another value. Tests: `brain_state_test`, `boss_native_test`.
 
 ## King Dodongo handed over mid-roll rolls on to his old owner's target (tracker row 361, 0.12.1)
 
@@ -1665,6 +1868,44 @@ and slot 1 are right in this build, that his own spinattack module, running in t
 written place. Check: 3 players at King Dodongo; the owner quits or voids out in the lava mid-roll: on the others'
 screens he rolls on to the wall, the log shows `made ours mid-roll ... (row 361)` and `blackboard: put in:
 ...Coop_RollTargetPos...`, no roll into the pit.
+
+## A non-owner's hit reaches the owner with its weapon (fix-king-dodongo-roll-hits-0152)
+
+**Seen.** Phantom Ganon, a two-game test: a non-owner's arrows "show damage but do not stun him". In the owner's game four
+of five replayed arrows took life with no `SmallDamage`; the owner's own arrow made it at once.
+
+**Why (code and logs).** A walk tells a hit by the record the Life step took (Life+0x1b20) but read its words from the
+waiting record (Life+0x240), which the game resets after the take (no attacker, strength 0x03010000). Sent like that,
+`ReplayStrength` fills in a plain slash: the arrow's weapon kind (6) and a finisher's strength were lost.
+
+**Now.** `CoopHitReplay::TakenRecord`: the words come from the step's own copy. Every enemy, both ways (DAMAGE and the
+owner's samples). Tests: `hit_replay_test`. **Not proven in game**; that his riding reaction asks for the weapon kind is
+read from this difference, not from its table. Open: the attacker is still read from the waiting record, so a hit that
+takes no life and is read after the reset is not known as ours ("guess E" in the log).
+
+## King Dodongo: a second corner after his roll, and a stun only his owner can hit (fix-king-dodongo-roll-hits-0152)
+
+**Seen.** Owner's two-game test of a 0.15.2 build: near the end he rolled in the middle of the arena for good; and in
+every stun only the player who owned him could hurt him.
+
+**Why, the roll (logs and module).** His spinattack module is a sequence: legs, `Rolling_End`, the next corner's choice,
+`Rolling_End_Turn`. He was handed over in `Rolling_End_Turn`: the next corner was chosen and carried. Row 361's plan let
+the new owner's own module go on; it was still before its `Rolling_End` and chose a corner once more. He stood at
+corner 1 with corner 3 as his next, the diagonal over the lava pit, where no wall ends a roll.
+
+**Why, the hits (logs and module).** His utility root holds ExecuteInvincible while `DungeonBossDodongo_IsInvincible` is
+true. In a bomb's stun one animation event of `BombEat` clears it, at the blast. A copy starts that interrupt only from
+its owner's hit, after the blast, so it never saw the event and lay `Down` closed (4 of 4 stuns in the log).
+
+**Now.** Made ours in the turn after a roll (`RollIsDone`, by what we show or his old owner's newest animation), his AI
+chooses again instead of going on; once his next move plays, the carried corner and its place are put in once more (a leg
+of our own module that the re-choice ended chooses a corner too). Mid-roll stays row 361's. A copy's guard follows its
+owner's, open and closed. Made ours outside his inhale he is closed (`KingGuardCloses`, `TakeBoardPuts`, `PutAfter`),
+also when the session ends: nothing else would close him. Made ours by our own hit in his stun, our own interrupt runs
+on (row 169): he stays open and is closed when that stun is over. Solo: no copy and no hand-over, nothing changed.
+
+**Tests.** `boss_native_test`, `brain_state_test` (fix-king-dodongo-roll-hits-0152). **Not proven in game.** Open: a
+session that ends in that turn puts no corner in again.
 
 ## A late arrival is no owner while its copy runs its own event (Arc, Dodongo's Cavern, 0.13.0)
 
@@ -1970,8 +2211,8 @@ after the tour's place and was warped in.
 - `StillWatch` never judges a pre-battle wait (`anim::IsPreBattle`): a wait her own AI chose; row 303's finder rule
   moves her to the Link who finds her.
 - Presets put the step before the fight (`CoopQuests::OutOfFight`): Gohma MeetBoss, King Dodongo DungeonStart,
-  Barinade Step13, Volvagia MeetBoss, Phantom Ganon Step06_2. Morpha, Bongo Bongo and Twinrova keep theirs (no NoEscape
-  box named for them); Ganondorf and Ganon's quest has no fight step.
+  Barinade Step13, Volvagia MeetBoss, Phantom Ganon Step06_2. Morpha, Bongo Bongo and Twinrova keep theirs (the
+  steps before their fights are armed too: `CoopQuests::FightBoxes`); Ganondorf and Ganon's quest has no fight step.
 - Solo: no session, no readiness, no take-over: nothing changes.
 
 **Tests.** `boss_test` (readiness per visit), `boss_native_test` (no take-over restart in her three ceiling waits),

@@ -159,6 +159,7 @@ struct MapView {
     // rca-trial-start-warp-0144: our Link's actor exists (PlayerReading::link_actor). The place and scene come from the
     // GameUI copy, which outlives Link (issue #341): after a load they are read 80-100 frames before Link stands.
     bool link = false;
+    bool solo = false;  // no session: our own Link as co-op idle reads it (what only a session may do asks this)
     std::vector<MapPlayer> others;
 };
 // Fills `out` (its vectors and strings keep their room: no allocation once
@@ -218,7 +219,7 @@ struct ChatLine {
     std::uint8_t sender = 0;  // who wrote it (colour by this number, not by the text); 0 for a notice
     std::uint8_t peer = 0;    // a private line: whom it is for (our number, a seat of ours, or whom we wrote to)
 };
-std::vector<ChatLine> ChatLines();
+std::vector<ChatLine> ChatLines(std::size_t most = CoopChat::kKeep);
 // The session's chat and notices so far (at most CoopChat::kHistory, oldest
 // first; none when no session: a new session starts with none). Row 282: the
 // - menu's Players view lists them.

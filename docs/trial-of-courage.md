@@ -11,7 +11,7 @@ in a game from start to end. A report with your log helps (Report a problem).
 - **Alone:** the title's first page has a **Trial of Courage** row (no Host or Join needed). In a game: the - menu,
   Game rules > Game modes > Trial of Courage.
 - **With others:** the host opens the same page. Everyone in the game who has not left the run goes with them. Every
-  player needs the same version: 0.15.2 (protocol 31) plays only with 0.15.2.
+  player needs the same version: 0.15.2 (protocol 33) plays only with 0.15.2.
 - **Arena:** a sealed room the game itself uses for fights, or a circle in Hyrule Field at dusk (only a story file
   that has reached the field). The host (or you, alone) picks it before Start; during a run it is fixed.
 - **Kit:** what you start with. The Starter kit is your first sword and shield and three hearts. Each other kit adds its
@@ -91,6 +91,17 @@ in a game from start to end. A report with your log helps (Report a problem).
 - Records count the most players the run had: a run of 4 that ends with 1 is a 4-player record.
 - Split-screen seats count as players in the arena with their PC.
 - Solo: nothing here changes a solo run.
+
+## This week's Trial
+
+The row under **Start run** (alone or as the host). It starts a run that is the same for everybody until Monday 00:00
+UTC: the same waves, elites, chests, pots and shrine times, in the week's arena (the sealed room and Ganon's Tower in
+turn, never Hyrule Field). Shrines are on whatever your Shrines row says. Each player still picks their own kit, and the
+cards offered depend on your player number and what you already picked. Difficulty settings and feat rewards are not
+levelled, so compare with friends who play alike. Your best wave of the week, for your party size, is on the row. Its
+records are kept apart (`week1` lines in `coop-trial-records.txt`); a PC whose clock is two weeks or more off the host's
+keeps none. Compare the same party size and the same version.
+Nothing is sent anywhere: there is no online ranking. **Again** after a Monday starts the new week's.
 
 ## The end
 
