@@ -2474,7 +2474,8 @@ Sync::PropGone Sync::PropLeft(const Object& o, std::uint8_t self) const {
 }
 
 bool Sync::BrokeAlone(const Object& o, const PropGone& g) const {
-    return PropKind(o.id) == CoopRogueProp::Kind::pot && g.broken && g.by == 0 && o.dead_at == 0 &&
+    // (owner_life_zero: its owner's sample said it broke there and ours went by that; who broke it comes with the remove)
+    return PropKind(o.id) == CoopRogueProp::Kind::pot && g.broken && g.by == 0 && o.dead_at == 0 && !o.owner_life_zero &&
            (o.prop_fell || o.hit_sum == 0);  // (a hit still to be sent: its owner's breaks by it)
 }
 

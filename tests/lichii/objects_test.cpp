@@ -17328,6 +17328,56 @@ TEST_CASE("fix-trial-guest-pot-breaks-landing-0152: a copy its own fall broke is
     }
 }
 
+TEST_CASE("fix-gohma-larvae-pot-word-0152: a pot its owner's word broke is not made again, and its remove names the breaker") {
+    // His sample says life 0, our copy breaks by it and leaves our walk; his remove comes only after the remake's wait.
+    for (const bool fell : {false, true}) {  // (true: it was falling here too)
+        CAPTURE(fell);
+        GuestPot g(20.0f);
+        const auto key = g.guest.Creates()[0].key;
+        proto::ObjectSample word;
+        word.player_number = 1;
+        word.id = g.id;
+        word.state.life = proto::ObjectLife{0, 1};
+        g.guest.Receive(word);
+        g.Stands();
+        if (fell) g.guest.SetPropsStruck({}, {0x300});
+        g.Stands(0);
+        g.Goes();
+        g.at += Sync::kPropRemakeUs;
+        g.Goes();
+        const auto creates = g.guest.Creates();
+        CHECK(std::none_of(creates.begin(), creates.end(),
+                           [key](const auto& c) { return c.key != key || c.remakes != 0; }));
+        g.guest.TakePropsGone();
+        proto::ObjectRemove r;
+        r.id = g.id;
+        r.reason = proto::RemoveReason::dead;
+        r.player_number = 1;
+        r.breaker = 3;
+        g.guest.Receive(r);
+        g.Goes();
+        const auto gone = g.guest.TakePropsGone();
+        REQUIRE(gone.size() == 1);
+        CHECK(gone[0].broken);
+        CHECK(gone[0].by == 3);
+    }
+}
+
+TEST_CASE("fix-gohma-larvae-pot-word-0152: a pot whose owner still says life 1 is made again as before") {
+    GuestPot g(20.0f);
+    proto::ObjectSample word;
+    word.player_number = 1;
+    word.id = g.id;
+    word.state.life = proto::ObjectLife{1, 1};
+    g.guest.Receive(word);
+    g.Stands();
+    g.Stands(0);
+    g.Goes();
+    g.at += Sync::kPropRemakeUs;
+    g.Goes();
+    CHECK(g.guest.Creates().size() == 1);
+}
+
 TEST_CASE("fix-trial-pot-power-lost-0153: a pot that broke in the guest's game as it was handed to him is still told") {
     for (const bool struck : {false, true}) {
         CAPTURE(struck);
