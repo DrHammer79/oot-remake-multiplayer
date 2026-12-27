@@ -6369,7 +6369,7 @@ TEST_CASE("pause menu: Trial of Courage > Feats: last row in every state, pages,
         m.SetTitle(title);
         m.SetSession(WithFeats(Session{}));
         m.Open(Page::kTrial);
-        CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run", "Feats"});
+        CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run", "This week's Trial", "Feats"});
         CHECK(RowNamed(m.view(), "Feats")->value == "1 / 15");
         SelectRow(m, "Feats");
         m.Press(Input::kDecide);
@@ -6541,6 +6541,42 @@ TEST_CASE("pause menu: Trial of Courage hidden with LICHII_COOP_TRIAL=0: no row,
     CHECK(Names(h) == std::vector<std::string>{"Race mode", "Heroes vs Villains"});
 }
 
+// This week's Trial: its own row under Start run, refused by its own reason; a run of it says so on the arena row.
+TEST_CASE("pause menu: Trial of Courage: This week's Trial row, its refusal, its best, and a weekly run on") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    Session solo;
+    solo.trial.shown = true;
+    solo.trial.arena = "HyruleField";
+    solo.trial.problem = "The story file has not reached Hyrule Field.";   // (the picked arena's, not the week's)
+    solo.trial.week_arena = "GanondorfStage";
+    solo.trial.week_wave = 7;
+    m.SetSession(solo);
+    m.Open(Page::kTrial);
+    REQUIRE(RowNamed(m.view(), "This week's Trial") != nullptr);
+    CHECK_FALSE(RowNamed(m.view(), "This week's Trial")->fixed);
+    CHECK(RowNamed(m.view(), "This week's Trial")->value == "Best: wave 7");
+    SelectRow(m, "This week's Trial");
+    CHECK(m.view().help.find("Ganon's Tower") != std::string::npos);
+    m.Press(Input::kDecide);
+    const auto r = m.TakeRequest();
+    REQUIRE(r.has_value());
+    CHECK(r->kind == Request::Kind::kTrialWeek);
+    solo.trial.week_problem = "Not with Race on: one game mode at a time.";
+    m.SetSession(solo);
+    CHECK(RowNamed(m.view(), "This week's Trial")->fixed);
+    SelectRow(m, "This week's Trial");
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.TakeRequest().has_value());
+    solo.trial.state = 3;
+    solo.trial.weekly = true;
+    solo.trial.arena = "GanondorfStage";
+    m.SetSession(solo);
+    REQUIRE(RowNamed(m.view(), "This week's Trial") != nullptr);
+    CHECK(RowNamed(m.view(), "This week's Trial")->value == "Ganon's Tower");
+    CHECK(RowNamed(m.view(), "Arena") == nullptr);
+}
+
 // design-rogue-core P1b: Game rules > Game modes > Trial of Courage, solo (no session) and host; refusals; interplay.
 TEST_CASE("pause menu: Game modes > Trial of Courage: solo Start run, its refusals, End run, a guest's page") {
     Menu m;
@@ -6554,7 +6590,7 @@ TEST_CASE("pause menu: Game modes > Trial of Courage: solo Start run, its refusa
     CHECK(RowNamed(m.view(), "Trial of Courage")->value == "Off");
     m.Open(Page::kTrial);
     CHECK(std::string(PageWord(m.page())) == "trial");
-    CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run"});
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run", "This week's Trial"});
     CHECK(RowNamed(m.view(), "Arena")->value == "Sealed room");
     CHECK_FALSE(RowNamed(m.view(), "Start run")->fixed);
     SelectRow(m, "Start run");
@@ -6631,7 +6667,7 @@ TEST_CASE("pause menu: Trial of Courage: a guest reads the host's run, an emulat
         Session s = TrialShown(Hosting(2));
         h.SetSession(s);
         h.Open(Page::kTrial);
-        CHECK(Names(h) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run"});
+        CHECK(Names(h) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run", "This week's Trial"});
     }
 }
 
@@ -6686,7 +6722,7 @@ TEST_CASE("pause menu: Trial of Courage on the title's first page, with no Host 
     SelectRow(m, "Trial of Courage");
     m.Press(Input::kDecide);
     CHECK(m.page() == Page::kTrial);
-    CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run"});
+    CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run", "This week's Trial"});
     m.Press(Input::kBack);
     CHECK(m.page() == Page::kMain);
     // (in a session the title's first page keeps its rows; the host reaches the page by Game rules)
@@ -6861,7 +6897,7 @@ TEST_CASE("pause menu: Trial of Courage: a guest's Leave run, Back and Rejoin ru
     Session solo = TrialShown(Session{});
     solo.trial.host_state = 3;
     g.SetSession(solo);
-    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run"});
+    CHECK(Names(g) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run", "This week's Trial"});
 }
 
 TEST_CASE("design-trial-midrun-players-0152 P3: the run's owner gone: its line and Back, with or without a session") {
@@ -7271,7 +7307,7 @@ TEST_CASE("pause menu: Trial of Courage's Shrines: On or Off, saved, on the titl
             Session s = TrialShown(host ? Hosting(2) : Session{});
             m.SetSession(s);
             m.Open(Page::kTrial);
-            CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run"});
+            CHECK(Names(m) == std::vector<std::string>{"Arena", "Kit", "Shrines", "Start run", "This week's Trial"});
             CHECK(RowNamed(m.view(), "Shrines")->on);
             CHECK_FALSE(RowNamed(m.view(), "Shrines")->fixed);
             SelectRow(m, "Shrines");
@@ -8330,4 +8366,31 @@ TEST_CASE("pause menu: report: opened by its key, Back and Cancel close the menu
     (void)m.TakeRequest();
     m.Press(Input::kDecide);
     CHECK(m.TakeRequest()->text == "close");
+}
+
+TEST_CASE("pause tab: the race clock's rows are the race host's, and Left and Right never start one") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    Session s = Hosting(2);
+    s.rules = true;
+    m.SetSession(s);
+    m.Open(Page::kGameModes);
+    CHECK_FALSE(Has(m, "Start race"));   // no race mode in this session
+    s.race = true;
+    m.SetSession(s);
+    SelectRow(m, "Race goal");
+    CHECK(SelectedValue(m) == "Ganon");
+    m.Press(Input::kRight);
+    CHECK(SelectedValue(m) == "Six medallions");
+    REQUIRE(m.TakeRequest()->kind == Request::Kind::kRaceGoal);
+    SelectRow(m, "Start race");
+    m.Press(Input::kRight);
+    CHECK_FALSE(m.TakeRequest().has_value());
+    m.Press(Input::kDecide);
+    CHECK(m.TakeRequest()->kind == Request::Kind::kRaceStart);
+    s.race_running = true;
+    m.SetSession(s);
+    SelectRow(m, "Stop race");
+    m.Press(Input::kDecide);
+    CHECK(m.TakeRequest()->kind == Request::Kind::kRaceStop);
 }
