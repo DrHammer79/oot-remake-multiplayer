@@ -289,9 +289,11 @@ def apply(e, static_sets=None, log=print, weapons=True):
         for key, lv in keys.items():
             gone = [lf["RuntimeAssetName"] for lf in lv if lf["RuntimeAssetName"] not in static_sets] \
                 if user == ARROW_USER and static_sets is not None else []
-            if gone:   # (the arrow's own file may hold it: only this key is left out, never the weapon looks)
-                log(f"weapon looks: {key} left out, not in the static effect file: {', '.join(gone)}")
-                continue
+            if gone:   # (only what is missing is left out: the rest of the key still shows, and the weapon looks stay)
+                log(f"weapon looks: {key} without {', '.join(gone)}: not in the static effect file")
+                lv = [lf for lf in lv if lf["RuntimeAssetName"] not in gone]
+                if not lv:
+                    continue
             e.add_blend_key(user, key, lv)
             added.append((user, key))
     return added

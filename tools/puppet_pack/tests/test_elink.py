@@ -10,6 +10,7 @@ import re
 import struct
 import sys
 import unittest
+import unittest.mock
 import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -392,6 +393,19 @@ class WeaponLooksTest(unittest.TestCase):
         for lv in t.values():
             for lf in lv:
                 self.assertIn(lf["RuntimeAssetName"], names)
+
+    def test_arrow_key_keeps_the_leaves_the_static_file_has(self):
+        e, said = elink.ELink(fixture()), []
+        own = {lf[0] for lv in weapon_looks.AURAS.values() for lf in lv} | {"Wpn_ArrowFire_Trail_00"}
+        with unittest.mock.patch.object(weapon_looks, "ARROW_USER", "Item_Hammer"):   # (the fixture's one user)
+            added = weapon_looks.apply(e, static_sets=own, log=said.append, weapons=False)
+        self.assertEqual(added, [("Item_Hammer", "Coop_Arrow_Fire")])
+        e2 = elink.ELink(e.write())
+        names = [e2.decode_asset(c[8]).get("RuntimeAssetName") for c in e2.user("Item_Hammer").calls
+                 if c[1] != elink.CONTAINER]
+        self.assertIn("Wpn_ArrowFire_Trail_00", names)
+        self.assertNotIn("Wpn_ItemArrowFire_Shoot_00", names)
+        self.assertTrue(any("Coop_Arrow_Fire without Wpn_ItemArrowFire_Shoot_00" in s for s in said), said)
 
     def test_unknown_set_is_refused(self):
         e = elink.ELink(fixture())
