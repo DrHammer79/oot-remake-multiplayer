@@ -13,7 +13,11 @@
 namespace CoopBossAim {
 namespace proto = coop::protocol;
 
-bool Steered(std::string_view actor, bool all) {
+bool SistersFight(std::string_view actor) {
+    return std::find(std::begin(kSisters), std::end(kSisters), actor) != std::end(kSisters);
+}
+
+bool Steered(std::string_view actor, bool all, bool sisters) {
     // docs/boss-multiplayer.md "Boss target steer", N4 per boss: only the clean rows (phase 1b: kSteeredAllBosses
     // too; the failed ones are kNotSteered). A custom enemy: its base's row.
     actor = CoopEnemyBase::Of(actor);
@@ -24,12 +28,13 @@ bool Steered(std::string_view actor, bool all) {
     for (const std::string_view steered : kSteeredAllBosses) {
         if (actor == steered) return true;
     }
-    return false;
+    return sisters && SistersFight(actor);
 }
 
 bool Steered(std::string_view actor) {
     static const bool all = CoopCoreSwitches::BossSteerAll();  // read once, as every switch
-    return Steered(actor, all);
+    static const bool sisters = CoopCoreSwitches::BossSistersAim();
+    return Steered(actor, all, sisters);
 }
 
 std::optional<std::string_view> NotSteeredWhy(std::string_view actor) {
@@ -37,6 +42,7 @@ std::optional<std::string_view> NotSteeredWhy(std::string_view actor) {
     for (const NotSteered& n : kNotSteered) {
         if (actor == n.actor) return n.why;
     }
+    if (SistersFight(actor) && !Steered(actor)) return "switched off: LICHII_COOP_BOSS_SISTERS_AIM or _STEER_ALL";
     return std::nullopt;
 }
 
@@ -732,8 +738,13 @@ std::string_view MovedName(Pick::Moved moved) {
 
 bool LandOnly(std::string_view actor) { return actor == kMorpha; }
 
-std::optional<std::string_view> FollowsRoot(std::string_view actor) {
+std::optional<std::string_view> FollowsRoot(std::string_view actor, std::span<const std::string_view> actors) {
     if (actor == kBongoLeftHand || actor == kBongoRightHand) return kBongo;
+    const auto here = [actors](std::string_view name) {
+        return std::find(actors.begin(), actors.end(), name) != actors.end();
+    };
+    if (actor == kKoume && here(kKotake)) return kKotake;
+    if (actor == kSistersManager) return !here(kKotake) && here(kKoume) ? kKoume : kKotake;
     return std::nullopt;
 }
 
@@ -742,11 +753,35 @@ std::vector<std::size_t> RootsFirst(std::span<const std::string_view> actors) {
     order.reserve(actors.size());
     for (const bool parts : {false, true}) {
         for (std::size_t i = 0; i < actors.size(); ++i) {
-            if (FollowsRoot(actors[i]).has_value() == parts) order.push_back(i);
+            if (FollowsRoot(actors[i], actors).has_value() == parts) order.push_back(i);
         }
     }
     return order;
 }
+
+std::optional<bool> SistersAttack(std::span<const std::pair<std::string_view, std::optional<bool>>> read) {
+    std::optional<bool> attack;
+    for (const auto& [actor, attacking] : read) {
+        if ((actor == kKotake || actor == kKoume) && attacking) attack = attack.value_or(false) || *attacking;
+    }
+    return attack;
+}
+
+std::uint8_t SistersShown(std::uint8_t pick, std::optional<std::uint8_t> held, bool held_fits) {
+    return held && held_fits ? *held : pick;
+}
+
+bool SistersKeep(std::optional<bool> attack, std::optional<std::uint8_t> held, bool held_fits) {
+    return attack == true && held && held_fits;
+}
+
+void FilterShieldUnknown(std::span<Candidate> candidates, std::uint32_t known) {
+    for (Candidate& c : candidates) {
+        if (c.player != 0 && (c.player >= 32 || (known >> c.player & 1u) == 0)) c.ok = false;
+    }
+}
+
+bool OnlySplitShots(std::string_view actor) { return SistersFight(actor); }
 
 bool KeepsOwnTarget(std::string_view actor) { return actor == kMorphaTentacle || HoldsTargetBody(actor); }
 
