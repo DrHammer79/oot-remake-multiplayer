@@ -194,6 +194,8 @@ struct Local {
     std::vector<Place> others_at;
     // boss-door-2: the asks our save has played already (PlayedAsks; HeldAsks' layout): never held.
     std::uint32_t played_asks = 0;
+    // hv-spirit-all-doors: as CoopBoss::Local::lone_villain: our Link is in no fight, wherever he is.
+    bool lone_villain = false;
 };
 
 // One of our game's own event requests since the last tick.
@@ -261,9 +263,29 @@ std::atomic<std::uint32_t>& HeldAsks();
 // asked again by name, and the requester drops a played name (Requester::Expire): the starter got no boss. Without the
 // asks that go through a boss's own performer (StarterBody): those are never dropped.
 std::uint32_t PlayedAsks(const std::function<bool(std::string_view)>& played);
+// hv-spirit-all-doors: the boss rows (bit b) whose room we, a Villain, are in the scene of with no Hero past its door
+// (CoopHvSpiritGame::Frame's): RefuseAsk refuses their intro asks, so a spirit alone in there starts nothing. The room
+// asks again; the glue keeps those refused asks from the Director (DropLoneAsks), which would start the fight for them.
+std::atomic<std::uint32_t>& LoneRooms();
+bool LoneAsk(std::string_view name, std::uint32_t rooms);
+// Whether Ganondorf's intro or fight is on in the area as of the last Tick (Director::phase of his row, the glue's).
+std::atomic<bool>& HallFight();
+// `rooms`: LoneRooms now and at the last Tick (an ask refused just before a Hero came in).
+void DropLoneAsks(std::vector<Request>& ours, std::uint32_t rooms);
 // Whether our game's ask of `name` is refused now: the death (flow or setting) of a boss in RefusedDeaths,
 // or the intro of a fight our game is in already.
 bool RefuseAsk(std::string_view name);
+// A402: `name` is a story scene's ask (docs/heroes-villains.md: a Villain changes no story flag): a Dm_ cutscene or a
+// story setting of another name. Never an arrival, an exit, a warp or another system scene, and never a boss's own
+// (those have their rules above).
+bool StoryName(std::string_view name);
+// Whether `name` is a story scene the game asks on the player's own arrival in a map (coop_story_requests.inc, "own"):
+// one refused is said as such in the log, as nobody has seen yet whether the arrival then ends well.
+bool ArrivalStory(std::string_view name);
+// Whether our game's ask of `name` is refused now because we are a spirit (CoopLiveEvents::TheSpiritStory). Not while
+// the event manager is busy (CoopLiveEvents::ManagerBusy): the event it waits for ends the loading picture, a running
+// event goes on to its next part by an ask, and the game itself refuses any other ask then. Asked once per request.
+bool RefuseStory(std::string_view name, bool manager_busy);
 // fix-phantom-intro-replay-0152: the "the game asked the event" lines. A room whose ask is refused asks again every
 // frame (18,229 lines in 6 minutes): an event's refusal is said once, and again only when who refused it changed
 // (`by_us`: RefuseAsk) or the event was taken in between. A taken ask is always said. One caller thread.
