@@ -66,6 +66,21 @@ void Fights::Clear(bool tell) {
     out_.clear();
 }
 
+void Fights::Scene(const std::optional<std::string>& scene) {
+    // None often means only that our Link's place was not read (a short reader miss, a cutscene without him), so it
+    // counts as a load after 30 frames, the number the title screen check uses for "no scene". Frames, not time: a
+    // long hitch is one frame. A name that comes back unchanged ends nothing.
+    if (!scene || scene->empty()) {
+        if (none_ < kNoSceneFrames && ++none_ == kNoSceneFrames) Clear(true);
+        return;
+    }
+    none_ = 0;
+    if (*scene != scene_) {
+        scene_ = *scene;
+        Clear(true);
+    }
+}
+
 void Fights::Reconnected() {
     out_.clear();
     for (auto& [key, entry] : fights_) {
