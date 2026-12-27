@@ -107,10 +107,12 @@ PROBLEM_ROUTINE = re.compile(
     r"coop: hv preflight: .+ fail\s*$|"
     r"coop: copy ctx: .*\(seen, not refused\)\s*$|"
     r"coop: puppet: P\d+ \S+: carried: its player's AS variables \(row 307\) are not written while carried|"
+    # quiet-stuck-load-nolink-0152 (row 2660): no Link with no scene load and no title is a cutscene or movie, logged only
+    r"coop: stuck load: no Link for \d+ s, with no scene load and no title|"
     r"coop: boss aim guess: |coop: objects: look guess: |coop: enemy form: form (?:shot|water|wall|root) guess: |"
     r"coop: navi: our Npc_Navi (?:is not on the actor list|is not out), sending NAVI_SAMPLE \(not sent\)\s*$|coop: drops: asked for the drops of .+ \(not sent\)\s*$|coop: objects: rolled \S+ shared as made \d+ \(not sent\)\s*$|"
     r"coop: ocarina heard: .*: note, not sent \(our command is not playing the Ocarina\)\s*$|"
-    r"coop: objects: boss copy anim .*\bgave up 0, own asks refused (?:0\b|\d+;.*: extrapolated 0%, starved 0%;)|"
+    r"coop: objects: boss copy anim .*\bgave up 0, own asks refused (?:0\b|\d+;.*: (?:extrapolated|choppy) 0%, starved 0%[;,])|"
     r"coop: boss aim: \S+ not steered \(N4 failed: .*\): one owner, it goes at the owner's Link\s*$|"
     # quiet-mod-label-refused-0152 (row 2194): a code mod's own bad label call, a note for the mod's author
     r"coop: mod [a-z0-9][a-z0-9._-]{0,47}: label_set refused: .*\(said once\)\s*$|"
@@ -149,6 +151,8 @@ PROBLEM_ROUTINE = re.compile(
 PROBLEM_CONTEXT = re.compile(
     # fix-client-disconnect-why-0152: why each link to the host ended, and each failed rejoin try: kept with a report
     # (its "link keeps ending" warning, the same cause again and again, is the problem)
+    # PR 543 (0152): an autosave our game took but has not made yet (a long cutscene does it too): kept, never a report alone
+    r"warning: coop: save: our game has held an autosave ask for \d+ s: |"
     # filter-45 (0152): the Trial's "menu stayed open" message to the player
     r"coop: rogue: the menu stayed open, so your game could not save: no run\. Press Start run again and close the menu\.\s*$|"
     r"coop: link ended: |coop: rejoin try \d+ failed: |"
@@ -444,7 +448,7 @@ def fingerprint(masked, exact=False):
 CRASH_LINE = re.compile(r"^\s*(?:\[[^\]]*\]\s*)+CRASH:")
 CRASH_DUMP = re.compile(r"CRASH:\s+(?:x\d+\b|\[x\d+)")
 CRASH_PATH = re.compile(r"( at )/[^\n]*/(?=[^/\n]+\+0x[0-9a-f]+)")   # (Linux: the faulting module with its folders)
-CRASH_PART = re.compile(r"CRASH: (?:host backtrace|guest backtrace|host registers|thread )")   # (what follows a crash's first line)
+CRASH_PART = re.compile(r"CRASH: (?:host backtrace|guest backtrace|host registers|host code|thread )")   # (what follows a crash's first line)
 CRASH_FRAME = re.compile(r"([^\s/\\]+)\+(0x[0-9a-fA-F]+)")
 CRASH_OWN = re.compile(r"(?i)longshot|hookshot")
 

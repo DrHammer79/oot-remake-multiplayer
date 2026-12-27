@@ -19,6 +19,7 @@
 #include <functional>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -29,6 +30,7 @@
 
 #include "coop/protocol/messages.hpp"
 #include "coop_bomb_share.h"
+#include "coop_create_gate.h"  // fix-create-oom-guard-v4-0152: the scene's one back-off
 #include "coop_enemy_shots.h"
 #include "coop_lift_player.h"
 #include "coop_pose.h"  // anim-sync-all P2: CopyTarget
@@ -274,6 +276,9 @@ public:
     // P1b (design N4): the actors here that are live copies of another player's effect actor (its spawn had the
     // effect bit). Their hits on our own Link are dropped (CoopRogueMake, PvP off).
     std::set<std::uint64_t> EffectCopyAddresses() const;
+    // fix-trial-spawns-powers-0152: one of them that explodes is in blast reach of our Link (CoopRogueMake::BlastShield),
+    // from its spawn message until its actor is gone.
+    bool EffectBlastNear() const;
     // Our taken bombs whose fuse ran out this Tick: the director sets their
     // life to 0 (the game's own explosion) if the actor still has `vtable`.
     const std::vector<Doomed>& BlowOwn() const { return blow_own_; }
@@ -505,6 +510,7 @@ private:
         std::string effect;           // ... and, in copy mode, the key its copy plays from then on
         std::string sound;            // ... and its landing sound's key (HitSound)
         bool live = false;            // the director had it on the list
+        bool ended = false;           // ... and has it no more: its actor is gone (EffectBlastNear)
         bool rogue_effect = false;    // Trial of Courage P1b: its spawn had object_spawn::effect
         std::uint8_t look = 0;        // weapon looks P5: its owner's look bits (component 40; 0: none)
         // Issue 169: in the owner's hands (shown as the held stand-in, along
@@ -816,7 +822,7 @@ public:
     // never written again with another name).
     static constexpr std::uint64_t kNameCell = 0x40;
     static constexpr std::size_t kNameCells = 32;
-    static constexpr std::uint64_t kBlockSize = kSlots * kSlotSize + kNameCells * kNameCell;
+    static constexpr std::uint64_t kBlockSize = kSlots * kSlotSize + kNameCells * kNameCell + kSlotSize;  // (+ the tells')
     // A create the game gave no request for in this much PLAY (our Link in the world, frames a short step apart) is
     // given up (row 622: wall time ran out over a load, before our game could make any actor).
     static constexpr std::uint64_t kCreateTimeoutMs = 3000;
@@ -858,6 +864,16 @@ public:
     // CoopFormCopy_* (Copy::real). Keys have bit 58 set (kFormCopyKeyBit).
     static constexpr std::uint64_t kFormCopyKeyBit = 1ull << 58;
     void SetFormCopies(std::uint64_t main_base, std::vector<Copy> copies);
+    // Present thread (coop_story_elite.h): the game's own actors that wear a lasting effect key of their own ELink
+    // user. Each is played once per body (the game's own search and emit): another actor under the same id, after a
+    // load or a scene change, gets it again.
+    struct Tell {
+        std::uint64_t id = 0;     // its placement hash
+        std::uint64_t actor = 0;  // its body now
+        std::uint64_t vtable = 0;
+        std::string key;
+    };
+    void SetTells(std::uint64_t main_base, std::vector<Tell> tells);
     // Present thread: enemy shots of copy enemies to delete (Sync::Doom).
     // Each is deleted once, with the game's delete request, only if it is
     // still on the actor list with the same vtable and is none of ours.
@@ -890,6 +906,12 @@ public:
     void ForgetOurLink() {
         link_told_.store(false, std::memory_order_relaxed);
         our_link_.store(0, std::memory_order_relaxed);
+    }
+    // fix-create-oom-guard-v4-0152 (row 2571): the scene's create back-off shared with the puppets' and the fairies'
+    // Directors (CoopCreateGate::Shared()): a create of ours the game drops (state 4: no actor memory) starts the wait,
+    // and no copy is asked for while it lasts, whoever's drop began it. A Director made alone (tests) has its own.
+    void SetCreateGate(std::shared_ptr<CoopCreateGate::Gate> gate) {
+        if (gate) create_gate_ = std::move(gate);
     }
     // design-copy-giveup-retry-0141 (rule E): the local scene this frame ("" = not known, no scene read). A creating
     // copy asked in one scene and not made before the told scene is another (not empty) one is ended: the load ends
@@ -974,7 +996,7 @@ private:
         std::uint64_t loading_said_ms = 0;  // played_ms at which "still loading" is said next
         bool link_gap = false;             // our Link left the world (same scene) while it was being made
     };
-    enum class Pending { none, malloc, create, take, drop, remove, search, emit, launch };
+    enum class Pending { none, malloc, create, take, drop, remove, search, emit, launch, tell_search, tell_emit };
 
     void NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms);
     std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, std::uint64_t now_ms);
@@ -1030,6 +1052,15 @@ private:
     std::uint64_t next_rogue_base_ = 0;      // guarded
     std::vector<Copy> next_rogue_;           // guarded
     std::map<std::uint64_t, std::uint64_t> live_;  // guarded
+    std::uint64_t next_tell_base_ = 0;       // guarded
+    std::vector<Tell> next_tells_;           // guarded
+    std::vector<Tell> tells_;
+    std::map<std::uint64_t, Tell> told_;  // id -> the body its tell was asked for, kept while that body is there
+    std::optional<Tell> telling_;            // the search/emit under way is a tell's
+    bool tell_found_ = false;
+    std::optional<CoopPuppet::Call> NextTell(CoopPuppet::Guest& guest);
+    std::optional<CoopPuppet::Call> TellEmit(CoopPuppet::Guest& guest);
+    std::uint64_t TellBase() const { return block_ + kSlots * kSlotSize + kNameCells * kNameCell; }
     std::map<std::uint64_t, std::uint8_t> pose_of_;  // guarded: anim-sync-all P2, Copy::pose_of by key (SetInput)
 
     std::uint64_t base_ = 0;
@@ -1085,6 +1116,7 @@ private:
     std::set<std::uint64_t> lifted_said_;            // the director's own: logged once a hold
     bool OurLifterHolds(CoopPuppet::Guest& guest, const std::optional<CoopLiftPlayer::GameHeld>& held,
                         const Slot& slot, std::set<std::uint64_t>& lifted) const;
+    std::shared_ptr<CoopCreateGate::Gate> create_gate_ = std::make_shared<CoopCreateGate::Gate>();  // SetCreateGate
     std::string scene_;                         // guarded (SetScene)
     std::string scene_now_;                     // the scene told for this frame (the director's own copy)
     std::string last_scene_;                    // the last not-empty scene told (the director's own)

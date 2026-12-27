@@ -2204,6 +2204,11 @@ TEST_CASE("hookshot: a guest that joins with a file loaded asks for the host's s
     CHECK(pending.find("const bool safe = KeepGroupLocked(g_pending, true, true);", first) <
           pending.find("safe ? save::clear_coop_slots(g_pending) : 0", first));
     CHECK(pending.find("g_remount(") == std::string::npos);
+    // A join with a file loaded: a newer save that could not be kept keeps its tag, or the title takes its slots out.
+    const std::string decide_loaded = body("void DecideInGame(coop::net::Client& client) {");
+    const auto hold = decide_loaded.find("if (!g_own_walk && kept) HoldTagLocked(StoryDirLocked());");
+    REQUIRE(hold != std::string::npos);
+    CHECK(decide_loaded.find("const bool kept = KeepGroupLocked(StoryDirLocked());") < hold);
 }
 
 TEST_CASE("hookshot: a guest's ask makes the host's game save first, with the call its own event node makes") {
@@ -2640,6 +2645,14 @@ TEST_CASE("hookshot: every switch of the save folder marks the game's save list 
     const auto step = title.find("if (event == HOS_COOP_TITLE_STEP) {");
     REQUIRE(step != std::string::npos);
     CHECK(title.find("RefreshSaveList(ctx);", step) != std::string::npos);
+    // The title is gone by time and by presents: a stall (no presents) must not close co-op's page on its buttons.
+    const auto up = title.find("bool TitleUp() {");
+    REQUIRE(up != std::string::npos);
+    const std::string up_body = title.substr(up, title.find("\n}", up) - up);
+    CHECK(up_body.find("CoopFresh::Stale(") != std::string::npos);
+    CHECK(title.find("g_last_step_present = CoopFresh::Presents();", step) != std::string::npos);
+    // Left and Right on Back change no row (the selected one is not the one lit).
+    CHECK(title.find("if (focused != look.back) {\n                if ((down & kLeft) != 0)") != std::string::npos);
     // The open title is arranged again only once the game has read the list again (the done case, so only after a
     // switch of the save folder: solo with co-op idle never switches), and a failure changes nothing.
     const auto done = title.find("case R::Action::done:");
