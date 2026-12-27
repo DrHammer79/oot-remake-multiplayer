@@ -109,7 +109,8 @@ PROBLEM_ROUTINE = re.compile(
     r"coop: puppet: P\d+ \S+: carried: its player's AS variables \(row 307\) are not written while carried|"
     # quiet-stuck-load-nolink-0152 (row 2660): no Link with no scene load and no title is a cutscene or movie, logged only
     r"coop: stuck load: no Link for \d+ s, with no scene load and no title|"
-    r"coop: boss aim guess: |coop: objects: look guess: |coop: enemy form: form (?:shot|water|wall|root) guess: |"
+    r"coop: boss aim guess: |coop: boss door guess: |coop: objects: look guess: |coop: enemy form: form (?:shot|water|wall|root) guess: |"
+    r"coop: scrubs: brother \S+ [0-9a-f]+ stunned in its owner P\d+'s game: shown here, not sent\s*$|"
     r"coop: navi: our Npc_Navi (?:is not on the actor list|is not out), sending NAVI_SAMPLE \(not sent\)\s*$|coop: drops: asked for the drops of .+ \(not sent\)\s*$|coop: objects: rolled \S+ shared as made \d+ \(not sent\)\s*$|"
     r"coop: ocarina heard: .*: note, not sent \(our command is not playing the Ocarina\)\s*$|"
     r"coop: objects: boss copy anim .*\bgave up 0, own asks refused (?:0\b|\d+;.*: (?:extrapolated|choppy) 0%, starved 0%[;,])|"
