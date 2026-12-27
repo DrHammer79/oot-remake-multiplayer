@@ -359,6 +359,8 @@ public:
                 continue;
             }
             notes_.push_back("live event " + it->name + " dropped before it was asked (" + why + ")");
+            const bool left = !scene.empty() && !it->scene.empty() && it->scene != scene;
+            if (!left && !it->body.empty() && !it->asker_at) lost_.push_back(it->name);
             it = wanted_.erase(it);
         }
     }
@@ -384,6 +386,8 @@ public:
                                          std::uint64_t main);
     // Log lines since the last call.
     std::vector<std::string> TakeNotes();
+    // guest-black-0153: WantByBody's asks dropped for good while our Link is still in their scene.
+    std::vector<std::string> TakeLost() { return std::exchange(lost_, {}); }
     std::uint64_t Block() const { return block_; }
     // G1: called with the event's name on the calc thread when the game took one of our asks
     // (the hook logs it). Not set: no call (the teleport's own trip).
@@ -433,6 +437,7 @@ private:
     Next next_ = Next::none;  // the call made last, whose return comes next
     bool malloc_failed_ = false;
     std::vector<std::string> notes_;
+    std::vector<std::string> lost_;
     std::function<void(const std::string&)> on_taken_;
 };
 

@@ -2530,6 +2530,16 @@ public:
                                    },
                                    [&](int room) { return OurLinkAwayFrom(view, room); });
         }
+        // guest-black-0153: body asks the requester dropped (just above, or in its Step): the director takes the death
+        // flow alone. In the same frame as Expire: the director holds the beaten set from here (DeathMayRun).
+        if (live_events_) {
+            std::vector<std::string> lost;
+            {
+                std::lock_guard lock(live_mutex_);
+                lost = live_requester_.TakeLost();
+            }
+            for (const auto& name : lost) CoopBoss::AskLost(name);
+        }
         if (live_events_ && eye_switch_on_) {  // deku-switches: a switch that found nothing goes the old way
             // deku-ladder: also dropped once our game has it played (our own asker ran it): the eye is never set again.
             std::function<bool(const std::string&)> played;

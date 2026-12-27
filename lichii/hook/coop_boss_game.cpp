@@ -949,7 +949,8 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
     }
     if (a.play) {
         CoopBossAsk::TheBook().Allow(*a.play, CoopEvery::NowUs());  // design-boss-event-flag-0142: our glue's own ask
-        // fix-ganon-p2-starter-0144 P1: Ganon's settings by his own body's performer (their flows wait on its anchor).
+        // fix-ganon-p2-starter-0144 P1, guest-black-0153: Ganon's settings and the room bosses' deaths by the boss's own
+        // performer (their flows wait on its anchor).
         if (const std::string_view body = CoopBossScenes::StarterBody(*a.play); !body.empty()) {
             LOG_INFO(Core, "coop: boss: {}: asked through our {}'s performer (its starter), not by name", *a.play, body);
             body_asks.emplace_back(std::move(*a.play), std::string(body));
@@ -2987,6 +2988,10 @@ std::vector<std::pair<std::string, std::uint64_t>> TakeDoorAsks() {
 
 std::vector<std::string> TakeRushEndAsks() {
     return std::exchange(TheGlue().rush_end_asks, {});
+}
+
+void AskLost(std::string_view name) {
+    TheGlue().scenes.Lost(name);
 }
 
 std::vector<std::pair<std::string, std::string>> TakeBodyAsks() {
