@@ -646,6 +646,7 @@ void Log::SetBand(CoopPartyHud::Game& game, const std::optional<CoopPartyHud::Ba
     }
     const float a = back_.shown ? alpha : 0.0f;
     if (back_.alpha != a && game.CallFloat(game.At(hud::kPaneAlpha), back_.pane, a)) back_.alpha = a;
+    if (back_.shown && a > 0.0f) CoopPaneAlpha::Refresh(game, game.At(0), back_.pane);   // (A277: as its rows)
     if (!back_.shown && game.Call(game.At(hud::kPaneShow), {back_.pane, 1, 0, 0, 0})) back_.shown = true;
 }
 

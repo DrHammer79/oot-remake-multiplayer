@@ -19,6 +19,7 @@
 #include "coop_rogue_result.h"
 #include "coop_rogue_screens.h"
 #include "coop_native_icon.h"
+#include "coop_pane_alpha.h"
 #include "coop_party_hud.h"
 #include "coop_ui_heap.h"
 
@@ -57,6 +58,7 @@ struct FakeGame final : nui::Game {
     bool made = false;
     int pending_fill = -1;
     std::uint64_t next_block = kBlock;
+    std::uint64_t parent = 0;   // every pane's parent, when a test gives one (CoopPaneAlpha::kParent)
 
     FakeGame() {
         nui::SetSceneLoading(false);
@@ -124,6 +126,7 @@ struct FakeGame final : nui::Game {
             Put<std::uint32_t>(PaneOf(name) + fsa::kPaneFlags, 2u << 22);
             return PaneOf(name);
         }
+        if (f == At(CoopPaneAlpha::kParent)) return parent;
         if (f == At(hud::addr::kPaneShow)) {
             back_shown[x[0]] = x[1] == 1;
             return 0;
@@ -614,6 +617,20 @@ TEST_CASE("rogue hud: each line's dark back follows its text, and the race clock
     for (int i = 0; i < 30; ++i, t += 16) screen.Step(g, life.Screen(), texts, t);
     CHECK(g.back_shown[PaneOf("P_RogueHudBack_03")]);
     CHECK(g.texts[PaneOf("T_RogueHud_03")] == "You: Forest, 1:00");
+    // a back left pale after a load is worked out again by the game, a hidden one is left alone
+    g.parent = 0x9e000000;
+    g.Put(g.parent + CoopPaneAlpha::kFlags, CoopPaneAlpha::kShown);
+    g.Put(g.parent + CoopPaneAlpha::kDrawn, 1.0f);
+    for (const char* n : {"P_RogueHudBack_00", "P_RogueHudBack_01"}) {
+        const bool lit = std::string(n) == "P_RogueHudBack_00";
+        g.Put(PaneOf(n) + CoopPaneAlpha::kFlags, CoopPaneAlpha::kOwnUsed | (lit ? CoopPaneAlpha::kShown : 0u));
+        g.Put(PaneOf(n) + CoopPaneAlpha::kOwn, 1.0f);
+        g.Put(PaneOf(n) + CoopPaneAlpha::kDrawn, 0.3f);
+    }
+    REQUIRE(g.Count(At(CoopPaneAlpha::kMarkAgain)) == 0);
+    screen.Step(g, life.Screen(), texts, t);
+    REQUIRE(g.Count(At(CoopPaneAlpha::kMarkAgain)) == 1);
+    CHECK(g.calls.back().x[0] == PaneOf("P_RogueHudBack_00"));
 }
 
 TEST_CASE("rogue hud: the text screen made, opened direct, written, never into a shown slot, closed, unloaded") {
