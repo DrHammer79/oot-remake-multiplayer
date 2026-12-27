@@ -136,6 +136,7 @@ void RequestStart();             // the host's menu (any thread); taken at the n
 void RequestStop();
 void SetGoal(Goal goal);         // the host's pick for the next Start
 Goal GoalChoice();
+Goal RowGoal();                  // the menu's row: the running race's goal (a new host's own pick may differ), else the pick
 
 // The hook's frame: `session` = connected. `read` this game's flags. Returns the lines to say. `value` out: the bytes
 // to publish (empty: clear ours).
