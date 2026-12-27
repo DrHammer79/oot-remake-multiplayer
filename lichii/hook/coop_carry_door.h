@@ -2,9 +2,11 @@
 //
 // carry-doors-2 (A354): a carried player goes through a door with the carrier.
 //
-// While Link carries, the game's do-action picker (main+0x203b70) offers a door only for one kind of thing (LiftableType
-// 7, Ruto's, as a lifted player's) and after more checks of its own; without the offer A is the throw. And a door event
-// that did start while carrying did not bring the carrier through. Alone he gets through. So A at a door is:
+// While Link carries a player the game's attention list held no door at all (played with two players, 3 of 3 presses at
+// two doors of the Forest Temple; alone he was offered both), so the game's own offer cannot start this. Why the list is
+// empty is not proven: the doors' own checks (their ClientParam files) name no carrying. And a door event that did start
+// while carrying did not bring the carrier through. So the door is found by its own actor (NearDoor): a dungeon door or
+// shutter Link stands at and faces, which the game itself would let be opened now. A at such a door is:
 //   the carrier's game (Opener): the carried player is set down by the game's own drop, A is held back until the hands
 //   are empty, the picker is given the door (not 'Pick Up' of the one set down), then A reaches the game: its own door.
 //   the carried player's game (Follower): set down by a carrier who then goes through a door event: once that event is
@@ -14,9 +16,11 @@
 
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <string_view>
 #include <utility>
 
 #include "coop_dbno_body.h"
@@ -99,6 +103,106 @@ inline Seen LookFor(const CoopDbno::Body::GuestRead& read, std::uint64_t receive
     return seen;
 }
 
+// The dungeon doors and shutters by their actor's name: how far along the door the middle of the way is from the actor's
+// place (a hinge door stands at its hinge), and half the way's width. From the doors' ClientParam files (CheckTypeAreaBox;
+// the shutters' width is the model's there: half of the 2.5 m opening, less a margin). Not the town doors (OpenDoor): they
+// open without a door event, and a player set down there would be left behind.
+struct DoorKind {
+    float middle = 0.0f, half = 0.0f;
+};
+inline constexpr std::size_t kDoorNameMax = 63;
+constexpr std::optional<DoorKind> KindOf(std::string_view name) {
+    if (!name.starts_with("Obj_")) return std::nullopt;
+    if (name == "Obj_ForestTemple_Door_A_01" || name == "Obj_ShadowTemple_Door_A_01") return DoorKind{-0.75f, 0.625f};
+    if (name == "Obj_FireTemple_Door_A_01") return DoorKind{-1.0f, 1.0f};
+    if (name.find("_SwitchShutter_") != std::string_view::npos) return DoorKind{0.0f, 1.0f};
+    return std::nullopt;
+}
+
+// The attention sender of an actor, as the game's own valid switch (main+0x6b9890, OneShotAttentionSenderChangeValid)
+// walks it: a client's record has kRecordFlags bit 0 while it may be offered. A door's logic clears it while the door is
+// locked, barred or shut in a fight.
+namespace sender {
+inline constexpr std::uint64_t kComponentSender = 0x160;
+inline constexpr std::uint64_t kInvalid = 0x38, kCount = 0x90, kRecords = 0x98, kRecordSize = 0x90;
+inline constexpr std::uint64_t kRecordKind = 0x30;  // 1: an action
+inline constexpr std::int32_t kMaxRecords = 16;
+}  // namespace sender
+
+namespace door_addr {
+inline constexpr std::uint64_t kPosition = 0x31c, kRotation = 0x328;  // Vec3; 9 x f32, rows of 3
+}  // namespace door_addr
+
+// Whether the game would offer this door's 'Open' (OpenShutter) to a Link in front of it now. Unread: no.
+inline bool SenderOpens(const CoopDbno::Body::GuestRead& read, std::uint64_t door) {
+    namespace at = CoopDbno::Body::attn;
+    std::uint64_t parts = 0, s = 0, records = 0;
+    std::uint32_t invalid = 1;
+    std::int32_t count = 0;
+    if (door == 0 || !read(door + CoopDbno::Body::addr::kActorComponents, &parts, sizeof parts) || parts == 0 ||
+        !read(parts + sender::kComponentSender, &s, sizeof s) || s == 0 ||
+        !read(s + sender::kInvalid, &invalid, sizeof invalid) || invalid != 0 ||
+        !read(s + sender::kCount, &count, sizeof count) || !read(s + sender::kRecords, &records, sizeof records) ||
+        records == 0) {
+        return false;
+    }
+    for (std::int32_t i = 0; i < count && i < sender::kMaxRecords; ++i) {
+        const std::uint64_t record = records + sender::kRecordSize * static_cast<std::uint64_t>(i);
+        std::uint16_t flags = 0;
+        std::uint32_t kind = 0, type = 0;
+        if (read(record + at::kRecordFlags, &flags, sizeof flags) && (flags & 1) != 0 &&
+            read(record + sender::kRecordKind, &kind, sizeof kind) && kind == 1 &&
+            read(record + at::kRecordActionType, &type, sizeof type) &&
+            type == CoopEnemyForms::action::kOpenShutter) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// What stands before the carrier, for the start and for the log.
+enum class Near : std::uint8_t { none, turned, shut, usable };
+constexpr const char* Word(Near n) {
+    switch (n) {
+    case Near::none: return "no dungeon door here";
+    case Near::turned: return "at a dungeon door, but not facing it";
+    case Near::shut: return "at a dungeon door the game does not let be opened now (locked, barred or in use)";
+    case Near::usable: return "at a dungeon door that can be opened";
+    }
+    return "?";
+}
+
+// Whether A is a door's now: the game's own offer, or (while carrying it has none) the door by its actor.
+constexpr bool AtDoor(Look l, Near n) { return l == Look::first || n == Near::usable; }
+
+inline constexpr float kDoorDeepM = 1.5f;   // in front of the door, either side (the doors' box)
+inline constexpr float kDoorHighM = 1.0f;
+inline constexpr float kFacingCos = 0.7f;   // Link faces the door within about 45 degrees (the doors' own 90 degree fan)
+inline constexpr float kDoorWalkM = 6.0f;   // the actor walk keeps the doors this near for the next frames
+
+// Link (its place and rotation) against the door `door` of kind `k`.
+inline Near NearDoor(const CoopDbno::Body::GuestRead& read, std::uint64_t door, const DoorKind& k, std::uint64_t link) {
+    Vec3 at{}, us{};
+    std::array<float, 9> turn{}, ours{};
+    if (door == 0 || link == 0 || !read(door + door_addr::kPosition, at.data(), sizeof at) ||
+        !read(link + door_addr::kPosition, us.data(), sizeof us) ||
+        !read(door + door_addr::kRotation, turn.data(), sizeof turn) ||
+        !read(link + door_addr::kRotation, ours.data(), sizeof ours)) {
+        return Near::none;
+    }
+    const float dx = us[0] - at[0], dz = us[2] - at[2];
+    const float along = dx * turn[0] + dz * turn[6];   // the door's own X, by its first column
+    const float before = dx * turn[2] + dz * turn[8];  // and Z, by its third: through the door
+    // (written so that a reading that is no number is no door)
+    if (!(std::abs(along - k.middle) <= k.half && std::abs(before) <= kDoorDeepM &&
+          std::abs(us[1] - at[1]) <= kDoorHighM)) {
+        return Near::none;
+    }
+    const float facing = ours[2] * turn[2] + ours[8] * turn[8];
+    if (!((before > 0.0f ? -facing : facing) >= kFacingCos)) return Near::turned;
+    return SenderOpens(read, door) ? Near::usable : Near::shut;
+}
+
 inline constexpr std::uint64_t kEmptyUs = 100'000;       // the hands read empty this long before A goes on
 inline constexpr std::uint64_t kPressUs = 100'000;       // A held for the game
 inline constexpr std::uint64_t kGiveUpUs = 3'000'000;    // no empty hands or no door prompt: A is the player's again
@@ -113,7 +217,7 @@ public:
         bool carrying = false;  // a player is in our hands (answered yes)
         std::uint8_t who = 0;
         bool hands_empty = false;  // our Lifter and verbs say so
-        bool door_offered = false;  // a door is the attention's target (DoorEntry)
+        bool door_offered = false;  // a door is the attention's target (LookFor), or Link is at a usable one (NearDoor)
         bool door_prompt = false;   // the game's do action is a door
         bool in_event = false;
         bool can = true;            // connected, up, no menu or pause in our status

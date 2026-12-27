@@ -15168,7 +15168,7 @@ std::optional<CoopPuppet::Call> HeldBodiesCaller(CoopPuppet::Guest& guest, bool 
         }
         keeper.FrameCut();  // (the last frame's calls the cap cut off)
         at_door_keeper.FrameCut();
-        CoopLiftPlayerGame::ReadDoor(guest, OurLinkActor().value_or(0));  // carry-doors-2
+        CoopLiftPlayerGame::ReadDoor(guest, main, OurLinkActor().value_or(0));  // carry-doors-2
         std::vector<CoopHeldBodies::Seen> now, now_at_door;
         const auto see = [&](u64 actor, bool held, bool at_door) {
             // One keeper at a time has an actor: the other waits until its masks are given back.
