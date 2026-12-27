@@ -2589,6 +2589,13 @@ void HerShoot(FakeGuest& g, std::int32_t index, std::int32_t asked, Vec way) {
 
 void LinkAt(FakeGuest& g, Vec at) { g.Put<Vec>(kLink + addr::kActorPosition, at); }
 
+// `n` frames of the copy in which no call is made.
+void Idle(Two& two, int n, std::uint64_t now) {
+    for (int i = 0; i < n; ++i) {
+        CHECK_FALSE(two.copy.Step(two.cg, false, 0, kMain, now));
+    }
+}
+
 void Near(const Vec& a, const Vec& b) {
     for (std::size_t i = 0; i < 3; ++i) {
         CHECK(a[i] == doctest::Approx(b[i]).epsilon(0.001));
@@ -2628,7 +2635,9 @@ TEST_CASE("boss shooter table: twinrova: a shot made here for its owner flies at
     two.Calls(1010);
     two.Bodies(1010);
     REQUIRE(two.Next(1010));
-    const auto c = two.copy.Step(two.cg, true, 5, kMain, 1020);
+    CHECK_FALSE(two.copy.Step(two.cg, true, 5, kMain, 1020));  // prepare and shoot in one frame: waits
+    Idle(two, 3, 1020);
+    const auto c = two.copy.Step(two.cg, false, 0, kMain, 1020);
     REQUIRE(c);
     CHECK(c->function == kMain + addr::kShoot);
     Near(two.cg.Get<Vec>(c->x[1] + kWayValue), {-2.0f, 0.0f, 0.0f});
@@ -2643,6 +2652,7 @@ TEST_CASE("boss shooter table: twinrova: a copy's own AI's shoot that carries th
     two.Bodies(1000);
     REQUIRE(two.Next(1000));
     CHECK_FALSE(two.copy.Step(two.cg, true, 4, kMain, 1000));
+    Idle(two, 4, 1000);
     HerShoot(two.og, 2, 2, {2.0f, 0.0f, 0.0f});
     Own(two.owner, two.og, Kind::shoot, 1, 1010);
     two.Calls(1010);
@@ -2717,43 +2727,84 @@ TEST_CASE("boss shooter table: twinrova: a shot still at her body waits, then tu
     Two two;
     AtBodyCopy(two);
     CHECK_FALSE(two.copy.Step(two.cg, true, 5, kMain, 1020));
-    CHECK_FALSE(two.copy.Step(two.cg, false, 0, kMain, 1050));
+    Idle(two, 3, 1050);
     CHECK(two.copy.GetCounts().aim_seen == 0);
+    Idle(two, 3, 1060);  // 4 frames are over, the bullet is still at her body
     two.cg.Put<Vec>(kBall + addr::kActorPosition, {0.0f, 2.0f, 0.0f});  // her hand
     const auto c = two.copy.Step(two.cg, false, 0, kMain, 1080);
     REQUIRE(c);
     CHECK(c->function == kMain + addr::kShoot);
     Near(two.cg.Get<Vec>(c->x[1] + kWayValue), {-2.0f, 0.0f, 0.0f});
     CHECK(two.copy.GetCounts().aimed == 1);
-    CHECK(Noted(two.copy, "shot 1 waited 2 frames for her hand, from 0.0 2.0 0.0"));
+    CHECK(Noted(two.copy, "shot 1 waited 7 frames for her hand, from 0.0 2.0 0.0"));
 }
 
-TEST_CASE("boss shooter table: twinrova: one long gap does not end the wait for her hand") {
+// Her shoot asks record -1, "the first prepared one": the wait has to read that record, not record -1.
+TEST_CASE("boss shooter table: twinrova: a shoot asking -1 waits for the bullet of the prepared record") {
+    Two two;
+    NodePrepare(two.og, kParams, kLightBall, kNameText, 7.0f);
+    Own(two.owner, two.og, Kind::prepare, 0, 1000);
+    HerShoot(two.og, 0, -1, {2.0f, 0.0f, 0.0f});
+    Own(two.owner, two.og, Kind::shoot, 1, 1010);
+    two.copy.SetAim(kBoss, kLink, true);
+    LinkAt(two.cg, {-5.0f, 1.0f, 0.0f});
+    RecordIs(two.cg, 0, 1);
+    two.cg.Put<Vec>(kBoss + addr::kActorPosition, {0.0f, -5.0f, 0.0f});
+    two.cg.Put<Vec>(kBall + addr::kActorPosition, {0.0f, -4.5f, 0.0f});  // 0.5 m from her
+    two.Calls(1010);
+    two.Bodies(1010);
+    REQUIRE(two.Next(1010));
+    CHECK_FALSE(two.copy.Step(two.cg, true, 0, kMain, 1020));
+    Idle(two, 4, 1100);
+    two.cg.Put<Vec>(kBall + addr::kActorPosition, {0.0f, 2.0f, 0.0f});
+    const auto c = two.copy.Step(two.cg, false, 0, kMain, 1140);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kShoot);
+    Near(two.cg.Get<Vec>(c->x[1] + kWayValue), {-2.0f, 0.0f, 0.0f});
+    CHECK(Noted(two.copy, "asked -1 = record 0"));
+}
+
+TEST_CASE("boss shooter table: twinrova: wall time does not end the wait for her hand") {
     Two two;
     AtBodyCopy(two);
     CHECK_FALSE(two.copy.Step(two.cg, true, 5, kMain, 1020));
-    CHECK_FALSE(two.copy.Step(two.cg, false, 0, kMain, 1920));  // held 900 ms: one frame
+    Idle(two, 1, 9000);  // held 8 s: one frame
     two.cg.Put<Vec>(kBall + addr::kActorPosition, {0.0f, 2.0f, 0.0f});  // her hand
-    const auto c = two.copy.Step(two.cg, false, 0, kMain, 1953);
+    Idle(two, 2, 9030);
+    const auto c = two.copy.Step(two.cg, false, 0, kMain, 9060);
     REQUIRE(c);
     Near(two.cg.Get<Vec>(c->x[1] + kWayValue), {-2.0f, 0.0f, 0.0f});
     CHECK(two.copy.GetCounts().aimed == 1);
 }
 
-TEST_CASE("boss shooter table: twinrova: a shot at her body after 250 ms and 8 frames flies the owner's way") {
+TEST_CASE("boss shooter table: twinrova: a shot at her body after 30 frames flies the owner's way") {
     Two two;
     AtBodyCopy(two);
     CHECK_FALSE(two.copy.Step(two.cg, true, 5, kMain, 1020));
-    for (std::uint64_t frame = 1; frame < 8; ++frame) {  // the 7th is past 250 ms, but not the 8th frame
-        CHECK_FALSE(two.copy.Step(two.cg, false, 0, kMain, 1020 + 40 * frame));
-    }
-    const auto c = two.copy.Step(two.cg, false, 0, kMain, 1340);
+    Idle(two, 29, 1020);
+    const auto c = two.copy.Step(two.cg, false, 0, kMain, 1020);
     REQUIRE(c);
     CHECK(c->function == kMain + addr::kShoot);
     Near(two.cg.Get<Vec>(c->x[1] + kWayValue), {2.0f, 0.0f, 0.0f});
     CHECK(two.copy.GetCounts().aimed == 0);
     CHECK(two.copy.GetCounts().not_aimed == 1);
-    CHECK(Noted(two.copy, "not turned: still at her body after 8 frames, from 0.0 -4.5 0.0"));
+    CHECK(Noted(two.copy, "not turned: still at her body after 30 frames, from 0.0 -4.5 0.0"));
+}
+
+TEST_CASE("boss shooter table: twinrova: a waiting shot is dropped when the parts change") {
+    Two two;
+    AtBodyCopy(two);
+    CHECK_FALSE(two.copy.Step(two.cg, true, 5, kMain, 1020));
+    two.copy.Publish(Part(Role::owner));  // she is ours now (Restart)
+    two.cg.Put<Vec>(kBall + addr::kActorPosition, {0.0f, 2.0f, 0.0f});
+    for (int i = 0; i < 40; ++i) {
+        const auto c = two.copy.Step(two.cg, false, 0, kMain, 1050);
+        CHECK((!c || c->function != kMain + addr::kShoot));
+        if (c) {
+            two.copy.Step(two.cg, true, 1, kMain, 1050);
+        }
+    }
+    CHECK(two.copy.GetCounts().aim_seen == 0);
 }
 
 TEST_CASE("boss shooter table: twinrova: a copy's own AI's shoot does not carry a shot still at her body") {
@@ -2764,6 +2815,7 @@ TEST_CASE("boss shooter table: twinrova: a copy's own AI's shoot does not carry 
     two.Bodies(1000);
     REQUIRE(two.Next(1000));
     CHECK_FALSE(two.copy.Step(two.cg, true, 4, kMain, 1000));
+    Idle(two, 4, 1000);
     HerShoot(two.og, 2, 2, {2.0f, 0.0f, 0.0f});
     Own(two.owner, two.og, Kind::shoot, 1, 1010);
     two.Calls(1010);
