@@ -166,6 +166,9 @@ try {
         [System.IO.File]::WriteAllText($opt, "$off`r`n")
         Check (-not (Read-KitServerAccess $opt).PartyWait) "'$off': Wait for the party is off"
     }
+    Check ((Read-KitServerAccess $opt).Enhance) 'no enhance line: Multiplayer fights is on'
+    [System.IO.File]::WriteAllText($opt, "enhance = off`r`n")
+    Check (-not (Read-KitServerAccess $opt).Enhance) 'enhance = off: Multiplayer fights is off'
     $ss = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\kit\scripts\start-server.ps1'))
     Check ($ss.Contains('@(''--pvp'', $(if ($kitAccess.Pvp) { ''on'' } else { ''off'' }))') -and $ss.Contains('@(''--party-wait'', $(if ($kitAccess.PartyWait) { ''on'' } else { ''off'' }))')) 'Host.bat names --pvp and --party-wait on or off for coop_server'
     [System.IO.File]::WriteAllText($opt, "# server_allow = 9.9.9.9`r`n")
@@ -2320,7 +2323,7 @@ try {
         return @($p.ExitCode, $o.Trim())
     }
     $lcmd = if ($env:ComSpec -and (Test-Path -LiteralPath $env:ComSpec)) { $env:ComSpec } else { Join-Path ([Environment]::SystemDirectory) 'cmd.exe' }
-    foreach ($b in @(@('play', 'Start Squadala.bat'), @('local', 'Start Squadala Local Co-op.bat'), @('update', 'Tools\Update.bat'), @('report', 'collect-logs.cmd'))) {
+    foreach ($b in @(@('play', 'Start Squadala.bat'), @('local', 'Start Squadala Local Co-op.bat'), @('update', 'Tools\Update.bat'), @('report', 'Squadala files\scripts\player-report.cmd'), @('logs', 'collect-logs.cmd'))) {
         $lr = Invoke-Launcher $lexe "--print $($b[0])"
         Check ($lr[0] -eq 0 -and $lr[1] -eq "$lcmd /d /c """"$lt\$($b[1])""""") "launcher: $($b[0]) runs ""$($b[1])"" with cmd.exe in the kit [$($lr[1])]"
     }

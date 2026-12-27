@@ -374,6 +374,7 @@ int Menu::HostStart(const HosCoopHostOptions* o) {
     job.invite = COOP_HAS(o, HosCoopHostOptions, invite) && o->invite != 0;
     job.pvp = COOP_HAS(o, HosCoopHostOptions, pvp) && o->pvp != 0;
     job.party_wait = COOP_HAS(o, HosCoopHostOptions, party_wait) && o->party_wait != 0;
+    job.enhance = COOP_HAS(o, HosCoopHostOptions, enhance) && o->enhance != 0;
     if (COOP_HAS(o, HosCoopHostOptions, difficulty_enemies)) {   // (an older caller: automatic)
         job.difficulty = o->difficulty;
         job.difficulty_life = o->difficulty_life;
@@ -480,6 +481,7 @@ void Menu::RunHost(HostJob job, const std::atomic<bool>& stop) {
         config.session.join_password = job.password;
         config.session.pvp = job.pvp;
         config.session.party_wait = job.party_wait;
+        config.session.enhance = job.enhance;
         config.session.difficulty = HostDifficulty(job.difficulty, job.difficulty_life, job.difficulty_damage,
                                                    job.difficulty_enemies, job.difficulty_no_scale,
                                                    job.difficulty_boss_life, job.difficulty_boss_damage);
@@ -1314,7 +1316,7 @@ int Menu::Answer(const char* code) {
     return 1;
 }
 
-int Menu::SetPassword(const char* password) {
+int Menu::SetPassword(const char* password, std::string* reason) {
     const std::string text = Trim(Text(password));
     std::lock_guard lock(mutex_);
     const char* why = status_.state != HOS_COOP_HOSTING ? "the join password changes only while hosting"
@@ -1323,10 +1325,11 @@ int Menu::SetPassword(const char* password) {
                                                             : coop::server::host_password_problem(text);
     if (why != nullptr) {
         status_.problem = HOS_COOP_PROBLEM_BAD_PASSWORD;
-        CopyText(status_.message, sizeof status_.message,
-                 status_.state != HOS_COOP_HOSTING || text.empty() || text.find(' ') != std::string::npos
-                     ? std::string(why)
-                     : std::string("the join password is ") + why);
+        const std::string says = status_.state != HOS_COOP_HOSTING || text.empty() || text.find(' ') != std::string::npos
+                                     ? std::string(why)
+                                     : std::string("the join password is ") + why;
+        CopyText(status_.message, sizeof status_.message, says);
+        if (reason != nullptr) *reason = says;
         return 0;
     }
     new_password_ = text;
@@ -1424,7 +1427,18 @@ void Menu::StopThread() {
     if (direct_connected_) {
         direct_connected_ = false;
         if (hooks_.disconnect) {
-            hooks_.disconnect();
+            // fix-menu-step-stall-0152: a plain address' session has no thread of its own, and its goodbye joins the
+            // network's thread: on one here, as the others' ends (it ran on the game's thread, under the menu's lock).
+            // The next start waits for it (Launch, Reap). (what it throws stays here, as in the others' runs: out of a
+            // thread it would end the game)
+            retired_ = std::thread([this, old = std::move(retired_)]() mutable {
+                if (old.joinable()) old.join();
+                try {
+                    hooks_.disconnect();
+                } catch (const std::exception& e) {
+                    if (hooks_.warn) hooks_.warn(std::string("coop: join: the goodbye stopped: ") + e.what());
+                }
+            });
         }
     }
     std::lock_guard lock(mutex_);

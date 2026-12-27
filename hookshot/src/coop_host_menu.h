@@ -140,7 +140,8 @@ public:
     // The host's new join password while hosting (the pause menu's Session view): players who join from now on
     // need it, players already in stay in; the invite code is made again. 1: taken (the host thread sets it at its
     // next round; the status' password and message say when); 0: not hosting or not a password (message says why).
-    int SetPassword(const char* password);
+    // `reason`: message's words when 0 (fixed texts, never the password: they may be logged).
+    int SetPassword(const char* password, std::string* reason = nullptr);
     // Stops what start/join began and waits until its thread ended (its goodbye out, its server closed): the game's
     // exit, the module's hos_coop_leave, tests. Safe when idle; twice is fine.
     void Leave();
@@ -164,6 +165,7 @@ private:
         std::uint16_t port = 0;
         bool upnp = false, invite = false, pvp = false, approve_joins = false;
         bool party_wait = false;   // wait for the party (docs/party-wait.md)
+        bool enhance = false;      // the fights' multiplayer changes (HosCoopHostOptions::enhance)
         bool same_network_open = false;   // (players from a private address join without the password: the options' default)
         std::uint8_t max_players = 0;  // HostMaxPlayers'
         std::uint32_t pose_upload_kbps = 0;
