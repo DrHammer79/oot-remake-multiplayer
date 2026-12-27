@@ -911,6 +911,45 @@ bool Loader::Set(std::string_view name, std::string_view key, std::string_view v
     return true;
 }
 
+bool Loader::SetAll(std::string_view name, const std::vector<std::pair<std::string, std::string>>& values,
+                    std::string* problem) {
+    std::vector<SettingFn> tell;
+    std::string id;
+    std::pair<std::string, std::string> last;
+    {
+        const std::lock_guard lock(mutex_);
+        const auto fail = [&](const char* why) {
+            if (problem != nullptr) *problem = why;
+            return false;
+        };
+        const Mod* m = Find(name);
+        if (m == nullptr) return fail("There is no such mod (any more).");
+        id = m->manifest.id;
+        bool changed = false;
+        for (const auto& [key, value] : values) {
+            const auto s = std::find_if(m->manifest.settings.begin(), m->manifest.settings.end(),
+                                        [&key = key](const Setting& have) { return have.key == key; });
+            if (s == m->manifest.settings.end()) return fail("This mod has no such setting.");
+            if (HostSets(*m, *s)) return fail("In this co-op game the host sets this.");
+            if (!ValidValue(*s, value)) return fail("That is not a value this setting can have.");
+            if (ValueOf(*m, *s, state_) != value) {
+                last = {key, value};
+                changed = true;
+            }
+        }
+        if (!changed) return true;
+        const auto before = state_.settings;
+        for (const auto& [key, value] : values) state_.settings[id][key] = value;
+        if (!SaveLocked(problem)) {
+            state_.settings = before;
+            return false;
+        }
+        tell = on_setting_;
+    }
+    for (const SettingFn& fn : tell) fn(id, last.first, last.second);
+    return true;
+}
+
 std::string Loader::Value(std::string_view id, std::string_view key) const {
     const std::lock_guard lock(mutex_);
     for (const Mod& m : mods_) {

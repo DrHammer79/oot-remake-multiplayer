@@ -9,6 +9,19 @@ The randomizer is **off** until the host turns it on. Each game builds the seed 
 - **Everyone on the same kit.** All players update to the same release (Update.bat). Another kit has another OOTRR, and the same seed is then another world (other items in chests). Since 0.11.2 the chat says so: "... has the randomizer seed X built unlike the host's ...".
 - **Start the game fresh.** Every player closes the game fully and starts it again with `Start Squadala.bat`. Nobody keeps an old save loaded.
 
+## In the Squadala window, before the game starts
+
+You can make the seed before you play. Open `Squadala.exe`, then the **Randomizer** page.
+
+1. **Preset**: pick one. The line under it says what it is like. **Change** takes a settings string in its place (yours or a friend's); it can also open OOTRR's own page with every setting: copy the string there and import it here. Do not press Generate on that page: its seed is not for co-op.
+2. **Seed**: leave it empty for a random one, or type a word.
+3. **Generate seed**. It takes about a minute. Nothing is made, saved or sent before you press it. **Cancel** stops it, and so does closing the window: the seed you had before stays.
+4. When the page says the seed is ready, press **Play** and start a **New Game**. An old save keeps its old chests.
+
+**Randomizer** on the page switches your seed off and on again. **Copy seed** and **Copy settings string** are for your friends. The spoiler log opens only with its own button on the **Advanced** page. Only the host makes a seed: if you join someone, their seed counts and you do nothing here.
+
+The page needs the game closed, and one start of the game before it (that start puts OOTRR in place). It uses the same OOTRR and makes the same seed as the Mods tab in the game. If a seed was not made, the page says why; more is in `profile\mods\oot-remake-randomizer\last-launcher.txt` and `last-build.txt` in Squadala's folder (both are in the log zip).
+
 ## Host
 
 1. Open the game's **−** menu (or press **F1**; on the title screen **−**) and go right to the **Mods** tab, after **Multiplayer** and **Lobby**. Press **Settings** on the **OoT Remake Randomizer** row.
