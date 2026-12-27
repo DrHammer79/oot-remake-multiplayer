@@ -3018,6 +3018,53 @@ TEST_CASE("fix-stage-change-start-0152: the merge's one ask through a sister wai
     CHECK(d.Tick(l, {}, 16'420'000).body_ask);  // still there to be asked
 }
 
+TEST_CASE("fix-stage-change-start-0152: the starter gone in the wait, no start time (an older game), a session's end: no stuck hold") {
+    for (const std::uint8_t row : {std::uint8_t{10}, std::uint8_t{12}}) {
+        const std::string stage(CoopBossScenes::Bosses()[row].intro);
+        CAPTURE(stage);
+        const std::uint32_t bit = 1u << row;
+        const char* scene = row == 10 ? "TwinrovaStage" : "FinalBattleField";
+        const Vec at = row == 10 ? Vec{0.0f, 140.0f, -158.0f} : Vec{27.2f, 100.0f, -0.3f};
+        Local l = At(at, 1, false, scene);
+        l.others = true;
+        l.rtt_ms = 100;
+        l.boss_ours = false;
+        l.boss_made = true;
+        proto::BossScene start = Scene(2, row, proto::BossSceneKind::intro_start, at, scene);
+        start.start_in_ms = 600;
+        // The starter leaves before the time, and its boss becomes ours: our ask still comes at that time, once.
+        Director d;
+        d.Receive(start);
+        CHECK((d.Tick(l, {}, 30'000'000).hold & bit) != 0);
+        CHECK_FALSE(d.Tick(l, {Request{stage, false}}, 30'100'000).play);
+        proto::PlayerLeft left;
+        left.player_number = 2;
+        d.Receive(left);
+        l.boss_ours = true;
+        CHECK_FALSE(d.Tick(l, {Request{stage, false}}, 30'200'000).play);
+        Actions out = d.Tick(l, {}, 30'500'000);
+        CHECK(out.play == std::optional<std::string>(stage));
+        CHECK((out.hold & bit) == 0);
+        CHECK(d.HoldsOn());
+        // Nobody else in the session any more, in the wait: nothing held, and the ask still comes.
+        Director alone;
+        l.boss_ours = false;
+        alone.Receive(start);
+        alone.Tick(l, {}, 30'000'000);
+        Local solo = l;
+        solo.others = false;
+        CHECK(alone.Tick(solo, {}, 30'100'000).hold == 0);
+        CHECK(alone.Tick(solo, {}, 30'500'000).play == std::optional<std::string>(stage));
+        // An older game's start names no time: asked on hearing it, nothing held.
+        Director old;
+        start.start_in_ms = 0;
+        old.Receive(start);
+        out = old.Tick(l, {}, 30'000'000);
+        CHECK(out.play == std::optional<std::string>(stage));
+        CHECK((out.hold & bit) == 0);
+    }
+}
+
 TEST_CASE("E2: a held stage change not taken at T + 1 s is asked again at once, never dropped") {
     constexpr std::uint8_t kMerge = 10;
     const std::string merge(CoopBossScenes::Bosses()[kMerge].intro);
