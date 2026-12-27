@@ -2792,6 +2792,36 @@ TEST_CASE("pause tab: every row of the Multiplayer tab's first page has a button
     CHECK(plain.page() == CoopPauseMenu::Page::kMain);
 }
 
+TEST_CASE("pause tab: A on a button with no page (Title screen, Restart to wear it) hands its press on") {
+    Page p = UsablePage();
+    p.SetMinusTabsUsable(true);
+    std::uint64_t now = 1000;
+    const auto press = [&](std::uint64_t b) {
+        p.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode), now);
+        p.OnPad(b, now + 2), p.OnPad(0, now + 4);
+        now += 10;
+    };
+    press(kPadR);
+    REQUIRE(p.MinusTab() == 0);
+    p.SetMinusRows(0b11111);
+    p.SetMinusLines(0, true);
+    p.SetMinusNoPage(true);     // (nothing on the list to pick: the button opens no page)
+    press(kPadRight);
+    CHECK_FALSE(p.MinusInList());   // (Right goes into a list only when there is one)
+    press(kPadA);
+    REQUIRE(p.TakeMinusDecide() == 0);
+    p.MinusEnterList();         // (MinusDecide)
+    CHECK(p.MinusInList());     // (TreeFollow presses the menu's row only while this says so)
+    p.MinusLeaveList();         // (TreeFollow, no page opened: the buttons keep the pad)
+    CHECK_FALSE(p.MinusInList());
+    press(kPadDown);
+    CHECK(p.MinusRow() == 1);
+    // A page of notes alone still does not take the pad.
+    p.SetMinusNoPage(false);
+    p.MinusEnterList();
+    CHECK_FALSE(p.MinusInList());
+}
+
 TEST_CASE("pause tab (design-menu-ux G3a): the list is the page of the button under the cursor, the page A opens") {
     for (const CoopPauseMenu::Session& s : {CoopPauseMenu::Session{}, TreeHosting()}) {
         const CoopPauseMenu::Menu m = TreeMenu(s);

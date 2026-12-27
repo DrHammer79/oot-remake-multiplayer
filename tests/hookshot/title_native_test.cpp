@@ -231,6 +231,54 @@ TEST_CASE("title native: the pages' cursor is the shared one: notes skipped, a h
     CHECK(LetterStep(0, -1, false) == last);
 }
 
+TEST_CASE("title native: Up and Down reach Back, the button under the rows") {
+    View v;
+    v.rows = {R("Heading", "", RowKind::kHeading), R("Code", "X"), R("", "Players  1/4", RowKind::kNote),
+              R("Same network", "Copy"), R("Stop hosting")};
+    v.selected = 4;
+    Look l = LookFor(v, 0, 11);   // (Code, the note, Same network, Stop hosting, Back)
+    REQUIRE(l.back == 4);
+    const auto row = [](const Move& m, int r) { return m.row == r && !m.back; };
+    const auto back = [](const Move& m) { return m.row == -1 && m.back; };
+    const auto stays = [](const Move& m) { return m.row == -1 && !m.back; };
+    CHECK(row(CursorMove(v, l, 2, 1, false), 4));
+    CHECK(row(CursorMove(v, l, 2, -1, false), 1));   // (the note stepped over)
+    // Down from the last row: Back, held too (it is the column's end)
+    CHECK(back(CursorMove(v, l, 3, 1, false)));
+    CHECK(back(CursorMove(v, l, 3, 1, true)));
+    // From Back: Up to the row over it, Down round to the first on a fresh press only
+    CHECK(row(CursorMove(v, l, l.back, -1, false), 4));
+    CHECK(row(CursorMove(v, l, l.back, -1, true), 4));
+    CHECK(row(CursorMove(v, l, l.back, 1, false), 1));
+    CHECK(stays(CursorMove(v, l, l.back, 1, true)));
+    // Up from the first row: round to Back on a fresh press only
+    CHECK(back(CursorMove(v, l, 0, -1, false)));
+    CHECK(stays(CursorMove(v, l, 0, -1, true)));
+
+    // Two pages: Down from the first page's last row goes on to the second's first; Back's Up is this page's last row
+    View two;
+    for (int i = 0; i < 6; ++i) two.rows.push_back(R("Row"));
+    two.selected = 2;
+    l = LookFor(two, 0, 4);   // (3 rows a page)
+    REQUIRE(l.pages == 2);
+    CHECK(row(CursorMove(two, l, 2, 1, false), 3));
+    CHECK(row(CursorMove(two, l, l.back, -1, false), 2));
+    // One row: the blank button between it and Back is passed over
+    View one;
+    one.rows = {R("Only")};
+    one.selected = 0;
+    l = LookFor(one, 0, 4);
+    CHECK(back(CursorMove(one, l, 0, 1, false)));
+    CHECK(row(CursorMove(one, l, l.back, -1, false), 0));
+    // Nothing to pick: Back keeps the cursor
+    View none;
+    none.rows = {R("", "Looking for games", RowKind::kNote)};
+    none.selected = -1;
+    l = LookFor(none, 0, 4);
+    CHECK(stays(CursorMove(none, l, l.back, -1, false)));
+    CHECK(stays(CursorMove(none, l, l.back, 1, false)));
+}
+
 TEST_CASE("title native: a co-op page's column is centred on the screen, the foot and the top kept on it") {
     // (the game's four and the hint at their own place, low on the screen: raised until their middle is the screen's)
     const float r = ColumnCentre(-1000.0f, -470.0f, 0.0f, 1.0f);
