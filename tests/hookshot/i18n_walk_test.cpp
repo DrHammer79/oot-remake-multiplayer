@@ -259,6 +259,69 @@ TEST_CASE("coop i18n walk: every reason Heroes vs Villains cannot start is in Ch
     }
 }
 
+// The setup page in the states its own checks above never open, and its Players and Checklist pages.
+TEST_CASE("coop i18n walk: the Heroes vs Villains setup's pages and states are in Chinese") {
+    namespace proto = coop::protocol;
+    for (const char* code : {"zh-Hans", "zh-Hant"}) {
+        Walk walk{code, CoopI18n::ForCode(code), {}};
+        std::vector<std::optional<proto::HvPreflight>> checks{std::nullopt};
+        checks.emplace_back(proto::HvPreflight{});   // (every check passed, both players listed below)
+        checks.back()->players = {{1, 0}, {2, 0}};
+        for (std::uint16_t bit = 1; bit <= proto::kHvCheckAll; bit = static_cast<std::uint16_t>(bit << 1)) {
+            proto::HvPreflight p;
+            p.players = {{1, bit}, {2, bit}};
+            p.session = static_cast<std::uint8_t>(proto::kHvSessionRace | proto::kHvSessionSides | proto::kHvSessionAlone |
+                                                  proto::kHvSessionPlace);
+            checks.emplace_back(p);
+        }
+        for (const bool host : {false, true}) {
+            for (const bool in : {false, true}) {
+                if (!in && !host) continue;   // (a guest is always in a session)
+                for (std::size_t c = 0; c < checks.size(); ++c) {
+                    for (const int variant : {0, 1, 2, 3}) {   // (ready, running, host assigns, starting)
+                        Session s;
+                        s.state = !in ? Session::State::kOff
+                                  : host ? Session::State::kHosting
+                                         : Session::State::kJoined;
+                        s.hosting = in && host, s.rules = in, s.players = in ? 2 : 0, s.self_number = 1;
+                        s.hv.on = true, s.hv.host_sides = variant == 2;
+                        s.hv_stage = variant == 1 ? proto::HvStage::started : proto::HvStage::staged;
+                        s.hv_starting = variant == 3;
+                        s.hv_preflight = checks[c];
+                        s.hv_entered = 0xFFFF;
+                        if (in) s.sides = {{1, "Saria", proto::HvSide::hero}, {2, "Mido", proto::HvSide::villain}};
+                        CoopTitleMenu::Options o;
+                        o.name = "Saria", o.hv.on = true, o.hv.host_sides = variant == 2;
+                        Menu m;
+                        CoopI18n::ForceLanguage("en");
+                        Feed(m, s, !in, 0);
+                        m.Show(o);
+                        m.SetSession(s);
+                        m.Open(Page::kHvSetup);
+                        for (int page = 0; page < 3; ++page) {
+                            for (std::size_t i = 0; i < m.view().rows.size(); ++i) {
+                                Menu at = m;
+                                at.Select(i);
+                                walk.Look(std::string(host ? "host" : "guest") + " page " + std::to_string(page), at);
+                            }
+                            m.Select(0);
+                            m.Press(Input::kRight);
+                        }
+                    }
+                }
+            }
+        }
+        CoopI18n::ForceLanguage(nullptr);
+        // One Tr() call: a guest's Start help with another player's line.
+        const std::string one = CoopI18n::Tr(walk.lang, "Only the host starts it. Mido: checking...");
+        CHECK(one.find("Only") == std::string::npos);
+        CHECK(one.find("checking") == std::string::npos);
+        std::string all;
+        for (const auto& [shown, where] : walk.bad) all += "\n" + shown + "  <=  " + where;
+        CHECK_MESSAGE(walk.bad.empty(), code << " " << walk.bad.size() << " lines:" << all);
+    }
+}
+
 TEST_CASE("coop i18n walk: the Lobby tab has no English left in Chinese") {
     using CoopLobbyTab::Lobby;
     using CoopLobbyTab::Player;

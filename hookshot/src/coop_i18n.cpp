@@ -657,6 +657,34 @@ constexpr Entry kzh_Hans[] = {
     {"Only the host starts it.", "只有房主能开始。"},
     {"Only the host starts it. {}", "只有房主能开始。{}"},
     {"Hunt", "猎杀"},
+    {"All players ready", "所有玩家已就绪"},
+    {"Alone", "只有你"},
+    {"And more", "还有更多"},
+    {"Checking every player...", "正在检查所有玩家…"},
+    {"Copies the \"hv setup:\" line every log got on Start: paste it with a report.", "复制开始时写进每份日志的设置行：报告问题时贴上。"},
+    {"Copies the setup as one \"hv setup:\" line (ready to start): paste it with a report.", "把当前设置复制成一行（等待开始）：报告问题时贴上。"},
+    {"Each player picks their own side.", "每名玩家自己选阵营。"},
+    {"Every check passed: Start is open.", "检查全部通过：可以开始了。"},
+    {"Fix the lines above first.", "请先解决上面各项。"},
+    {"Host assigns", "房主分配"},
+    {"Not ready", "未就绪"},
+    {"Once you host, every player's pack, mods and co-op release are checked here.", "开房后，这里会检查每名玩家的角色包、模组和联机版本。"},
+    {"Players join once you host; each starts a Hero.", "开房后玩家才能加入；每人起初都是英雄。"},
+    {"Players pick: each player picks Hero or Villain. Host assigns: the host sets every side on the rows below, past the Villains number too.", "玩家自选：各人选英雄或反派。房主分配：房主在下面各行设定每个人的阵营，可超过反派人数。"},
+    {"Ready", "就绪"},
+    {"Ready.", "就绪。"},
+    {"Running", "进行中"},
+    {"Running: Stop it first to turn it off.", "进行中：要关闭请先停止。"},
+    {"Running: a new place counts at the next Start.", "进行中：新地点在下次开始时生效。"},
+    {"Sides: Host assigns. The host picks the sides.", "阵营：房主分配。由房主决定阵营。"},
+    {"Start hosting first: then the players join and Start puts it in force.", "请先开房：玩家加入后，按开始即可生效。"},
+    {"Starts Heroes vs Villains for everyone.", "为所有人开始英雄对反派。"},
+    {"Stops Heroes vs Villains for everyone: back to Ready to start, the sides kept.", "为所有人停止英雄对反派：回到等待开始，阵营保留。"},
+    {"The host started it; only the host stops it.", "房主已开始；只有房主能停止。"},
+    {"The server checks every player.", "服务器正在检查每名玩家。"},
+    {"This player's side: Left, Right or A switches it.", "这名玩家的阵营：左右键或 A 切换。"},
+    {"Villain", "反派"},
+    {"Your side. Hero: you play Link. Villain: a spirit no enemy sees, who takes over an enemy by running into it (as /side villain). The host sets how many may be Villains.", "你的阵营。英雄：扮演林克。反派：敌人看不见的幽魂，撞上敌人即可附身（同 /side villain）。反派人数由房主设定。"},
     {"Test alone", "单人测试"},
     {"Starts it with nobody else, to try it (the chat says \"hv setup: test alone\").", "没有别人也开始，用来试玩（聊天栏会提示）。"},
     {"Match", "比赛"},
@@ -667,12 +695,12 @@ constexpr Entry kzh_Hans[] = {
     {"Your co-op release differs: run Update", "你的联机版本不同：请运行更新"},
     {"Your game is still checking its pack", "你的游戏还在检查角色包"},
     {"Your game is still reading its mods", "你的游戏还在读取模组"},
-    {"Your mods differ: open the Mods tab", "你的模组不同：请打开模组页"},
+    {"Your mods differ: open the Mods tab", "你的模组不同：请打开「模组」页"},
     {"Your puppet pack is older: run Update", "你的角色包较旧：请运行更新"},
     {"Your randomizer seed is not the host's", "你的随机种子和房主的不一样"},
     {"{}: another co-op release", "{}：联机版本不同"},
     {"{}: checking...", "{}：检查中…"},
-    {"{}: mods differ from yours (Mods tab says which)", "{}：模组和你的不同（模组页会列出）"},
+    {"{}: mods differ from yours (Mods tab says which)", "{}：模组和你的不同（「模组」页会列出）"},
     {"{}: mods not read yet", "{}：模组还没读完"},
     {"{}: plays another randomizer seed", "{}：用的是另一个随机种子"},
     {"{}: puppet pack is older (enemies missing)", "{}：角色包较旧（缺少敌人）"},
@@ -688,7 +716,7 @@ constexpr Entry kzh_Hans[] = {
     {"Load your save first: the Place is checked against it.", "请先载入存档：要按它来检查地点。"},
     {"{} is not yet entered on this save: pick another Place.", "这个存档还没进过{}：请另选地点。"},
     {"Sets the values at once. Casual: the usual. Hunt: tougher Villains. Match: rounds.", "一次设好所有数值。休闲：常规。猎杀：反派更强。比赛：分回合。"},
-    {"Whole world: everyone plays where they are. A dungeon: on Start everyone goes to its entrance, any age. Only dungeons this save has entered.", "整个世界：各人在原地游玩。地牢：开始时所有人到它的入口，年龄不限。只列出这个存档进过的地牢。"},
+    {"Whole world: everyone plays where they are. A dungeon: on Start everyone goes to its entrance, any age. Only dungeons this save has entered.", "整个世界：各人在原地游玩。迷宫：开始时所有人到它的入口，年龄不限。只列出这个存档进过的地牢。"},
     {"{}: could not be sent", "{}：没能发出去"},
     {"refused: {}", "被拒绝：{}"},
     {"Mods: yours differ from the host's ({}): see the Mods tab", "模组：你的和房主不一样（{}）：看「模组」页"},
@@ -2361,6 +2389,34 @@ constexpr Entry kzh_Hant[] = {
     {"Only the host starts it.", "只有房主能開始。"},
     {"Only the host starts it. {}", "只有房主能開始。{}"},
     {"Hunt", "獵殺"},
+    {"All players ready", "所有玩家已就緒"},
+    {"Alone", "只有你"},
+    {"And more", "還有更多"},
+    {"Checking every player...", "正在檢查所有玩家…"},
+    {"Copies the \"hv setup:\" line every log got on Start: paste it with a report.", "複製開始時寫進每份日誌的設定行：回報問題時貼上。"},
+    {"Copies the setup as one \"hv setup:\" line (ready to start): paste it with a report.", "把目前設定複製成一行（等待開始）：回報問題時貼上。"},
+    {"Each player picks their own side.", "每名玩家自己選陣營。"},
+    {"Every check passed: Start is open.", "檢查全部通過：可以開始了。"},
+    {"Fix the lines above first.", "請先解決上面各項。"},
+    {"Host assigns", "房主分配"},
+    {"Not ready", "未就緒"},
+    {"Once you host, every player's pack, mods and co-op release are checked here.", "開房後，這裡會檢查每名玩家的角色包、模組和連線版本。"},
+    {"Players join once you host; each starts a Hero.", "開房後玩家才能加入；每人起初都是英雄。"},
+    {"Players pick: each player picks Hero or Villain. Host assigns: the host sets every side on the rows below, past the Villains number too.", "玩家自選：各人選英雄或反派。房主分配：房主在下面各行設定每個人的陣營，可超過反派人數。"},
+    {"Ready", "就緒"},
+    {"Ready.", "就緒。"},
+    {"Running", "進行中"},
+    {"Running: Stop it first to turn it off.", "進行中：要關閉請先停止。"},
+    {"Running: a new place counts at the next Start.", "進行中：新地點在下次開始時生效。"},
+    {"Sides: Host assigns. The host picks the sides.", "陣營：房主分配。由房主決定陣營。"},
+    {"Start hosting first: then the players join and Start puts it in force.", "請先開房：玩家加入後，按開始即可生效。"},
+    {"Starts Heroes vs Villains for everyone.", "為所有人開始英雄對反派。"},
+    {"Stops Heroes vs Villains for everyone: back to Ready to start, the sides kept.", "為所有人停止英雄對反派：回到等待開始，陣營保留。"},
+    {"The host started it; only the host stops it.", "房主已開始；只有房主能停止。"},
+    {"The server checks every player.", "伺服器正在檢查每名玩家。"},
+    {"This player's side: Left, Right or A switches it.", "這名玩家的陣營：左右鍵或 A 切換。"},
+    {"Villain", "反派"},
+    {"Your side. Hero: you play Link. Villain: a spirit no enemy sees, who takes over an enemy by running into it (as /side villain). The host sets how many may be Villains.", "你的陣營。英雄：扮演林克。反派：敵人看不見的幽魂，撞上敵人即可附身（同 /side villain）。反派人數由房主設定。"},
     {"Test alone", "單人測試"},
     {"Starts it with nobody else, to try it (the chat says \"hv setup: test alone\").", "沒有別人也開始，用來試玩（聊天欄會提示）。"},
     {"Match", "比賽"},
@@ -2368,15 +2424,15 @@ constexpr Entry kzh_Hant[] = {
     {"Nobody to play against", "沒有對手"},
     {"Race mode is on: turn it off first", "競速模式開著：請先關掉"},
     {"The place is not one this kit knows", "這個版本不認識這個地點"},
-    {"Your co-op release differs: run Update", "你的聯機版本不同：請執行更新"},
+    {"Your co-op release differs: run Update", "你的連線版本不同：請執行更新"},
     {"Your game is still checking its pack", "你的遊戲還在檢查角色包"},
     {"Your game is still reading its mods", "你的遊戲還在讀取模組"},
-    {"Your mods differ: open the Mods tab", "你的模組不同：請打開模組頁"},
+    {"Your mods differ: open the Mods tab", "你的模組不同：請打開「模組」頁"},
     {"Your puppet pack is older: run Update", "你的角色包較舊：請執行更新"},
     {"Your randomizer seed is not the host's", "你的隨機種子和房主的不一樣"},
-    {"{}: another co-op release", "{}：聯機版本不同"},
+    {"{}: another co-op release", "{}：連線版本不同"},
     {"{}: checking...", "{}：檢查中…"},
-    {"{}: mods differ from yours (Mods tab says which)", "{}：模組和你的不同（模組頁會列出）"},
+    {"{}: mods differ from yours (Mods tab says which)", "{}：模組和你的不同（「模組」頁會列出）"},
     {"{}: mods not read yet", "{}：模組還沒讀完"},
     {"{}: plays another randomizer seed", "{}：用的是另一個隨機種子"},
     {"{}: puppet pack is older (enemies missing)", "{}：角色包較舊（缺少敵人）"},
@@ -2387,12 +2443,12 @@ constexpr Entry kzh_Hant[] = {
     {"Joins now. What you did since your last save is lost.", "現在就加入。上次存檔之後的進度會遺失。"},
     {"Pastes the code, saves your game, joins, then loads your friend's save at the title.", "貼上邀請碼並存檔，加入後在標題畫面載入朋友的存檔。"},
     {"Saves your game, joins, then loads your friend's save from the title screen.", "先存檔再加入，然後從標題畫面載入朋友的存檔。"},
-    {"Saves your game, joins your last co-op game, then loads your friend's save at the title.", "先存檔，加入上次的聯機房間，再在標題畫面載入朋友的存檔。"},
+    {"Saves your game, joins your last co-op game, then loads your friend's save at the title.", "先存檔，加入上次的連線房間，再在標題畫面載入朋友的存檔。"},
     {"Every value: lives, respawns, rounds, ambush protection, Malice, names.", "全部數值：命數、重生、回合、防伏擊保護、惡意值、名字。"},
     {"Load your save first: the Place is checked against it.", "請先載入存檔：要按它來檢查地點。"},
     {"{} is not yet entered on this save: pick another Place.", "這個存檔還沒進過{}：請另選地點。"},
     {"Sets the values at once. Casual: the usual. Hunt: tougher Villains. Match: rounds.", "一次設好所有數值。休閒：常規。獵殺：反派更強。比賽：分回合。"},
-    {"Whole world: everyone plays where they are. A dungeon: on Start everyone goes to its entrance, any age. Only dungeons this save has entered.", "整個世界：各人在原地遊玩。地牢：開始時所有人到它的入口，年齡不限。只列出這個存檔進過的地牢。"},
+    {"Whole world: everyone plays where they are. A dungeon: on Start everyone goes to its entrance, any age. Only dungeons this save has entered.", "整個世界：各人在原地遊玩。迷宮：開始時所有人到它的入口，年齡不限。只列出這個存檔進過的地牢。"},
     {"{}: could not be sent", "{}：沒能發出去"},
     {"refused: {}", "被拒絕：{}"},
     {"Mods: yours differ from the host's ({}): see the Mods tab", "模組：你的和房主不一樣（{}）：看「模組」頁"},
@@ -4567,10 +4623,13 @@ std::string Tr(const Lang* lang, std::string_view en) {
     if (const Entry* entry = Find(*lang, en)) {
         return entry->text;
     }
-    // "server <note>": the note is itself a line of the tab (the refusal line,
-    // "refused: <reason>", made by this same Tr), so it is translated again and
-    // put after the table's "server". The result of that recursion is a line Tr
-    // made, not a key: it is not looked up a third time.
+    // A guest's Start on the Heroes vs Villains page: the refusal joined to the server's first failing check, which is
+    // a line of its own (a player's name in it): translated by itself.
+    if (constexpr std::string_view host = "Only the host starts it. "; en.substr(0, host.size()) == host) {
+        if (const Entry* e = Find(*lang, "Only the host starts it. {}")) {
+            return Fill(e->text, Tr(lang, en.substr(host.size())));
+        }
+    }
     // The server's check of another player for that Start (coop/protocol heroes_villains.cpp): "<name>: <what>".
     for (const char* key : {"{}: another co-op release", "{}: checking...", "{}: mods differ from yours (Mods tab says which)",
                             "{}: mods not read yet", "{}: plays another randomizer seed",
@@ -4582,13 +4641,10 @@ std::string Tr(const Lang* lang, std::string_view en) {
             }
         }
     }
-    // A guest's Start on the Heroes vs Villains page: the refusal joined to the server's first failing check, which is
-    // a line of its own (a player's name in it): translated by itself.
-    if (constexpr std::string_view host = "Only the host starts it. "; en.substr(0, host.size()) == host) {
-        if (const Entry* e = Find(*lang, "Only the host starts it. {}")) {
-            return Fill(e->text, Tr(lang, en.substr(host.size())));
-        }
-    }
+    // "server <note>": the note is itself a line of the tab (the refusal line,
+    // "refused: <reason>", made by this same Tr), so it is translated again and
+    // put after the table's "server". The result of that recursion is a line Tr
+    // made, not a key: it is not looked up a third time.
     if (en.size() > 7 && en.substr(0, 7) == "server ") {
         const std::string note = Tr(lang, en.substr(7));
         if (const Entry* e = Find(*lang, "server {}")) {
