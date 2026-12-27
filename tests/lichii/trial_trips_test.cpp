@@ -499,6 +499,8 @@ struct World {
 
     // Both files' state as at the game's start.
     void Reset() {
+        // (first: the menu's look at this world's folder runs on a worker and reads the save folder, cleared below)
+        while (!CoopRogueModule::StoryLooks().Idle()) std::this_thread::yield();
         {
             using namespace CoopSave;
             g_dir.clear(), g_planner = save::Planner{}, g_test_save_ask = false, g_save_request_due = false;
@@ -519,7 +521,6 @@ struct World {
         }
         {
             using namespace CoopRogueModule;
-            while (!StoryLooks().Idle()) std::this_thread::yield();   // (the menu's look at this world's folder)
             g_state = State{}, g_run = CoopRogue::Run{}, g_in_arena = false, g_said_state = RS::idle;
             g_busy = false, g_base = Base{}, g_run_kit = 0, g_run_kit_run = 0, g_problem_at = 0, g_done_run_id = 0, g_me_set = false, g_poll_at = 0;
             g_view_on = false, g_view.reset(), g_local_frames = 0, g_local_since = 0;
