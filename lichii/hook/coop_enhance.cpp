@@ -53,7 +53,8 @@ void Fights::Answer(const proto::EnhanceFight& m) {
     entry->second.fight = Fight{m.on, std::max<unsigned>(m.players, 1)};
 }
 
-void Fights::End(const Key& key) {
+// By value: Clear passes the key of the very entry erased here, and it is read again after.
+void Fights::End(Key key) {
     if (fights_.erase(key) != 0) out_.push_back({key.kind, key.id, proto::EnhanceState::over, false, 0});
 }
 
@@ -64,6 +65,21 @@ void Fights::Clear(bool tell) {
     }
     fights_.clear();
     out_.clear();
+}
+
+void Fights::Scene(const std::optional<std::string>& scene) {
+    // None often means only that our Link's place was not read (a short reader miss, a cutscene without him), so it
+    // counts as a load after 30 frames, the number the title screen check uses for "no scene". Frames, not time: a
+    // long hitch is one frame. A name that comes back unchanged ends nothing.
+    if (!scene || scene->empty()) {
+        if (none_ < kNoSceneFrames && ++none_ == kNoSceneFrames) Clear(true);
+        return;
+    }
+    none_ = 0;
+    if (*scene != scene_) {
+        scene_ = *scene;
+        Clear(true);
+    }
 }
 
 void Fights::Reconnected() {
