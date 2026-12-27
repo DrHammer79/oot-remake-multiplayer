@@ -60,6 +60,8 @@
 #include "coop_dungeon.h"
 #include "coop_life_gauge.h"
 #include "coop_strike.h"
+#include "coop_enhance_game.h"
+#include "coop_gohma_brood.h"
 #include "coop_gold_mode.h"
 #include "coop_gs_item.h"
 #include "coop_caller_orders.h"
@@ -401,6 +403,13 @@ static_assert(IsRogueEnemyKey(kRoguePropKey | 5) && IsRoguePropKey(kRoguePropKey
                   !IsRaiseEnemyKey(kRoguePropKey | 5) && !IsRoguePropKey(kRaiseEnemyKey | 5) &&
                   !IsRoguePropKey(kRogueEnemyKey | 5),
               "a prop's key is a rogue key and nobody else's");
+// Queen Gohma's extra eggs (coop_gohma_brood.h): bit 53 under a rogue key, out of the others' tests in the same way.
+constexpr u64 kBroodEnemyKey = kRogueEnemyKey | u64{1} << 53;
+constexpr bool IsBroodEnemyKey(u64 key) { return (key >> 53) == (kBroodEnemyKey >> 53); }
+static_assert(IsRogueEnemyKey(kBroodEnemyKey | 5) && !IsRaiseEnemyKey(kBroodEnemyKey | 5) &&
+                  !IsBroodEnemyKey(kRaiseEnemyKey | 5) && !IsRoguePropKey(kBroodEnemyKey | 5) &&
+                  !IsBroodEnemyKey(kRoguePropKey | 5) && !IsBroodEnemyKey(kRogueEnemyKey | 5),
+              "a brood key is out of the others' tests, theirs are no brood's");
 static_assert((CoopSpawn::Director::kRogueKeyBit & kRogueEnemyBit) == 0 &&
                   (CoopSpawn::Director::kFormKeyBit & kRogueEnemyBit) == 0 &&
                   (CoopSpawn::Director::kFormCopyKeyBit & kRogueEnemyBit) == 0,
@@ -4245,6 +4254,7 @@ public:
                 CoopBossNative::TheTable().DropReleased();  // meg-wipe-0153: a load: a released boss is gone
                 CoopBrainState::TheTable().KeepAlone([](u64, std::string_view) { return false; });  // (and one kept alone)
             }
+            BroodRestore(system);  // Queen Gohma's larvae: no session, the game's own values
             // (No scene check: SoloWorld does not use it, and a scene the reader cannot name, as in the adult field, must not
             // stop the play-test's world, BSA and ride reads.)
             if (CoopWorldSnapshot::TheStore().Enabled() && Ready(system)) {
@@ -5648,6 +5658,7 @@ public:
             PlanRogue(system, r, *scene, self, seen, enemies);  // Trial of Courage P0: returns at once, dev switch off
             PlanTokens(enemies);
             PlanRaised(enemies);
+            PlanBrood(r, self, server_now_us, seen, enemies);
             CoopSpawn::TheDirector().SetEnemies(main_, std::move(enemies));
         }
         for (const auto& note : sync_.TakeNotes()) {
@@ -7085,6 +7096,8 @@ private:
             CoopBossShots::TheTable().Reset();   // its block and bosses were the old game's
             extras_.Reset();  // difficulty: that run's extra enemies are gone with it
             horde_.Reset();
+            brood_.Reset();
+            brood_params_.Forget();
             rogue_.Reset();  // Trial of Courage P0: the dev command's too
             CoopRoguePropGame::TheProps().Reset();
             CoopDrops::SetLocalPickups({});
@@ -8676,6 +8689,14 @@ private:
             }
             horde_.Keep(actors);
             horde_.Bind(horde);
+            std::map<u64, u64> brood;
+            for (const auto& [key, actor] : CoopSpawn::TheDirector().Live()) {
+                if (IsBroodEnemyKey(key)) {
+                    brood[key & ~kBroodEnemyKey] = actor;
+                }
+            }
+            brood_.Bind(brood);
+            brood_.Keep(actors);
             if (RogueOn()) {
                 rogue_actors_ = actors;  // Trial of Courage P0: the whole walk, for PlanRogue's Keep
             }
@@ -10601,6 +10622,118 @@ private:
             c.real = true;
             enemies.push_back(std::move(c));
         }
+    }
+
+    // Queen Gohma's brood in a multiplayer fight (coop_gohma_brood.h): the extra eggs of the game that runs her, and in
+    // every game of the fight her larvae's speeds and rests (whoever a larva is handed to runs it the same).
+    void PlanBrood(Reader& r, std::uint8_t self, u64 server_now_us, const std::vector<Seen>& seen,
+                   std::vector<CoopSpawn::Copy>& enemies) {
+        namespace B = CoopGohmaBrood;
+        const Seen* gohma = nullptr;
+        std::vector<B::Brood::Seen> brood;
+        for (const Seen& s : seen) {
+            const bool dead = s.life && s.life->life <= 0;
+            if (s.name == B::kGohma && !dead) {
+                gohma = &s;
+            }
+            const bool egg = s.name == B::kEgg;
+            if (!egg && s.name != B::kLarva) {
+                continue;
+            }
+            const auto id = sync_.IdOf(s.address);
+            brood.push_back({s.address,
+                             {s.position[0], s.position[1], s.position[2]},
+                             egg,
+                             r.Get<u32>(s.address + kActorState).value_or(0) == kStateAlive,
+                             dead,
+                             id && id->kind == coop::protocol::ObjectKind::made && id->maker == self});
+        }
+        const CoopEnhance::Key fight{CoopEnhance::Kind::boss_room, B::kRoom};
+        B::Rules rules;
+        if (gohma != nullptr) {
+            const CoopEnhance::Fight f = CoopEnhance::ForFight(fight);
+            rules = B::For(f.on, f.players);
+            brood_fight_ = true;
+        } else if (std::exchange(brood_fight_, false)) {
+            CoopEnhance::End(fight);
+        }
+        std::vector<B::Point> players;
+        if (player_) {
+            players.push_back({(*player_)[0], (*player_)[1], (*player_)[2]});
+        }
+        for (const auto& p : sync_.OthersHere(server_now_us)) {
+            players.push_back({p[0], p[1], p[2]});
+        }
+        const bool ours = gohma != nullptr && sync_.OwnerOf(gohma->address) == self;
+        if (const unsigned added = brood_.Plan(rules, ours, brood, players, SteadyNowMs())) {
+            LOG_INFO(Core, "coop: gohma: {} more eggs ({} a drop, at most {} alive)", added, rules.eggs,
+                     rules.most_alive);
+        }
+        for (const auto& m : brood_.All()) {
+            if (m.gone) {
+                continue;
+            }
+            CoopSpawn::Copy c;
+            c.key = kBroodEnemyKey | m.key;
+            c.actor = std::string(B::kEgg);
+            c.position = {m.at[0], m.at[1], m.at[2]};
+            c.act = m.address != 0 ? CoopSpawn::Act::release : CoopSpawn::Act::show;
+            c.place = false;  // it falls and hatches by itself; the minion sync shares it as one of hers
+            c.remakes = 0;
+            c.real = true;
+            enemies.push_back(std::move(c));
+        }
+        if (memory_ == nullptr) {
+            return;
+        }
+        const B::Read read = [&r](u64 at, void* out, std::size_t n) { return ReaderGuest(r).Read(at, out, n); };
+        const B::Write write = BroodWrite();
+        // (a rest she shares with them stays: hers is not for this to change)
+        const u64 her_rest = gohma != nullptr ? B::IntervalOf(gohma->address, main_, read) : 0;
+        if (rules == B::Rules{}) {
+            if (brood_params_.Any()) {
+                brood_params_.Restore(read, write);
+            }
+            return;
+        }
+        for (const auto& s : brood) {
+            if (s.egg || !s.awake || s.dead) {
+                continue;
+            }
+            const bool speed = brood_params_.Scale(B::MovementOf(s.address, main_, read), B::kSpeedFields.data(),
+                                                   B::kSpeedFields.size(), rules.speed_pct, read, write);
+            const u64 their_rest = B::IntervalOf(s.address, main_, read);
+            const bool rest = their_rest != her_rest &&
+                              brood_params_.Scale(their_rest, B::kRestFields.data(), B::kRestFields.size(),
+                                                  rules.rest_pct, read, write);
+            if (speed || rest) {
+                LOG_INFO(Core, "coop: gohma: larvae: speed {}% ({}), rest {}% ({})", rules.speed_pct,
+                         speed ? "set" : "as it was", rules.rest_pct,
+                         rest ? "set" : their_rest != 0 && their_rest == her_rest ? "left: it is hers too" : "as it was");
+            }
+        }
+    }
+    void BroodRestore(Core::System& system) {
+        if (!brood_params_.Any()) {
+            return;
+        }
+        if (!Ready(system)) {
+            return;  // (a new game process forgets them)
+        }
+        Reader r(system.ApplicationMemory());
+        memory_ = &system.ApplicationMemory();
+        const std::size_t n = brood_params_.Restore(
+            [&r](u64 at, void* out, std::size_t size) { return ReaderGuest(r).Read(at, out, size); }, BroodWrite());
+        LOG_INFO(Core, "coop: gohma: no session: the larvae's own speed and rest again ({} put back)", n);
+    }
+    CoopGohmaBrood::Write BroodWrite() {
+        return [this](u64 at, float v) {
+            if (!memory_->IsValidVirtualAddressRange(at, 4)) {
+                return false;
+            }
+            memory_->Write32(at, std::bit_cast<u32>(v));
+            return true;
+        };
     }
 
     // Difficulty (coop_difficulty.h Horde): more night Stalchild beside the
@@ -13767,6 +13900,9 @@ private:
     CoopDifficulty::Extras extras_{CoopDifficulty::AreaOf, SpecialForExtras};
     bool extras_loaded_ = false;  // our game was without its Link since the last walk (Extras::Loaded)
     bool rogue_props_loaded_ = false;  // the same for the run's props (CoopRoguePropGame::Walk::loaded)
+    CoopGohmaBrood::Brood brood_;           // Queen Gohma's extra eggs in a multiplayer fight
+    bool brood_fight_ = false;
+    CoopGohmaBrood::Scaler brood_params_;   // her larvae's speeds and rests, put back after the fight
     CoopDifficulty::Horde horde_;    // difficulty: the night horde we made beside our own rolls
     // Trial of Courage P0 (coop_rogue_spawn.h): only with LICHII_COOP_ROGUE_DEV=1; off, none of these is touched.
     const bool rogue_dev_ = CoopRogueEffectsGame::DevOn();

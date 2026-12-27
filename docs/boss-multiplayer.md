@@ -129,7 +129,25 @@ except the split shots below.
 ### Queen Gohma (Deku Tree, child)
 - **Ceiling / wander:** she crawls toward her target and drops eggs. With turns she goes after each player; the
   eggs hatch in every game. Fun: yes, one player stuns the eye with the slingshot, the others slash.
-- **Change:** none needed. Later: more eggs with more players (the enemies scale says 125%).
+- **Change (Multiplayer fights on, two or more players; not yet seen in a game):** more eggs a drop, and larvae that
+  move faster and rest less between jumps. Their jump's wind-up and a bite's damage stay the game's own. By the players
+  the fight started with, a straight line between the rows (`lichii/hook/coop_gohma_brood.h`):
+
+  | Players | Eggs a drop (game: 3) | Most eggs and larvae alive | Larva speed | Rest between jumps |
+  |---|---|---|---|---|
+  | 2 | 8 | 12 | 115% | 85% |
+  | 4 | 8 | 12 | 125% | 70% |
+  | 8 | 8 | 12 | 135% | 60% |
+  | 16 | 8 | 12 | 140% | 50% |
+
+  The game that runs her makes the extra eggs beside each egg she lays, toward a different player each, through the
+  spawn director (key bit 53 under a rogue key); the minion rule shares them as hers, so there is no new message, and
+  a hand-over does not make a drop's extras twice. At the limit no extra egg is made; her own three always are.
+  Eggs and limit do not grow with the players: a guest has 16 copy slots for all shared enemies, and the server takes 16
+  spawns at once from one maker, then 2 a second. A rest she shares with the larvae is left as it is.
+  Difficulty makes no copies in a boss room, so it does not multiply them. Every game in the fight scales the larva's
+  own `MovementParam` and `AttackInterval` values from what they are, and puts them back when she is dead or gone, or
+  the session ends. Test: `tests/lichii/gohma_brood_test.cpp`.
 - **Her surface on a copy (fix-gohma-walls-0144):** her CCT move state (2 ceiling, 1 climb, 0 ground) is changed by
   her brain, which a copy skips; a copy's body stayed in the ceiling state the whole fight and went through walls
   and into the ceiling, and a game made her owner ran her on it. A copy now follows its owner's move state through
