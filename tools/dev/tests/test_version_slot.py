@@ -262,17 +262,20 @@ class VersionCpp(unittest.TestCase):
         self.assertEqual(len(self.slot_text(self.run_script("-DCOOP_VERSION_TEXT=" + "x" * 300))), vs.ROOM)
 
     def test_program_info(self):
-        # the Windows details of our programs (cmake/program_info.cmake): numbers = release + commits since, text as built
+        # the Windows details of our programs (cmake/program_info.cmake): the commit and its date, whatever the tag says
         info = os.path.join(self.d, "build", "version_info.h")
 
-        def lines(text):
-            self.run_script("-DCOOP_VERSION_TEXT=" + text, "-DCOOP_VERSION_INFO_OUT=" + info)
+        def lines():
+            self.run_script("-DCOOP_VERSION_INFO_OUT=" + info)
             with open(info, encoding="utf-8") as f:
                 return [x.split(" ", 2)[2] for x in f.read().splitlines() if x.startswith("#define")]
-        self.assertEqual(lines("v0.15.1-1234-gabc1234"), ["0,15,1,1234", '"v0.15.1-1234-gabc1234"'])
-        self.assertEqual(lines("v0.15.2"), ["0,15,2,0", '"v0.15.2"'])
-        self.assertEqual(lines("v0.15.1-70000-gabc1234-dirty")[0], "0,15,1,65535")
-        self.assertEqual(lines("abc1234"), ["0,0,0,0", '"abc1234"'])
+        self.git("tag", "v0.14.2")
+        y, m, d = [int(x) for x in self.git("show", "-s", "--format=%cd", "--date=format:%Y-%m-%d", "HEAD").split("-")]
+        sha = self.git("rev-parse", "--short=12", "HEAD")
+        self.assertEqual(lines(), ["%d,%d,%d,0" % (y, m, d), '"%d.%d.%d (commit %s)"' % (y, m, d, sha)])
+        with open(os.path.join(self.repo, "a.txt"), "a") as f:
+            f.write("changed\n")
+        self.assertEqual(lines()[1], '"%d.%d.%d (commit %s, with changes)"' % (y, m, d, sha))
 
     def test_unchanged_text_is_not_rewritten(self):
         self.run_script()
