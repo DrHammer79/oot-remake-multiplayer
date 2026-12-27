@@ -162,8 +162,12 @@ except the split shots below.
 - **Second breath (2 or more players in the fight; built, not run in a game).** `enemies/extra/001-king-dodongo.json`:
   his `BasicAttack` (inhale, then fire) becomes two of them with 6 frames between and 60 frames after. The second
   inhale is a second open mouth for a bomb; a bomb he eats in either one stuns him as before and ends the move. The
-  chain sits on `Run`, an action his land battle graph never asks for; with one player `BasicAttack` is his own node.
-  Each game reads its own count, so a downed player's screen may show one breath only.
+  second inhale also calls his babies: his breath skips them only right after a roll that called them, and the first
+  breath ends that. The chain sits on `Run`, an action his land battle graph never asks for; with one player `BasicAttack` is his own node.
+  Each game reads its own count, so a downed player's screen may show one breath only. One breath as before with the
+  option "Multiplayer fights" off, in race mode and in a Trial of Courage. Only a randomizer seed built with the kit's
+  extra enemy files has it, and the kit gives those only once `OOTRR.txt` says `extra_behaviors=1`
+  ([README](../enemies/extra/README.md)).
 
 ### Barinade (Jabu-Jabu, child)
 - **Tentacles (3), jellyfish ring, body:** the beam is aimed at one player.
