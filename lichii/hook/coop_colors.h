@@ -144,11 +144,14 @@ Applied ApplyHurt(CoopPuppet::Guest& guest, std::uint64_t actor, const Hurt& hur
 // A look is written only while it is not 0, and the 0 that ends it only to a copy we wrote one to: a copy's own
 // stun or flash in our game (a hit of ours; a stun hands it to us) is left as its game draws it, and so is every
 // enemy of an older owner (it sends no look). An enemy that became ours gets its 0 once, so no colour stays on it.
-// fix-hit-flash-stays-0152 (Phantom Ganon's horse red for minutes on player 2's screen): the look a copy's own game
-// put on it is ended by that actor's own code only (an AI node, or a component's timer: a horse's is at main+0xb34ef4,
-// 0 written when it ran out), and on a copy that code may stop halfway. So, with a clock given, such a look is
-// watched while the owner's shows none: one that has not changed for kOwnStuckUs gets the 0 (the game's own fades
-// change every frame). A watch goes on when the copy becomes ours or its owner goes silent. Set again by its game in
+// fix-hit-flash-stays-0152 (Phantom Ganon's horse red for minutes on player 2's screen): the AI node
+// ExecuteSetOneTimeEnemyDamageColor (enter main+0x284bfd0, update 0x284c010) fades the damage look from 1 to 0 and
+// writes the last 0 only when it runs to its end: its leave (0x260ca30) is empty. The horse runs it while its rider
+// asks for SmallDamage; the rider copy's own flinch (our hit, in its own time after our intro) was cut by its owner's
+// moves, so the red stayed as it was. (The colour, damage ratio and stun nodes write the 0 in their leave.) So, with a
+// clock given, a copy's own look is watched while the owner's shows none: a damage look alone that has not changed for
+// kOneTimeCutUs was cut (its fade changes every frame) and gets the 0 its node never wrote; any other look, as a net,
+// after kOwnStuckUs. A watch goes on when the copy becomes ours or its owner goes silent. Set again by its game in
 // the very next frame, it is really on there: left for kOwnAgainUs.
 template <class T>
 class ModelLooks {
@@ -163,6 +166,7 @@ public:
     std::size_t Show(CoopPuppet::Guest& guest, const std::vector<Want>& wants,
                      const std::function<bool(std::uint64_t)>& alive = {},
                      std::optional<std::uint64_t> now_us = std::nullopt);
+    static constexpr std::uint64_t kOneTimeCutUs = 300'000;
     static constexpr std::uint64_t kOwnStuckUs = 1'000'000;
     static constexpr std::uint64_t kOwnAgainUs = 10'000'000;
     // One line for each look of a copy's own game that Show ended since the last call.
