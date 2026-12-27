@@ -111,10 +111,10 @@ them on needs no new pack. Solo and in a session alike (nothing needs Host or Jo
 - **The forms button held in**: the forms menu (above). An armed press is kept from the game until let go. In a menu
   or an event the press is only the game's. The D-pad is never ours while the menu is closed, and in a form all four
   D-pad buttons do nothing (Navi, the ocarina, masks and boots would change or end what the hidden Link does).
-- **Beside a downed teammate** (down but not out): the revive button is **B**. Held in a form, the ring fills and the
+- **Beside a downed teammate** (down but not out): the revive button is **B**. Held in a form, the percent in the line of text goes up and the
   form stands still (no move, no attack; the camera, ZL and the pause buttons stay), as a nut's stun holds it; the log
   says `held still: reviving` once a hold. While the revive hold counts the forms button is not watched. With the
-  forms menu open there, B closes the menu and does not start the ring.
+  forms menu open there, B closes the menu and does not start the revive.
 - **The form** is made by the copy director (`SetForms`, key bit 59) as the game's own actor of the pack's
   `CoopForm_<Enemy>`, at Link's place; the director deletes it when the player is back to Link. From one form straight
   to another, Link stays hidden between the two.
@@ -178,6 +178,8 @@ them on needs no new pack. Solo and in a session alike (nothing needs Host or Jo
 
 ### Hearts
 
+- (A Heroes vs Villains possession carries none of this: its life is the enemy's,
+  [heroes-villains.md](heroes-villains.md).)
 - The form carries **the player's own hearts**: on its first frames it takes Link's life and max into its own Life
   (since 0.14.0). The game's hits, flinches and death run on the form. If Link's life cannot be read, the form keeps the
   enemy's own life.

@@ -16,6 +16,7 @@
 #include "coop/protocol/codec.hpp"
 #include "coop_link_sound.h"  // row 343: NoteOurCastField
 #include "coop_frame_clock.h"
+#include "coop_every.h"
 #include "coop_spawn.h"
 #include "coop_weapon_look.h"
 #include "coop_ride.h"
@@ -1426,6 +1427,8 @@ TEST_CASE("spawn: a failed stand-in is tried again, then the game's own actor is
             REQUIRE(c->function == R::base + addr::kDropCreate);
             d.Step(rig.guest, true, 0, now);
             now += 16;
+            CHECK_FALSE(d.Step(rig.guest, false, 0, now));  // (the scene's create gate: fix-create-oom-guard-v4-0152)
+            now += CoopCreateGate::kFirstWaitMs;
             c = d.Step(rig.guest, false, 0, now);
         } else {
             rig.guest.Set(handle, R::request);
@@ -1599,6 +1602,161 @@ TEST_CASE("spawn: a landed seed copy plays its hit effect through the game's own
     CHECK(std::any_of(said.begin(), said.end(), [](const std::string& s) {
         return s.find("played its hit effect through the game's own emit") != std::string::npos;
     }));
+}
+
+TEST_CASE("spawn: a field whose emit made no effect is asked for again until it runs, and only then counts as seen") {
+    using R = FxRig;
+    constexpr std::uint64_t event = 0x41006000, asset = 0x41007000, name = 0x41007080, matrix = 0x41008000;
+    FxRig rig;
+    for (const std::uint64_t page : {event, asset, matrix}) {
+        rig.guest.Map(page, 0x100);
+    }
+    rig.guest.Set(R::user + 0x3c, std::int32_t{0x10});
+    rig.guest.Set(event + 0x30, asset);
+    rig.guest.Set(asset, name);
+    const char key[] = "DinFire";
+    REQUIRE(rig.guest.Write(name, key, sizeof key));
+    rig.guest.Set(R::user + 0x60, matrix);
+    const std::array<float, 12> root{1, 0, 0, 4, 0, 1, 0, 5, 0, 0, 1, 6};
+    REQUIRE(rig.guest.Write(matrix, root.data(), sizeof root));
+    std::vector<std::string> said;
+    const auto has = [&said](const std::string& text) {
+        return std::any_of(said.begin(), said.end(), [&](const std::string& s) { return s.find(text) != s.npos; });
+    };
+    CoopSpawn::Director d([&](const std::string& s) { said.push_back(s); });
+    d.SetStandIns({"CoopShot_Seed", "CoopShotFx_Seed"});
+    Copy copy;
+    copy.key = 7;
+    copy.actor = "Shootable_DekuSeed";
+    rig.MakeLive(d, copy);
+    copy.effect = key;
+    copy.field = true;
+    int emits = 0;
+    const auto run = [&](std::uint64_t from, std::uint64_t to, bool makes) {
+        for (std::uint64_t ms = from; ms < to; ms += 16) {
+            d.SetInput(R::base, {copy});
+            auto c = d.Step(rig.guest, false, 0, ms);
+            while (c) {
+                if (c->function == R::base + R::kSearch) rig.guest.Set(c->x[1], R::found);
+                if (c->function == R::base + R::kEmit) {
+                    ++emits;
+                    if (makes) rig.guest.Set(R::user + 0x30, event + 0x10);  // (in the user's list)
+                }
+                c = d.Step(rig.guest, true, 1, ms);
+            }
+        }
+    };
+    SUBCASE("it never runs: ten emits, said once, then no more") {
+        run(50, 5000, false);
+        CHECK(emits == CoopSpawn::kFieldEmits);
+        CHECK(std::count_if(said.begin(), said.end(), [](const std::string& s) {
+                  return s.find("does not run after 10 emits") != s.npos;
+              }) == 1);
+        CHECK_FALSE(CoopSpawn::FieldSeen(key, CoopEvery::NowUs()));
+        return;
+    }
+    run(50, 400, false);
+    CHECK(emits >= 2);
+    CHECK(has("'DinFire' found, emit 1 made NO effect"));
+    CHECK_FALSE(CoopSpawn::FieldSeen(key, CoopEvery::NowUs()));
+    run(400, 600, true);
+    const int then = emits;
+    CHECK(has("made its effect"));
+    CHECK(has("matrix at user+0x60: 4.0 5.0 6.0"));
+    CHECK(CoopSpawn::FieldSeen(key, CoopEvery::NowUs()));
+    CoopSpawn::NoteFieldSeen(std::string(CoopSpawn::kFireRingWarning), CoopEvery::NowUs());
+    CHECK_FALSE(CoopSpawn::RingBurnSeen(false, CoopEvery::NowUs()));  // (the warning is not the burn)
+    CHECK_FALSE(CoopSpawn::FieldSeen(key, CoopEvery::NowUs() + CoopSpawn::kFieldSeenUs + 1'000'000));
+    run(600, 3000, true);
+    CHECK(emits == then);  // (it runs: not again)
+    rig.guest.Set(R::user + 0x30, std::uint64_t{0});
+    run(3000, 3500, true);
+    CHECK(emits == then);  // (it ended by itself: not again)
+    CHECK(has("'DinFire' ended after"));
+}
+
+// NEXT312/NEXT319: one bare emit of a ring's key runs and shows nothing. The game's own field is 19 emits, each with its
+// size, its matrix and the flags for them written on the event.
+TEST_CASE("spawn: a boss ring is 19 emits, each piece given its own size and place as the game's own field does") {
+    using R = FxRig;
+    constexpr std::uint64_t event = 0x41006000, asset = 0x41007000, name = 0x41007080, cells = 0x41008000;
+    constexpr std::uint64_t pool = 0x41010000, stride = 0x400;
+    FxRig rig;
+    for (const std::uint64_t page : {event, asset, cells}) {
+        rig.guest.Map(page, 0x100);
+    }
+    rig.guest.Map(pool, stride * 32);
+    rig.guest.Map(R::base + 0x4c7e260, 0x10);
+    rig.guest.Set(R::base + 0x4c7e260, cells);
+    rig.guest.Set(R::base + 0x4c7e268, cells + 0x40);
+    rig.guest.Set(cells + 8, pool);  // (pool 1)
+    rig.guest.Set(cells + 0x48, stride);
+    rig.guest.Set(R::user + 0x3c, std::int32_t{0x10});
+    rig.guest.Set(event + 0x30, asset);
+    rig.guest.Set(asset, name);
+    bool stale = false;  // the handle's id is not the event's: the event went to another effect
+    SUBCASE("every piece") {}
+    SUBCASE("events gone at once: left alone, and the burn is not called seen") { stale = true; }
+    const std::string key{stale ? CoopSpawn::kIceRingBurning : CoopSpawn::kFireRingBurning};
+    REQUIRE(rig.guest.Write(name, key.c_str(), key.size() + 1));
+    std::vector<std::string> said;
+    CoopSpawn::Director d([&](const std::string& s) { said.push_back(s); });
+    d.SetStandIns({"CoopShot_Seed", "CoopShotFx_Seed"});
+    Copy copy;
+    copy.key = 7;
+    copy.actor = "Shootable_DekuSeed";
+    rig.MakeLive(d, copy);
+    copy.effect = key;
+    copy.field = true;
+    const std::array<float, 3> at{10.0f, 20.0f, 30.0f};
+    REQUIRE(rig.guest.Write(R::actor + CoopPuppet::addr::kActorPosition, at.data(), sizeof at));
+    int emits = 0, searches = 0;
+    for (std::uint64_t ms = 50; ms < 400; ms += 16) {
+        d.SetInput(R::base, {copy});
+        auto c = d.Step(rig.guest, false, 0, ms);
+        REQUIRE(rig.guest.Write(R::actor + CoopPuppet::addr::kActorPosition, at.data(), sizeof at));
+        while (c) {
+            if (c->function == R::base + R::kSearch) {
+                ++searches;
+                rig.guest.Set(c->x[1], R::found);
+            }
+            if (c->function == R::base + R::kEmit) {
+                CHECK(rig.guest.Get<std::uint32_t>(c->x[2]) == 0xffff00ffu);  // an empty handle each time
+                CHECK(rig.guest.Get<std::uint64_t>(c->x[1]) == R::found);
+                const std::uint64_t made = pool + stride * static_cast<std::uint64_t>(emits);
+                rig.guest.Set(made + 0x20, static_cast<std::uint32_t>(100 + emits + (stale ? 1 : 0)));
+                rig.guest.Set(made + 0x1ac, std::uint32_t{0x1});
+                rig.guest.Set(c->x[2], std::uint8_t{1});
+                rig.guest.Set(c->x[2] + 2, static_cast<std::int16_t>(emits));
+                rig.guest.Set(c->x[2] + 4, static_cast<std::uint32_t>(100 + emits));
+                rig.guest.Set(R::user + 0x30, event + 0x10);
+                ++emits;
+            }
+            c = d.Step(rig.guest, true, 1, ms);
+        }
+    }
+    CHECK(searches == 1);
+    REQUIRE(emits == CoopSpawn::kRingPieces);
+    CHECK(CoopSpawn::RingBurnSeen(stale, CoopEvery::NowUs()) == !stale);
+    CHECK(std::any_of(said.begin(), said.end(), [&](const std::string& s) {
+        return s.find(stale ? "0 of 19 pieces placed" : "19 of 19 pieces placed") != s.npos;
+    }));
+    for (int i = 0; i < emits; ++i) {
+        CAPTURE(i);
+        const std::uint64_t made = pool + stride * static_cast<std::uint64_t>(i);
+        CHECK(rig.guest.Get<std::uint32_t>(made + 0x1ac) == (stale ? 0x1u : 0x29u));
+        if (stale) continue;
+        CHECK(rig.guest.Get<float>(made + 0xd4) == 1.0f);
+        CHECK(rig.guest.Get<float>(made + 0xdc) == 1.0f);
+        const float x = rig.guest.Get<float>(made + 0xe0 + 12) - at[0];
+        const float z = rig.guest.Get<float>(made + 0xe0 + 44) - at[2];
+        CHECK(rig.guest.Get<float>(made + 0xe0 + 28) == at[1]);
+        CHECK(std::hypot(x, z) == doctest::Approx(i == 0 ? 0.0 : i <= 6 ? 2.0 : 4.0).epsilon(0.001));
+    }
+    // The places read from the game's own field in a run: the first at +x, the next 60 degrees on.
+    CHECK(CoopSpawn::RingPieceAt(1)[0] == doctest::Approx(2.0f));
+    CHECK(CoopSpawn::RingPieceAt(2)[0] == doctest::Approx(1.0f));
+    CHECK(CoopSpawn::RingPieceAt(2)[1] == doctest::Approx(1.732f).epsilon(0.001));
 }
 
 TEST_CASE("spawn: a landed seed copy plays its landing sound on its sound user after its hit effect") {
@@ -1910,6 +2068,58 @@ TEST_CASE("spawn: the game's own seed made where a copy landed plays its hit eff
     CHECK(c->x[0] == R::actor);
 }
 
+TEST_CASE("spawn: a story elite's tell is asked once per body, whatever the walk names in between") {
+    using R = EffectRig;
+    using D = CoopSpawn::Director;
+    EffectRig rig;
+    rig.guest.Map(R::block + D::kSlots * D::kSlotSize + D::kNameCells * D::kNameCell, D::kSlotSize);
+    D d;
+    std::uint64_t vtable = rig.guest.Get<std::uint64_t>(R::actor);
+    const auto named = [&] { return std::vector<D::Tell>{{0x1234, R::actor, vtable, "EyeLight_Omen"}}; };
+    std::uint64_t ms = 0;
+    // One frame: whether the tell was searched and played in it.
+    const auto lit = [&] {
+        auto c = d.Step(rig.guest, false, 0, ms += 16);
+        if (!c) {
+            return false;
+        }
+        REQUIRE(c->function == R::base + R::kSearch);
+        rig.guest.Set(c->x[1], R::found);
+        c = d.Step(rig.guest, true, 1, ms);
+        REQUIRE(c);
+        REQUIRE(c->function == R::base + R::kEmit);
+        CHECK(c->x[0] == R::user);
+        CHECK_FALSE(d.Step(rig.guest, true, 0, ms));
+        return true;
+    };
+    d.SetScene("Market_Adult");
+    d.SetInput(R::base, {});  // (a session's walk: the base stays with no tell named)
+    d.SetTells(R::base, named());
+    REQUIRE(d.Step(rig.guest, false, 0, ms));  // malloc; then the search in the same frame, not made by the cave
+    REQUIRE(d.Step(rig.guest, true, R::block, ms));
+    CHECK(lit());  // so it is asked again
+    CHECK_FALSE(lit());
+    // Not named for a while (the other player left and came back): the same body has its light still.
+    d.SetTells(R::base, {});
+    CHECK_FALSE(lit());
+    d.SetTells(R::base, named());
+    CHECK_FALSE(lit());
+    // Its body gone, another one at the same address: again.
+    rig.guest.Set(R::actor, std::uint64_t{0});
+    CHECK_FALSE(lit());
+    rig.guest.Set(R::actor, vtable);
+    CHECK(lit());
+    CHECK_FALSE(lit());
+    // A load into the same scene, a body at the same address: again.
+    d.SetScene("");
+    d.SetTells(R::base, {});
+    CHECK_FALSE(lit());
+    d.SetScene("Market_Adult");
+    d.SetTells(R::base, named());
+    CHECK(lit());
+    CHECK_FALSE(lit());
+}
+
 TEST_CASE("spawn: no emit when the game's search does not know the key, or the actor has no effect user") {
     using R = EffectRig;
     {
@@ -2039,12 +2249,72 @@ TEST_CASE("spawn: an impact actor the game keeps dropping is not asked for again
         d.Step(rig.guest, true, 0, now);
         now += 16;
         d.Step(rig.guest, false, 0, now);  // the slot is let go and counted
-        now += 16;
+        now += CoopCreateGate::kMaxWaitMs;  // (the scene's create gate: fix-create-oom-guard-v4-0152)
     }
     CHECK(created == 3);
     CHECK(std::any_of(said.begin(), said.end(), [](const std::string& s) {
         return s.find("CoopHit_SeedSpark: could not be made 3 times in a row; no more of it") != std::string::npos;
     }));
+}
+
+// Row 2571 (fix-create-oom-guard-v4-0152): shot copies the game dropped (no actor memory) were asked again at once, each
+// another try at the game's unchecked effect-user path. A drop now starts the scene's one wait, shared with the bodies.
+TEST_CASE("spawn: a dropped create holds every copy for the scene's wait, whoever's drop it was") {
+    using R = StandInRig;
+    namespace addr = CoopPuppet::addr;
+    StandInRig rig;
+    const auto gate = std::make_shared<CoopCreateGate::Gate>();
+    CoopSpawn::Director d([](const std::string&) {});
+    d.SetCreateGate(gate);
+    d.SetScene("Market");
+    d.SetStandIns({"CoopShot_Seed", "CoopForm_Stalfos"});
+    Copy copy;
+    copy.key = 1;
+    copy.actor = "Shootable_DekuSeed";
+    Copy other = copy;
+    other.key = 2;
+    d.SetInput(R::base, {copy});  // (one create at a time: the rig has one request)
+    REQUIRE(d.Step(rig.guest, false, 0, 0));  // malloc
+    auto c = d.Step(rig.guest, true, R::block, 0);
+    const auto created = [&] { return c && c->function == R::base + addr::kCreate; };
+    std::uint64_t now = 100;
+    const auto drop = [&] {
+        rig.guest.Set(c->x[3], R::request);
+        rig.guest.Set(R::request, std::uint32_t{addr::kRequestDrop});
+        auto e = d.Step(rig.guest, true, 0, now);
+        if (!e) e = d.Step(rig.guest, false, 0, now);
+        REQUIRE(e);
+        REQUIRE(e->function == R::base + addr::kDropCreate);
+        c = d.Step(rig.guest, true, 0, now);
+    };
+    REQUIRE(created());
+    drop();
+    CHECK(gate->DropsHere() == 1);
+    d.SetInput(R::base, {copy, other});
+    for (const std::uint64_t at : {now, now + 16, now + CoopCreateGate::kFirstWaitMs - 1}) {
+        CHECK_FALSE(created());
+        c = d.Step(rig.guest, false, 0, at);
+    }
+    CHECK_FALSE(created());
+    now += CoopCreateGate::kFirstWaitMs;
+    d.SetInput(R::base, {copy});
+    c = d.Step(rig.guest, false, 0, now);
+    REQUIRE(created());
+    drop();
+    CHECK(gate->WaitLeft("Market", now) == CoopCreateGate::kMaxWaitMs);  // (twice in a row: the longer wait)
+    now += CoopCreateGate::kMaxWaitMs;
+    gate->Dropped("Market", now);  // another player's body, its own Director
+    d.SetInput(R::base, {copy, other});
+    c = d.Step(rig.guest, false, 0, now + 16);
+    CHECK_FALSE(created());
+    // Our own form is asked once a press: it does not wait.
+    Copy form;
+    form.key = CoopSpawn::Director::kFormKeyBit | 1;
+    form.actor = "CoopForm_Stalfos";
+    d.SetInput(R::base, {copy, form});
+    c = d.Step(rig.guest, false, 0, now + 32);
+    REQUIRE(created());
+    CHECK(rig.Name(*c) == "CoopForm_Stalfos");
 }
 
 TEST_CASE("spawn: our cast lure's place is known for the fish rules") {
@@ -3858,6 +4128,35 @@ TEST_CASE("spawn: another player's DinFire is shown as the stand-in at their pup
     CHECK(fields().empty());  // a lost end: gone after kFieldLifeUs
     CHECK(CoopSpawn::StandInsIn("{\"shots\": [{\"actor\": \"CoopFx_DinFire\"}]}") ==
           std::set<std::string>{"CoopFx_DinFire"});
+    // A boss fight's fire ring takes the same path on its own stand-in, the fire and the end with their sound.
+    CoopSpawn::PushFieldCast({CoopSpawn::kBossRingPlayer, std::string(CoopSpawn::kFireRingWarning), false, {1.0f, 2.0f, 3.0f}});
+    CoopSpawn::PushFieldCast({CoopSpawn::kBossRingPlayer, std::string(CoopSpawn::kFireRingBurning), false, {1.0f, 2.0f, 3.0f}});
+    copies.clear();
+    sync.Tick(kScene, 2, 9'000'000, {}, none, send, copies);
+    std::vector<CoopSpawn::Copy> rings;
+    for (const auto& c : copies) {
+        if (c.actor == CoopSpawn::kFireRingActor) rings.push_back(c);
+    }
+    REQUIRE(rings.size() == 2);
+    CHECK(rings[0].effect == "FireField_Omen");
+    CHECK(rings[0].sound.empty());
+    CHECK(rings[1].effect == "FireField_Start");
+    CHECK(rings[1].sound == "FireField_Start");
+    CHECK(CoopSpawn::StandInsIn("{\"actor\": \"CoopFx_FireRing\"}") == std::set<std::string>{"CoopFx_FireRing"});
+    // The ice ring on its own.
+    CoopSpawn::PushFieldCast({CoopSpawn::kBossRingPlayer, std::string(CoopSpawn::kIceRingWarning), false, {1.0f, 2.0f, 3.0f}});
+    CoopSpawn::PushFieldCast({CoopSpawn::kBossRingPlayer, std::string(CoopSpawn::kIceRingEnd), false, {1.0f, 2.0f, 3.0f}});
+    copies.clear();
+    sync.Tick(kScene, 2, 9'100'000, {}, none, send, copies);
+    std::vector<CoopSpawn::Copy> ice;
+    for (const auto& c : copies) {
+        if (c.actor == CoopSpawn::kIceRingActor) ice.push_back(c);
+    }
+    REQUIRE(ice.size() == 2);
+    CHECK(ice[0].effect == "IceField_Omen");
+    CHECK(ice[0].sound.empty());
+    CHECK(ice[1].sound == "IceField_End");
+    CHECK(CoopSpawn::StandInsIn("{\"actor\": \"CoopFx_IceRing\"}") == std::set<std::string>{"CoopFx_IceRing"});
 }
 
 TEST_CASE("spawn: row 390: only a bomb's copy is blown on the owner's fuse, a bombchu's never (it has none)") {
