@@ -254,46 +254,46 @@ TEST_CASE("title menu: the Join field is an invite code, an address or an error"
 }
 
 TEST_CASE("title menu: Host and Join in plain words, nothing about ports or passwords") {
-    HostView h;
-    h.host = true;
-    h.state = HOS_COOP_HOSTING;
-    h.invite = "ABCDE-FGHJK";
-    h.copied = true;
-    h.players = 1;
+    HostView solo;
+    solo.host = true;
+    solo.state = HOS_COOP_HOSTING;
+    solo.invite = "ABCDE-FGHJK";
+    solo.copied = true;
+    solo.players = 1;
     // Hosting as it should: nothing. The Host page's rows say it (Code, Players, Room); the lines were the page's help
     // under them, the same words twice (the audit's item 16: "Code: Starting..." and "Starting...").
-    auto s = PlainStatus(h);
+    auto s = PlainStatus(solo);
     CHECK(s.empty());
-    h.copied = false;
-    h.players = 3;
-    CHECK(PlainStatus(h).empty());
-    h.invite.clear();   // (the code still being made: the Code row says "Starting...")
-    CHECK(PlainStatus(h).empty());
-    h.invite_done = true;   // (none could be made: said, the row says "None")
-    CHECK(PlainStatus(h)[0] == "No code could be made: your internet connection blocks it.");
-    h.code_shown = true;   // (A293: the Code row shows the relay's room or code: friends join with that one)
-    CHECK(PlainStatus(h).empty());
-    h.code_shown = false;
-    h.invite_done = false;
-    h.problem = HOS_COOP_PROBLEM_UPNP_REFUSED;   // (what no row says stays)
-    CHECK(PlainStatus(h) == std::vector<std::string>{
+    solo.copied = false;
+    solo.players = 3;
+    CHECK(PlainStatus(solo).empty());
+    solo.invite.clear();   // (the code still being made: the Code row says "Starting...")
+    CHECK(PlainStatus(solo).empty());
+    solo.invite_done = true;   // (none could be made: said, the row says "None")
+    CHECK(PlainStatus(solo)[0] == "No code could be made: your internet connection blocks it.");
+    solo.code_shown = true;   // (A293: the Code row shows the relay's room or code: friends join with that one)
+    CHECK(PlainStatus(solo).empty());
+    solo.code_shown = false;
+    solo.invite_done = false;
+    solo.problem = HOS_COOP_PROBLEM_UPNP_REFUSED;   // (what no row says stays)
+    CHECK(PlainStatus(solo) == std::vector<std::string>{
                                 "Your router may block friends: if so, turn on UPnP in its settings."});
     // UPnP error 718: UPnP is on, an old forward of the port is in the way, so not "turn on UPnP". No longer than the
     // refused line it stands in for (the page's lines fit it).
-    const std::string refused_line = PlainStatus(h)[0];
-    h.problem = HOS_COOP_PROBLEM_UPNP_PORT_TAKEN;
-    CHECK(PlainStatus(h) == std::vector<std::string>{
+    const std::string refused_line = PlainStatus(solo)[0];
+    solo.problem = HOS_COOP_PROBLEM_UPNP_PORT_TAKEN;
+    CHECK(PlainStatus(solo) == std::vector<std::string>{
                                 "Your router sends this port to another device: undo that there."});
-    CHECK(PlainStatus(h)[0].size() <= refused_line.size());
-    h.state = HOS_COOP_STARTING;
-    h.problem = HOS_COOP_PROBLEM_NONE;
-    CHECK(PlainStatus(h).empty());
-    h.state = HOS_COOP_HOSTING;
-    h.problem = HOS_COOP_PROBLEM_PORT_TAKEN;
-    CHECK(PlainStatus(h)[0] == "Another co-op window is already open on this PC.");
-    h.problem = HOS_COOP_PROBLEM_BAD_CODE;   // the host pasted an answer code that is not right
-    h.invite = "ABCDE-FGHJK";
-    s = PlainStatus(h);
+    CHECK(PlainStatus(solo)[0].size() <= refused_line.size());
+    solo.state = HOS_COOP_STARTING;
+    solo.problem = HOS_COOP_PROBLEM_NONE;
+    CHECK(PlainStatus(solo).empty());
+    solo.state = HOS_COOP_HOSTING;
+    solo.problem = HOS_COOP_PROBLEM_PORT_TAKEN;
+    CHECK(PlainStatus(solo)[0] == "Another co-op window is already open on this PC.");
+    solo.problem = HOS_COOP_PROBLEM_BAD_CODE;   // the host pasted an answer code that is not right
+    solo.invite = "ABCDE-FGHJK";
+    s = PlainStatus(solo);
     CHECK(s[0] == "That answer code didn't work: ask your friend to copy it again.");
     CHECK(s[2] == "ABCDE-FGHJK");   // (the invite code stays in sight)
 
@@ -313,6 +313,16 @@ TEST_CASE("title menu: Host and Join in plain words, nothing about ports or pass
         CHECK(PlainStatus(j) == std::vector<std::string>{"Your friend could not be reached.",
                                                          "Too many wrong ones: wait 10 minutes."});
     }
+    // A Steam-friends-only Host without Steam says so, not "check that this PC is online".
+    HostView nosteam;
+    nosteam.host = true;
+    nosteam.state = HOS_COOP_FAILED;
+    nosteam.problem = HOS_COOP_PROBLEM_STEAM;
+    nosteam.message = "Steam friends only needs the Steam link";
+    CHECK(PlainStatus(nosteam) ==
+          std::vector<std::string>{"Hosting did not start.", "Steam friends only needs the Steam link."});
+    nosteam.problem = HOS_COOP_PROBLEM_ACCESS_KIND;   // (server_allow or server_bind: its own words, as before)
+    CHECK(PlainStatus(nosteam)[0] == "Not hosted: server_allow or server_bind is set.");
     j.message = "type the join password the host sent you (every session has one)";
     for (const int problem : {HOS_COOP_PROBLEM_NO_PASSWORD, HOS_COOP_PROBLEM_BAD_PASSWORD}) {
         j.problem = problem;

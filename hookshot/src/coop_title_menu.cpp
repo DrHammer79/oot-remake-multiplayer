@@ -1301,6 +1301,10 @@ std::vector<std::string> PlainStatus(const HostView& v) {
             }
             return out;
         case HOS_COOP_FAILED:
+            // (a Steam refusal says why: being online is not what is missing)
+            if (v.problem == HOS_COOP_PROBLEM_STEAM && !v.message.empty()) {
+                return {"Hosting did not start.", AsSentence(v.message)};
+            }
             return {"Hosting did not start.", "Check that this PC is online, then press Host again."};
         default:
             return {};
