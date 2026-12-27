@@ -122,10 +122,10 @@ std::string Quote(const std::string& arg) {
 // its line is left out here and the table's line for it is simply unused.
 std::string PresetNames(const std::string& value) {
     // (nullptr: no zh name; we add no new zh strings, the loader then shows the English one)
-    static constexpr const char* kValues[] = {"default", "races", "easy", "open_world", "keysanity", "full_shuffle", "open", "open_fast", "full_open", "dungeons_hard"};
-    static constexpr const char* kNames[] = {"Default", "Races (pre-release ruleset)", "Easy", "Open world", "Keysanity", "Full shuffle", "Open areas", "Open areas, fast fortress", "Full shuffle (all open)", "Shuffled dungeons (hard)"};
-    static constexpr const char* kNamesHans[] = {"默认", nullptr, "简单", "开放世界", "钥匙乱序", "完全乱序", "区域全开", "区域全开（速通要塞）", nullptr, nullptr};
-    static constexpr const char* kNamesHant[] = {"預設", nullptr, "簡單", "開放世界", "鑰匙亂序", "完全亂序", "區域全開", "區域全開（速通要塞）", nullptr, nullptr};
+    static constexpr const char* kValues[] = {"default", "races", "easy", "keysanity", "full_shuffle", "open_world", "open", "open_fast", "full_open", "dungeons_hard"};
+    static constexpr const char* kNames[] = {"Default", "Races (pre-release ruleset)", "Easy", "Keysanity", "Full shuffle", "Open world", "Open areas", "Open areas, fast fortress", "Full shuffle (all open)", "Shuffled dungeons (hard)"};
+    static constexpr const char* kNamesHans[] = {"默认", nullptr, "简单", "钥匙乱序", "完全乱序", "开放世界", "区域全开", "区域全开（速通要塞）", nullptr, nullptr};
+    static constexpr const char* kNamesHant[] = {"預設", nullptr, "簡單", "鑰匙亂序", "完全亂序", "開放世界", "區域全開", "區域全開（速通要塞）", nullptr, nullptr};
     static_assert(std::size(kValues) == std::size(kPresets) && std::size(kNames) == std::size(kValues) &&
                   std::size(kNamesHans) == std::size(kValues) && std::size(kNamesHant) == std::size(kValues));
     for (std::size_t i = 0; i < std::size(kValues); ++i) {
@@ -171,16 +171,15 @@ std::string ManifestText(const std::vector<std::string>& offered) {
      "help": "Letters and digits. Empty: a new one is made. In co-op the host's seed is everyone's.",
      "help_zh-Hans": "字母和数字。留空：自动生成。联机时所有人用房主的种子。",
      "help_zh-Hant": "字母和數字。留空：自動產生。連線時所有人用房主的種子。"},
-    {"key": "preset", "name": "Settings", "type": "choice", "choices": [)") +
+    {"key": "preset", "name": "Preset", "type": "choice", "choices": [)") +
            presets + R"(], "shared": true, "restart": true,
-     "name_zh-Hans": "设定", "name_zh-Hant": "設定",
      "help": "OOTRR's presets: only the ones the installed OOTRR can build are offered.",
      "help_zh-Hans": "OOTRR 的预设：只列出已安装的 OOTRR 能构建的那些。",
      "help_zh-Hant": "OOTRR 的預設：只列出已安裝的 OOTRR 能建置的那些。"},
     {"key": "settings", "name": "Settings string", "type": "text", "max_length": )" +
            std::to_string(kSettingsMax) + R"(, "shared": true, "restart": true,
      "name_zh-Hans": "设定字符串", "name_zh-Hant": "設定字串",
-     "help": "Optional: a settings string from OOTRR's own page (OOTRR1-...), used in place of Settings. In co-op the host's is everyone's.",
+     "help": "Optional: a settings string from OOTRR's own page (OOTRR1-...), used in place of the preset. In co-op the host's is everyone's.",
      "help_zh-Hans": "可选：OOTRR 官网的设定字符串（OOTRR1-...），代替上面的设定。联机时所有人用房主的。",
      "help_zh-Hant": "選填：OOTRR 官網的設定字串（OOTRR1-...），取代上面的設定。連線時所有人用房主的。"},
     {"key": "game_folder", "name": "Game folder", "type": "text", "max_length": 260,
@@ -3055,7 +3054,11 @@ void Rando::MakeWork(Plan plan, Want want, std::vector<std::pair<std::string, st
         if (!loader_.SetAll(kFolder, values, &why)) {
             ok = false;
             const std::lock_guard lock(mutex_);
-            make_failed_ = "The settings could not be saved: " + why;
+            if (loader_.HostValuesSet()) {   // (joined a host meanwhile: no failure to try again)
+                lines_.push_back("Randomizer: your own seed was not made: the host's seed counts in this game.");
+            } else {
+                make_failed_ = "The settings could not be saved: " + why;
+            }
             loader_.NoteChanged(kFolder, "");   // (Build said it is ready)
         } else if (!SeedRowsOff(loader_, plan.folder, &why) && hooks_.log) {   // (one put in by hand too: two do not work)
             hooks_.log("randomizer: another seed folder could not be switched off: " + why);
@@ -3112,6 +3115,7 @@ State StateFrom(const StateIn& in) {
     State s;
     s.seed = SeedWord(in.seed);
     s.preset = in.preset;
+    s.built = in.built;
     if (in.making) {
         s.kind = State::Kind::making;
         s.seed = SeedWord(in.making_seed);
@@ -3120,6 +3124,7 @@ State StateFrom(const StateIn& in) {
         s.seconds = in.seconds;
     } else if (in.guest) {
         s.kind = in.on && !in.seed.empty() ? State::Kind::guest : State::Kind::guest_none;
+        s.reason = in.failed;
     } else if (!in.failed.empty()) {
         s.kind = State::Kind::failed;
         s.reason = in.failed;
@@ -3151,7 +3156,9 @@ CoopRando::State Rando::State() const {
             in.making_preset = now_preset_;
             in.step = step_;
             in.seconds = static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(now - began_).count());
-            return StateFrom(in);
+            CoopRando::State s = StateFrom(in);
+            s.can_cancel = making_ && !storing_ && !hooks_.cancel->load();
+            return s;
         }
         if (state_at_ && now - *state_at_ < std::chrono::milliseconds(500)) return state_kept_;   // (asked every frame)
     }
@@ -3185,7 +3192,8 @@ CoopRando::State Rando::State() const {
         if (r.on && !ours(r.name) && in.hand.empty() && !CoopMods::NameSame(r.name, folder)) in.hand = r.name;
     }
     const std::lock_guard lock(mutex_);
-    in.failed = !make_failed_.empty() ? make_failed_
+    // (a guest: only about the host's seed, never our own Generate cut off by joining)
+    in.failed = !make_failed_.empty() && !want.guest ? make_failed_
                 : in.on && !in.built && !folder.empty() && CoopMods::NameSame(last_failed_, folder) ? failed_why_
                                                                                                       : std::string();
     state_kept_ = StateFrom(in);

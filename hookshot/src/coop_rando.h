@@ -74,7 +74,7 @@ inline constexpr const char* kTablesFile = "coop-tables.txt";      // in a seed:
 // (the seed file's "settings"). Every build writes both, host and guest alike (each builds the same seed).
 inline constexpr const char* kSpoilerFile = "spoiler.txt";
 inline constexpr const char* kSettingsFile = "settings.txt";
-inline constexpr const char* kPresets[] = {"default", "races", "easy", "open_world", "keysanity", "full_shuffle", "open", "open_fast", "full_open", "dungeons_hard"};
+inline constexpr const char* kPresets[] = {"default", "races", "easy", "keysanity", "full_shuffle", "open_world", "open", "open_fast", "full_open", "dungeons_hard"};   // (the website's order, then the kit's own)
 // The kit's own presets (rows 250/255): OOTRR's easy and open_world presets ask for settings its build cannot apply
 // (small keys removed, adult start, open bridge: "This build cannot apply these settings yet"), so these two are
 // OOTRR1- settings strings made of only the openness settings it does apply (forest, Kakariko, Zora, Door of Time,
@@ -593,7 +593,9 @@ struct State {
     std::string preset = {};    // its preset, or its settings string
     int step = 0;               // making: 0 checking the presets (a new OOTRR), 1 the items, 2 the files, 3 finishing
     int seconds = 0;            // making: since it began
-    std::string reason = {};    // failed
+    std::string reason = {};    // failed; guest: why this game could not make the host's seed
+    bool built = false;         // the stored rows' seed has its folder (the On / Off switch has something to switch)
+    bool can_cancel = false;    // making: Rando::Cancel would stop it (not a seed made again at the start, nor its last moment)
 };
 const char* KindWord(State::Kind kind);   // "none", "making", ... (the desk's answer)
 struct StateIn {

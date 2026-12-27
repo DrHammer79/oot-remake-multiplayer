@@ -231,7 +231,7 @@ void RandoEditor::Poll() {
         return;
     }
     if (string == ctx_.settings) {  // (the same string: nothing to build)
-        note_ = Tr("Nothing changed: no new seed.");
+        note_ = Tr("Nothing changed.");
         Close();
         return;
     }
@@ -241,7 +241,7 @@ void RandoEditor::Poll() {
         note_ = error_;
         return;
     }
-    note_ = Tr("Applied: the randomizer builds a seed with these settings.");
+    note_ = Tr("Settings picked. Press Generate seed to make it.");
     Close();
 }
 
@@ -465,12 +465,11 @@ std::vector<RandoEditor::Line> RandoEditor::Lines() const {
     switch (screen_) {
     case Screen::kAsk: {
         Line h;
-        h.row = Make("Apply your changes?", "", RowKind::kHeading, false);
+        h.row = Make("Use these settings?", "", RowKind::kHeading, false);
         out.push_back(h);
-        const std::string help = Tr("Apply builds a seed with these settings; a new seed needs a restart.") +
-                                 (ctx_.session ? " " + Tr("In co-op every player restarts for it.") : std::string());
+        const std::string help = Tr("Nothing is made until you press Generate seed.");
         action(Act::kStay, "stay", "Stay", "", help)->own_help = true;
-        action(Act::kYes, "yes", "Apply", "", help)->own_help = true;
+        action(Act::kYes, "yes", "Use these settings", "", help)->own_help = true;
         action(Act::kNo, "no", "Drop the changes", "", help)->own_help = true;
         return out;
     }
@@ -628,11 +627,11 @@ std::vector<RandoEditor::Line> RandoEditor::Lines() const {
     h.row = Make("Settings", "", RowKind::kHeading, false);
     out.push_back(h);
     const std::size_t n = CoopRandoSchema::Changed(*schema_, draft_).size();
-    action(Act::kApply, "apply", "Apply", ShortSummary(*schema_, draft_),
-           "Builds a seed with these settings (a new seed needs a restart). Nothing changed: nothing is built.")
+    action(Act::kApply, "apply", "Use these settings", ShortSummary(*schema_, draft_),
+           "Back to the randomizer's page with these settings. Nothing is made until you press Generate seed.")
         ->row.own_value = true;
     action(Act::kReset, "reset", "Reset all to Default", n == 0 ? std::string() : std::to_string(n) + " changed",
-           "Every setting back to OOTRR's default. Apply to use it.");
+           "Every setting back to OOTRR's default. Then press Use these settings.");
     const std::vector<From> from = FromList();
     if (!from.empty()) {
         const std::size_t at = std::min(from_, from.size() - 1);
@@ -651,7 +650,7 @@ std::vector<RandoEditor::Line> RandoEditor::Lines() const {
         }
         // (r2 F7d: the presets the installed OOTRR cannot build are skipped by Left / Right and named here, first)
         l.help = (skipped.empty() ? std::string() : Tr("This OOTRR cannot build:") + " " + skipped + ". ") +
-                 Tr("A: start from this preset, then Apply.");
+                 Tr("A: start from this preset, then press Use these settings.");
         const std::vector<std::string> pages = HelpPages(l.help);
         if (!pages.empty()) l.help = pages.front();
         out.push_back(std::move(l));
@@ -790,7 +789,7 @@ bool RandoEditor::WritePreset(const std::string& id) {
         note_ = error_;
         return false;
     }
-    note_ = Tr("Applied: the randomizer builds a seed with these settings.");
+    note_ = Tr("Settings picked. Press Generate seed to make it.");
     return true;
 }
 
@@ -814,7 +813,7 @@ void RandoEditor::Apply() {
     error_.clear();
     const Values now = Now();
     if (SameValues(now, base_)) {  // (design 4.4 rule 2: equal values, nothing written)
-        note_ = Tr("Nothing changed: no new seed.");
+        note_ = Tr("Nothing changed.");
         Close();
         return;
     }
@@ -860,7 +859,7 @@ void RandoEditor::Decide(const std::string& key) {
     } else if (key == "reset") {
         if (Locked()) return;
         draft_ = CoopRandoSchema::Effective(*schema_, CoopRandoSchema::Defaults(*schema_));
-        note_ = Tr("Every setting is back to Default: Apply to use it.");
+        note_ = Tr("Every setting is back to Default: press Use these settings.");
     } else if (key == "from") {
         if (Locked()) return;
         const std::vector<From> from = FromList();
@@ -875,7 +874,7 @@ void RandoEditor::Decide(const std::string& key) {
         } else if (const auto k = kit_.find(f.id); k != kit_.end()) {
             draft_ = k->second;
         }
-        note_ = Tr("Started from") + " " + f.label + ": " + Tr("Apply to use it.");
+        note_ = Tr("Started from") + " " + f.label + ": " + Tr("press Use these settings.");
     } else if (key.rfind("s:", 0) == 0) {  // (r3 R2-2: A never changes a value; it opens the help when the box cuts it)
         const std::string id = key.substr(2);
         const Setting* s = Find(id);
