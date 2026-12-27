@@ -1577,6 +1577,19 @@ std::vector<EntityOff::Body> Anchor::BodiesWithControllerOf(CoopPuppet::Guest& g
     return out;
 }
 
+std::vector<EntityOff::Body> Anchor::SensorsOnLayers(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint64_t layers,
+                                                     const std::function<bool(std::uint64_t)>& also) {
+    std::vector<EntityOff::Body> out;
+    for (const std::uint64_t body : SensorBodiesOf(guest, actor)) {
+        if (!also || !also(body)) {
+            const auto layer = SensorLayers(guest, {body});
+            if (!layer || layer->size() != 1 || layer->front() >= 64 || ((layers >> layer->front()) & 1u) == 0) continue;
+        }
+        if (const auto b = BodyRead(guest, body)) out.push_back(*b);
+    }
+    return out;
+}
+
 std::uint64_t Anchor::ControllerBody(CoopPuppet::Guest& guest, std::uint64_t actor) {
     std::uint64_t table = 0, physics = 0, lists = 0, cct = 0, controller = 0, body = 0;
     if (actor == 0 || !guest.Read(actor + kActorComponents, &table, sizeof table) || table == 0 ||
