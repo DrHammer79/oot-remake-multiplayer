@@ -120,6 +120,23 @@ TEST_CASE("fight count: the multiplayer switch is on until it is set off") {
     CoopFightCount::SetMultiplayer(true);
 }
 
+TEST_CASE("fight count: a race and a Trial of Courage keep the game's own moves") {
+    CHECK(CoopFightCount::GroupFights(false, false));
+    CHECK_FALSE(CoopFightCount::GroupFights(true, false));
+    CHECK_FALSE(CoopFightCount::GroupFights(false, true));
+}
+
+TEST_CASE("fight count: a fight keeps the host's option it began with, a change counts from the next") {
+    CoopFightCount::FightOption o;
+    CHECK(o.Keep(true, true, false));
+    CHECK(o.Keep(false, true, true));         // turned off in the fight
+    CHECK(o.Keep(false, false, false));       // our Link down: still that fight
+    CHECK_FALSE(o.Keep(false, true, false));  // over
+    CHECK_FALSE(o.Keep(true, true, true));    // turned on in the next
+    o.Reset();
+    CHECK(o.Keep(true, true, true));          // another scene, right into a fight
+}
+
 TEST_CASE("fight count: the flag is written only when it differs, never where it does not exist") {
     std::optional<std::int32_t> flag;
     bool busy = false;

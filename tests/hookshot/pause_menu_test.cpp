@@ -3648,6 +3648,51 @@ TEST_CASE("pause tab: Settings: World never pauses, on unless turned off, kept i
     CHECK(m.view().help.find("This game: On.") != std::string::npos);
 }
 
+TEST_CASE("pause tab: Difficulty: Multiplayer fights, the host's row, a guest's read only, kept in coop-options.ini") {
+    DifficultyState st;
+    st.connected = true;
+    st.can_edit = true;
+    st.choice.preset = CoopDifficulty::Preset::custom;   // (the page at its longest)
+    Session s = Hosting(2);
+    s.rules = true;
+    s.enhance = true;
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetSession(s);
+    m.SetDifficulty(st, 2);
+    m.Open(Page::kDifficulty);
+    CHECK(Names(m) == std::vector<std::string>{"Level", "Scale with players", "In force: enemies", "In force: bosses",
+                                               "Custom values", "Multiplayer fights"});
+    CHECK(RowNamed(m.view(), "Multiplayer fights")->on);
+    CHECK(Fits(*RowNamed(m.view(), "Multiplayer fights")));
+    SelectRow(m, "Multiplayer fights");
+    m.Press(Input::kDecide);
+    auto r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->text == "/enhance off");
+    CHECK_FALSE(m.options().enhance);   // (the next Host's too)
+
+    Session joined = Joined();
+    joined.rules = true;   // (the host's: off)
+    st.can_edit = false;
+    Menu g;
+    g.Show(CoopTitleMenu::Options{});
+    g.SetSession(joined);
+    g.SetDifficulty(st, 2);
+    g.Open(Page::kDifficulty);
+    CHECK(RowNamed(g.view(), "Multiplayer fights")->value == "Off");
+    SelectRow(g, "Multiplayer fights");
+    g.Press(Input::kDecide);
+    CHECK_FALSE(g.TakeRequest());
+
+    CoopTitleMenu::Options o = CoopTitleMenu::Options::Read("", "");
+    CHECK(o.enhance);
+    std::string coop, options;
+    o.enhance = false;
+    o.Write(coop, options);
+    CHECK_FALSE(CoopTitleMenu::Options::Read(coop, options).enhance);
+}
+
 TEST_CASE("pause tab: Settings: Wait for the party, on unless turned off, kept in coop-options.ini") {
     CHECK(CoopTitleMenu::Options::Read("", "").party_wait);   // (no line: on, owner 2026-11-29)
     CHECK(CoopTitleMenu::Options::Read("", "party_wait = on\n").party_wait);   // (a 0.13.0 rc's line: still on)
@@ -4479,7 +4524,7 @@ TEST_CASE("pause menu: Game modes > Heroes vs Villains: the setup page, More rul
     // Not hosting: the lobby's difficulty row, and Start grey ("Start hosting first").
     CHECK(Names(m) == std::vector<std::string>{"Page", "Heroes vs Villains", "Place", "Level", "Rules", "More rules",
                                                "Start"});
-    CHECK(RowNamed(m.view(), "Heroes vs Villains")->value == "Ready to start");
+    CHECK(RowNamed(m.view(), "Heroes vs Villains")->value == "On");   // (A356: nothing is checked before hosting)
     CHECK(RowNamed(m.view(), "Start")->fixed);
     SelectRow(m, "Start");
     CHECK(m.view().help.find("Start hosting first") != std::string::npos);
@@ -4696,6 +4741,78 @@ TEST_CASE("pause menu: Game modes > Heroes vs Villains: the setup page, More rul
     r = m.TakeRequest();
     REQUIRE(r.has_value());
     CHECK(r->text == "/round start");
+}
+
+TEST_CASE("pause menu: Heroes vs Villains: every status row says Ready only when Start would go (A356)") {
+    namespace proto = coop::protocol;
+    Menu m;
+    CoopTitleMenu::Options o;
+    o.hv.on = true;
+    m.Show(o);
+    Session h = Hosting(2);
+    h.rules = true;
+    h.hv = o.hv;
+    h.hv_stage = proto::HvStage::staged;
+    h.self_number = 1;
+    h.sides = {{1, "P1", proto::HvSide::hero}, {2, "P2", proto::HvSide::hero}};
+    const auto says = [&](const char* setup, const char* modes) {
+        m.SetSession(h);
+        m.Open(Page::kHvSetup);
+        CHECK(RowNamed(m.view(), "Heroes vs Villains")->value == setup);
+        CHECK(RowNamed(m.view(), "Start")->fixed == (std::string(setup) != "Ready to start"));
+        m.Open(Page::kGameModes);
+        CHECK(RowNamed(m.view(), "Heroes vs Villains")->value == modes);
+    };
+    says("Not ready", "Not ready");   // no check from the server yet
+    for (std::uint8_t bit = 1; bit != 0 && bit <= proto::kHvSessionPlace; bit = static_cast<std::uint8_t>(bit << 1)) {
+        CAPTURE(static_cast<int>(bit));   // (one of them: nobody is a Villain)
+        h.hv_preflight = proto::HvPreflight{bit, {{1, 0}, {2, 0}}};
+        says("Not ready", "Not ready");
+    }
+    h.hv_preflight = proto::HvPreflight{0, {{1, 0}, {2, proto::kHvCheckModsDiffer}}};
+    says("Not ready", "Not ready");
+    h.hv_preflight = proto::HvPreflight{0, {{1, 0}, {2, 0}}};
+    says("Ready to start", "Ready");
+    // The host's place not entered on this save: the checklist names it too, not "Start is open".
+    o.hv.place = std::string(proto::kHvPlaces[0].scene);
+    m.Show(o);
+    h.hv = o.hv;
+    h.hv_entered = 0u;
+    says("Not ready", "Not ready");
+    m.Open(Page::kHvSetup);
+    SelectRow(m, "Page");
+    m.Press(Input::kLeft);   // (round to the last page)
+    REQUIRE(RowNamed(m.view(), "Place") != nullptr);
+    CHECK(RowNamed(m.view(), "Place")->value == "Not ready");
+    CHECK(RowNamed(m.view(), "All players ready") == nullptr);
+}
+
+TEST_CASE("pause menu: Heroes vs Villains: a guest's row on the title's Host page says what its setup page says (A356)") {
+    namespace proto = coop::protocol;
+    for (const bool took_over : {false, true}) {
+        for (const bool own_on : {true, false}) {   // own on and theirs off, then own off and theirs running
+            CAPTURE(took_over);
+            CAPTURE(own_on);
+            Menu m;
+            m.SetTitle(true);
+            CoopTitleMenu::Options o;
+            o.hv.on = own_on;
+            m.Show(o);
+            Session s = Joined();
+            s.host_now = took_over;
+            s.hv.on = !own_on;
+            s.hv_stage = own_on ? proto::HvStage::off : proto::HvStage::started;
+            m.SetSession(s);
+            m.Open(Page::kHost);
+            const std::string want = own_on ? "Off" : "Running";
+            REQUIRE(RowNamed(m.view(), "Heroes vs Villains") != nullptr);
+            CHECK(RowNamed(m.view(), "Heroes vs Villains")->value == want);
+            SelectRow(m, "Heroes vs Villains");
+            m.Press(Input::kDecide);
+            REQUIRE(m.page() == Page::kHvSetup);
+            CHECK(RowNamed(m.view(), "Heroes vs Villains")->value == want);
+        }
+    }
 }
 
 TEST_CASE("pause menu: Heroes vs Villains: A flips every two-value row both ways") {
@@ -5382,6 +5499,7 @@ const MapLine kMapMultiplayer[] = {
     {"Game rules > Down but not out > Revive hearts", MapSet::kNone, nullptr, "A D3 A D A D3", nullptr},
     {"Game rules > Difficulty > Level", MapSet::kNone, "A D4 A D2 A", "A D3 A D2 A", nullptr},
     {"Game rules > Difficulty > Scale with players", MapSet::kNone, "A D4 A D2 A D", "A D3 A D2 A D", nullptr},
+    {"Game rules > Difficulty > Multiplayer fights", MapSet::kNone, "A D4 A D2 A D2", "A D3 A D2 A D4", nullptr},
     {"Game rules > Game modes > Race mode", MapSet::kNone, "A D4 A D3 A", "A D3 A D3 A", nullptr},
     {"Game rules > Game modes > Heroes vs Villains", MapSet::kNone, "A D4 A D3 A D", "A D3 A D3 A D", nullptr},
     {"Game rules > Wait for the party", MapSet::kNone, "A D4 A D4", "A D3 A D4", nullptr},

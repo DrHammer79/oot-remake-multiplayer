@@ -87,15 +87,15 @@ Pad OnPad(const Pad& in, bool menu = false, bool page = false);
 
 struct View {
     enum class Kind : std::uint8_t {
-        downed,    // we are down: the bleed-out clock, the ring while revived
-        reviving,  // we stand beside a downed teammate: hold B, the ring
+        downed,    // we are down: the bleed-out clock, the percent while revived
+        reviving,  // we stand beside a downed teammate: hold B, the percent
         spectating,  // not revived in time: we watch `name` (A: the next one)
     };
     Kind kind = Kind::downed;
     std::string name;          // downed: who revives us ("" nobody); reviving, spectating: whom
     std::uint64_t left_us = 0; // the bleed-out time left (theirs, when reviving)
-    float progress = 0.0f;     // 0 to 1; the ring
-    bool holding = false;      // reviving: A is held
+    float progress = 0.0f;     // 0 to 1; the percent in the line
+    bool holding = false;      // reviving: B is held
     bool elsewhere = false;    // spectating: the one watched is where our camera cannot follow (another scene or room)
     bool can_give_up = false;  // downed (row 330): a teammate is up and nobody revives us: holding A gives up
     float give_up = 0.0f;      // downed: how far that hold is, 0 to 1
@@ -163,7 +163,7 @@ struct SeatsFrameIn {
     std::span<const Fallen> remote_fallen;   // design S3 (3): the session's downed players a seat may revive
     bool tell_again = false;             // design S3: a newcomer: each Seat tells its state again
 };
-// design S2: one seat as player 1's screen names it and shows its down (the reviving ring).
+// design S2: one seat as player 1's screen names it and shows its down (the revive's percent).
 struct SeatShown {
     std::uint8_t number = 0;     // its RosterNumber
     std::string name;            // "Player <n>" unless the menu named it
