@@ -3768,6 +3768,14 @@ constexpr u64 kPvpHitWaitMs = CoopPvpStun::kPvpHitWaitMs;  // the game's own hit
 
 class Objects {
 public:
+    // Look there ping: the shared id of a synced actor here, and back (0: not here).
+    std::optional<coop::protocol::ObjectId> IdOfActor(std::uint64_t actor) const {
+        return sync_.IdOf(actor);
+    }
+    std::uint64_t ActorOfId(const coop::protocol::ObjectId& id) const {
+        return sync_.AddressOf(id);
+    }
+
     void Frame(Core::System& system) {
         const auto now_us = CoopEvery::NowUs();
         if (!scan_.Due(now_us) || !Ready(system)) {
@@ -14601,6 +14609,14 @@ void Share(Core::System& system, coop::host::Session* session,
     }
 }
 
+
+std::optional<coop::protocol::ObjectId> IdOfActor(std::uint64_t actor) {
+    return Instance().IdOfActor(actor);
+}
+
+std::uint64_t ActorOfId(const coop::protocol::ObjectId& id) {
+    return Instance().ActorOfId(id);
+}
 
 void OwnCountDrops(const std::vector<std::uint32_t>& key_flags) {
     if (key_flags.empty()) {
