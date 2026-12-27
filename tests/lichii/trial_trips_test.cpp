@@ -292,6 +292,11 @@ struct Game {
         return std::any_of(notices.begin(), notices.end(),
                            [&](const std::string& n) { return n.find(part) != std::string::npos; });
     }
+    // trial-hud-look: the timed line on the banner now (CueBanner: the countdown, a wave's start, the result).
+    static bool Cued(std::string_view part) {
+        const auto line = CoopNativeUi::CuedBanner(CoopGameClock::NowMs());
+        return line && line->find(part) != std::string::npos;
+    }
     void WriteSlotIn(const fs::path& dir, const std::string& name, std::uint32_t m) {
         stamp += std::chrono::seconds(10);
         WriteFile(dir / name / "progress.sav", SaveWith(m));
@@ -1053,6 +1058,54 @@ TEST_CASE("trial trips: solo after an earlier session, and solo after a session 
     CoopRogueModule::MenuStart();
     REQUIRE(w.Until([&] { return World::InArena(); }));
     CHECK(g.loaded_mark == 140);
+}
+
+// NEXT293: the title plays its movie again and again. Each time its menu is gone for a moment while its screen lives, and
+// the title's own Link (on Epona) reads as in the game. Counted as a file played, he made a guest ask for the host's save
+// again and put it back on its own folder, seconds after "save is in" (A303).
+TEST_CASE("save folder: the title's own Link behind its movie is no file played (A303)") {
+    World w("coop_title_movie_link");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    Peer& host = w.AddPeer("host");
+    host.save_mark = 300;
+    const auto movie = [&] {
+        CoopSave::NoteTitle(false);
+        CoopSave::NoteInGame(true);
+        w.Frame();
+        CoopSave::NoteTitle(true);
+        w.Frame();
+    };
+    g.GoTitle();
+    w.Join();
+    REQUIRE(w.Until([&] { return save::is_coop_dir(g.mounted); }));
+    const std::size_t joined = g.mounts.size();
+    movie();
+    w.Frames(10);
+    CHECK(g.mounts.size() == joined);   // (asked nothing: still on the host's save)
+    CHECK(save::is_coop_dir(g.mounted));
+    // a file really played: the title asks once, and the movie asks no more
+    g.Load();
+    w.Frames(10);
+    g.GoTitle();
+    w.Frame();
+    CHECK_FALSE(CoopSave::g_pending.empty());
+    SUBCASE("the save comes") {
+        REQUIRE(w.Until([&] { return CoopSave::g_pending.empty() && save::is_coop_dir(g.mounted); }));
+        const std::size_t back = g.mounts.size();
+        movie();
+        movie();
+        w.Frames(10);
+        CHECK(g.mounts.size() == back);
+        CHECK(save::is_coop_dir(g.mounted));
+    }
+    SUBCASE("the player's own pick waits on its question: the movie does not count as that file loaded") {
+        CoopSave::CancelPendingSwitch("a test's pick");
+        REQUIRE(CoopSave::g_suspended);
+        movie();
+        CHECK(CoopSave::g_suspended);
+    }
 }
 
 // fix-left-guest-save-words-0153: what the menu asks when co-op ends, for the "still in your friend's save" line.
@@ -1965,13 +2018,14 @@ TEST_CASE("design-trial-midrun-players-0152 P3: the host is gone and nobody host
     Game& g = w.game;
     w.StartServer();
     Peer& next = GuestInWaves(w);
+    const std::size_t from = g_log_lines.size();
     HostGoes(w);
     REQUIRE(w.Until([&] { return World::Run() != RS::waves; }, 20000));
     CHECK(World::Run() == RS::result);   // (not straight home)
     CHECK(World::Now() == Step::idle);
     CHECK_FALSE(g.title);
     CHECK(g.Said("the host left the game. Back to your story file in 20 seconds."));
-    CHECK(g.Said("Trial of Courage: Wave 3"));
+    CHECK(Game::Cued("Wave 3"));   // (the result, at once on the banner)
     CHECK_FALSE(g.Said("the host chooses Again or Back"));
     CHECK(CoopRogue::TripSafe());
     CHECK(CoopRogue::ReviveAll());
@@ -1989,7 +2043,7 @@ TEST_CASE("design-trial-midrun-players-0152 P3: the host is gone and nobody host
         REQUIRE(w.Until([&] { return w.Home(); }));
         CHECK(save::is_coop_dir(g.mounted));
         CHECK(CoopRogueModule::MenuState().orphan.empty());
-        CHECK(Banners(g, "Trial of Courage: Wave 3") == 1);   // (one result)
+        CHECK(CountSince(from, "result: ") == 1);   // (one result)
     }
     SUBCASE("Back: home at once") {
         CoopRogueModule::MenuLeave();

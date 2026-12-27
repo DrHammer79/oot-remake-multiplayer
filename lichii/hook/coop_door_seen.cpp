@@ -108,6 +108,14 @@ std::string ShuttingOf(std::string_view opening) {
 }
 
 void DoorSeen::Receive(const coop::protocol::DoorPlay& message, std::uint64_t now_us) {
+    if (CoopShownQueue::On()) {
+        waits_.Push(message.player_number, message.time_us, now_us, message);  // (Tick)
+    } else {
+        Pend(message, now_us);
+    }
+}
+
+void DoorSeen::Pend(const coop::protocol::DoorPlay& message, std::uint64_t now_us) {
     // The latest for a door only: an older one for it is dropped.
     std::erase_if(pending_, [&](const Pending& p) { return p.message.placement == message.placement; });
     if (pending_.size() >= kMaxPending) pending_.pop_front();
@@ -115,6 +123,7 @@ void DoorSeen::Receive(const coop::protocol::DoorPlay& message, std::uint64_t no
 }
 
 void DoorSeen::Reset() {
+    waits_.Clear();
     pending_.clear();
     last_.clear();
     sent_open_.clear();
@@ -189,6 +198,8 @@ void DoorSeen::Tick(std::uint64_t now_us, const std::vector<Door>& doors,
         const auto it = by_place.find(placement);
         return it == by_place.end() ? nullptr : it->second;
     };
+
+    for (const auto& m : waits_.Take(now_us, CoopShownQueue::kWalkLeadUs)) Pend(m, now_us);
 
     // 1. The other players' doors: played on ours when loaded; a door not loaded here drops its message.
     for (auto it = pending_.begin(); it != pending_.end();) {

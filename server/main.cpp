@@ -490,6 +490,8 @@ int main(int argc, char** argv) {
     config.session.boss_parts_follow_root = line->boss_parts_follow_root;
     // design-boss-sync-plus-0151 E1 fallback: the stun hand-over of a steered boss back on.
     if (environment("LICHII_COOP_BOSS_STUN_HANDOVER") == "1") config.session.boss_steered_stun_stays = false;
+    // design-sync-all-0152 S5 fallback: the entry state in a sample of its own again.
+    if (environment("LICHII_COOP_ENTRY_STATE") == "0") config.session.entry_state = false;
     config.session.approve_joins = line->approve_joins;
     config.session.dedicated = line->dedicated;
     config.session.same_network_open = line->same_network_open;

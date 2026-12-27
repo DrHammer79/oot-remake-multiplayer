@@ -488,6 +488,10 @@ void Menu::RunHost(HostJob job, const std::atomic<bool>& stop) {
         if (const char* v = std::getenv("LICHII_COOP_BOSS_STUN_HANDOVER"); v != nullptr && std::strcmp(v, "1") == 0) {
             config.session.boss_steered_stun_stays = false;
         }
+        // design-sync-all-0152 S5 fallback (as coop_server's): the entry state in a sample of its own again.
+        if (const char* v = std::getenv("LICHII_COOP_ENTRY_STATE"); v != nullptr && std::strcmp(v, "0") == 0) {
+            config.session.entry_state = false;
+        }
         config.session.seed_gate = hooks_.seed_gate;
         config.session.same_network_open = job.same_network_open;
         config.session.max_players = job.max_players;
