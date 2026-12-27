@@ -486,6 +486,88 @@ TEST_CASE("row 349: a copy's hurt look (the red hit flash, the damage look) is w
     CHECK(looks.Shown() == 0);
 }
 
+TEST_CASE("fix-hit-flash-stays-0152: a copy's own flash that its game never ends is ended, a live one is left") {
+    constexpr std::uint64_t kActor = 0x1000, kParts = 0x2000, kModel = 0x3000, kMs = 1000;
+    using Looks = CoopColors::HurtLooks;
+    Memory m;
+    m.Put(kActor + addr::kActorParts, kParts);
+    m.Put(kParts + addr::kPartsModel, kModel);
+    for (int i = 0; i < 4; ++i) m.Put(kModel + addr::kModelColor + 4 * i, 0.0f);
+    m.Put(kModel + addr::kModelDirty, std::uint32_t{0});
+    const auto put = [&](float v) {
+        m.Put(kModel + addr::kModelDamage, v);
+        m.Put(kModel + addr::kModelDamageShown, v);
+    };
+    const auto shown = [&] { return m.Get<float>(kModel + addr::kModelDamage); };
+    put(1.0f);
+    const std::vector<Looks::Want> copy{{kActor, CoopColors::Hurt{}}}, ours{{kActor, std::nullopt}};
+    const auto alive = [](std::uint64_t) { return true; };
+    Looks looks;
+
+    SUBCASE("stuck: ended after kOwnStuckUs, once, with one line") {
+        for (std::uint64_t t = 0; t < 1000; t += 20) CHECK(looks.Show(m, copy, alive, t * kMs) == 0);
+        CHECK(shown() == 1.0f);
+        CHECK(looks.Show(m, copy, alive, 1000 * kMs) == 1);
+        CHECK(shown() == 0.0f);
+        CHECK(m.Get<std::uint32_t>(kModel + addr::kModelDirty) == addr::kDirtyDamage);
+        const auto lines = looks.TakeEnded();
+        REQUIRE(lines.size() == 1);
+        CHECK(lines[0] == "hurt look: flash 0.00, damage 1.00 of our own game stayed on copy 0x1000 for 1000 ms with "
+                          "none at its owner's: ended");
+        CHECK(looks.Show(m, copy, alive, 1020 * kMs) == 0);
+        CHECK(looks.TakeEnded().empty());
+    }
+    SUBCASE("a fade that runs is never cut") {
+        for (int i = 0; i < 150; ++i) {
+            put(1.0f - 0.005f * static_cast<float>(i));
+            CHECK(looks.Show(m, copy, alive, static_cast<std::uint64_t>(i) * 20 * kMs) == 0);
+        }
+    }
+    SUBCASE("it became ours, or its owner went silent, with it on: still ended") {
+        CHECK(looks.Show(m, copy, alive, 0) == 0);
+        CHECK(looks.Show(m, ours, alive, 500 * kMs) == 0);
+        CHECK(looks.Show(m, ours, alive, 1000 * kMs) == 1);
+        CHECK(shown() == 0.0f);
+    }
+    SUBCASE("an enemy of ours is never judged") {
+        for (std::uint64_t t = 0; t <= 5000; t += 100) CHECK(looks.Show(m, ours, alive, t * kMs) == 0);
+        CHECK(shown() == 1.0f);
+    }
+    SUBCASE("its game sets it again at once: left for kOwnAgainUs") {
+        CHECK(looks.Show(m, copy, alive, 0) == 0);
+        CHECK(looks.Show(m, copy, alive, 1000 * kMs) == 1);
+        put(1.0f);
+        for (std::uint64_t t = 1020; t < 11020; t += 100) CHECK(looks.Show(m, copy, alive, t * kMs) == 0);
+        CHECK(looks.Show(m, copy, alive, 11020 * kMs) == 1);
+    }
+    SUBCASE("the owner's look takes over, and its end ends it") {
+        CHECK(looks.Show(m, copy, alive, 0) == 0);
+        CHECK(looks.Show(m, {{kActor, CoopColors::Hurt{{}, 0.5f, 0.5f}}}, alive, 100 * kMs) == 1);
+        CHECK(looks.Show(m, copy, alive, 200 * kMs) == 1);
+        CHECK(shown() == 0.0f);
+        CHECK(looks.TakeEnded().empty());
+    }
+    SUBCASE("sharing stops with it on: ended, a gone actor is not touched") {
+        CHECK(looks.Show(m, copy, alive, 0) == 0);
+        SUBCASE("alive") {
+            CHECK(looks.EndAll(m, alive) == 1);
+            CHECK(shown() == 0.0f);
+        }
+        SUBCASE("gone") {
+            CHECK(looks.EndAll(m, [](std::uint64_t) { return false; }) == 0);
+            CHECK(shown() == 1.0f);
+        }
+    }
+    SUBCASE("the stun look (the blue) the same way") {
+        m.Put(kModel + addr::kModelStun, 1.0f);
+        m.Put(kModel + addr::kModelStunShown, 1.0f);
+        CoopColors::StunLooks stuns;
+        CHECK(stuns.Show(m, {{kActor, CoopColors::Stun{}}}, alive, 0) == 0);
+        CHECK(stuns.Show(m, {{kActor, CoopColors::Stun{}}}, alive, 1000 * kMs) == 1);
+        CHECK(m.Get<float>(kModel + addr::kModelStun) == 0.0f);
+    }
+}
+
 TEST_CASE("colors (row 387): the colour each puppet's tunic is drawn in, for the name tags") {
     using CoopColors::AssignTunicCopies;
     using CoopColors::TunicsShown;
