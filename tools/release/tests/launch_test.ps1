@@ -2317,7 +2317,8 @@ try {
     Check ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $lexe) -and ([Diagnostics.FileVersionInfo]::GetVersionInfo($lexe).FileVersion -eq '0.15.0.0')) 'launcher: build-launcher.ps1 builds Squadala.exe (version from the tag)'
     # fix-launcher-av-0152: anyone can build the published exe again (the same bytes, in another folder), and it says what it is.
     $lagain = Join-Path $sk 'launcher-again\Squadala.exe'
-    & $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $release 'launcher\build-launcher.ps1') -Out $lagain -Release 'v0.15.0' | Out-Null
+    # (two builds in one PowerShell: the second one must work as well)
+    & $ps -NoProfile -ExecutionPolicy Bypass -Command "& '$release\launcher\build-launcher.ps1' -Out '$lagain' -Release 'v0.15.0-test'; & '$release\launcher\build-launcher.ps1' -Out '$lagain' -Release 'v0.15.0'" | Out-Null
     Check ($LASTEXITCODE -eq 0 -and (Get-FileHash -LiteralPath $lagain).Hash -eq (Get-FileHash -LiteralPath $lexe).Hash) 'launcher: built twice, Squadala.exe has the same bytes'
     $lvi = [Diagnostics.FileVersionInfo]::GetVersionInfo($lexe)
     Check ($lvi.CompanyName -eq 'dauro' -and $lvi.ProductName -eq 'Squadala' -and $lvi.LegalCopyright -match 'GPL-3\.0' -and $lvi.Comments -match 'github\.com/daurosk/oot-remake-multiplayer') "launcher: the exe's details name its maker, licence and source [$($lvi.CompanyName) | $($lvi.LegalCopyright) | $($lvi.Comments)]"

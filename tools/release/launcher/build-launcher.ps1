@@ -16,20 +16,34 @@ param(
 $ErrorActionPreference = 'Stop'
 
 # The PE header's time stamp and the module id (16 bytes; the compiler also names one class "...{<id as text>}") -> a
-# SHA-256 of the program with those places zeroed. Read as data: the program is never loaded to run.
+# SHA-256 of the program with those places zeroed. Read as data, never loaded (so a second build in the same PowerShell works
+# too); throws when the file is not laid out as csc.exe writes it.
 function Set-LauncherBuildId([string]$Path) {
     $data = [System.IO.File]::ReadAllBytes($Path)
     $latin = [System.Text.Encoding]::GetEncoding(28591)   # (one char per byte, offsets kept)
-    $mvid = [System.Reflection.Assembly]::ReflectionOnlyLoad($data).ManifestModule.ModuleVersionId
     $text = $latin.GetString($data)
     function Find-All([string]$What) {
         $at = $text.IndexOf($What, [System.StringComparison]::Ordinal)
         while ($at -ge 0) { $at; $at = $text.IndexOf($What, $at + 1, [System.StringComparison]::Ordinal) }
     }
-    $idAt = @(Find-All $latin.GetString($mvid.ToByteArray()))
-    if ($idAt.Count -ne 1) { throw "$($Path): the module id is there $($idAt.Count) times, not once" }
+    $peAt = [BitConverter]::ToInt32($data, 0x3C)
+    if ($peAt -lt 64 -or $peAt + 12 -gt $data.Length -or $text.Substring($peAt, 4) -cne "PE`0`0") { throw "$($Path): no PE header" }
+    # The .NET metadata (ECMA-335 II.24.2.1): "BSJB", ..., the version text's length at 12, the text, flags, the number of
+    # streams, then each stream's offset, size and name (padded to 4). "#GUID" holds the module id alone.
+    $meta = @(Find-All 'BSJB')
+    if ($meta.Count -ne 1) { throw "$($Path): .NET metadata found $($meta.Count) times, not once" }
+    $at = $meta[0] + 16 + [BitConverter]::ToInt32($data, $meta[0] + 12)
+    $idAt = @()
+    $streams = [BitConverter]::ToUInt16($data, $at + 2); $at += 4
+    for ($i = 0; $i -lt $streams; $i++) {
+        $end = $text.IndexOf([char]0, $at + 8)
+        if ($text.Substring($at + 8, $end - $at - 8) -ceq '#GUID' -and [BitConverter]::ToInt32($data, $at + 4) -eq 16) { $idAt += $meta[0] + [BitConverter]::ToInt32($data, $at) }
+        $at += 8 + (($end - $at - 8 + 4) -band -bnot 3)
+    }
+    if ($idAt.Count -ne 1) { throw "$($Path): no single module id in the .NET metadata" }
+    $mvid = New-Object Guid (, [byte[]]$data[$idAt[0]..($idAt[0] + 15)])
     $nameAt = @(Find-All $mvid.ToString('D').ToUpperInvariant())
-    $stampAt = [BitConverter]::ToInt32($data, 0x3C) + 8
+    $stampAt = $peAt + 8
     [Array]::Clear($data, $stampAt, 4)
     [Array]::Clear($data, $idAt[0], 16)
     foreach ($at in $nameAt) { [Array]::Clear($data, $at, 36) }
@@ -70,6 +84,6 @@ try {
     foreach ($png in @(Get-ChildItem -LiteralPath (Join-Path $here 'art') -Filter 'art-*.png' | Sort-Object Name)) { $a += "/resource:$($png.FullName),$($png.Name)" }
     $o = & $csc @a 2>&1
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $Out)) { throw "Squadala.exe did not build (csc exit $LASTEXITCODE): $($o -join ' ')" }
-    Set-LauncherBuildId $Out
+    try { Set-LauncherBuildId $Out } catch { Remove-Item -LiteralPath $Out -Force -ErrorAction SilentlyContinue; throw }
 } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 Write-Host "Squadala.exe: $Out ($ver)"
