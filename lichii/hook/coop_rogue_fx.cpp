@@ -460,7 +460,7 @@ void Bands::OpenBursts(CoopPuppet::Guest& guest, const In& in, const Say& say) {
     } else if ((barred & 1) != 0) {
         NoBursts(say, "the effect manager makes nothing now");
     } else {
-        making_.emplace();
+        making_ = Making{};  // (not emplace(): clang refuses that for a nested struct with default values)
         making_->shots = std::move(shots);
         making_->manager = manager_;
     }
