@@ -2566,6 +2566,11 @@ void Menu::SetSession(Session session) {
         Go(Page::kJoin, Act::kPasteJoin);
     } else if (page_ == Page::kAddress && InSession()) {   // (P2: joined from Type an address: the Join page shows it)
         Go(Page::kJoin);
+    } else if (title_ && page_ == Page::kFind && !seed_offer_ && session_.state == Session::State::kJoined &&
+               !session_.hosting) {
+        // (the title's list, open while the join completed: Your game's rows, as opened now. Not while joining: a
+        // join that fails leaves the list)
+        Go(Page::kJoin);
     }
 }
 

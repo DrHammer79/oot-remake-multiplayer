@@ -304,6 +304,39 @@ TEST_CASE("pause tab: the title's first page opens from the session as it is now
     CHECK(m.page() == Page::kFind);
 }
 
+TEST_CASE("pause tab: the title's open list goes to Your game's rows when co-op from the game's start connects") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetTitle(true);
+    CHECK_FALSE(m.Open(Page::kJoin, Session{}));
+    REQUIRE(m.page() == Page::kFind);
+    Session live = Joined();
+    live.by_launcher = true;
+    m.SetSession(live);
+    CHECK(m.page() == Page::kJoin);
+    CHECK(Has(m, "Leave the game"));
+}
+
+TEST_CASE("pause tab: the title's open list waits through joining and a failed join, and leaves for a joined one") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetTitle(true);
+    m.Open(Page::kJoin);
+    REQUIRE(m.page() == Page::kFind);
+    Session joining = Joined();
+    joining.state = State::kJoining;
+    m.SetSession(joining);
+    CHECK(m.page() == Page::kFind);
+    Session failed = joining;
+    failed.state = State::kFailed;
+    m.SetSession(failed);
+    CHECK(m.page() == Page::kFind);
+    m.SetSession(joining);
+    m.SetSession(Joined());
+    CHECK(m.page() == Page::kJoin);
+    CHECK(Has(m, "Leave the game"));
+}
+
 TEST_CASE("pause tab: Join: a room name or an address, its port and the password, then Join (no friend's code)") {
     Menu m;
     CoopTitleMenu::Options o;
