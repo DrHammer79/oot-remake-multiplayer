@@ -2082,6 +2082,21 @@ TEST_CASE("title menu: fix-rejoin-port-0152: the start settings' game is joined 
     REQUIRE(a != nullptr);
     CHECK(a->server == "192.0.2.7:27600");
     CHECK(a->password == "abc123");
+    // A password that only LICHII_COOP_PASSWORD gave is not written; this run's Join again still has it.
+    const std::string line = "192.0.2.7:27600 abc123";
+    CHECK(KeptStartLine("name = X\n", line) == "192.0.2.7:27600");
+    CHECK(KeptStartLine("password = other\n", line) == "192.0.2.7:27600");
+    CHECK(KeptStartLine("password = abc123\n", line) == line);         // (Join.bat wrote it there)
+    CHECK(KeptStartLine("last_invite = " + line + "\n", line) == line);
+    CHECK(KeptStartLine("", "192.0.2.7") == "192.0.2.7");
+    CHECK(LastInvite("last_invite = 192.0.2.7:27600\n", line) == line);
+    CHECK(LastInvite("last_invite = 192.0.2.7:27600\n", "") == "192.0.2.7:27600");
+    CHECK(LastInvite("last_invite = 192.0.2.8\n", line) == "192.0.2.8");   // (another game: as it is)
+    CHECK(LastInvite("", "").empty());
+    CHECK(ThisPcAddress("127.0.0.1"));
+    CHECK(ThisPcAddress("LocalHost"));
+    CHECK_FALSE(ThisPcAddress("192.0.2.7"));
+    CHECK_FALSE(ThisPcAddress("127.example.net"));
 }
 
 TEST_CASE("title menu: fix-local-same-world-2: a local co-op seat joins player 1's game on this PC") {
