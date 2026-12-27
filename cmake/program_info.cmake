@@ -1,7 +1,7 @@
 # What Windows shows for our own programs under Properties > Details: name, what it is, who makes it, licence, where the
-# source is, and the version the file was BUILT as (git describe: "v0.15.1-1234-gabc1234" = commit abc1234), so a published
-# file names its own source. cmake/coop_version.cmake writes the two version lines on every build (version_info.h).
-# The release's name in a kit (version_slot.ps1) is stamped into the co-op version text only, not here.
+# source is, and the commit it was built from with that commit's date ("2026.12.27 (commit 919a7d48f012)"), so a published
+# file names its own source. cmake/coop_version.cmake writes these two version lines on every build (version_info.h). The
+# release's name is not here: a kit stamps it into the co-op version text (version_slot.ps1; coop_server --version).
 #
 #   coop_program_info(<target> <file name> <what it is> <copyright and licence>)
 #
