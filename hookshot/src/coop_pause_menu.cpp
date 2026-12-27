@@ -481,6 +481,7 @@ const char* PageWord(Page page) {
     case Page::kSetYou: return "set-you";
     case Page::kSetVoice: return "set-voice";
     case Page::kSetControls: return "set-controls";
+    case Page::kDpad: return "dpad";
     case Page::kSetMap: return "set-map";
     case Page::kSetHosting: return "set-hosting";
     case Page::kSetGame: return "set-game";
@@ -1770,12 +1771,12 @@ std::vector<Menu::Line> Menu::Lines() const {
         std::erase_if(out, [this](const Line& l) { return SettingsGroup(l.act) != page_; });
         if (page_ == Page::kSetControls) {
             out.push_back({PageRow("Commands", ChatKeyWords(options_.chat_key)), Act::kOpenCommands, kCommandsHelp});
+            out.push_back({PageRow("D-pad", options_.dpad == CoopDpadSlots::Choices{} ? "Standard" : "Custom"), Act::kOpenDpad,
+                           "What the D-pad does as a child and as an adult, also with L held."});
             // design-n64-aim-stick-0152: this player's own setting (never sent); counts at once. Last, so the presses to
             // the rows before it stay as they were.
             out.push_back({Choice("Aim with the left stick", AimStickWords(options_.aim_stick[0])), Act::kAimStick,
-                           "For a controller with one stick: while the slingshot, bow, boomerang, hookshot or longshot "
-                           "is out, the left stick aims instead of moving Link. Inverted: up and down swapped while "
-                           "aiming. Off: the left stick always moves Link."});
+                           "For one stick: with a ranged item out, the left stick aims. Inverted: up is down."});
             // One more for each extra player in this game (split screen); the row names keep within the page's width.
             static constexpr std::array<const char*, CoopAimStick::kSeats> kNames{
                 "", "Player 2: left stick aim", "Player 3: left stick aim", "Player 4: left stick aim"};
@@ -1787,8 +1788,34 @@ std::vector<Menu::Line> Menu::Lines() const {
                                "Aim with the left stick, for this player's controller: On or Inverted (up and down "
                                "swapped) while the slingshot, bow, boomerang, hookshot or longshot is out."});
             }
+            // 7 rows at most: past that (three extra local players) two pages, the aim rows on the second, the Page row
+            // first (as the Heroes vs Villains values).
+            if (out.size() > 7) {
+                std::erase_if(out, [this](const Line& l) {
+                    const bool aim = l.act >= Act::kAimStick && l.act <= Act::kAimStick4;
+                    return aim != (controls_page_ == 1);
+                });
+                out.insert(out.begin(), {Choice("Page", std::to_string(controls_page_ + 1) + "/2"), Act::kControlsPage,
+                                         "Left and Right (or A) turn the page of Controls."});
+            }
         }
         break;
+    case Page::kDpad: {
+        namespace ds = CoopDpadSlots;
+        out.push_back({Choice("Age", dpad_age_ == ds::kChild ? "Child" : "Adult"), Act::kDpadAge,
+                       "Child and adult Link each have their own directions."});
+        out.push_back({Choice("Buttons", dpad_layer_ == ds::kPlain ? "D-pad" : "L + D-pad"), Act::kDpadLayer,
+                       "Used with L held. Once one is set, R opens the item choice at this age, not L."});
+        static constexpr std::array<const char*, ds::kDirCount> kNames{"Up", "Down", "Left", "Right"};
+        for (std::size_t d = 0; d < ds::kDirCount; ++d) {
+            out.push_back({Choice(kNames[d], std::string(ds::Words(options_.dpad.at[dpad_age_][dpad_layer_][d]))),
+                           static_cast<Act>(static_cast<int>(Act::kDpadUp) + static_cast<int>(d)),
+                           d == ds::kRight
+                               ? "An action or item, used at once on ZR. The D-pad picture shows only Navi here."
+                               : "An action or item, used at once on ZR. Navi keeps one direction without L."});
+        }
+        break;
+    }
     case Page::kSettings:   // (6 groups, each a page: design-menu-ux 3.1)
         // (0028: the title is passed by, so its Host and Join are not seen: say where they are; P2: <= 7 rows, so not
         // beside Use Steam, steam-opt-in-0151)
@@ -2364,7 +2391,7 @@ bool Menu::BackLeaves() const {
     case Page::kCommands:
     case Page::kYourGame: case Page::kInvite: case Page::kConnection: case Page::kRules: case Page::kQuestion:
     case Page::kSetYou: case Page::kSetVoice: case Page::kSetControls: case Page::kSetMap: case Page::kSetHosting:
-    case Page::kSetGame:
+    case Page::kSetGame: case Page::kDpad:
     case Page::kWhoCanJoin: case Page::kDownButNotOut: case Page::kSharedItems: case Page::kDifficulty:
     case Page::kCustomDifficulty: case Page::kGameModes: case Page::kHvSetup: case Page::kHvRules: return true;
     }
@@ -2496,6 +2523,7 @@ void Menu::Open(Page page) {
     case Page::kSetYou: Open(Page::kSettings); Decide(Act::kOpenSetYou); return;
     case Page::kSetVoice: Open(Page::kSettings); Decide(Act::kOpenSetVoice); return;
     case Page::kSetControls: Open(Page::kSettings); Decide(Act::kOpenSetControls); return;
+    case Page::kDpad: Open(Page::kSetControls); Decide(Act::kOpenDpad); return;
     case Page::kSetMap: Open(Page::kSettings); Decide(Act::kOpenSetMap); return;
     case Page::kSetHosting: Open(Page::kSettings); Decide(Act::kOpenSetHosting); return;
     case Page::kSetGame: Open(Page::kSettings); Decide(Act::kOpenSetGame); return;
@@ -3239,6 +3267,7 @@ bool Menu::Press(Input input) {
         case Page::kSetYou: Go(Page::kSettings, Act::kOpenSetYou); break;
         case Page::kSetVoice: Go(Page::kSettings, Act::kOpenSetVoice); break;
         case Page::kSetControls: Go(Page::kSettings, Act::kOpenSetControls); break;
+        case Page::kDpad: Go(Page::kSetControls, Act::kOpenDpad); break;
         case Page::kSetMap: Go(Page::kSettings, Act::kOpenSetMap); break;
         case Page::kSetHosting: Go(Page::kSettings, Act::kOpenSetHosting); break;
         case Page::kSetGame: Go(Page::kSettings, Act::kOpenSetGame); break;
@@ -3472,7 +3501,12 @@ void Menu::Decide(Act act) {
         break;
     case Act::kOpenSetYou: Go(Page::kSetYou); break;
     case Act::kOpenSetVoice: Go(Page::kSetVoice); break;
-    case Act::kOpenSetControls: Go(Page::kSetControls); break;
+    case Act::kOpenSetControls: controls_page_ = 0; Go(Page::kSetControls); break;
+    case Act::kOpenDpad:
+        if (dpad_seen_) dpad_age_ = *dpad_seen_;
+        dpad_layer_ = CoopDpadSlots::kPlain;
+        Go(Page::kDpad);
+        break;
     case Act::kOpenSetMap: Go(Page::kSetMap); break;
     case Act::kOpenSetHosting: Go(Page::kSetHosting); break;
     case Act::kOpenSetGame: Go(Page::kSetGame); break;
@@ -3800,6 +3834,8 @@ void Menu::Decide(Act act) {
     case Act::kController:
     case Act::kKeyboard:
     case Act::kAimStick: case Act::kAimStick2: case Act::kAimStick3: case Act::kAimStick4:
+    case Act::kControlsPage: case Act::kDpadAge: case Act::kDpadLayer:
+    case Act::kDpadUp: case Act::kDpadDown: case Act::kDpadLeft: case Act::kDpadRight:
     case Act::kNgPlus:
     case Act::kSaveSet:
     case Act::kDifficulty:
@@ -4089,6 +4125,19 @@ void Menu::Change(Act act, int step) {
         auto& m = options_.aim_stick[static_cast<std::size_t>(static_cast<int>(act) - static_cast<int>(Act::kAimStick))];
         const int n = 3, i = static_cast<int>(m);
         m = static_cast<CoopAimStick::Mode>((i + (step < 0 ? n - 1 : 1)) % n);
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
+    }
+    case Act::kControlsPage: controls_page_ = 1 - controls_page_; break;
+    case Act::kDpadAge: dpad_age_ = 1 - dpad_age_; break;       // (what the page shows: nothing to save)
+    case Act::kDpadLayer: dpad_layer_ = 1 - dpad_layer_; break;
+    case Act::kDpadUp: case Act::kDpadDown: case Act::kDpadLeft: case Act::kDpadRight: {
+        const auto d = static_cast<std::size_t>(static_cast<int>(act) - static_cast<int>(Act::kDpadUp));
+        const auto next = CoopDpadSlots::Next(options_.dpad.at[dpad_age_][dpad_layer_][d], dpad_age_, dpad_owned_, step);
+        if (!options_.dpad.Set(dpad_age_, dpad_layer_, d, next)) {
+            note_ = {"Navi must keep one direction. Put her on another one first, then change this one."};
+            break;
+        }
         request_ = Request{Request::Kind::kSave, {}};
         break;
     }
@@ -4842,6 +4891,7 @@ View Menu::view() const {
     case Page::kSetYou: v.help_title = CoopI18n::Tr("Your player"); break;
     case Page::kSetVoice: v.help_title = CoopI18n::Tr("Voice"); break;
     case Page::kSetControls: v.help_title = CoopI18n::Tr("Controls"); break;
+    case Page::kDpad: v.help_title = CoopI18n::Tr("D-pad"); break;
     case Page::kSetMap: v.help_title = CoopI18n::Tr("Map"); break;
     case Page::kSetHosting: v.help_title = CoopI18n::Tr("Hosting"); break;
     case Page::kSetGame: v.help_title = CoopI18n::Tr("Game settings"); break;
@@ -5447,7 +5497,7 @@ Page Menu::SettingsGroup(Act act) {
     case Act::kName: case Act::kLook: case Act::kCharAges: case Act::kCharChild: case Act::kCharAdult: case Act::kChatKey:
         return Page::kSetYou;
     case Act::kController: case Act::kKeyboard: case Act::kOpenCommands:
-    case Act::kAimStick: case Act::kAimStick2: case Act::kAimStick3: case Act::kAimStick4:
+    case Act::kAimStick: case Act::kAimStick2: case Act::kAimStick3: case Act::kAimStick4: case Act::kOpenDpad:
         return Page::kSetControls;
     case Act::kMapPlayers: case Act::kMapNames: case Act::kNameTags: case Act::kPartyHealth:
     case Act::kEnemyHearts:
@@ -5488,6 +5538,7 @@ std::optional<Page> Menu::Opens(Act act) {
     case Act::kOpenSetYou: return Page::kSetYou;
     case Act::kOpenSetVoice: return Page::kSetVoice;
     case Act::kOpenSetControls: return Page::kSetControls;
+    case Act::kOpenDpad: return Page::kDpad;
     case Act::kOpenSetMap: return Page::kSetMap;
     case Act::kOpenSetHosting: return Page::kSetHosting;
     case Act::kOpenSetGame: return Page::kSetGame;
