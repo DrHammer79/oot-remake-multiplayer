@@ -73,6 +73,8 @@
 #include "coop_race_mode.h"
 #include "coop_own_file.h"
 #include "coop_boss_beaten.h"
+#include "coop_boss_group.h"
+#include "coop_boss_sisters_hold.h"
 #include "coop_end_stage.h"
 #include "coop_frame_clock.h"
 #include "coop_show_delay.h"  // interactions-smooth P6: the show delay's floor
@@ -3516,6 +3518,12 @@ public:
         // The fights' multiplayer changes: what the fights asked for goes to the server, notices to our banner.
         CoopEnhance::Frame(view.scene, report.connected ? session_.get() : nullptr);
         for (auto& line : CoopEnhance::TakeLines()) {
+            chat_.Add(std::move(line), true);
+        }
+        for (auto& line : CoopBossSistersHold::TheHold().TakeLines()) {  // "Koume and Kotake: 1/2"
+            chat_.Add(std::move(line), true);
+        }
+        for (auto& line : CoopBossGroup::TheCounter().TakeLines()) {  // "King Dodongo: 2/4"
             chat_.Add(std::move(line), true);
         }
         // Wait for the party (docs/party-wait.md), after the boss rooms (it reads whether a fight runs): notices on
