@@ -128,6 +128,16 @@ struct FakeGame final : nui::Game {
         return 0;
     }
     std::vector<std::array<std::uint64_t, 8>> wide;
+    std::map<std::uint64_t, float> alpha;   // each pane's own alpha as last set
+    std::optional<std::uint64_t> CallFloat(std::uint64_t f, std::uint64_t x0, float s0) override {
+        if (f == At(CoopNativeIcon::addr::kAnimStopAt)) {
+            stops[x0] = s0;
+            return 0;
+        }
+        CHECK(f == At(fs::addr::kPaneAlpha));
+        alpha[x0] = s0;
+        return 0;
+    }
     // fault 9: the UI screens' parent heap (coop_ui_heap.h), a frame heap with 'largest' bytes free
     static constexpr std::uint64_t kUiHeap = 0x70300000;
     std::uint64_t ui_manager = 0;   // (the slot is the screens' manager's GOT slot: an existing chain is followed)
@@ -153,10 +163,6 @@ struct FakeGame final : nui::Game {
         for (std::uint64_t i = 0; i < 8; ++i) mem.erase(ui_manager + CoopUiHeap::kMakerOffset + i);
     }
     std::map<std::uint64_t, float> stops;   // animation -> the frame it was stopped at last
-    std::optional<std::uint64_t> CallFloat(std::uint64_t f, std::uint64_t x0, float s0) override {
-        if (f == At(CoopNativeIcon::addr::kAnimStopAt)) stops[x0] = s0;
-        return 0;
-    }
     std::uint64_t Main() const override { return kMain; }
     std::vector<std::string> Sets() const {
         std::vector<std::string> out;
@@ -437,6 +443,34 @@ TEST_CASE("fix-form-swap-screen-0144: each enemy slot shows its picture, set thr
     CHECK(g.To(At(CoopNativeIcon::addr::kCtor)).size() == eui::kSwapSlots);
 }
 
+TEST_CASE("forms-solo-0153: a kind not unlocked is dimmed, Select is offered on a kind to take only, no picture shadow") {
+    FakeGame g;
+    g.Setup();
+    fs::Screen s;
+    eui::SwapView v = Forms(1);   // (slots 2 Link, 3 Stalchild, 4 Moblin)
+    v.locked = {false, false, true};
+    s.Step(g, v, 100);
+    const auto alpha = [&](std::size_t i) { return g.alpha[PaneOf(fs::SlotPanePath(i, fs::kSlotPicture))]; };
+    CHECK(alpha(2) == 1.0f);
+    CHECK(alpha(3) == 1.0f);
+    CHECK(alpha(4) == fs::kLockedAlpha);
+    CHECK(g.Visible(fs::kSelectGuide) == true);
+    // The picture's shadow pane is wider than a slot and gets no texture from us: a dark box over its neighbours.
+    for (std::size_t i = 0; i < eui::kSwapSlots; ++i) {
+        CHECK(g.Visible(fs::SlotPanePath(i, fs::kSlotPictureShadow)) == false);
+    }
+    v = Forms(2);   // (slots 1 Link, 2 Stalchild, 3 Moblin)
+    v.locked = {false, false, true};
+    s.Step(g, v, 200);
+    CHECK(alpha(3) == fs::kLockedAlpha);
+    CHECK(alpha(4) == 1.0f);
+    CHECK(g.Visible(fs::kSelectGuide) == false);
+    v.locked.clear();   // (none said: every kind can be taken)
+    s.Step(g, v, 300);
+    CHECK(alpha(3) == 1.0f);
+    CHECK(g.Visible(fs::kSelectGuide) == true);
+}
+
 TEST_CASE("build-forms-link-slot-picture-0145: Link's slot shows his tunic's icon, counted in the pictures line") {
     FakeGame g;
     g.Setup();
@@ -517,4 +551,23 @@ TEST_CASE("fix-form-swap-screen-0144: CanShow (the banner's strip line off) whil
     s.Step(g, Forms(0));
     s.Publish(g, 20);
     CHECK(s.can_show());
+}
+
+TEST_CASE("chat-row-stuck: the strip gone during a load, the swap screen is shut after it") {
+    for (const bool seen_down : {false, true}) {   // (the strip goes in the load's first step, or later in it)
+        CAPTURE(seen_down);
+        FakeGame g;
+        g.Setup();
+        fs::Screen s;
+        s.Step(g, Forms(0));
+        nui::SetSceneLoading(true);
+        if (seen_down) s.Step(g, Forms(0));
+        s.Step(g, std::nullopt);
+        nui::SetSceneLoading(false);
+        nui::SetRunningScreens(std::vector<std::uint64_t>{}, true);
+        s.Step(g, std::nullopt);
+        std::uint8_t state = 9;
+        g.Read(kSwap + nui::addr::kScreenState, &state, 1);
+        CHECK(state == 0);
+    }
 }

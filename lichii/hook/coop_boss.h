@@ -247,6 +247,9 @@ struct Local {
     // unread (no reading against it). A pull round given up starts again only after kMovableUs of this with a scene,
     // a place and no event.
     std::optional<bool> movable;
+    // hv-spirit-all-doors: we are a Villain in this boss scene and no Hero is past the boss door: our Link counts as in
+    // no boss room (nothing said, no intro or fight of ours).
+    bool lone_villain = false;
     // fix-held-intro-asker-0153: the area's rules (CoopBossScenes) decide what is skipped, not this class: it asks no
     // skip of its own, and an intro counts as skipped only when they skip it (area_skip, Director::Skipping).
     bool area_rules = false;
@@ -571,6 +574,8 @@ void OwnSaveLoaded();
 // For /teleport (coop_teleport.h), present thread:
 // - our boss fight runs (its intro, fight or outro phase);
 bool Fighting();
+// - our Link's visits to boss rooms so far (Sync::Visits): another number, the last visit is over (also by a wipe);
+std::uint32_t Visits();
 // - design-unstuck-row-0143: the boss room of a fight (intro or fight phase, ours or a partner's) in that scene, or
 //   null (CoopBossScenes::Director::FightRoomIn);
 const Room* FightRoomIn(std::string_view scene);
@@ -629,6 +634,8 @@ std::vector<std::string> TakeRushEndAsks();
 // fix-ganon-p2-starter-0144 P1: (event, body) pairs for the requester's WantByBody: Ganon's settings, asked through
 // our own body's performer (CoopBossScenes::StarterBody), never by name alone. Present thread.
 std::vector<std::pair<std::string, std::string>> TakeBodyAsks();
+// One of those asks was dropped before the game had it (Requester::TakeLost): the director's fallback.
+void AskLost(std::string_view name);
 // fix-held-intro-asker-0153: appear settings to ask through the room's asker at the place given (Requester::WantByAsker).
 std::vector<std::pair<std::string, std::array<float, 3>>> TakeAskerAsks();
 // - test only (the autotest's `event NAME`, coop_testinput.cpp): one more event for that requester.

@@ -124,6 +124,16 @@ constexpr bool late_stamp(const SampleTime& t, const SampleTime& newest) {
          (t.sequence == 0 || newest.sequence == 0 || static_cast<std::int32_t>(t.sequence - newest.sequence) < 0);
 }
 
+// design-sync-all-0152 SW: the server time a one-off event (NAVI_SAMPLE, LINK_SOUND, LINK_EFFECT, ROGUE_WAVE, WORLD_BREAK,
+// WORLD_HIT, GRASS_CUT, DOOR_PLAY, ENEMY_SOUND) happened at in the sender's game, by the stamp its samples of that frame
+// carry. 0: play at once (what the server kept for a later player, a sender with no clock). A time further from now than
+// this is no time of ours (another server's clock, a lying game) and is read as 0.
+inline constexpr std::uint64_t kEventTimeRangeUs = 5'000'000;
+constexpr std::uint64_t sane_event_time(std::uint64_t time_us, std::uint64_t server_now_us) {
+  const std::uint64_t apart = time_us > server_now_us ? time_us - server_now_us : server_now_us - time_us;
+  return apart > kEventTimeRangeUs ? 0 : time_us;
+}
+
 using Vec3 = std::array<float, 3>;
 using Quat = std::array<float, 4>;  // x, y, z, w
 

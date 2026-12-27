@@ -712,6 +712,32 @@ TEST_CASE("twinrova-286: a shoot with no block waits off the queue for our own A
     CHECK(t.GetCounts().made == 3);
 }
 
+TEST_CASE("twinrova-beam-both-5: a shoot our own AI carried and our game refused keeps its record to put back") {
+    for (const bool took : {false, true}) {
+        CAPTURE(took);
+        Table t;
+        t.SetOn(true);
+        FakeGuest g;
+        g.Boss(kBoss, kShooter);
+        t.Publish(Part(Role::copy));
+        t.Receive(kBoss, List(1, {}));
+        t.Receive(kBoss, List(2, {PrepareShot(2, kLightBall, 4)}));
+        g.Prepare(kParams, kLightBall, 3, 8.5f);
+        Seen seen;
+        t.OnCall(ReaderOf(g), Kind::prepare, kShooter, kParams, 0, false, &seen, WriterOf(g));
+        REQUIRE(seen.carry);
+        t.OnDone(seen, 9, 1010);
+        t.Receive(kBoss, List(3, {PrepareShot(2, kLightBall, 4), ShootShot(3, kLightBall, 4)}));
+        g.Put<std::uint32_t>(kParams + addr::kShootKey, kLightBall);
+        g.Put<std::int32_t>(kParams + addr::kShootIndex, 9);
+        t.OnCall(ReaderOf(g), Kind::shoot, kShooter, kParams, 0, false, &seen, WriterOf(g));
+        REQUIRE(seen.carry);
+        t.OnDone(seen, took ? 1 : 0, 1100);
+        t.Publish(Part(Role::copy, 4), 1200);  // another owner: what we still hold waits for its prepare
+        CHECK(t.GetCounts().orphan_kept == (took ? 0 : 1));
+    }
+}
+
 TEST_CASE("twinrova-286: a parked shoot not carried in kKeepMs counts as no template") {
     Table t;
     t.SetOn(true);
@@ -1852,6 +1878,61 @@ constexpr std::uint64_t kNone = ~std::uint64_t{0};  // prepare's -1
 // attack in 5.5 min): the game's reflect request writes its asked state into any record (main+0x3036470), also one
 // whose ball has gone to sleep, and his attack is picked only while his one ball is at rest. A return that comes
 // after its ball ended asks nothing of the record; it is still listed, so a copy whose ball flies sends it back.
+TEST_CASE("fix-rally-ball-waits-for-player-0152: a copy says once that the owner's ball ended here unreturned") {
+    for (const bool returned : {false, true}) {
+        CAPTURE(returned);
+        Table t;
+        t.SetOn(true);
+        FakeGuest g;
+        CopyShot(t, g);  // the owner's record 2 is our 7, its shoot seq 6
+        MapRecord(g, kLightBall, 7, kBall);
+        RecordIs(g, 7, 2, -1);
+        CHECK_FALSE(t.Step(g, false, 0, kMain, 1200));
+        CHECK(t.TakeReturns().empty());  // in flight
+        if (returned) {
+            RecordIs(g, 7, 4, -1);
+            CHECK(t.OurReturn(g, kBall, 1.0f, 1210));
+            const auto back = t.TakeReturns();
+            REQUIRE(back.size() == 1);
+            CHECK_FALSE(back[0].over);
+        }
+        RecordIs(g, 7, 0, -1);  // the ball is over
+        t.Step(g, false, 0, kMain, 1300);
+        const auto out = t.TakeReturns();
+        REQUIRE(out.size() == (returned ? 0 : 1));
+        if (!returned) {
+            CHECK(out[0].over);
+            CHECK(out[0].actor == kBoss);
+            CHECK(out[0].ball == kBall);
+            CHECK(out[0].rally.key == kLightBall);
+            CHECK(out[0].rally.index == 2);
+            CHECK(out[0].rally.seq == 6);
+        }
+        t.Step(g, false, 0, kMain, 1400);
+        CHECK(t.TakeReturns().empty());  // once
+    }
+}
+
+TEST_CASE("fix-rally-ball-waits-for-player-0152: the owner takes 'over' for the ball in flight alone") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    OwnerShot(t, g);  // record 2, its shoot seq 2
+    MapRecord(g, kLightBall, 2, kBall);
+    RecordIs(g, 2, 2, -1);
+    CHECK(Table::Flies(g, kBoss, kLightBall, 2));
+    CHECK(t.OverBall(g, kBoss, {kLightBall, 2, 1, 0.0f}) == 0);  // an older shoot
+    CHECK(t.OverBall(g, kBoss, {kLightBall, 2, 2, 0.0f}) == kBall);
+    CHECK(t.ApplyReturn(kBoss, {kLightBall, 2, 2, 1.0f}, 3, 3, 2000) == Table::Verdict::applied);
+    CHECK(t.OverBall(g, kBoss, {kLightBall, 2, 2, 0.0f}) == 0);  // sent back: that word is of no use any more
+    RecordIs(g, 2, 4, -1);
+    CHECK(Table::Flies(g, kBoss, kLightBall, 2));
+    for (const std::uint8_t rest : {0, 1}) {
+        RecordIs(g, 2, rest, -1);
+        CHECK_FALSE(Table::Flies(g, kBoss, kLightBall, 2));
+    }
+}
+
 TEST_CASE("fix-phantom-only-flies-r4-0152: a return whose ball is not in flight asks no reflect of its record") {
     struct Case {
         std::uint8_t state = 0;
@@ -2441,4 +2522,52 @@ TEST_CASE("rally ball origin: our own AI's prepare that carries the owner's gets
     CHECK(seen.carry);
     CHECK(g.Get<std::array<float, 3>>(kParams + addr::kPrepareTail) == std::array<float, 3>{20.0f, 0.0f, 0.0f});
     CHECK(t.GetCounts().placed == 1);
+}
+
+TEST_CASE("twinrova-beam-both-5-2: a shot made before the owner's list started again is ended by the owner's sleep") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    CopyFlying(t, g, 1);  // our record 1
+    const auto run = [&](std::uint64_t now) {  // one frame: the calls made
+        std::vector<CoopPuppet::Call> made;
+        auto c = t.Step(g, false, 0, kMain, now);
+        while (c && made.size() < 16) {
+            const bool malloc = c->function == kMain + addr::kMalloc;
+            if (!malloc) made.push_back(*c);
+            c = t.Step(g, true, malloc ? kBlock : 1, kMain, now);
+        }
+        return made;
+    };
+    Shot sleep;
+    sleep.kind = Kind::sleep;
+    sleep.key = kLightBall;
+    sleep.asked = sleep.index = 0;
+    SUBCASE("the count starts again") {
+        sleep.seq = 1;
+        t.Receive(kBoss, List(1, {sleep}));
+        const auto made = run(1100);
+        REQUIRE(made.size() == 1);
+        CHECK(made[0].function == kMain + addr::kSleep);
+        CHECK(made[0].x[2] == 1);
+        CHECK(t.GetCounts().not_prepared == 0);
+    }
+    SUBCASE("a gap in the list, then the sleep") {
+        t.Receive(kBoss, List(9, {}));
+        sleep.seq = 10;
+        t.Receive(kBoss, List(10, {sleep}));
+        CHECK(run(1100).size() == 1);
+    }
+    SUBCASE("the owner gone for a moment") {
+        t.OwnerGone(kBoss);
+        sleep.seq = 1;
+        t.Receive(kBoss, List(1, {sleep}));
+        CHECK(run(1100).size() == 1);
+    }
+    SUBCASE("another owner's records are not the old one's") {
+        t.Publish(Part(Role::copy, 3));
+        sleep.seq = 1;
+        t.Receive(kBoss, List(1, {sleep}));
+        CHECK(run(1100).empty());
+    }
 }

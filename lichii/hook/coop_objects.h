@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -17,6 +18,7 @@
 #include <vector>
 
 #include "coop_actor_live.h"
+#include "coop/protocol/messages/objects.hpp"
 #include "coop_boss_watch.h"  // bsc-watch: CoopBossWatch::Read
 #include "coop_hit_taken.h"  // CoopHitReplay::TakenCopy
 #include "coop_pvp.h"  // CoopPvp::Refused
@@ -95,6 +97,14 @@ std::optional<std::uint64_t> OurLiveLinkActor(Guest& guest) {
     const auto link = OurLinkActor();
     return link && CoopActorLive::LiveIn(guest, *link) ? link : std::nullopt;
 }
+
+// The "Look there" ping (coop_ping_game.h): the shared object id of an actor of ours, and the actor of a shared
+// object here (0: none). The present thread, as Share.
+std::optional<coop::protocol::ObjectId> IdOfActor(std::uint64_t actor);
+std::uint64_t ActorOfId(const coop::protocol::ObjectId& id);
+// True while the session's walk gives the hits queued for our Link (HurtOurLink). False with no session, also in a
+// Trial run played alone, which notes our Link but gives no queued hit. Any thread.
+bool OurLinkTakesHits();
 // The actor in 'actor''s equipment slot 'slot' (0: the sword hand; 0..7 the hand slots) while present, else 0. Any
 // thread with a guest (design-rogue-item-upgrades-0144: the pieces our Link holds name his hits).
 std::uint64_t HeldPiece(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint32_t slot);
@@ -124,6 +134,8 @@ struct LinkLifeWords {
     std::uint64_t life = 0;
     std::uint64_t max = 0;
 };
+// Our Link's actor, found the same way (any thread, with or without a session).
+std::optional<std::uint64_t> FindOurLinkActor(Core::System& system, std::uint64_t main);
 std::optional<LinkLifeWords> FindOurLinkLife(Core::System& system, std::uint64_t main);
 // The address of our Link's magic record value (CoopMagicRecord::Find on the Player_Child/Player_Adult found as above).
 std::optional<std::uint64_t> FindOurLinkMagic(Core::System& system, std::uint64_t main);
@@ -152,8 +164,13 @@ void CarryPvpHit(std::uint8_t player);
 // replay-handle-0122 (B #214): the LIFE_STEP hook, first thing for every Life step (game thread): the Mover's hit
 // replay notes whether this step took our last replay into `life` (CoopHitReplay::Replayer::StepRan), by the step's
 // whole copy of the record it took (Life+0x1b20.., CoopHitReplay::ReadTakenCopy), read now.
-// Returns our replay id newly taken, else 0xffffffff.
-std::uint32_t ReplayStepRan(std::uint64_t life, const CoopHitReplay::TakenCopy& taken_copy);
+// Returns our replay id newly taken, else 0xffffffff. guest-stun-3: it also lists that replay for the game's AI
+// (Replayer::StepList) and keeps our game's own hits for the walk (CoopHitReplay::KeptHits), with the hook's own reads
+// and writes of game memory.
+using StepRead = bool (*)(std::uint64_t address, void* out, std::size_t size);
+using StepWrite = bool (*)(std::uint64_t address, const void* in, std::size_t size);
+std::uint32_t ReplayStepRan(std::uint64_t life, const CoopHitReplay::TakenCopy& taken_copy, StepRead read,
+                            StepWrite write);
 // Any thread: our replay id the step of `life` has taken (Replayer::TakenId; 0xffffffff: none), and the replay last
 // written's own id (Replayer::ReplayedId), and the Fingerprint of its copy once taken (Replayer::Print).
 std::uint32_t ReplayTakenId(std::uint64_t life);
@@ -252,6 +269,8 @@ unsigned TakeChestsOpenedTwice();
 std::optional<bool> LastBossAlive(std::span<const std::string_view> bodies);
 // The same walk: whether our game has made the boss, a body of his standing on it (BossMade); nothing when unread.
 std::optional<bool> LastBossMade(std::span<const std::string_view> bodies);
+// The same with the body the sisters merge into: `appear` CoopBoss::AppearBodies, `bodies` ::Bodies.
+std::optional<bool> LastBossMade(std::span<const std::string_view> appear, std::span<const std::string_view> bodies);
 // The same walk: whether he is alive but off it, not deleted (BossAway); false when unread.
 bool LastBossAway(std::span<const std::string_view> bodies);
 // The same walk: whether LastBossAlive's false is a body read at life 0 (BossReadDead); false when unread.

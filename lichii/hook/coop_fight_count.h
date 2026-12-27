@@ -6,8 +6,9 @@
 // nobody: only an enemy's owner's AI choice reaches the others, as for every move. A game whose data has no such flag
 // (every game without those files) is never written to.
 //
-// The count is 1 unless we are in a session with another player, the multiplayer switch is on (SetMultiplayer), our
-// Link is up, and we own an enemy whose fight is on or stand in a boss room whose boss is alive. Then it is 1 + every
+// The count is 1 unless we are in a session with another player, the multiplayer switch is on (SetMultiplayer), the
+// host's option "Multiplayer fights" was on when the fight began (FightOption), this is no race and no Trial of Courage
+// (GroupFights), our Link is up, and we own an enemy whose fight is on or stand in a boss room whose boss is alive. Then it is 1 + every
 // other player who is up in our scene and within kNearM of one of those enemies, or in that boss room. One who stops
 // counting is kept for kKeepUs, so the number does not flap at the edge.
 // Plain logic: tested in tests/lichii/fight_count_test.cpp; coop_objects.cpp's walk gives the places and the flag.
@@ -103,6 +104,27 @@ private:
     }
     // By player number: when they last counted.
     std::array<std::optional<std::uint64_t>, coop::protocol::kMaxPlayers + 1> last_{};
+};
+
+// Race mode: the others are seen, but each plays its own fight. A Trial's waves have rules of their own. Both keep the
+// game's own moves, as CoopEnhance::ForFight's fights do.
+constexpr bool GroupFights(bool race, bool trial) { return !race && !trial; }
+
+// The host's option "Multiplayer fights" (coop_enhance.h) for the count: a fight keeps the value it began with, a change
+// counts from the next one.
+class FightOption {
+public:
+    // Each walk: the option now, whether our Link is up, whether a fight is on. The value to count with.
+    bool Keep(bool option, bool self_up, bool fighting) {
+        if (!kept_ || (self_up && !fighting)) {
+            kept_ = option;
+        }
+        return *kept_;
+    }
+    void Reset() { kept_.reset(); }  // another scene, or the session's end
+
+private:
+    std::optional<bool> kept_;
 };
 
 // Puts the count into the game's flag: only when it differs, and only where the flag exists.
