@@ -26,6 +26,10 @@ endif()
 
 add_executable(squadala-steam-link main.cpp)
 target_link_libraries(squadala-steam-link PRIVATE squadala_steam_link_core)
+if(COMMAND coop_program_info)   # (only this repository's build has it: name, version and licence in the file's details)
+  coop_program_info(squadala-steam-link squadala-steam-link.exe "Squadala Steam link: carries the co-op game's traffic over Steam"
+    "Copyright (C) 2026 The Squadala co-op authors. MIT License")
+endif()
 # Steam reads steam_appid.txt from the working folder; the program also sets SteamAppId=480 itself.
 add_custom_command(TARGET squadala-steam-link POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/steam_appid.txt

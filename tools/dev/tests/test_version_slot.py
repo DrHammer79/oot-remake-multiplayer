@@ -261,6 +261,19 @@ class VersionCpp(unittest.TestCase):
         self.assertEqual(self.slot_text(self.run_script("-DCOOP_VERSION_TEXT=v1.2.3 rc\"1")), "v1.2.3_rc_1")
         self.assertEqual(len(self.slot_text(self.run_script("-DCOOP_VERSION_TEXT=" + "x" * 300))), vs.ROOM)
 
+    def test_program_info(self):
+        # the Windows details of our programs (cmake/program_info.cmake): numbers = release + commits since, text as built
+        info = os.path.join(self.d, "build", "version_info.h")
+
+        def lines(text):
+            self.run_script("-DCOOP_VERSION_TEXT=" + text, "-DCOOP_VERSION_INFO_OUT=" + info)
+            with open(info, encoding="utf-8") as f:
+                return [x.split(" ", 2)[2] for x in f.read().splitlines() if x.startswith("#define")]
+        self.assertEqual(lines("v0.15.1-1234-gabc1234"), ["0,15,1,1234", '"v0.15.1-1234-gabc1234"'])
+        self.assertEqual(lines("v0.15.2"), ["0,15,2,0", '"v0.15.2"'])
+        self.assertEqual(lines("v0.15.1-70000-gabc1234-dirty")[0], "0,15,1,65535")
+        self.assertEqual(lines("abc1234"), ["0,0,0,0", '"abc1234"'])
+
     def test_unchanged_text_is_not_rewritten(self):
         self.run_script()
         old = os.stat(self.out).st_mtime_ns
