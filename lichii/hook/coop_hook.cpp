@@ -70,6 +70,7 @@
 #include "coop_boss.h"
 #include "coop_gold_mode.h"
 #include "coop_own_record.h"
+#include "coop_race_clock.h"
 #include "coop_race_mode.h"
 #include "coop_own_file.h"
 #include "coop_boss_beaten.h"
@@ -1549,6 +1550,44 @@ public:
         if (thread_.joinable()) {
             thread_.join();
         }
+    }
+
+    // The race clock (coop_race_clock.h): this game's medallion flags and the others' values in, the lines to say and
+    // our own value out. Flags are read only with a Link in a scene (the title reads every Bool false), ten times a
+    // second (a flag table lookup each; the clock counts in tenths). No race mode: nothing is read or gathered.
+    std::uint64_t race_read_ms_ = 0;  // RaceClockFrame's last look at the flags
+    void RaceClockFrame(Core::System& system, bool connected, bool hosting, std::uint64_t now_us, bool in_game) {
+        namespace rc = CoopRaceClock;
+        rc::Read read;
+        const bool race = connected && CoopRaceMode::InForce();
+        const std::uint64_t now_ms = SteadyMs();
+        if (race && in_game && base_ != 0 && now_ms >= race_read_ms_ + 100) {
+            race_read_ms_ = now_ms;
+            EmulatorMemory memory(system.ApplicationMemory(), base_);
+            coop::host::GameFlags flags(memory);
+            for (int i = 0; i < rc::kMedals; ++i) read.medals[i] = flags.get_bool(rc::MedalFlag(i));
+            // Quest Defeat_Ganon at Complete (coop_boss_beaten.inc row 9).
+            if (const auto step = flags.get_enum(0x746f47c0u)) read.ganon = *step == 0x4c0a63f4u;
+        }
+        std::vector<rc::Player> players;
+        std::map<std::uint8_t, rc::Value> others;
+        const std::uint8_t me = CoopModData::MyNumber();
+        auto here = race ? CoopModData::Players() : std::vector<std::pair<std::uint8_t, std::string>>{};
+        for (auto& [number, name] : here) {
+            if (number != me) {
+                if (const auto bytes = CoopModData::Get(number, CoopModData::kCoopModId, rc::kModKey)) {
+                    if (const auto value = rc::Decode(*bytes)) others[number] = *value;
+                }
+            }
+            players.push_back({number, std::move(name)});
+        }
+        std::vector<std::uint8_t> mine;
+        for (auto& line : rc::Frame(connected, CoopRaceMode::InForce(), hosting, CoopRaceMode::Epoch(), now_us, me,
+                                    CoopModData::HostNumber(), players, others, read, mine)) {
+            LOG_INFO(Core, "coop: race clock: {}", line);
+            CoopHook::LocalNotice("Race: " + line);
+        }
+        if (connected) CoopModData::Set(CoopModData::kCoopModId, rc::kModKey, mine);
     }
 
     // The dungeon report card (coop_dungeon_card.h): our dungeon and our deeds in, our value out, everybody's read
@@ -3249,6 +3288,9 @@ public:
         CoopFrameTop::Here("puppets");  // fix-283: the part that just ran (coop_frame_top.h)
         DungeonCardFrame(report.connected, view.game && view.scene.has_value(), view.scene, view.position, memory);
         CoopFrameTop::Here("dungeon-card");
+        RaceClockFrame(system, report.connected, report.hosting, report.server_now_us,
+                       view.game && view.scene.has_value() && !CoopSave::OnTitle());
+        CoopFrameTop::Here("race-clock");
         // Proximity voice (docs/voice.md): our microphone out, theirs at their Links.
         CoopVoice::SetHostMuted(CoopLobby::OwnVoiceMuted());
         CoopVoice::Frame(view.game ? view.position : std::nullopt, view.others, view.unheard,
