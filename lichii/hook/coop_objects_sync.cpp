@@ -1639,6 +1639,10 @@ bool IsHitReaction(std::string_view name) {
     return AnimationBase(name).find("Damage") != std::string_view::npos || IsStunAnimation(name) || IsDeathAnimation(name);
 }
 
+bool IsFlinch(std::string_view name) {
+    return IsHitReaction(name) && !IsStunAnimation(name) && !IsDeathAnimation(name);
+}
+
 bool IsStunFor(std::string_view actor, std::string_view animation) {
     return IsBossOrPart(actor) ? IsStunAnimation(animation) : IsPlainStunAnimation(animation);
 }
@@ -2854,6 +2858,49 @@ std::size_t Sync::AnswerAt(const Object& o, std::uint8_t owner, std::size_t show
         }
     }
     return shown;
+}
+
+bool Sync::EnemyOwnHitOn() {
+    static const bool on = [] {
+        const char* v = std::getenv("LICHII_COOP_ENEMY_OWN_HIT");
+        return v == nullptr || std::string_view(v) != "0";
+    }();
+    return on;
+}
+
+std::uint64_t Sync::HurtSince(const Object& o, std::size_t at) {
+    const auto& shown = o.received[at].animation;
+    if (!shown || !IsHitReaction(shown->name)) {
+        return 0;
+    }
+    std::uint64_t since = o.received[at].time;
+    for (std::size_t i = at; i-- > 0;) {
+        const Received& r = o.received[i];
+        if (r.seed || (r.animation && AnimationBase(r.animation->name) != AnimationBase(shown->name))) {
+            break;
+        }
+        since = r.animation ? r.time : since;
+    }
+    return since;
+}
+
+void Sync::NoteOwnFlinch(Object& o, std::int32_t life, std::uint64_t now_us) const {
+    const auto owner = owners_.find(o.id);
+    if (!enemy_own_hit || life <= 0 || !o.reacts || IsBossOrPart(o.name) || !o.name.starts_with("Enemy_") ||
+        owner == owners_.end() || owner->second.player == 0 || owner->second.player == self_ || o.received.empty()) {
+        return;
+    }
+    // None over a reaction its owner shows already, or that is on its way here. The answer to our hit just before is
+    // not one: each hit of a combo has its own.
+    const std::uint64_t hurt = HurtSince(o, o.received.size() - 1);
+    const std::uint64_t answer_us = AnswerHoldUs(kHitNoWakeUs, owner->second.player);
+    if (hurt != 0 && !(o.own_flinch_at != 0 && hurt >= o.own_flinch_at + CoopHitWindow::kAnswerSoonestUs &&
+                       hurt - o.own_flinch_at <= answer_us)) {
+        return;
+    }
+    o.own_flinch_before = o.own_flinch_at != 0 && now_us - o.own_flinch_at <= answer_us ? o.own_flinch_at : 0;
+    o.own_flinch_at = now_us;
+    o.react_at = now_us;  // (its own reaction is no wake: kHitNoWakeUs; a hit that took nothing too)
 }
 
 const Sync::Received* Sync::ShownState(const Object& o, std::uint8_t owner, std::uint64_t now_us) const {
@@ -4866,6 +4913,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             }
             const bool ours_hit = (s.hit_ours && *s.hit_ours) || (s.boss_hit_ours && *s.boss_hit_ours);
             if (s.own_hit && ours_hit) {
+                NoteOwnFlinch(o, life->life, now_us);  // design-sync-all-0152 S4
                 // design-boss-target-steer-0142 P2: our Link hit it. A boss's own field too (hit_ours is reset for
                 // bosses): with hit_ours alone only the other players' hits counted. (Board: our steady clock.)
                 CoopBossAim::TheBoard().HitBy(o.address, 0, CoopEvery::NowUs());
@@ -6375,6 +6423,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 const bool differs = o.animation && !o.animation->name.empty() && wanted &&
                                      !wanted->name.empty() && (o.reacts || IsGuardReaction(o.animation->name)) &&
                                      !RestPlay(o, o.animation->name) &&
+                                     // (S4: nor its own flinch to our hit)
+                                     !(o.own_flinch_at != 0 && now_us - o.own_flinch_at <= kOwnHitKeepUs &&
+                                       IsFlinch(o.animation->name)) &&
                                      !ours(OwnerAnimationLike(o, owner->second.player, now_us, ours));
                 // Or the Mover had to put the owner's one back lately (issue 157).
                 const bool put_back = o.took_over_at != 0 && now_us >= o.took_over_at &&
@@ -7577,6 +7628,10 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             o->shown_to = 0;
             o->struck_at = 0;
             o->answer_shown = 0;
+            if (owner->owner == self || owner->owner == 0) {
+                o->own_flinch_before = 0;
+                o->own_flinch_at = 0;  // (S4: another owner's flinch may still be the answer to our hit)
+            }
             // design-copy-most-life-0142 P0: a difference was with the old owner's most; the new owner's (or ours)
             // starts anew, so a hand-over does not leave it in the count's "never level".
             o->owner_max.reset();
@@ -9641,6 +9696,20 @@ void Sync::Plays(std::uint64_t now_us, std::vector<PlayWish>& out) const {
         const std::uint64_t place_time = static_cast<std::uint64_t>(static_cast<std::int64_t>(last.time) + age);
         if (out.back().boss) {
             o.NotePlayStart(last, place_time, out.back());
+        } else if (out.back().gate && o.own_flinch_at != 0 && now_us >= o.own_flinch_at) {
+            // design-sync-all-0152 S4 (coop_own_hit.h): our own hit on it, and what its owner shows of it.
+            const std::uint64_t answer_us = AnswerHoldUs(kHitNoWakeUs, owner->second.player);
+            if (const std::uint64_t past = now_us - o.own_flinch_at; past <= answer_us + kOwnHitKeepUs) {
+                PlayWish& wish = out.back();
+                wish.own_hit = o.own_flinch_at;
+                // (not over another player's hit, known here and shown a little later)
+                const std::uint64_t coming = HurtSince(o, o.received.size() - 1);
+                const std::uint64_t first = o.own_flinch_before != 0 ? o.own_flinch_before : o.own_flinch_at;
+                wish.own_hit_opens = past <= kOwnHitOpensUs &&
+                                     (coming == 0 || coming >= first + CoopHitWindow::kAnswerSoonestUs);
+                wish.own_hit_answer_us = answer_us;
+                wish.owner_hurt = HurtSince(o, at);
+            }
         }
         // Issue 150: a boss's other slots (Gohma's eye guard and eyelids,
         // whose AS events open and close the eye's guard). Without them
