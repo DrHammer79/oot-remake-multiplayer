@@ -34,6 +34,7 @@
 #include "coop_pvp_native.h"
 #include "coop_puppet_own.h"
 #include "coop_copy_delay.h"
+#include "coop_shield_shots.h"
 #include "coop_show_delay.h"
 #include "coop_shown_queue.h"  // design-sync-all-0152 S6
 #include "coop_frame_clock.h"
@@ -11887,6 +11888,8 @@ void OnEvent(const coop::net::Event& event) {
             }
             if (newest) {
                 CoopBossShield::TheTable().Set(sample->player_number, sample->shield_state);
+                CoopShieldShots::TheShields().Receive(sample->player_number, sample->shield_shots,
+                                                      sample->shield_shot_bodies);
             }
         }
         if (sample == nullptr || !sample->animation || sample->player_number == 0 ||

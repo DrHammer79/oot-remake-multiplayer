@@ -225,7 +225,10 @@ public:
     void SetBodies(bool on);
 
     // now_ms: when (a kept record's prepare put in our first list is timed by it).
-    void Publish(std::span<const Member> members, std::uint64_t now_ms = 0);
+    // `leaving`: copies no longer listed whose actor is still in the game (a player's shield on a body not shown any
+    // more): what they hold prepared goes back as at a session's end.
+    void Publish(std::span<const Member> members, std::uint64_t now_ms = 0,
+                 std::span<const std::uint64_t> leaving = {});
     // boss-3p G2: the session ended with our game still in its scene. Each copy part is made ours as a hand-over to
     // us would (Restart): a record our own AI's Prepare node holds is kept for it, every other record prepared for
     // the old owner goes back by the game's own sleep (awake for good, they used up the part's records: our own AI
@@ -249,6 +252,11 @@ public:
     std::optional<Bodies> OwnerBodies(std::uint64_t actor, std::uint64_t now_ms) const;
     // A copy's record for the owner's record `index` of `key` (nothing: not a copy's, or not known).
     std::optional<std::int32_t> LocalRecord(std::uint64_t actor, std::uint32_t key, std::int32_t index) const;
+    // Ours: a shot that ended with no sleep call (Shields: a player's reflected beam), listed as a sleep.
+    void ShotOver(std::uint64_t actor, std::uint32_t key, std::int32_t index, std::uint64_t now_ms);
+    // A copy's: its owner sends no list any more. Nothing queued is made, what we hold prepared goes back. Calc
+    // thread, between frames (no call of ours in flight).
+    void OwnerGone(std::uint64_t actor);
     // A copy's: the owner's list from its samples, then the bodies that came (joined by seq, in any order).
     void Receive(std::uint64_t actor, const Shots& shots);
     void ReceiveBodies(std::uint64_t actor, const Bodies& bodies);
@@ -390,6 +398,7 @@ private:
         std::deque<Todo> queue;
         std::deque<Todo> parked;              // a copy: owner's shoots waiting for our own AI's shoot to carry them
         IndexMap records;                     // a copy: the owner's records -> ours
+        IndexMap shot_before;                 // a copy: those shot before the owner's list began again (its sleep ends them)
         std::map<RecordKey, Held> held;       // prepared for the owner and not shot yet -> our record
         std::set<std::int32_t> given;         // records of `held` already answered to our own AI's prepare
         std::set<RecordKey> own_open;         // ours: (key, record) our own AI prepared and has not shot or slept
@@ -422,6 +431,9 @@ private:
     // prepares, for our first list (Publish adds them after the list is emptied).
     std::vector<Shot> Restart(Entry& e, Role next);  // (mutex_ held)
     void EraseHeld(Entry& e, RecordKey record);      // shot or slept (mutex_ held)
+    // Our game refused the owner's shoot, made by us or carried by our own AI: the record stays prepared, so it stays
+    // held and a restart puts it back (its body stayed for good). Not prepared again if our game puts it back itself.
+    void ShootRefused(Entry& e, RecordKey record);   // (mutex_ held)
     // boss-3p G3 (mutex_ held): a copy's orphans each Step (taken by the owner's prepare, or put back unclaimed).
     void TakeOrphans(Entry& e, std::uint64_t now_ms);
     void PutBackOrphan(Entry& e, const Orphan& o);
