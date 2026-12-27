@@ -63,6 +63,7 @@ struct Carrier {
     int drops = 0;
     bool menu = false;
     const char* missed = nullptr;
+    std::string said;  // the last step's line
     Carrier() {
         n.carrying = true;
         n.who = 2;
@@ -72,6 +73,7 @@ struct Carrier {
         const bool out = o.Pad(a, menu);
         const auto f = o.Frame(n, now += kStep);
         if (f.missed != nullptr) missed = f.missed;
+        if (f.said != nullptr) said = f.said;
         if (f.drop) {
             ++drops;
             n.carrying = false;
@@ -310,6 +312,22 @@ TEST_CASE("carry door: it gives up and A comes back, but not the press that bega
     c.Tick(false);
     c.n.can = true;
     CHECK(c.Tick(true));
+}
+
+TEST_CASE("carry door: the line of a start that is given up says what was missing, the empty hands or the door's prompt") {
+    for (const bool empty : {false, true}) {
+        CAPTURE(empty);
+        Carrier c;
+        c.Tick(false);
+        c.Tick(true);
+        CHECK(c.drops == 1);
+        c.n.hands_empty = empty;
+        for (std::uint64_t t = 0; t < cd::kGiveUpUs + 3 * kStep; t += kStep) c.Tick(false);
+        CHECK(c.o.At() == Opener::State::idle);
+        CHECK(c.drops == 1);  // set down once, no door
+        CHECK((c.said.find("no door prompt") != std::string::npos) == empty);
+        CHECK((c.said.find("hands not empty") != std::string::npos) == !empty);
+    }
 }
 
 namespace {

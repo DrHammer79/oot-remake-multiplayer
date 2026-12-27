@@ -279,8 +279,9 @@ her param, own file in the puppet pack), and on the owner game a "lifted" state 
   the door is also found by its own actor (`NearDoor`): one of the dungeon doors (Forest, Shadow, Fire Temple) or a
   `*_SwitchShutter_*` (boss doors too), Link in front of it (within 1.5 m, in the width of the way) and facing it
   within about 45 degrees, and its attention sender has a valid `OpenShutter` client, which is the game's own word
-  that it may be opened now (the switch main+0x6b9890 keeps it; a locked or barred door, or one shut for a fight, has
-  none). A chain lock is not a door here, also with a key: set the player down and open it. The rule for the player:
+  that it may be opened now (the switch main+0x6b9890 keeps it; by the doors' logic files a locked or barred door, or
+  one shut for a fight, has none, not seen in a game; if one has, the player is only set down, since A goes to the door
+  only with the game's own prompt). A chain lock is not a door here, also with a key: set the player down and open it. The rule for the player:
   facing such a door A is the door's; turned away, or anywhere else, A sets down or throws. The prompt on the screen
   stays the game's own (put down or throw) until the hands are empty, then it is the door's. A at the door sets the
   carried player down by the Lifter's own drop (`Lifter::EndOurDown`). A is held back until the hands are empty and
