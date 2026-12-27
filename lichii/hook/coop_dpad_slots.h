@@ -154,7 +154,7 @@ inline std::string Write(const Choices& c) {
     return out;
 }
 
-// Unknown words and items are passed over: that slot keeps its default.
+// Unknown words and items, and an item the slot's age cannot use, are passed over: that slot keeps its default.
 inline Choices Read(std::string_view text) {
     Choices c;
     while (!text.empty()) {
@@ -168,9 +168,11 @@ inline Choices Read(std::string_view text) {
         for (std::size_t k = 0; k < kKindWord.size(); ++k) {
             if (word == kKindWord[k]) slot = Slot{static_cast<Kind>(k), {}};
         }
-        if (!slot && ItemIndex(word)) slot = Item(word);
+        const std::optional<std::size_t> item = ItemIndex(word);
+        if (!slot && item) slot = Item(word);
         if (!slot) continue;
         for (std::size_t a = 0; a < kAges; ++a) {
+            if (slot->kind == Kind::item && !(a == kChild ? kItems[*item].child : kItems[*item].adult)) continue;
             for (std::size_t l = 0; l < kLayers; ++l) {
                 for (std::size_t d = 0; d < kDirCount; ++d) {
                     if (key == std::string(kAgeWord[a]) + "." + std::string(kLayerWord[l]) + std::string(kDirWord[d])) {

@@ -153,6 +153,8 @@ TEST_CASE("dpad slots: the file keeps both layers and ages, and a bad file gets 
     CHECK(bad.Untouched(kAdult, kRight));
     CHECK(bad.Untouched(kAdult, kUp));
     CHECK(bad.at[kChild][kWithL][kUp] == Item("Bomb"));
+    // An item the age cannot use (a line edited by hand) never goes on that age's ZR.
+    CHECK(Read("child.up:Bow,adult.l+down:SlingShot") == Choices{});
 }
 
 TEST_CASE("dpad slots: an item not owned does nothing and leaves ZR alone") {
