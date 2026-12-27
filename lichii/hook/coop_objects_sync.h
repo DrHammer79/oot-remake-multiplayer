@@ -2824,6 +2824,7 @@ private:
         std::uint8_t prop_struck_by = 0; // ... the one whose DAMAGE said it was his own hit (DamageCause::prop_hit)
         bool prop_struck = false;        // our own Link's hit or throw reached it (SetPropsStruck)
         bool prop_fell = false;          // its own fall broke it (SetPropsStruck)
+        bool prop_told = false;          // its owner's remove told the run who broke it (PropRemoved): once
         std::uint64_t ours_hit_at = 0;   // issue 133: our Link's or projectile's newest hit on it (Seen::hit_ours)
         std::uint64_t own_hit_at = 0;    // design-deku-scrubs-231-0144: our game's last new own hit (Seen::own_hit)
         std::uint64_t own_death_at = 0;  // issue 133: its own death animation last read here (LifelessKillHere)
@@ -3514,7 +3515,7 @@ private:
     std::map<coop::protocol::ObjectId, PropGone> props_left_;
     // What a prop that left our walk was broken by, as our game knows it.
     PropGone PropLeft(const Object& o, std::uint8_t self) const;
-    // A pot's copy left our walk broken, and no player's hit is known on it: its owner's still stands.
+    // A pot's copy left our walk broken, no player's hit is known on it and its owner never said life 0: his still stands.
     bool BrokeAlone(const Object& o, const PropGone& g) const;
     // Then the director makes it again where its owner's is now. False: often enough, or no copy of the director's.
     bool RemakeProp(const Object& o, std::uint64_t now_us);
