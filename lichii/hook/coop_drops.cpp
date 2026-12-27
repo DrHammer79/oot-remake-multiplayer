@@ -133,6 +133,13 @@ void Sync::Reset(bool keep_unloaded) {
         ForgetUnloaded();
     } else if (!scene_.empty()) {
         unloaded_scene_ = scene_;
+        // The ones still lying here too: one that unloads while the line is down is that drop when it is listed again.
+        // (Not a copy the director still holds: it goes with the session.)
+        for (const auto& [id, d] : drops_) {
+            if (d.address != 0 && d.key == 0 && unloaded_.size() < kMaxUnloaded) {
+                unloaded_[d.address] = {id, d.name, d.position};
+            }
+        }
     }
     scene_.clear();
     first_walk_ = true;
