@@ -5028,9 +5028,8 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         std::uint32_t replay_taken = CoopHitReplay::kNoId;
         const auto taken_copy = CoopHitReplay::ReadTakenCopy(a, CoopRuntimeRead);
         if (taken_copy) {
-            replay_taken = CoopObjects::ReplayStepRan(a, *taken_copy);
-            CoopObjects::ReplayStepList(  // fix-boss-core-hookshot-0152
-                a, replay_taken, [](std::uint64_t at, void* out, std::size_t n) { return CoopRuntime::Read(at, out, n); },
+            replay_taken = CoopObjects::ReplayStepRan(
+                a, *taken_copy, [](std::uint64_t at, void* out, std::size_t n) { return CoopRuntime::Read(at, out, n); },
                 [](std::uint64_t at, const void* in, std::size_t n) { return CoopRuntime::Write(at, in, n); });
         }
         // design-rogue-item-upgrades-0144 P4 (U2): a hit the game counts 0 (our hook's tip, a nut's flash, an enemy's
