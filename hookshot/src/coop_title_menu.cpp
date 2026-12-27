@@ -508,6 +508,8 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini, b
         o.steam = !v || Trim(*v).empty() ? 0 : Off(std::string(Trim(*v))) ? 2 : 1;
     }
     o.upnp = !Off(IniGet(options_ini, "upnp"));
+    o.server_allow = Trim(IniGet(options_ini, "server_allow").value_or(""));
+    o.server_bind = Trim(IniGet(options_ini, "server_bind").value_or(""));
     if (const auto v = IniGet(options_ini, "server_password"); v && PasswordOk(*v)) {
         o.password = *v;
     }
@@ -1261,6 +1263,10 @@ std::vector<std::string> PlainStatus(const HostView& v) {
         return {"Co-op could not start.", "Check that this PC is online, then try again. If it keeps failing, restart the game."};
     case HOS_COOP_PROBLEM_BAD_NAME:
         return {"Your name is too long.", "Pick a shorter one in Multiplayer, Settings, You."};
+    case HOS_COOP_PROBLEM_BAD_ACCESS:
+        return {"Not hosted: a line in coop-options.ini is wrong.", "Fix server_allow or server_bind there, then Host again."};
+    case HOS_COOP_PROBLEM_ACCESS_KIND:
+        return {"Not hosted: server_allow or server_bind is set.", "Host a private game, or remove those lines."};
     default:
         break;
     }

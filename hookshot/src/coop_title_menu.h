@@ -182,6 +182,8 @@ struct Options {
     // line: nothing of Steam starts until the player says yes), 1 on, 2 off.
     int steam = 0;
     bool upnp = true;              // upnp (the host's router forward)
+    std::string server_allow;      // server_allow and server_bind (the host's), as written: CoopHostMenu checks them;
+    std::string server_bind;       // read only
     std::string password;          // server_password ("": a made one, kept with the room name: PasswordRoom)
     bool debug_panel = false;      // LICHII_COOP_DEBUG_PANEL
     bool cheats = false;           // LICHII_COOP_CHEATS

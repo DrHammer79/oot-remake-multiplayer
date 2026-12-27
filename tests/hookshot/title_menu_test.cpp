@@ -2173,3 +2173,10 @@ TEST_CASE("title menu: a switch set before the game started is what hosting from
     CHECK(cheats);
     CHECK_FALSE(CoopTitleMenu::Options::Read("", "", false).cheats);
 }
+
+TEST_CASE("title menu: server_allow and server_bind are read from coop-options.ini for the in-game Host") {
+    const auto o = CoopTitleMenu::Options::Read("", "server_allow = 25.1.2.3, 26.0.0.0/8\nserver_bind=25.1.2.3\n");
+    CHECK(o.server_allow == "25.1.2.3, 26.0.0.0/8");
+    CHECK(o.server_bind == "25.1.2.3");
+    CHECK(CoopTitleMenu::Options::Read("", "# server_allow = 25.1.2.3\n").server_allow.empty());
+}
