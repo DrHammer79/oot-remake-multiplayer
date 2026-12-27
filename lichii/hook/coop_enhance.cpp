@@ -53,7 +53,8 @@ void Fights::Answer(const proto::EnhanceFight& m) {
     entry->second.fight = Fight{m.on, std::max<unsigned>(m.players, 1)};
 }
 
-void Fights::End(const Key& key) {
+// By value: Clear passes the key of the very entry erased here, and it is read again after.
+void Fights::End(Key key) {
     if (fights_.erase(key) != 0) out_.push_back({key.kind, key.id, proto::EnhanceState::over, false, 0});
 }
 

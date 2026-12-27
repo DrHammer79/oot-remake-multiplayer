@@ -50,7 +50,7 @@ public:
     Fight Ask(const Key& key, unsigned players, bool open = false);
     void Hurt(const Key& key);   // it lost its first life (as often as wanted; a fight not asked for: nothing)
     void Answer(const coop::protocol::EnhanceFight& m);   // (one we no longer wait for, or a later one but the turn to on: ignored)
-    void End(const Key& key);
+    void End(Key key);
     void Clear(bool tell);   // our Link left the scene (the server is told), or a new session
     // Our Link's scene, each frame; none while a game loads. Another scene ends the fights at once. None ends them
     // after kNoSceneFrames in a row, once: that is a load (Try Again into the same scene asks anew).
