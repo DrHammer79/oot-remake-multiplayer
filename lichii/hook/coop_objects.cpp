@@ -215,6 +215,7 @@
 #include "coop_switch_look.h"
 #include "coop_torch_flame.h"
 #include "coop_arm_cut.h"
+#include "coop_torch_look.h"
 #include "coop_obstacle_end.h"
 #include "coop_time_block.h"
 #include "coop_live_events.h"
@@ -4574,6 +4575,12 @@ public:
                                       std::uint64_t now_ms) {
                                        return CoopTorchFlame::TheFlame().Step(guest, after_call, result, now_ms);
                                    });
+                // timed-torch-seen: another player's torch that ours may not hold: its flame as a picture.
+                CoopSvc::AddCaller(CoopCallerOrders::kTorchLook,
+                                   [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
+                                      std::uint64_t now_ms) {
+                                       return CoopTorchLook::TheLook().Step(guest, after_call, result, now_ms);
+                                   });
                 // switch-look: another player's pressed switch looks pressed here, by its own AI.
                 CoopSvc::AddCaller(CoopCallerOrders::kSwitchLook,
                                    [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
@@ -5675,6 +5682,12 @@ public:
                                    "(fix-rock-midair-0140)", w.address, NameOf(w.address), w.life);
                 }
                 return true;
+            });
+            // design-sync-all-0152 S6: an owner's life 0 for a pot or a crate waits for that player's shown time, as
+            // its break does (WorldSync::HoldsBreak): written on arrival, it broke before the swing was seen.
+            std::erase_if(writes, [&](const LifeWrite& w) {
+                return w.life <= 0 && w.hurt == 0 && !w.heal && !w.test_kill && !w.stun &&
+                       world_.HoldsBreak(w.address, sync_.OwnerOf(w.address).value_or(0), server_now_us);
             });
             world_.Tick(*scene, self, server_now_us, seen, player_, world);
             if (CoopDrops::OwnerRollOn() || child_slots_) {
@@ -7208,8 +7221,14 @@ private:
             }
             if (torch_flame_on_) {  // sync-holes p6
                 auto& flame = CoopTorchFlame::TheFlame();
-                flame.Want(CoopSwitchShare::TheSharer().TakeFlames(), main_, SteadyNowMs());
+                const auto held = CoopSwitchShare::TheSharer().TakeFlames();
+                flame.Want(held, main_, SteadyNowMs());
                 for (const auto& line : flame.TakeNotes()) {
+                    LOG_INFO(Core, "coop: {}", line);
+                }
+                auto& look = CoopTorchLook::TheLook();  // timed-torch-seen
+                look.Want(CoopSwitchShare::TheSharer().TakeTorchLooks(), held, main_, SteadyNowMs());
+                for (const auto& line : look.TakeNotes()) {
                     LOG_INFO(Core, "coop: {}", line);
                 }
             }
@@ -8200,7 +8219,7 @@ private:
             if (fresh_node) {
                 float best = 0.0f;
                 for (const CoopRoomObjects::Placement& p : CoopRoomObjects::Placements()) {
-                    if (p.scene != scene || p.name != s.owner_name) {
+                    if (!CoopRoomObjects::InScene(p.scene, scene) || p.name != s.owner_name) {
                         continue;
                     }
                     const float dx = at[0] - p.place[0];
@@ -12951,6 +12970,7 @@ private:
             CoopBossNative::TheTable().NoteOwnHit(a, false, true);
         }
         std::vector<u64> removes = sync_.Removes();
+        std::erase_if(removes, [this](u64 a) { return world_.BreakShownLater(a); });  // S6: it breaks first
         for (const u64 a : horde_.Removes()) {
             removes.push_back(a);  // difficulty: night horde beside a roll the spawner took away
         }
@@ -13981,7 +14001,7 @@ std::uint64_t HeldPiece(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint
     return SlotPiece(guest, actor, slot);
 }
 
-std::optional<LinkLifeWords> FindOurLinkLife(Core::System& system, std::uint64_t main) {
+std::optional<std::uint64_t> FindOurLinkActor(Core::System& system, std::uint64_t main) {
     if (main == 0) {
         return std::nullopt;
     }
@@ -13992,19 +14012,27 @@ std::optional<LinkLifeWords> FindOurLinkLife(Core::System& system, std::uint64_t
     }
     for (const u64 a : actors) {
         const std::string name = r.Name(a);
-        if (name != "Player_Child" && name != "Player_Adult") {
-            continue;
+        if (name == "Player_Child" || name == "Player_Adult") {
+            return a;
         }
-        const auto table = r.Ptr(a + kActorComponents);
-        const auto life = table ? r.Ptr(*table + kComponentLife) : std::nullopt;
-        const auto value = life ? r.Ptr(*life + kLifeValue) : std::nullopt;
-        const auto max = life ? r.Ptr(*life + kLifeMax) : std::nullopt;
-        if (!value || !max) {
-            return std::nullopt;   // (our Link, with no Life component yet)
-        }
-        return LinkLifeWords{*value + 8, *max + 8};   // (the words the walk reads: LifeValue's +8)
     }
     return std::nullopt;
+}
+
+std::optional<LinkLifeWords> FindOurLinkLife(Core::System& system, std::uint64_t main) {
+    const auto link = FindOurLinkActor(system, main);
+    if (!link) {
+        return std::nullopt;
+    }
+    Reader r(system.ApplicationMemory());
+    const auto table = r.Ptr(*link + kActorComponents);
+    const auto life = table ? r.Ptr(*table + kComponentLife) : std::nullopt;
+    const auto value = life ? r.Ptr(*life + kLifeValue) : std::nullopt;
+    const auto max = life ? r.Ptr(*life + kLifeMax) : std::nullopt;
+    if (!value || !max) {
+        return std::nullopt;   // (our Link, with no Life component yet)
+    }
+    return LinkLifeWords{*value + 8, *max + 8};   // (the words the walk reads: LifeValue's +8)
 }
 
 std::optional<std::uint64_t> FindOurLinkMagic(Core::System& system, std::uint64_t main) {
