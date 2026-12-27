@@ -202,7 +202,8 @@ struct Request {
                       kToTitle,       // guest-leave-to-title-0153: the Title screen row
                       // design-ingame-bug-report-0153: the Report a problem page opened; its Send (report_draft()); its
                       // Cancel (the draft is empty by then; `text` "close": the key had opened it, the window closes)
-                      kReportOpen, kReportSend, kReportCancel
+                      kReportOpen, kReportSend, kReportCancel,
+                      kTrialWeek      // This week's Trial (coop_rogue_week.h): start it
     };
     Kind kind = Kind::kHost;
     std::string text;
@@ -336,6 +337,10 @@ struct Session {
         };
         std::vector<Feat> feats = {};
         std::uint8_t kit = 0;         // design-trial-hero-kits-0153: our own kit in this run (coop_rogue_kits.h)
+        bool weekly = false;          // This week's Trial (CoopRogueModule::MenuTrial has the four)
+        std::string week_arena = {};
+        std::string week_problem = {};
+        int week_wave = 0;
         bool operator==(const Trial&) const = default;
     };
     Trial trial;
@@ -713,6 +718,7 @@ private:
         // design-rogue-core P1b: Game modes' Trial of Courage row and its page's rows
         kOpenTrial, kTrialArena, kTrialKit, kTrialShrines, kTrialStart, kTrialEnd, kTrialInfo, kTrialAgain, kTrialBack,
         kTrialLeave, kTrialRejoin,   // design-trial-guest-page-0145 P2: a guest's rows
+        kTrialWeek,   // This week's Trial: start it
         kOpenTrialFeats, kTrialFeatsPage,   // design-trial-feats-0153: the Trial page's last row, its page's Page row
         kTrialFeatRewards,                  // ... and its Feat rewards row
         kSteam,   // steam-opt-in-0151: Settings' Use Steam row, and the question page that asks it first
