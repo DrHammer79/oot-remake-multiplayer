@@ -99,6 +99,15 @@ TEST_CASE("heroes villains setup: the hv setup line and the preflight lines") {
     CHECK(CoopHvSetup::NewFails(&first, next, name).empty());  // only what turned red
     CHECK(CoopHvSetup::OwnLines(next, 2) == std::vector<std::string>{"Your mods differ: open the Mods tab"});
     CHECK(CoopHvSetup::OwnLines(next, 1).empty());
+    // The banner: nothing in the middle of the game; on the setup page or for a Start each line once until it passes.
+    std::vector<std::string> told;
+    CHECK(CoopHvSetup::LinesToTell(next, 2, false, told).empty());
+    CHECK(told.empty());
+    CHECK(CoopHvSetup::LinesToTell(next, 2, true, told) ==
+          std::vector<std::string>{"Your game is not ready for Heroes vs Villains.", "Your mods differ: open the Mods tab"});
+    CHECK(CoopHvSetup::LinesToTell(next, 2, true, told).empty());
+    CHECK(CoopHvSetup::LinesToTell(proto::HvPreflight{0, {{1, 0}, {2, 0}}}, 2, false, told).empty());
+    CHECK(told.empty());   // (passed: said again when it fails again)
     // Spirit and kinds missing are one line for the player: run Update.
     CHECK(CoopHvSetup::OwnLines(proto::HvPreflight{0, {{2, proto::kHvCheckNoSpirit | proto::kHvCheckKinds}}}, 2).size() == 1);
 }
