@@ -8,6 +8,7 @@
 
 #include "coop_form_swap_screen.h"   // (the game's pane calls, as the form swap and pick screens make them)
 #include "coop_i18n.h"
+#include "coop_pane_alpha.h"
 #include "coop_native_icon.h"        // (Phase 1 icons: the game's own picture object)
 #include "coop_party_hud.h"          // (MovePane, a pane's matrix and place)
 
@@ -402,6 +403,9 @@ void Icons::Step(nui::Game& game, std::uint64_t layout, const SlotList& list, st
             show(o.part, on);
             o.on = on;
         }
+        if (o.on) {   // (A277: shown while the HUD still faded in; a hidden one costs a read)
+            for (const std::uint64_t pane : {o.part, o.picture, o.count_node}) CoopPaneAlpha::Refresh(game, game.At(0), pane);
+        }
     }
 }
 
@@ -538,6 +542,7 @@ void Bar::Step(nui::Game& game, std::uint64_t layout, std::uint32_t xp, std::uin
         Find(game);
     }
     if (dead_) return;
+    if (shown_) CoopPaneAlpha::Refresh(game, game.At(0), pane_);   // (A277: shown while the HUD still faded in)
     const float frame = BarFrame(xp, need, fill_.last);
     if (had_ && std::fabs(*had_ - frame) < 0.01f) return;
     if (!game.CallFloat(game.At(addr::kAnimStopAt), fill_.anim, frame)) {
@@ -722,6 +727,7 @@ void TextScreen::Step(nui::Game& game, std::uint64_t screen, const std::optional
         if (pane_[i] == 0 || set_[i] == (*texts)[i]) continue;
         if (Set(game, i, (*texts)[i], now_ms)) set_[i] = (*texts)[i];
     }
+    for (const std::uint64_t back : back_) CoopPaneAlpha::Refresh(game, game.At(0), back);   // (A277; a hidden one: a read)
     if (opening) {
         if (!UpOrAsked(game, screen) && !CallSlot(game, screen, nui::addr::kSlotOpen, mode_)) {
             Say("open failed");
