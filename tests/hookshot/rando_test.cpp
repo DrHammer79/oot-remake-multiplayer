@@ -156,6 +156,12 @@ bool On(const CoopMods::Loader& loader, const std::string& name) {
     return false;
 }
 
+// The page's "Generate seed" with the stored rows as its draft.
+void Press(CoopMods::Loader& loader, Rando& rando, const std::string& seed = {}) {
+    REQUIRE(rando.Make({loader.Value(kId, "preset"), loader.Value(kId, "settings"), seed}));
+    rando.Wait();
+}
+
 }  // namespace
 
 TEST_CASE("rando: the control mod's mod.json is valid, with the seed and preset shared") {
@@ -339,7 +345,7 @@ TEST_CASE("rando: switched on, a seed is made, built once and switched on first,
     rando.Start();
     CHECK(fs::exists(w.mods / kFolder / CoopMods::kManifestFile));
     w.Settings(loader);
-    REQUIRE(loader.Set(kFolder, "on", "1"));
+    Press(loader, rando);
     rando.Wait();
     const std::string seed = loader.Value(kId, "seed");
     CHECK(seed == NewSeed(123456789));
@@ -383,7 +389,7 @@ TEST_CASE("rando: the seed is built beside every other mod's size table, the pup
     Rando rando(loader, w.Hooks());
     rando.Start();
     w.Settings(loader);
-    REQUIRE(loader.Set(kFolder, "on", "1"));
+    Press(loader, rando);
     rando.Wait();
     REQUIRE(w.runs.size() == 2);
     CHECK(w.staged == std::vector<std::string>{"aa", "puppet"});
@@ -403,6 +409,7 @@ TEST_CASE("rando: a failed build leaves no stage and no seed folder") {
     Rando rando(loader, w.Hooks());
     rando.Start();
     w.Settings(loader);
+    REQUIRE(loader.Set(kFolder, "seed", "STORED1"));
     REQUIRE(loader.Set(kFolder, "on", "1"));
     rando.Wait();
     REQUIRE(w.runs.size() == 2);
@@ -585,6 +592,7 @@ TEST_CASE("rando: without OOTRR or the game folder it says what to set") {
     Rando rando(loader, w.Hooks());
     rando.Start();
     REQUIRE(loader.Set(kFolder, "ootrr", CoopMods::ToUtf8(w.base / "missing.exe")));
+    REQUIRE(loader.Set(kFolder, "seed", "STORED1"));
     REQUIRE(loader.Set(kFolder, "on", "1"));
     rando.Wait();
     CHECK(rando.Status().find("OOTRR not found at") != std::string::npos);
@@ -760,9 +768,9 @@ TEST_CASE("rando: switching it on or off says to restart, in the chat and in the
     Rando rando(loader, std::move(hooks));
     rando.Start();
     w.Settings(loader);
-    REQUIRE(loader.Set(kFolder, "on", "1"));
+    Press(loader, rando);
     rando.Wait();
-    CHECK(rando.TakeLines() == std::vector<std::string>{SwitchLine(true), ReadyLine(loader.Value(kId, "seed"))});
+    CHECK(rando.TakeLines() == std::vector<std::string>{ReadyLine(loader.Value(kId, "seed"))});
     CHECK_FALSE(for_host.load());   // (row 281: our own switch, alone: no rejoin after the restart)
     CHECK(SwitchLine(true).find("until this chat says the seed is ready") != std::string::npos);
     const auto why = loader.RestartNeeded().why;
@@ -852,7 +860,7 @@ TEST_CASE("rando: row 359 - a preset taken back leaves no restart, alone and as 
             Rando rando(loader, w.Hooks());
             rando.Start();
             w.Settings(loader);
-            REQUIRE(loader.Set(kFolder, "on", "1"));
+            Press(loader, rando);
             rando.Wait();
             seed = loader.Value(kId, "seed");
         }
@@ -1200,6 +1208,7 @@ TEST_CASE("rando: without the kit's OOTRR or game files it says what to do") {
     loader.Start();
     Rando rando(loader, w.Hooks());
     rando.Start();
+    REQUIRE(loader.Set(kFolder, "seed", "STORED1"));
     REQUIRE(loader.Set(kFolder, "on", "1"));
     rando.Wait();
     CHECK(rando.Status().find("run Update.bat") != std::string::npos);
@@ -1235,6 +1244,7 @@ TEST_CASE("rando: game files of another version than 1.1.1 say what to do") {
     Rando rando(loader, w.Hooks());
     rando.Start();
     w.Settings(loader);
+    REQUIRE(loader.Set(kFolder, "seed", "STORED1"));
     REQUIRE(loader.Set(kFolder, "on", "1"));
     rando.Wait();
     CHECK(rando.Status().find("not version 1.1.1") != std::string::npos);
@@ -1699,6 +1709,7 @@ TEST_CASE("rando: a build ended by the game's close is no failure, and the next 
             Rando rando(loader, hooks);
             rando.Start();
             w.Settings(loader);
+            REQUIRE(loader.Set(kFolder, "seed", "STORED1"));
             REQUIRE(loader.Set(kFolder, "on", "1"));
             rando.Wait();
             folder = FolderFor(loader.Value(kId, "seed"), "default");
@@ -2012,6 +2023,7 @@ TEST_CASE("rando: a host's failed build is said in its own chat") {
     Rando rando(loader, w.Hooks());
     rando.Start();
     REQUIRE(loader.Set(kFolder, "ootrr", CoopMods::ToUtf8(w.base / "missing.exe")));
+    REQUIRE(loader.Set(kFolder, "seed", "STORED1"));
     REQUIRE(loader.Set(kFolder, "on", "1"));
     rando.Wait();
     const auto lines = rando.TakeLines();
@@ -3711,7 +3723,7 @@ TEST_CASE("rando: row 470 - a joined guest keeps the seed its run plays, the con
         Rando rando(loader, w.Hooks());
         rando.Start();
         w.Settings(loader);
-        REQUIRE(loader.Set(kFolder, "on", "1"));
+        Press(loader, rando);
         rando.Wait();
         seed = loader.Value(kId, "seed");
     }
@@ -4197,3 +4209,141 @@ TEST_CASE("rando: a seed folder held open by another program names the held file
     CHECK(b.status.find("exit 0") == std::string::npos);
 }
 #endif
+
+TEST_CASE("rando: nothing is made, stored or sent before Generate, and then once") {
+    World w;
+    CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+    loader.Start();
+    Rando rando(loader, w.Hooks());
+    rando.Start();
+    w.Settings(loader);
+    CHECK(rando.State().kind == State::Kind::none);
+    REQUIRE(loader.Set(kFolder, "on", "1"));   // (a switch with no seed: nothing to make)
+    REQUIRE(loader.Set(kFolder, "on", "0"));
+    rando.Wait();
+    CHECK(w.runs.empty());
+    CHECK(loader.Value(kId, "seed").empty());
+
+    std::atomic<int> told{0};
+    loader.OnSetting([&](const std::string& id, const std::string&, const std::string&) {
+        if (id == kId) ++told;
+    });
+    std::string why;
+    CHECK_FALSE(rando.Make({"default", "hello there", ""}, &why));
+    CHECK(why.find("settings string") != std::string::npos);
+    CHECK_FALSE(rando.Make({"no-such-preset", "", ""}, &why));
+    CHECK(told == 0);
+    CHECK(w.runs.empty());
+    REQUIRE(rando.Make({"easy", "", " KOKIRI "}, &why));
+    rando.Wait();
+    CHECK(told == 1);
+    CHECK(w.runs.size() == 2);
+    CHECK(loader.Value(kId, "seed") == "KOKIRI");
+    CHECK(loader.Value(kId, "preset") == "easy");
+    CHECK(loader.Value(kId, "on") == "1");
+    CHECK(On(loader, FolderFor("KOKIRI", "easy")));
+    State s = rando.State();
+    CHECK(s.kind == State::Kind::ready);
+    CHECK(s.seed == "KOKIRI");
+    CHECK(s.preset == "easy");
+    // The same again: it is there.
+    REQUIRE(rando.Make({"easy", "", "KOKIRI"}));
+    rando.Wait();
+    CHECK(w.runs.size() == 2);
+    // Another one: the first goes off, its folder stays.
+    REQUIRE(rando.Make({"default", "", "SARIA"}));
+    rando.Wait();
+    CHECK(On(loader, FolderFor("SARIA", "default")));
+    CHECK_FALSE(On(loader, FolderFor("KOKIRI", "easy")));
+    CHECK(fs::exists(w.mods / FolderFor("KOKIRI", "easy")));
+    REQUIRE(loader.Set(kFolder, "on", "0"));
+    rando.Wait();
+    CHECK(rando.State().kind == State::Kind::off);
+}
+
+TEST_CASE("rando: a failed, cancelled or cut off Generate leaves the settings and the seed before it") {
+    for (const std::string how : {"generate fails", "build fails", "cancel", "close"}) {
+        CAPTURE(how);
+        World w;
+        CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+        loader.Start();
+        auto hooks = w.Hooks();
+        std::atomic<bool> hold{false};
+        hooks.run = [&hold, run = hooks.run, cancel = hooks.cancel](const fs::path& p, const std::vector<std::string>& a,
+                                                                    const fs::path& log) {
+            while (hold && !cancel->load()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            return cancel->load() ? kStopped : run(p, a, log);
+        };
+        Rando rando(loader, hooks);
+        rando.Start();
+        w.Settings(loader);
+        Press(loader, rando, "OLD1");
+        const std::string store = Get(w.mods / CoopMods::kSettingsFile);
+        rando.TakeLines();
+        CHECK_FALSE(rando.Cancel());   // (nothing is being made)
+        if (how == "generate fails") w.fail_at = 2;
+        if (how == "build fails") w.fail_at = 3;
+        if (how == "close") w.stop_at = 3;
+        hold = how == "cancel";
+        REQUIRE(rando.Make({"keysanity", "", "NEW2"}));
+        if (how == "cancel") {
+            std::string why;
+            CHECK_FALSE(rando.Make({"easy", "", "NEW3"}, &why));   // (two presses)
+            CHECK(rando.State().kind == State::Kind::making);
+            CHECK(rando.State().seed == "NEW2");
+            CHECK(rando.Cancel());
+        }
+        rando.Wait();
+        hold = false;
+        CHECK(Get(w.mods / CoopMods::kSettingsFile) == store);
+        CHECK(On(loader, FolderFor("OLD1", "default")));
+        CHECK_FALSE(fs::exists(w.mods / FolderFor("NEW2", "keysanity")));
+        CHECK_FALSE(fs::exists(w.mods / kFolder / "_seed-build"));
+        CHECK_FALSE(rando.Building());
+        const State s = rando.State();
+        if (how == "generate fails" || how == "build fails") {
+            CHECK(s.kind == State::Kind::failed);
+            CHECK(s.reason.find("OOTRR could not") != std::string::npos);
+            // Try again works, and the failure is gone.
+            w.fail_at = -1;
+            REQUIRE(rando.Make({"keysanity", "", "NEW2"}));
+            rando.Wait();
+            CHECK(rando.State().kind == State::Kind::ready);
+        } else {
+            CHECK(s.kind == State::Kind::ready);
+            CHECK(s.seed == "OLD1");
+        }
+        if (how == "cancel") {
+            CHECK(rando.TakeLines().empty());
+            REQUIRE(rando.Make({"easy", "", "NEW3"}));   // (a later one is not stopped by it)
+            rando.Wait();
+            CHECK(rando.State().seed == "NEW3");
+        }
+    }
+}
+
+TEST_CASE("rando: the page's state") {
+    using Kind = State::Kind;
+    const auto kind = [](const StateIn& in) { return StateFrom(in).kind; };
+    StateIn in;
+    CHECK(kind(in) == Kind::none);
+    in.seed = "A";
+    in.on = in.built = true;
+    CHECK(kind(in) == Kind::ready);
+    in.plays = in.plays_any = true;
+    CHECK(kind(in) == Kind::playing);
+    in.on = false;
+    CHECK(kind(in) == Kind::turning_off);
+    in.plays = in.plays_any = false;
+    CHECK(kind(in) == Kind::off);
+    in.hand = "OOTRR-X";
+    CHECK(kind(in) == Kind::hand);
+    in.failed = "why";
+    CHECK(kind(in) == Kind::failed);
+    in.guest = true;
+    CHECK(kind(in) == Kind::guest_none);
+    in.on = true;
+    CHECK(kind(in) == Kind::guest);
+    in.making = true;
+    CHECK(kind(in) == Kind::making);
+}
