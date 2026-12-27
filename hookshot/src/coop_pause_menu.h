@@ -454,6 +454,9 @@ public:
     // Host, Join and Co-op Settings rows): Host hosts at once when no session
     // runs. kMain: the first page.
     void Open(Page page);
+    // The same with the session as it is now: it is not read while no page shows, and Open picks the page from it (the
+    // title's Join: the list of games, or Your game's rows). True when that differed from the menu's last one.
+    bool Open(Page page, Session now);
 
     // One press; false when nothing took it (a Back on the first page: the
     // caller closes the whole menu). A request may be waiting after it.

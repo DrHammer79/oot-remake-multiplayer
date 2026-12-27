@@ -2514,6 +2514,14 @@ void Menu::Open(Page page) {
     }
 }
 
+bool Menu::Open(Page page, Session now) {
+    const bool was = InSession();
+    SetSession(std::move(now));
+    const bool changed = InSession() != was;
+    Open(page);
+    return changed;
+}
+
 void Menu::SetSession(Session session) {
     if (session == session_) {
         return;
