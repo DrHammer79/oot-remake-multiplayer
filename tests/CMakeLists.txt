@@ -275,6 +275,7 @@ add_executable(coop_tests
   lichii/boss_rings_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_rings.cpp
   lichii/boss_pieces_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_pieces.cpp
   lichii/friend_frees_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_friend_frees.cpp
+  lichii/wolfos_pack_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_wolfos_pack.cpp
   lichii/party_wait_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_party_wait.cpp
   lichii/pvp_test.cpp
   lichii/pvp_native_test.cpp

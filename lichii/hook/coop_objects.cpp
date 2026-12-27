@@ -245,6 +245,7 @@
 #include "coop_world_snapshot.h"
 #include "coop_enhance_game.h"
 #include "coop_friend_frees.h"
+#include "coop_wolfos_pack.h"
 #include "coop_core_switches.h"
 #include "coop_copy_awake.h"  // design-enemy-copy-awake-0145 phase 1: the hold rule (log only)
 #include "coop_xlink_feed.h"  // fix-king-dodongo-inhale-fx-0152: a copy's own animation effects and sounds
@@ -4224,6 +4225,7 @@ public:
                 }
                 sync_.Reset();
                 ForgetFrees();
+                ForgetWolfos();
                 CoopCopyDelay::Instance().Reset();  // build-sync-enemies-0144 P3: the next session learns its own
                 CoopBossBones::Reset();
                 digest_.Reset();
@@ -5671,6 +5673,7 @@ public:
             CoopSpawn::TheDirector().SetEnemies(main_, std::move(enemies));
         }
         FriendFrees(r, server_now_us, seen);
+        PlanWolfos(self, server_now_us, seen);
         for (const auto& note : sync_.TakeNotes()) {
             if (note.starts_with("seen: ")) {
                 LOG_INFO(Core, "coop: {}", note);  // a proof line (coop_seen.h)
@@ -7089,6 +7092,7 @@ private:
 #endif
             sync_.Reset();
             ForgetFrees();
+            ForgetWolfos();
             digest_.Reset();
             world_.Reset();
             ForgetGold();  // issue 89: a new game process, its own keys
@@ -11075,6 +11079,60 @@ private:
         CoopFriendFrees::TheRescue().Reset();
     }
     u64 frees_fight_ = 0;  // as CoopEnhance knows it
+
+    // Wolfos in a multiplayer fight (coop_wolfos_pack.h): the pack this game runs, by its first one's id, and our Link,
+    // whom it fights. The values are asked for once a second player is near.
+    void PlanWolfos(std::uint8_t self, u64 server_now_us, const std::vector<Seen>& seen) {
+        namespace W = CoopWolfosPack;
+        std::vector<W::Wolf> wolves;
+        std::size_t near = 0;
+        for (const Seen& s : seen) {
+            if (!W::Is(s.name) || !s.life || s.bsa_component == 0 ||
+                sync_.OwnerOf(s.address).value_or(0) != self) {
+                continue;
+            }
+            const auto id = sync_.IdOf(s.address);
+            if (id && s.life->life <= 0 && (id->value ^ (u64{id->maker} << 56)) != W::ThePack().Howler()) {
+                continue;  // (a dead one counts only as the howler: it was hit)
+            }
+            const W::Point at{s.position[0], s.position[1], s.position[2]};
+            if (!id || (!wolves.empty() && std::hypot(at[0] - wolves[0].at[0], at[2] - wolves[0].at[2]) >
+                                               CoopObjects::kPackReach)) {
+                continue;
+            }
+            wolves.push_back({id->value ^ (u64{id->maker} << 56), s.bsa_component, at, s.life->life,
+                              s.attacking.value_or(true), s.animation && s.animation->name == W::kHowl});
+            near = std::max<std::size_t>(near, sync_.PlayersNear(s.position, server_now_us));
+        }
+        if (wolves.empty()) {
+            ForgetWolfos();
+            return;
+        }
+        if (wolfos_fight_ == 0 && near >= 2 && wolves.size() >= 2) {
+            wolfos_fight_ = wolves[0].id;
+        }
+        const bool on = wolfos_fight_ != 0 && near >= 2 &&
+                        CoopEnhance::ForFight({CoopEnhance::Kind::enemy, wolfos_fight_}, static_cast<unsigned>(near)).on;
+        std::optional<W::Point> link;
+        if (player_ && CoopDbno::OurState() == CoopDbno::State::up) {
+            link = W::Point{(*player_)[0], (*player_)[1], (*player_)[2]};
+        }
+        W::Pack& pack = W::ThePack();
+        pack.Walk(on, wolves, link, SteadyNowMs());
+        const auto howler = pack.Howler(), jumper = pack.Jumper();
+        for (W::Said said = pack.Take(); said != W::Said::none; said = pack.Take()) {
+            LOG_INFO(Core, "coop: wolfos: {} (pack of {}, {} players near, howler {:016x}, jumper {:016x})",
+                     W::SaidName(said), wolves.size(), near, howler, jumper);
+        }
+    }
+    // No pack here, or the session or the scene's objects are gone.
+    void ForgetWolfos() {
+        if (wolfos_fight_ != 0) {
+            CoopEnhance::End({CoopEnhance::Kind::enemy, std::exchange(wolfos_fight_, 0)});
+        }
+        CoopWolfosPack::ThePack().Walk(false, {}, std::nullopt, SteadyNowMs());
+    }
+    u64 wolfos_fight_ = 0;  // the pack's fight as CoopEnhance knows it
 
     // Difficulty (coop_difficulty.h Horde): more night Stalchild beside the
     // rolls this game keeps and shares, the more players stand near each.
