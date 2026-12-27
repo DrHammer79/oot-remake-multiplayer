@@ -1277,7 +1277,9 @@ speed along the vec3 `Twinrova_FireBullet_InitDir` of the shoot params' overwrit
 turning the vector does nothing and turning that value steers it. `Table::SetAim` turns it from where the bullet is to
 our own Link (1 m up), its length kept, in all three ways a shoot is made here: the owner's own call, a copy's own AI's
 call, and ours from the owner's list. The owner's body for the copies is read first, so the wire carries her own way.
-On when our Link is up and another living player is within 40 m of her (Heroes vs Villains: villains never count).
+On when our Link is up and another living player is within 40 m of her (Heroes vs Villains: villains never count), by the
+place they send: she is not steered, so FIGHT KEEP does not keep their body in place while they hold the shield up. The
+log says `a shot for every player: yes` or `no` with each player's reason when it changes.
 Alone, or down: as the owner shot it. The bullet asks the shield that guarded it, so a catch or a guard break is each
 game's own. Its speed still goes by the distance to her target. `LICHII_COOP_TWINROVA_EACH_SHOT=0` turns it off. With
 `LICHII_COOP_TWINROVA_MAX_TURN=degrees` a shot that would turn farther (a Link behind her) keeps the owner's way (off by

@@ -3021,29 +3021,45 @@ CoopFresh::Stamp& TheLinkActorAt() {
     static CoopFresh::Stamp ms;
     return ms;
 }
-// feat/twinrova-phase2-shots: her shots in this game go at our own Link: we are up and on the heroes' side, and another
-// such player is in the room (kAreaM of her). Alone, or offline: never.
-bool ShotsForEach(const coop::protocol::Vec3& boss_at) {
-    if (CoopDbno::OurState() != CoopDbno::State::up || TheLinkActorAt().Old(SteadyNowMs(), 1500)) {
-        return false;
-    }
+// feat/twinrova-phase2-shots: her shots in this game go at our own Link (CoopBossAim::ShotsForEach has the rule). `places`:
+// the other players' sent places in our scene. Alone, or offline: never.
+bool ShotsForEach(const std::optional<coop::protocol::Vec3>& boss_at,
+                  const std::map<u8, coop::protocol::Vec3>& places) {
     const bool sides = CoopHvMode::InForce().on;
-    if (sides && CoopHvSideGame::MySide() == coop::protocol::HvSide::villain) {
-        return false;
-    }
+    const std::string_view ours =
+        CoopDbno::OurState() != CoopDbno::State::up       ? "down"
+        : TheLinkActorAt().Old(SteadyNowMs(), 1500)       ? "not read"
+        : sides && CoopHvSideGame::MySide() == coop::protocol::HvSide::villain ? "a villain"
+                                                                               : "";
     const std::uint32_t unfightable = CoopPuppet::UnfightablePlayers();  // downed or away
     const std::uint8_t self = CoopBossAim::TheBoard().Self();
+    std::vector<CoopBossAim::ShotPlayer> others;
     for (std::uint8_t p = 1; p <= coop::protocol::kMaxPlayers; ++p) {
-        if (p == self || (unfightable >> p & 1u) != 0 ||
-            (sides && CoopHvSideGame::SideOf(p) == coop::protocol::HvSide::villain)) {
+        const auto place = places.find(p);
+        const bool out = (unfightable >> p & 1u) != 0;
+        if (p == self || (place == places.end() && !out)) {
             continue;
         }
-        const auto at = CoopPuppet::FightCandidatePlace(p);
-        if (at && CoopBossAim::Distance(*at, boss_at) <= CoopBossAim::kAreaM) {
-            return true;
+        CoopBossAim::ShotPlayer o;
+        o.number = p;
+        o.downed = CoopDbno::StateOfPlayer(p) != CoopDbno::State::up;
+        o.away = out;
+        o.villain = sides && CoopHvSideGame::SideOf(p) == coop::protocol::HvSide::villain;
+        if (place != places.end()) {
+            o.place = place->second;
         }
+        if (!CoopPuppet::FightCandidatePlace(p)) {
+            o.body = CoopPuppet::FightOutWhy(p);
+        }
+        others.push_back(std::move(o));
     }
-    return false;
+    const CoopBossAim::ShotsEach each = CoopBossAim::ShotsForEach(ours, boss_at, others);
+    static std::string said;  // (the walk's thread only)
+    if (each.key != said) {
+        said = each.key;
+        LOG_INFO(Core, "coop: bosses: Twinrova: a shot for every player: {}", each.why);
+    }
+    return each.on;
 }
 // What became of her shots at our own Link, for the log: did our Mirror Shield take the last one in (its charge goes up,
 // coop/host/mirror_shield.hpp charge_of), and when was the charge let go. `shots`: Table::ShotsSeen.
@@ -5107,7 +5123,8 @@ public:
                 // feat/twinrova-phase2-shots: the fused Twinrova's shots, one for each living player.
                 for (const CoopBossNative::Boss& b : list) {
                     if (b.name == "Enemy_DungeonBoss_Twinrova") {
-                        shooter.SetAim(b.actor, TheLinkActor().load(), b.position && ShotsForEach(*b.position));
+                        shooter.SetAim(b.actor, TheLinkActor().load(),
+                                       ShotsForEach(b.position, sync_.OtherPlacesHere(share_now_us_)));
                         SayShieldTook(r, shooter.ShotsSeen());
                     }
                 }
