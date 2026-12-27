@@ -174,6 +174,7 @@ add_executable(coop_tests
   lichii/item_once_test.cpp
   lichii/colors_test.cpp
   lichii/status_test.cpp
+  lichii/form_freeze_test.cpp
   lichii/dungeon_test.cpp
   lichii/platforms_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_platforms.cpp
   lichii/counters_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_counters.cpp
@@ -438,6 +439,7 @@ add_executable(coop_tests
   lichii/pickup_share_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_pickup_share.cpp
   lichii/hv_mode_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_hv_mode.cpp
   lichii/hv_side_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_hv_side.cpp
+  lichii/hv_seek_test.cpp
   lichii/hv_setup_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_hv_setup.cpp
   lichii/hv_place_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_hv_place.cpp
   lichii/hv_spirit_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_hv_spirit.cpp

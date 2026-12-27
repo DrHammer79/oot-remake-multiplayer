@@ -69,5 +69,7 @@ void NoteFormHit(std::uint8_t player) noexcept;
 // Any thread: the enemy our form holds hidden (0: none). NEXT2-13 row 6: the form's own swing hit it where it is
 // carried (on the form's place) and killed it, which ended the possession; its Life step takes nothing while held.
 std::uint64_t HeldActor() noexcept;
+// Any thread: this actor is hidden here for a possession (our own held enemy, or our copy of another Villain's).
+bool HiddenHere(std::uint64_t actor);
 
 }  // namespace CoopHvGame

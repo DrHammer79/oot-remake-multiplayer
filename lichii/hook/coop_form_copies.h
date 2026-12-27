@@ -398,7 +398,8 @@ public:
     // time). `gave_up` gets the players given up this call (for a log line).
     std::vector<Want> Plan(const std::optional<std::string>& scene, const std::set<std::string>& pack,
                            std::uint64_t now_ms, std::vector<Want>* gave_up = nullptr,
-                           const std::set<std::uint8_t>& pvp = {});
+                           const std::set<std::uint8_t>& pvp = {},
+                           const std::set<std::uint8_t>& unseen = {});   // `unseen`: spirits not drawn here (hide and seek)
     // The game's side: whether `player`'s copy of `epoch` is on our actor list now.
     void Live(std::uint8_t player, std::uint32_t epoch, bool live, std::uint64_t now_ms = 0);
     // A3m step 1c: `player`'s new copy waits for their held Foe copy's delete (HoldDelete): its make time starts
