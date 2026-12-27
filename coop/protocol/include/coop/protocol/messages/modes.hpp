@@ -202,7 +202,7 @@ struct DbnoStatus {
   std::uint8_t reviver = 0;       // downed: who is reviving (1 to kMaxPlayers, not the player); 0 nobody
   std::uint8_t progress = 0;      // downed with a reviver: 0 to 255 of the revive; else 0
   // Protocol 26: downed: the revive hold the sender's game counts, tenths of a second (kDbnoMinReviveTenths to
-  // kDbnoMaxReviveTenths; longer than DBNO_MODE's in a boss fight); else 0. The reviver's ring runs at this pace.
+  // kDbnoMaxReviveTenths; longer than DBNO_MODE's in a boss fight); else 0. The reviver's percent runs at this pace.
   std::uint8_t hold_tenths = 0;
   bool operator==(const DbnoStatus&) const = default;
 };
