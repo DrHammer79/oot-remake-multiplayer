@@ -92,6 +92,17 @@ in a game from start to end. A report with your log helps (Report a problem).
 - Split-screen seats count as players in the arena with their PC.
 - Solo: nothing here changes a solo run.
 
+## This week's Trial
+
+The row under **Start run** (alone or as the host). It starts a run that is the same for everybody until Monday 00:00
+UTC: the same waves, elites, chests, pots and shrine times, in the week's arena (the sealed room and Ganon's Tower in
+turn, never Hyrule Field). Shrines are on whatever your Shrines row says. Each player still picks their own kit, and the
+cards offered depend on your player number and what you already picked. Difficulty settings and feat rewards are not
+levelled, so compare with friends who play alike. Your best wave of the week, for your party size, is on the row. Its
+records are kept apart (`week1` lines in `coop-trial-records.txt`); a PC whose clock is two weeks or more off the host's
+keeps none. Compare the same party size and the same version.
+Nothing is sent anywhere: there is no online ranking. **Again** after a Monday starts the new week's.
+
 ## The end
 
 - The result shows the wave, the time and the kills, and says when it is a new record. The card also counts the shrines

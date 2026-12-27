@@ -26,6 +26,7 @@
 #include "coop/host/save_transfer.hpp"
 #include "coop/protocol/os_random.hpp"
 #include "coop_background_scan.h"   // fix-menu-step-stall-0152: the story folder read for the menu's page
+#include "coop_rogue_week.h"
 #include "coop_boss.h"
 #include "coop_hook.h"
 #include "coop_hv_mode.h"
@@ -927,6 +928,12 @@ std::uint64_t NewSeed() {
     return coop::protocol::os_random_u64();
 }
 
+bool g_week_start = false;   // the Start under way is This week's Trial's (MenuStartWeek)
+std::string g_week_problem;  // ... why it cannot be pressed now
+std::uint32_t g_week_wave = 0;   // ... our best wave of this week with this party size (0: none)
+
+std::int64_t WeekNow() { return CoopRogueWeek::WeekOf(static_cast<std::int64_t>(std::time(nullptr))); }
+
 // design-rogue-field-arena F1: whether the story slot's progress.sav has reached Hyrule Field (the clock gate's two
 // flags, CoopRogueArena::FieldReached), read again only when the file was written since. A slot not read: reached
 // (the trip's own checks still hold; the field's clock may then stay pinned, logged once).
@@ -988,7 +995,7 @@ CoopBackgroundScan::Scan<StoryLook>& StoryLooks() {
 
 // design 4.4's refusals, as the game is now (P1b: the menu's Start row says the first one). `look`: the disk's part as
 // the worker last read it (the menu's page); null: read now (a Start).
-CoopRogue::StartAsk Ask(const State& s, const StoryLook* look = nullptr) {
+CoopRogue::StartAsk Ask(const State& s, bool weekly, const StoryLook* look = nullptr) {
     CoopRogue::StartAsk a;
     a.run = g_run.State();
     if (s.step != Step::idle) a.run = CoopRogue::RunState::gather;   // (a trip or a dev command under way: busy)
@@ -1005,7 +1012,7 @@ CoopRogue::StartAsk Ask(const State& s, const StoryLook* look = nullptr) {
     CoopHook::MapView v;
     a.event_fight = InGame(v) && (v.event || CoopBoss::Fighting());
     // design-rogue-field-arena F1: the field arena needs a story file that reached Hyrule Field (its clock gate)
-    a.field_arena = CoopRogueArena::RowOf(g_arena).Circle();
+    a.field_arena = !weekly && CoopRogueArena::RowOf(g_arena).Circle();   // (the week: never the field)
     if (a.field_arena && a.file) {
         a.field_reached = look != nullptr ? look->field_reached : FieldReachedOf(CoopSave::PlayedSlotDir());
     }
@@ -1022,7 +1029,7 @@ CoopRogue::StartAsk Ask(const State& s, const StoryLook* look = nullptr) {
 }
 
 void StartRun(State& s) {
-    const CoopRogue::StartAsk a = Ask(s);
+    const CoopRogue::StartAsk a = Ask(s, g_week_start);
     // (P1b guess: a randomizer seed is not read here yet; the session's seed is P1d's. Logged so a run on a seed shows.)
     Log(std::string("start asked: race ") + (a.race ? "on" : "off") + ", hv " + (a.hv ? "on" : "off") +
         ", seats " + (CoopLocalGame::HasSeats() ? std::to_string(CoopDbno::SeatsInPlay()) + " in (they play this run file with us, design P2)" : "none") + ", randomizer seed not read (guess: none)");
@@ -1036,7 +1043,7 @@ void StartRun(State& s) {
 
 // Our Start's save is in (KitSaving): the run begins, just before the trip to the title. False: refused with its line.
 bool BeginRun(State& s) {
-    const CoopRogue::StartAsk a = Ask(State{});   // (asked again: the session may have changed while the game saved)
+    const CoopRogue::StartAsk a = Ask(State{}, g_week_start);   // (asked again: the session may have changed while the game saved)
     if (const std::string why = CoopRogue::StartProblem(a); !why.empty()) {
         Abort(s, why);
         return false;
@@ -1048,7 +1055,16 @@ bool BeginRun(State& s) {
     const std::uint8_t flags = static_cast<std::uint8_t>((a.session ? 0u : CoopRogue::kFlagSoloPause) |
                                                          (CoopCoreSwitches::TrialBosses() ? CoopRogue::kFlagBosses : 0u) |
                                                          (CoopCoreSwitches::TrialArenaBoss() ? CoopRogue::kFlagArenaBoss : 0u));
-    g_run.Start(RunMs(), NewRunId(), NewSeed(), g_arena, flags);
+    if (g_week_start) {
+        // (the boss waves are fixed too, not this PC's two switches: every game of the week plans the same waves)
+        const std::int64_t week = WeekNow();
+        g_run.Start(RunMs(), NewRunId(), CoopRogueWeek::WeekSeed(week), CoopRogueWeek::WeekArena(week),
+                    static_cast<std::uint8_t>((flags & CoopRogue::kFlagSoloPause) | CoopRogue::kFlagBosses |
+                                              CoopRogue::kFlagWeekly));
+        Log("run: this week's Trial (" + CoopRogueWeek::WeekDate(week) + ")");
+    } else {
+        g_run.Start(RunMs(), NewRunId(), NewSeed(), g_arena, flags);
+    }
     CoopRogue::SetFlagsLocal(true);   // (before the trip to the title: design 3 REVIEW FIX, timing)
     NotInArena();
     g_said_state = CoopRogue::RunState::gather;
@@ -1546,9 +1562,9 @@ fs::path RecordsPath() {
 }
 
 // trial-hud-look: the result's line, a timed one too: queued behind the last fight's notices it came seconds late. A
-// line too wide for the banner leaves out "Trial of Courage: ".
-void CueResult(const std::string& result) {
-    std::string line = "Trial of Courage: " + result;
+// line too wide for the banner leaves out "Trial of Courage: " (a weekly run's: "This week's Trial: ").
+void CueResult(const std::string& result, bool weekly = false) {
+    std::string line = (weekly ? "This week's Trial: " : "Trial of Courage: ") + result;
     if (CoopNativeUi::Width(line) > CoopNativeUi::BannerWidth()) line = result;
     CoopNativeUi::CueBanner(line, CoopGameClock::NowMs() + CoopRogueHud::kResultCueMs);
 }
@@ -1577,6 +1593,12 @@ void Result(const CoopRogue::RunInfo& r) {
         std::strftime(buf, sizeof buf, "%Y-%m-%d", &tm);
         rec.date = buf;
     }
+    bool week_unknown = false;   // (this PC's clock is two weeks or more off the host's: no record, never a normal one)
+    if ((r.flags & CoopRogue::kFlagWeekly) != 0) {
+        const auto week = CoopRogueWeek::WeekOfSeed(r.seed, WeekNow());
+        if (week) rec.week = CoopRogueWeek::WeekDate(*week);
+        week_unknown = !week;
+    }
     // (design-trial-midrun-players-0152 P3: the owner gone in the countdown: no wave was fought, no record)
     if (r.wave == 0) {
         Log("result: no wave was fought: no record");
@@ -1586,7 +1608,9 @@ void Result(const CoopRogue::RunInfo& r) {
     }
     const fs::path file = RecordsPath();
     g_record = false;
-    if (!file.empty()) {
+    if (week_unknown) {
+        Log("result: " + CoopRogue::FormatRecord(rec) + " NOT written: this week's Trial of a week far from this PC's clock");
+    } else if (!file.empty()) {
         // (the feats' lines are in it too: written whole beside it and moved over, never over a file that is there and
         // cannot be read)
         const auto text = CoopRogueFeatsGame::ReadWhole(file);
@@ -1599,7 +1623,7 @@ void Result(const CoopRogue::RunInfo& r) {
     } else {
         Log("result: " + CoopRogue::FormatRecord(rec) + " (no records file: no coop-options.ini found)");
     }
-    CueResult(g_result + (g_record ? ". A new record!" : "."));
+    CueResult(g_result + (g_record ? ". A new record!" : "."), (r.flags & CoopRogue::kFlagWeekly) != 0);
     if (g_run.Orphaned()) return;   // (OwnerGone has said what comes next: nobody chooses)
     CoopHook::LocalNotice(g_run.Owner() ? "Trial of Courage: Again or Back: Game modes > Trial of Courage."
                                         : "Trial of Courage: the host chooses Again or Back.");
@@ -1611,7 +1635,12 @@ void AgainRun(State& s) {
     if (s.step != Step::idle) return Say("wait: a trip is under way.");
     if (g_base.slot_dir.empty()) return Say("Again: the story slot is not known: Back, then Start run.");
     const std::uint64_t now = NowMs();
-    if (!g_run.Again(RunMs(), NewRunId(), NewSeed())) return;
+    const bool weekly = (g_run.Now(RunMs()).flags & CoopRogue::kFlagWeekly) != 0;
+    const std::int64_t week = WeekNow();
+    if (!(weekly ? g_run.Again(RunMs(), NewRunId(), CoopRogueWeek::WeekSeed(week), CoopRogueWeek::WeekArena(week))
+                 : g_run.Again(RunMs(), NewRunId(), NewSeed()))) {
+        return;
+    }
     NotInArena();
     g_said_wave = 0;
     CoopTeleport::DropMapChange("the trial's run starts again");
@@ -1993,6 +2022,7 @@ bool OnChat(const std::string& text) {
     } else if (cmd == "time") {
         TimeCmd(arg);
     } else if (cmd == "start") {
+        g_week_start = false;
         StartRun(g_state);
     } else if (cmd == "again") {
         AgainRun(g_state);
@@ -2086,6 +2116,32 @@ void SetArena(const std::string& scene) {
 
 void StopStoryLooks() { StoryLooks().Stop(); }
 
+// Our best wave of that week with that many players (0: none). The file is read again only when it was written since,
+// or the week or the party size changed.
+static std::uint32_t WeekBest(const fs::path& file, std::int64_t week, int players) {
+    struct Look {
+        fs::path file;
+        std::optional<fs::file_time_type> when;
+        std::int64_t week = 0;
+        int players = 0;
+        bool operator==(const Look&) const = default;
+    };
+    static std::optional<Look> seen;
+    static std::uint32_t wave = 0;
+    if (file.empty()) return 0;
+    std::error_code ec;
+    const auto t = fs::last_write_time(file, ec);
+    const Look look{file, ec ? std::nullopt : std::optional<fs::file_time_type>(t), week, CoopRogue::PlayersBucket(players)};
+    if (seen == look) return wave;
+    const auto text = CoopRogueFeatsGame::ReadWhole(file);
+    if (!text) return 0;   // (there, not readable now: asked again at the next look)
+    const auto best = CoopRogue::BestOfWeek(*text, CoopRogueWeek::WeekDate(week),
+                                            CoopRogue::ArenaName(CoopRogueWeek::WeekArena(week)), players);
+    wave = best ? best->wave : 0;
+    seen = look;
+    return wave;
+}
+
 MenuTrial MenuState() {
     MenuTrial t;
     std::lock_guard lock(g_mutex);
@@ -2106,11 +2162,21 @@ MenuTrial MenuState() {
         StoryLooks().Request();
         const auto look = StoryLooks().Latest();
         const StoryLook none;
-        CoopRogue::StartAsk a = Ask(g_state, look ? look.get() : &none);
+        CoopRogue::StartAsk a = Ask(g_state, false, look ? look.get() : &none);
         // (on the title with no file loaded: a file to continue counts, design 4.4 "none to continue")
         g_problem = CoopRogue::StartProblem(a);
+        g_week_problem = CoopRogue::StartProblem(Ask(g_state, true, look ? look.get() : &none));
+        // (the head count a run's record is filed under: the players and everybody's split-screen seats, as PartyNow)
+        // (the path is looked for only until it is known, as the feats' (Rows): finding it walks the folders above the game)
+        static fs::path records;
+        if (records.empty()) records = RecordsPath();
+        g_week_wave = WeekBest(records, WeekNow(), PartyCount().players + std::max(CoopDbno::SeatsInPlay(), 0));
     }
     t.problem = g_run.Idle() ? g_problem : std::string();
+    t.weekly = !g_run.Idle() && (r.flags & CoopRogue::kFlagWeekly) != 0;
+    t.week_problem = g_run.Idle() ? g_week_problem : std::string();
+    t.week_arena = std::string(CoopRogue::ArenaName(CoopRogueWeek::WeekArena(WeekNow())));
+    t.week_wave = g_run.Idle() ? static_cast<int>(g_week_wave) : 0;
     // review-0144-gf: our own Start waits for the game's save: shown as travelling, so End run can leave the wait
     if (g_run.Idle() && g_state.step == Step::kit_saving && g_state.start) {
         t.state = static_cast<int>(CoopRogue::RunState::gather);
@@ -2125,6 +2191,10 @@ MenuTrial MenuState() {
         if (const auto h = HostRun(); CoopRogue::OutRunOf(h, g_done_run_id) != 0) {
             t.host_state = static_cast<int>(h->state);
             t.host_wave = h->wave;
+            if ((h->flags & CoopRogue::kFlagWeekly) != 0) {
+                t.weekly = true;
+                t.arena = std::string(CoopRogue::ArenaName(h->arena));
+            }
             t.kit = KitFor(h->run_id);
             t.never_in = g_late_run_id != 0 && g_late_run_id == g_done_run_id;
         }
@@ -2143,18 +2213,19 @@ void MenuAgain() {
     g_busy.store(g_state.step != Step::idle || !g_run.Idle(), std::memory_order_relaxed);
 }
 
-void MenuStart() {
+void MenuStart(bool weekly) {
     if (!CoopCoreSwitches::TrialSwitch()) return;   // (LICHII_COOP_TRIAL=0: no row asks it; refused all the same)
     std::lock_guard lock(g_mutex);
-    Log("menu: Start run");
+    Log(weekly ? "menu: This week's Trial" : "menu: Start run");
     if (g_state.step == Step::title_stuck) return Say(kTitleStuckLine);
     if (g_state.step != Step::idle) {
         Say("busy: the last trip is still under way.");
         return;
     }
+    g_week_start = weekly;
     CoopHook::MapView v;
     if (CoopSave::TitleUp() && !InGame(v) && g_run.Idle()) {
-        const CoopRogue::StartAsk a = Ask(g_state);
+        const CoopRogue::StartAsk a = Ask(g_state, weekly);
         if (const std::string why = CoopRogue::StartProblem(a); !why.empty()) return Say(why);
         g_state = State{};
         g_state.step = Step::title_load;

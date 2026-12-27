@@ -179,6 +179,9 @@ TEST_CASE("rogue run: waves, Again and Start values") {
     CHECK(n.wave == 0);
     CHECK(n.elapsed_ms == 0);
     CHECK(n.flags == kFlagSoloPause);
+    Run w = At(S::result);   // (This week's Trial: Again after a Monday takes the new week's arena)
+    REQUIRE(w.Again(T0 + 50000, 9, 5, std::uint8_t{1}));
+    CHECK(w.Now(T0 + 50000).arena == 1);
 }
 
 TEST_CASE("rogue run: StartProblem table (design 4.4, in its order)") {
