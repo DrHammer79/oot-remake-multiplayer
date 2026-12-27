@@ -63,6 +63,7 @@
 #include "coop_enhance_game.h"
 #include "coop_bongo_hands.h"
 #include "coop_gohma_brood.h"
+#include "coop_boss_pieces.h"
 #include "coop_gold_mode.h"
 #include "coop_gs_item.h"
 #include "coop_caller_orders.h"
@@ -4262,9 +4263,13 @@ public:
                 CoopBossShots::TheTable().Leave();       // no owner or copy: no shot is sent or counted
                 sharing_ = false;
             }
+            PiecesRestore(system);
             if (!scene || scene->empty()) {
                 CoopBossNative::TheTable().DropReleased();  // meg-wipe-0153: a load: a released boss is gone
                 CoopBrainState::TheTable().KeepAlone([](u64, std::string_view) { return false; });  // (and one kept alone)
+                // A load: Ganon's fights are over, so a retry in the same scene asks anew. (A lost connection with the
+                // scene still there keeps them, for Reconnected.)
+                ganon_fights_.Keep({}, GanonCalls());
             }
             BroodRestore(system);  // Queen Gohma's larvae: no session, the game's own values
             // (No scene check: SoloWorld does not use it, and a scene the reader cannot name, as in the adult field, must not
@@ -5678,6 +5683,7 @@ public:
             PlanRaised(enemies);
             PlanBrood(r, self, server_now_us, seen, enemies);
             PlanHands(r, *scene, self, server_now_us, seen, enemies);
+            PlanPieces(r, server_now_us, seen);
             CoopSpawn::TheDirector().SetEnemies(main_, std::move(enemies));
         }
         for (const auto& note : sync_.TakeNotes()) {
@@ -7122,6 +7128,8 @@ private:
             hands_.Reset();
             hands_go_.clear();
             hands_fight_ = hands_over_ = false;
+            ganon_turn_.Forget();
+            ganon_fights_.Forget();
             rogue_.Reset();  // Trial of Courage P0: the dev command's too
             CoopRoguePropGame::TheProps().Reset();
             CoopDrops::SetLocalPickups({});
@@ -10579,6 +10587,71 @@ private:
     static bool SpecialForExtras(std::string_view name) {
         return IsRolled(name) || IsHatchingEgg(name) || IsHatchling(name) || IsAnnounced(name) || IsOwnPuzzle(name) ||
                IsFish(name);
+    }
+    // Small things of a fight played together (coop_boss_pieces.h). Every game of the fight sets them: whoever the
+    // enemy is handed to runs it the same.
+    static CoopBossPieces::FightCalls GanonCalls() {
+        const auto key = [](u64 id) { return CoopEnhance::Key{CoopEnhance::Kind::enemy, id}; };
+        return {// (kMaxPlayers: everyone in his scene counts, the server never takes more than are there)
+                [key](u64 id) { return CoopEnhance::ForFight(key(id), coop::protocol::kMaxPlayers, true).on; },
+                [key](u64 id) { CoopEnhance::Hurt(key(id)); },
+                [key](u64 id) { CoopEnhance::End(key(id)); }};
+    }
+    void PlanPieces(Reader& r, u64 server_now_us, const std::vector<Seen>& seen) {
+        namespace P = CoopBossPieces;
+        if (memory_ == nullptr) {
+            return;
+        }
+        const P::Read read = [&r](u64 at, void* out, std::size_t n) { return ReaderGuest(r).Read(at, out, n); };
+        const P::Write write = PiecesWrite();
+        const P::FightCalls fight = GanonCalls();
+        std::set<u64> ganons, alive;
+        for (const Seen& s : seen) {
+            const bool dead = s.life && s.life->life <= 0;
+            if (!P::IsGanon(s.name) || dead) {
+                continue;
+            }
+            const auto id = sync_.IdOf(s.address);
+            if (!id) {
+                continue;
+            }
+            alive.insert(id->value);
+            if (!ganon_fights_.Step(id->value, s.life && s.life->life < s.life->max, fight)) {
+                continue;
+            }
+            ganons.insert(s.address);
+            if (const std::size_t n = ganon_turn_.Set(s.address, P::kGanonTurnKeys.data(), P::kGanonTurnKeys.size(),
+                                                      P::Tuner::Mode::times, P::kGanonTurn, SteadyNowMs(), read,
+                                                      write)) {
+                LOG_INFO(Core, "coop: ganon: turns at {}% ({} of his turn speeds set)",
+                         static_cast<int>(P::kGanonTurn * 100.0f + 0.5f), n);
+            }
+        }
+        ganon_fights_.Keep(alive, fight);
+        for (const u64 address : ganon_turn_.Actors()) {
+            if (!ganons.contains(address)) {
+                ganon_turn_.Restore(address, read, write);
+            }
+        }
+    }
+    void PiecesRestore(Core::System& system) {
+        if (!ganon_turn_.Any() || !Ready(system)) {
+            return;
+        }
+        Reader r(system.ApplicationMemory());
+        memory_ = &system.ApplicationMemory();
+        const std::size_t n = ganon_turn_.RestoreAll(
+            [&r](u64 at, void* out, std::size_t size) { return ReaderGuest(r).Read(at, out, size); }, PiecesWrite());
+        LOG_INFO(Core, "coop: boss pieces: no session: the game's own values again ({} put back)", n);
+    }
+    CoopBossPieces::Write PiecesWrite() {
+        return [this](u64 at, float v) {
+            if (!memory_->IsValidVirtualAddressRange(at, 4)) {
+                return false;
+            }
+            memory_->Write32(at, std::bit_cast<u32>(v));
+            return true;
+        };
     }
     void PlanExtras(const std::string& scene, const std::vector<Seen>& seen, std::vector<CoopSpawn::Copy>& enemies) {
         std::vector<CoopDifficulty::Extras::Original> originals;
@@ -14058,6 +14131,8 @@ private:
     bool hands_over_ = false;               // he is dead or gone: those left go, while we are in his scene
     std::string hands_scene_;
     CoopGohmaBrood::Scaler brood_params_;   // her larvae's speeds and rests, put back after the fight
+    CoopBossPieces::Tuner ganon_turn_;      // his turn speeds, put back after the fight
+    CoopBossPieces::OpenFights ganon_fights_;
     CoopDifficulty::Horde horde_;    // difficulty: the night horde we made beside our own rolls
     // Trial of Courage P0 (coop_rogue_spawn.h): only with LICHII_COOP_ROGUE_DEV=1; off, none of these is touched.
     const bool rogue_dev_ = CoopRogueEffectsGame::DevOn();
