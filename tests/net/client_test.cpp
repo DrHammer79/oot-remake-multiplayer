@@ -3955,7 +3955,7 @@ TEST_CASE("client: a server that welcomes and drops at once is left after the lo
   REQUIRE(events.count(EventKind::link_loop) == 1);
   const Event& loop = events.all[*events.find(EventKind::link_loop)];
   CHECK(loop.tries == static_cast<std::uint32_t>(kDrops));
-  CHECK(coop::net::link_loop_text(loop) == "The connection to the host keeps dropping (closed by the host's server)");
+  CHECK(coop::net::link_loop_text(loop) == "The connection keeps dropping (closed by the host's server)");
   CHECK(events.count(EventKind::refused) == 0);
   int last = 0;
   for (const Event& e : events.all) last += e.kind == EventKind::disconnected && e.last_try ? 1 : 0;

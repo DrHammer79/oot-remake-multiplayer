@@ -293,6 +293,8 @@ std::string refuse_text(const Event& event, bool on_linux) {
     case proto::RefuseReason::no_player_key:
       return "public games need this game's player key: it sent none, start the game again so it makes one, then "
              "join again";
+    case proto::RefuseReason::not_encrypted:
+      return "the server did not ask for the join password: the host's server is older, or someone answered for it";
     default: return std::string(refuse_reason_text(event.refuse_reason));
   }
 }
