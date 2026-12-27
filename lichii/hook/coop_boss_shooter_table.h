@@ -132,6 +132,7 @@ enum class Aim : std::uint8_t { turned, kept, too_wide, no_shot, no_way, no_link
 struct AimSeen {
     std::array<float, 3> from{}, to{}, before{}, after{};  // the shot, our Link's body, the way before and after
     float degrees = 0.0f;                                   // between the way before and our Link
+    std::int32_t record = -1;                               // whose bullet was read (ShotRecord)
 };
 Aim AimShot(const Reader& read, const Writer& write, std::uint64_t shooter, std::uint64_t params, std::uint32_t key,
             std::int32_t asked, std::uint64_t link, bool turn, float max_degrees, AimSeen* seen);
@@ -243,11 +244,12 @@ public:
     static constexpr float kAimUpM = 1.0f;    // over a Link's feet: the body
     static constexpr float kAimFarM = 60.0f;  // a Link farther from the shot than this is not in her room (or not read)
     // A copy's shot to be turned whose bullet is this near her actor's place has not moved to her hand yet: aimed from
-    // there it flies 7 m low and flat. It waits for that until both kHandWaitMs and kHandFrames are over, then flies the
-    // owner's way. The frames too: a game held or hitching passes the time in one frame, the bullet having had one.
+    // there it flies 7 m low and flat. The shoot waits, in game frames (a held or hitching game passes wall time in one
+    // frame, the bullet having had one), until kHandFrames are over since our prepare and the bullet is that far from
+    // her; after kHandMaxFrames of waiting it flies the owner's way.
     static constexpr float kHandM = 1.0f;
-    static constexpr std::uint64_t kHandWaitMs = 250;
-    static constexpr std::uint32_t kHandFrames = 8;  // 250 ms at 30 a second
+    static constexpr std::uint32_t kHandFrames = 4;  // the bullet was at its place by then in the runs
+    static constexpr std::uint32_t kHandMaxFrames = 30;
     // feat/twinrova-phase2-shots: every shot of `actor` made in this game, by its own AI or for its owner, flies at `link`
     // (our own Link's actor), so each player has one to catch. `turn` false: as the owner shot it, and the log says how
     // far it goes past our Link. Kept until said again, or until the part is gone. What the copies are told stays the
@@ -391,8 +393,8 @@ private:
         bool asked_now = false;        // refused this frame: asked again in the next
         bool remade = false;           // a prepare made again because our game put the record back (Follow)
         std::uint8_t from = 0;         // a held return: whose (0: our own Link's)
-        std::optional<std::uint64_t> hand_since_ms;  // a shoot to be turned: first seen still at her body then
-        std::uint32_t hand_frames = 0;               // the frames since
+        bool hand_waiting = false;                   // a shoot to be turned: waits for her hand
+        std::uint32_t hand_frames = 0;               // the frames it has waited
     };
     struct Reflected {
         std::int32_t local = -1;     // our record
@@ -455,6 +457,7 @@ private:
         std::map<RecordKey, std::array<float, 3>> last_place;
         std::map<RecordKey, Returned> returned;        // the owner: returns made; a copy: returns said
         std::map<RecordKey, std::uint32_t> over_said;  // a copy: the shoot whose end here was looked at (SayOver)
+        std::map<std::uint32_t, std::uint64_t> prepared_at;  // by key: the frame our last prepare of it was made
         std::uint64_t aim_link = 0;  // SetAim (0: never asked)
         bool aim_turn = false;
         bool leftover = false;  // boss-3p G2: the session ended: only its put-backs are left to make (EndSession)
@@ -514,6 +517,11 @@ private:
 
     mutable std::mutex mutex_;
     bool on_ = false;
+    // (mutex_ held) A copy's shoot to be turned is not to be made yet (kHandM). `at_body`: the bullet is still there.
+    // A bullet that cannot be read is not waited for: AimShot says so.
+    bool AwaitsHand(const Entry& e, CoopPuppet::Guest& guest, std::uint64_t actor, std::uint64_t shooter,
+                    std::uint32_t key, std::int32_t asked, bool* at_body) const;
+    std::uint64_t frames_ = 0;  // Step's frames
     bool aims_on_ = true;    // SetAims
     float aim_max_ = 180.0f;
     bool bodies_on_ = true;
