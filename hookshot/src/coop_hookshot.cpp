@@ -1277,7 +1277,8 @@ std::atomic<bool> g_tags_drawn{false};   // true: the overlay draws the name tex
 CoopNativeTags::Balloons g_balloons;     // the game's thread only
 // tag-hud-0130: the party HUD's box as PartyStep last placed it (NativeStep runs just before NativeTags, same thread),
 // and when; older than kTagKeepOutMs counts as none (a frame that skipped PartyStep leaves no stale box behind).
-std::optional<CoopNativeTags::Box> g_party_box;
+// g_foe_box: the enemy hearts, the same.
+std::optional<CoopNativeTags::Box> g_party_box, g_foe_box;
 std::uint64_t g_party_box_ms = 0;
 constexpr std::uint64_t kTagKeepOutMs = 500;
 // tag-hud-0130: the chat's panels while ours show (the banner: chat lines, notices, the typed line, the downed line;
@@ -1562,6 +1563,7 @@ void NativeTags(void* ctx) {
     // area or dungeon: whichever the game shows; our players' icons are drawn on it)
     std::vector<CoopNativeTags::Box> keep_out;
     if (g_party_box && SteadyMs() - g_party_box_ms <= kTagKeepOutMs) keep_out.push_back(*g_party_box);
+    if (g_foe_box && SteadyMs() - g_party_box_ms <= kTagKeepOutMs) keep_out.push_back(*g_foe_box);
     if (!spots.empty() || !label_plan.spots.empty()) {
         for (const auto& b : ChatBoxes(ctx)) keep_out.push_back(b);
         for (const auto& b : CoopMapPage::GameHudBoxes()) keep_out.push_back(b);   // (NEXT2-202: the item box and the rest)
@@ -2868,6 +2870,8 @@ void PartyStep(NativeGame& game, void* ctx, std::uint64_t now) {
     if (on) hud.Watch(party, CoopPauseTab::StripState(), &log);   // (row 434: log only, at most a few lines a session)
     g_party_box.reset();   // (tag-hud-0130: the name tags keep out of what the HUD shows now)
     if (const auto c = hud.covered(); on && c) g_party_box = CoopNativeTags::Box{c->left, c->right, c->bottom, c->top};
+    g_foe_box.reset();
+    if (const auto c = hud.foe_covered(); on && c) g_foe_box = CoopNativeTags::Box{c->left, c->right, c->bottom, c->top};
     g_party_box_ms = now;
     static std::uint64_t last_step_ms = 0;
     NoteSlow(g_party_slow, last_step_ms, now, on ? static_cast<int>(blocks.size()) : 0);
@@ -4262,7 +4266,8 @@ bool Start(const HosCoopApi* api) {
                                    : "into the game's queues (LICHII_COOP_FLAG_SETTERS=0)");
     // Row 63: the host's Gold Skulltula choice (coop-options.ini gold_skulltulas) before co-op starts, so a Host.bat
     // start, the first player in, puts it in force at its welcome (lane run of 2026-11-23: read later, it was lost).
-    CoopFiles::ReadOptions();
+    // The menu compares with what this game started with (hearts-timer: not with what another game saved since).
+    CoopPause::StartedWith(CoopFiles::ReadOptions());
     // The mods folder and the code mods (docs/mods.md) BEFORE co-op starts, as a Host or Join from the menu has them
     // (start-order-audit, 0.13.0): CoopHook::Start makes the session at once (Coop::Begin), and what the seed gives
     // has to be known by then: the seed's ids for HELLO (CoopModShare's provider, seed-gate-0130), its shops

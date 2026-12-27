@@ -106,6 +106,13 @@ std::string DayText(std::int32_t day) {
     return out;
 }
 
+// The Players page's title. In Chinese "Players" alone is the number of players (the Host page's row), so the page asks
+// for its own line; English shows "Players".
+std::string PlayersTitle() {
+    const std::string list = CoopI18n::Tr("Player list");
+    return list == "Player list" ? std::string("Players") : list;
+}
+
 std::string WhyWords(const proto::LobbyBanRow& row) {
     // (what matched, never which id: design-perma-ban-0144 4.5; the banned player's name as it is)
     if (row.why == proto::BanWhy::pc_seen_with) {
@@ -378,7 +385,7 @@ std::vector<Tab::Line> Tab::Lines() const {
 
     switch (page_) {
     case Page::kTop: {
-        action(CoopI18n::Tr("Players") + " (" + std::to_string(lobby_.players.size()) + ")", Act::kOpenPlayers,
+        action(CoopI18n::Tr("Players (" + std::to_string(lobby_.players.size()) + ")"), Act::kOpenPlayers,
                CoopI18n::Tr("Who is in the game and where. Pick a player to mute, go to or (host) kick them."),
                true);
         const int fresh = NewCount();
@@ -1061,8 +1068,8 @@ void Tab::Decide(const Line& line) {
         Request r;
         r.kind = line.act == Act::kAllow ? Request::Kind::kAllow : Request::Kind::kDeny;
         r.name = lobby_.asking.front();
-        request_ = std::move(r);
         note_ = (line.act == Act::kAllow ? "Letting in " : "Refusing ") + r.name + ".";
+        request_ = std::move(r);
         return;
     }
     case Act::kToMultiplayer: {
@@ -1231,7 +1238,7 @@ View Tab::view() const {
     // (the page's own title over the left column: the top page keeps the tab's name; a player's page is his name)
     switch (page_) {
     case Page::kTop: break;
-    case Page::kPlayers: v.title = CoopI18n::Tr("Players"); break;
+    case Page::kPlayers: v.title = PlayersTitle(); break;
     case Page::kPlayer:
     case Page::kQuestion:
         if (const Player* p = Shown()) v.title = p->name;
