@@ -2895,13 +2895,15 @@ void Sync::NoteOwnFlinch(Object& o, std::int32_t life, std::uint64_t now_us) con
     }
     // None over a reaction its owner shows already, or that is on its way here. The answer to our hit just before is
     // not one: each hit of a combo has its own.
+    // (A reaction hit again before it is over is one here, begun at the combo's first answer: judged by its first hit.)
     const std::uint64_t hurt = HurtSince(o, o.received.size() - 1);
     const std::uint64_t answer_us = AnswerHoldUs(kHitNoWakeUs, owner->second.player);
-    if (hurt != 0 && !(o.own_flinch_at != 0 && hurt >= o.own_flinch_at + CoopHitWindow::kAnswerSoonestUs &&
-                       hurt - o.own_flinch_at <= answer_us)) {
+    const std::uint64_t first = o.own_flinch_before != 0 ? o.own_flinch_before : o.own_flinch_at;
+    if (hurt != 0 && !(first != 0 && hurt >= first + CoopHitWindow::kAnswerSoonestUs &&
+                       hurt <= o.own_flinch_at + answer_us)) {
         return;
     }
-    o.own_flinch_before = o.own_flinch_at != 0 && now_us - o.own_flinch_at <= answer_us ? o.own_flinch_at : 0;
+    o.own_flinch_before = o.own_flinch_at != 0 && now_us - o.own_flinch_at <= answer_us ? first : 0;
     o.own_flinch_at = now_us;
     o.react_at = now_us;  // (its own reaction is no wake: kHitNoWakeUs; a hit that took nothing too)
 }

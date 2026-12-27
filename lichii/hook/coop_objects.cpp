@@ -1699,10 +1699,13 @@ public:
                         LOG_INFO(Core, "coop: objects: {}", line);
                     }
                 }
-                stun_looks_.Show(guest, stun_wants_, alive);
-                hurt_looks_.Show(guest, hurt_wants_, alive);  // row 349: the owner's hit flash
-                // design-enemy-sync phase 4: row 344's proof in the owner's logs, at most a line a second each.
                 const std::uint64_t looks_now = CoopEvery::NowUs();
+                stun_looks_.Show(guest, stun_wants_, alive, looks_now);
+                hurt_looks_.Show(guest, hurt_wants_, alive, looks_now);  // row 349: the owner's hit flash
+                // fix-hit-flash-stays-0152: a look our own game left on a copy, ended.
+                for (const auto& line : stun_looks_.TakeEnded()) LOG_INFO(Core, "coop: objects: {}", line);
+                for (const auto& line : hurt_looks_.TakeEnded()) LOG_INFO(Core, "coop: objects: {}", line);
+                // design-enemy-sync phase 4: row 344's proof in the owner's logs, at most a line a second each.
                 if (const auto line = stun_looks_.Say(looks_now)) {
                     LOG_INFO(Core, "coop: objects: {}", *line);
                 }
