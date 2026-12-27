@@ -1056,9 +1056,11 @@ bool BeginRun(State& s) {
                                                          (CoopCoreSwitches::TrialBosses() ? CoopRogue::kFlagBosses : 0u) |
                                                          (CoopCoreSwitches::TrialArenaBoss() ? CoopRogue::kFlagArenaBoss : 0u));
     if (g_week_start) {
+        // (the boss waves are fixed too, not this PC's two switches: every game of the week plans the same waves)
         const std::int64_t week = WeekNow();
         g_run.Start(RunMs(), NewRunId(), CoopRogueWeek::WeekSeed(week), CoopRogueWeek::WeekArena(week),
-                    static_cast<std::uint8_t>(flags | CoopRogue::kFlagWeekly));
+                    static_cast<std::uint8_t>((flags & CoopRogue::kFlagSoloPause) | CoopRogue::kFlagBosses |
+                                              CoopRogue::kFlagWeekly));
         Log("run: this week's Trial (" + CoopRogueWeek::WeekDate(week) + ")");
     } else {
         g_run.Start(RunMs(), NewRunId(), NewSeed(), g_arena, flags);
