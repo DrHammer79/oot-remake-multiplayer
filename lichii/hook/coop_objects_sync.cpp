@@ -4203,6 +4203,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         return !e.second.dead && now_us >= e.second.heard_us + kEncounterStaleUs;
     });
 
+    FreeSleepersOfOurs(self);
+
     // What this walk shows: new enemies get ids, known ones their life and
     // place; a drop of life on a copy we do not own is our hit.
     // A pickup taken elsewhere (taken_, from the last Apply) is hidden.
@@ -5350,6 +5352,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
     }
     std::set<std::uint64_t> refused;
+    std::map<std::uint64_t, proto::ObjectId> refused_makers;
     std::sort(fresh.begin(), fresh.end(), [](const Seen* a, const Seen* b) {
         return std::tie(a->name, a->position[0], a->position[2]) <
                std::tie(b->name, b->position[0], b->position[2]);
@@ -5501,6 +5504,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                                     (SleepsInItsHolder(s->name) ? "back to sleep" : "deleted"));
             }
             refused.insert(s->address);
+            if (SleepsInItsHolder(s->name)) {
+                refused_makers.emplace(s->address, slot->maker);
+            }
             continue;
         } else if (const auto made = share_made_.find(s->address);
                    made != share_made_.end() && made->second.name == s->name) {
@@ -5746,13 +5752,26 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
     for (const Seen& s : seen) {
         // (Not one our own Link killed while it waited for the owner's word: it dies as before.)
         if (SleepsInItsHolder(s.name) && refused_.contains(s.address) && !(s.life && s.life->life <= 0)) {
-            refused_sleep_.insert(s.address);
+            const auto maker = refused_makers.find(s.address);
+            refused_sleep_.emplace(s.address, maker != refused_makers.end() ? maker->second : proto::ObjectId{});
         }
     }
 
     self_ = self;
     HoldEncounters(now_us);
     Apply(self, now_us, send, writes);
+    // PR 497: a tentacle refused in this walk whose boss is ours by the word just taken: our AI uses it, so it is neither
+    // put to sleep nor deleted under it (the next walk shares it as ours), and its hold as a copy ends.
+    std::erase_if(refused_sleep_, [&](const auto& e) {
+        if (e.second == proto::ObjectId{} || OwnerOf(e.second) != self) {
+            return false;
+        }
+        if (ours_now_.size() < 64) {
+            ours_now_.push_back(e.first);
+        }
+        refused_.erase(e.first);
+        return true;
+    });
     EndSlotWaits(now_us);
     NoteThrones();  // design-boss-softlocks-0144 P3: an owner's dead remove applied just now
     // Copies their owner saw die that are still here after the grace.
@@ -9984,22 +10003,64 @@ std::vector<std::uint64_t> Sync::Removes() const {
     // it, so it is not the director's to delete).
     for (const auto& [address, key] : slot_bound_) {
         // A310: not under our event (a boss's child is no partner of it, so CoopGuard keeps it back within 8 m only).
-        if (const auto d = decided_.find(key);
-            d != decided_.end() && d->second.removed && !HeldByOurEvent(address)) {
+        if (const auto d = decided_.find(key); d != decided_.end() && d->second.removed && !HeldByOurEvent(address) &&
+                                               !SleeperOfOurs(address, key)) {
             out.push_back(address);
         }
     }
     return out;
 }
 
+// Bound to its owner's, whose own went back to sleep: ours too. A dead one goes as before.
+bool Sync::BoundSleeper(std::uint64_t address, std::uint64_t key) const {
+    const auto d = decided_.find(key);
+    const auto o = objects_.find(address);
+    return d != decided_.end() && d->second.removed && !d->second.dead && !d->second.said_dead &&
+           SleepsInItsHolder(d->second.name) && !dead_.contains(address) &&
+           !(o != objects_.end() && o->second.life && *o->second.life <= 0);
+}
+
+bool Sync::SleeperOfOurs(std::uint64_t address, std::uint64_t key) const {
+    if (!BoundSleeper(address, key)) {
+        return false;
+    }
+    const auto& slot = decided_.at(key).slot;
+    return slot && self_ != 0 && OwnerOf(slot->maker) == self_;
+}
+
+// PR 497: the boss became ours while such a child was still awake (her old owner left in the middle of the attack): it
+// is our AI's now. Forgotten just before the walk, which finds it new in our boss's holder and shares it as ours: never
+// a walk without it, or the native boss table drops its entry. Until then Removes and HolderSleeps leave it out.
+void Sync::FreeSleepersOfOurs(std::uint8_t self) {
+    if (self == 0 || self != self_) {
+        return;
+    }
+    for (auto it = slot_bound_.begin(); it != slot_bound_.end();) {
+        if (!SleeperOfOurs(it->first, it->second)) {
+            ++it;
+            continue;
+        }
+        if (ours_now_.size() < 64) {
+            ours_now_.push_back(it->first);
+        }
+        Decided& d = decided_.at(it->second);
+        d.slot_bound = false;
+        d.replaced = false;
+        d.address = 0;
+        owners_.erase(d.id);
+        objects_.erase(it->first);
+        bound_.erase(it->first);
+        it = slot_bound_.erase(it);
+    }
+}
+
 std::vector<std::uint64_t> Sync::HolderSleeps() const {
-    std::vector<std::uint64_t> out(refused_sleep_.begin(), refused_sleep_.end());
-    // Bound to its owner's, whose own went back to sleep: ours too. A dead one goes as before.
+    std::vector<std::uint64_t> out;
+    for (const auto& [address, maker] : refused_sleep_) {
+        out.push_back(address);
+    }
     for (const auto& [address, key] : slot_bound_) {
-        const auto d = decided_.find(key);
-        const auto o = objects_.find(address);
-        if (d != decided_.end() && d->second.removed && !d->second.dead && !d->second.said_dead && SleepsInItsHolder(d->second.name) &&
-            !dead_.contains(address) && !(o != objects_.end() && o->second.life && *o->second.life <= 0)) {
+        if (BoundSleeper(address, key) && !SleeperOfOurs(address, key)) {
             out.push_back(address);
         }
     }

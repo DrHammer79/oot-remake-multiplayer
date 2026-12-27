@@ -18526,6 +18526,78 @@ TEST_CASE("objects: a copy maker's own fill waits for the owner's word, then goe
     CHECK(std::find(removes.begin(), removes.end(), 0x200) != removes.end());
 }
 
+// PR 497: Morpha made ours while a tentacle is still awake here: it is our AI's, not put to sleep under it.
+namespace {
+constexpr std::uint32_t kTentacleHolder = 0x49170557u;  // Murmur3("Tentacle"), coop_holders.inc
+constexpr const char* kAwakeTentacle = "Enemy_DungeonBoss_Morpha_Tentacle";
+Seen HandedMorpha() { return Enemy(0x100, 0x11, 48, 0.0f, "Enemy_DungeonBoss_Morpha"); }
+Seen AwakeTentacle() {
+    Seen s = Enemy(0x200, 0, 1, 2.0f, kAwakeTentacle);
+    s.child_slot = CoopObjects::ChildSlotSeen{0x100, kTentacleHolder, 24};
+    return s;
+}
+}  // namespace
+
+TEST_CASE("objects: a held child refused here is not put to sleep once its boss is ours, from that Tick on") {
+    const std::vector<Seen> fight{HandedMorpha(), AwakeTentacle()};
+    Sync sync;
+    Tick(sync, 10 * kMs, {HandedMorpha()});
+    Own(sync, kBigLeever, 2);
+    Tick(sync, 20 * kMs, fight);
+    Tick(sync, 20 * kMs + Sync::kSlotWaitUs, fight);
+    REQUIRE(sync.HolderSleeps() == std::vector<std::uint64_t>{0x200});
+    // Ours while it is still awake.
+    sync.TakeOursNow();
+    Own(sync, kBigLeever, 1, 1);
+    Tick(sync, 30 * kMs + Sync::kSlotWaitUs, fight);
+    CHECK(sync.HolderSleeps().empty());
+    CHECK(sync.Removes().empty());  // nor deleted
+    const auto ours = sync.TakeOursNow();
+    CHECK(std::count(ours.begin(), ours.end(), 0x200) == 1);
+    Tick(sync, 40 * kMs + Sync::kSlotWaitUs, fight);
+    REQUIRE(sync.IdOf(0x200));
+    CHECK(sync.IdOf(0x200)->maker == 1);
+    CHECK(sync.HolderSleeps().empty());
+}
+
+TEST_CASE("objects: a held child bound to its owner's sleeps when the owner's goes, and goes when it was killed") {
+    const std::vector<Seen> fight{HandedMorpha(), AwakeTentacle()};
+    for (const bool killed : {false, true}) {
+        CAPTURE(killed);
+        Sync sync;
+        Tick(sync, 10 * kMs, {HandedMorpha()});
+        Own(sync, kBigLeever, 2);
+        proto::ObjectSpawn s = OwnersLeever(1, 2.0f, 24);
+        s.actor = kAwakeTentacle;
+        s.state.slot->holder = kTentacleHolder;
+        sync.Receive(s);
+        Tick(sync, 15 * kMs, {HandedMorpha()});  // the spawn is taken after the walk
+        Tick(sync, 20 * kMs, fight);
+        REQUIRE(sync.IdOf(0x200));
+        CHECK(*sync.IdOf(0x200) == s.id);
+        sync.Receive(proto::ObjectRemove{2, s.id, 0, killed ? proto::RemoveReason::dead : proto::RemoveReason::gone, {}});
+        Tick(sync, 30 * kMs, fight);
+        CHECK(sync.Removes() == std::vector<std::uint64_t>{0x200});  // (the sleepers are among them: HowRemoved)
+        CHECK(sync.HolderSleeps().empty() == killed);
+        if (killed) continue;
+        // Made ours while it is still awake: it is our AI's now, not put to sleep under it.
+        Own(sync, kBigLeever, 1, 1);
+        sync.TakeOursNow();
+        Tick(sync, 40 * kMs, fight);
+        CHECK(sync.HolderSleeps().empty());  // from the very Tick that brings the word
+        CHECK(sync.Removes().empty());
+        CHECK(sync.OwnerOf(0x200).has_value());  // never off the list: the native boss table keeps its entry
+        CHECK(sync.TakeOursNow() == std::vector<std::uint64_t>{HandedMorpha().address});  // the boss alone: the word names her
+        Tick(sync, 50 * kMs, fight);
+        CHECK(sync.OwnerOf(0x200) == std::optional<std::uint8_t>{1});
+        CHECK(sync.TakeOursNow() == std::vector<std::uint64_t>{0x200});  // its hold as a copy ends
+        CHECK(sync.HolderSleeps().empty());
+        REQUIRE(sync.IdOf(0x200));
+        CHECK(sync.IdOf(0x200)->maker == 1);  // shared as ours
+        CHECK(sync.Removes().empty());
+    }
+}
+
 TEST_CASE("objects: Morpha's own tentacle goes back to sleep, not deleted: she can wake it again (fix-morpha-stands-after-leave-0152)") {
     // 2026-12-25, two tries: the guest's Morpha had her one TentacleMain deleted while she was a copy. The guest left,
     // she was his own, and her attack waited for a sleeping tentacle for good.
