@@ -246,6 +246,7 @@
   {"name": "Native copy pack tests (row 11 G2)", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_native_copy.py", "-v"], "cost": 6.1},
   {"name": "Puppet pack at any folder depth tests (row 437)", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_longpath.py", "-v"], "cost": 1.8},
   {"name": "Look metal tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_look_metal.py", "-v"], "cost": 1.7},
+  {"name": "The banner's wide line (SimpleInfo_00) tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_banner_wide.py", "-v"]},
   {"name": "Presence gate tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_presence_gates.py", "-v"], "cost": 0.6},
   {"name": "Room graph tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_room_graph.py", "-v"], "cost": 4.4},
   {"name": "Self tunic tests", "area": "puppet_pack", "run": ["python", "tools/puppet_pack/tests/test_self_tunic.py", "-v"], "cost": 3.0},
