@@ -239,6 +239,28 @@ TEST_CASE("one door, three players at once: one key, with one to three keys") {
   }
 }
 
+TEST_CASE("one door, the host's use at 0 and a guest's in the same frame: both took nothing, no key comes back") {
+  Group t(1, 2);
+  auto& b = t.guests[0];
+  auto& c = t.guests[1];
+  --b.game.keys;
+  --c.game.keys;
+  t.guest_frame(b);
+  t.guest_frame(c);
+  t.send(b);
+  t.host_frame();
+  REQUIRE(t.host.keys == 0);
+  t.send(c);
+  --t.host.keys;  // below 0 as the host's frame takes the guest's use
+  t.host_frame();
+  CHECK(t.host.keys == 0);
+  CHECK(t.watcher.take_own_count_drops().size() == 1);
+  b.watcher.give_back(kKeys);
+  c.watcher.give_back(kKeys);
+  t.settle();
+  t.check(0);
+}
+
 TEST_CASE("one door, two guests, the higher number's use is in first and it gives back: one key") {
   Group t(1, 2);
   auto& b = t.guests[0];

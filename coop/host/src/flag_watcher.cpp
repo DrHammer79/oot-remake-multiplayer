@@ -2578,6 +2578,12 @@ void FlagWatcher::add(FlagStore& store, const FlagEntry& delta) {
   if (was && was->kind == protocol::FlagKind::int32 && store.is_count(key) && as_int(delta.value) < 0) {
     const std::int64_t left = std::int64_t{as_int(was->value)} + as_int(delta.value);
     if (left < 0) {
+      if (as_int(was->value) < 0) {
+        // Our own game used one the group no longer had in this same frame: the write above put 0 over it, so diff()
+        // sees nothing of it. It is short too, and still a use of ours.
+        note_own_drop(key, 0, as_int(was->value));
+        note_short(key, -std::int64_t{as_int(was->value)});
+      }
       took.value = as_bits(-(std::max)(std::int64_t{as_int(was->value)}, std::int64_t{0}));
       note_short(key, as_int(took.value) - as_int(delta.value));
     }
