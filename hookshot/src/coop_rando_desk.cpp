@@ -124,8 +124,10 @@ public:
             {
                 std::ofstream out(fresh, std::ios::binary | std::ios::trunc);
                 out << *text;
-                if (!out.flush()) {
+                if (!out.flush()) {   // (a full drive: nothing half written stays)
                     ok = false;
+                    out.close();
+                    fs::remove(fresh, ec);
                     continue;
                 }
             }

@@ -1821,7 +1821,7 @@ int RunProgram(const fs::path& program, const std::vector<std::string>& args, co
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     if (ended) return static_cast<int>(code);
-    return stop != nullptr && stop->load() ? kStopped : kTimedOut;
+    return stopping() ? kStopped : kTimedOut;
 #else
     const int log = open(log_file.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
     if (log < 0) {
@@ -1869,7 +1869,7 @@ int RunProgram(const fs::path& program, const std::vector<std::string>& args, co
     }
     kill(pid, SIGKILL);
     waitpid(pid, &status, 0);
-    return stop != nullptr && stop->load() ? kStopped : kTimedOut;
+    return stopping() ? kStopped : kTimedOut;
 #endif
 }
 
