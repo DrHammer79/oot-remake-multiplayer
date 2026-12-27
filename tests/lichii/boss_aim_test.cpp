@@ -1463,6 +1463,7 @@ TEST_CASE("boss aim refill: a move that begins after the ask gets no write, and 
     CHECK(r.Refilled() == 0);
     REQUIRE(r.Ask(kBoss, kSlot, 2, kActor, 5));
     REQUIRE(r.Next(kMain, 6, frame, read, write));  // link again (the block is kept)
+    g.Put32(kBlock + 0x18, 77);  // the game's Set binds the new link too
     r.Done(1);
     REQUIRE(r.Next(kMain, 7, frame, read, write));  // set
     r.Done(1);
