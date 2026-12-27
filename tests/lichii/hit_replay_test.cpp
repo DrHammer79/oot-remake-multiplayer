@@ -662,6 +662,15 @@ TEST_CASE("hit replay: guest-stun-2: a replay keeps the hit's damage type, the p
         CHECK(g.Get<std::uint32_t>(kLife + 0x2bc) == ((plain[kDirection] & 0xffff0000u) | 0x0410u));
         CHECK(g.Get<std::uint32_t>(kLife + 0x2cc) == ((plain[kPart] & 0xffff0000u) | 0x0020u));
     }
+    // A strike on a player has the kind words only (no type): its part and direction stay the template's, and its strength's
+    // type byte keeps its own bound.
+    CoopHitReplay::Record kinds{};
+    kinds[CoopHitReplay::kRecKind] = 7;
+    const auto strike = CoopHitReplay::WithHitKind(kinds);
+    CHECK(strike[kDirection] == plain[kDirection]);
+    CHECK(strike[kTypes] == plain[kTypes]);
+    CHECK(strike[kPart] == plain[kPart]);
+    CHECK(CoopHitReplay::ReplayStrength(0x03010111u, CoopHitReplay::kStrengthByteEnd) == 0x03010102u);
     // The strength word names no type (0x03010000, the lane's): the boomerang's own, not a blade's.
     CoopHitReplay::Record rec = plain;
     rec[kTypes] = 1u << 15;
@@ -842,7 +851,7 @@ TEST_CASE("hit replay: a hookshot's replay keeps its type and is a listed hit fo
         h.hookshot = hookshot;
         r.Add(h, 100);
         REQUIRE(r.Run(g, 101, [](std::uint64_t) { return true; }).size() == 1);
-        CHECK((g.Get<std::uint32_t>(kLife + kHitRecord + 4 * kRecTypes) == 1u << kTypeHookshot) == hookshot);
+        CHECK(g.Get<std::uint32_t>(kLife + kHitRecord + 4 * kRecTypes) == 1u << kTypeHookshot);  // (the hit's own, always)
         CHECK(((g.Get<std::uint32_t>(kLife + kHitRecord + 4 * kRecStrength) & 0xffu) == kTypeHookshot) == hookshot);
         CHECK_FALSE(r.StepList(kLife, kNoId, read, put).raised);  // not taken yet
         const TakenCopy copy = *ReadWaitingCopy(kLife, read);
