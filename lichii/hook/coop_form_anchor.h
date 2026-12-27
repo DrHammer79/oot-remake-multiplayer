@@ -1100,8 +1100,8 @@ private:
     Gap gap_;
     bool hidden_ = false;
     bool spirit_free_ = false;  // BeginHidden's `free` this frame (fix-hv-spirit-415-0141)
-    bool area_open_set_ = false, area_open_ = false;  // A402: his area sensors keep their hit (the next / this Begin)
-    std::string area_said_;                           // the last "area sensors" line (said when it changes)
+    bool area_open_set_ = false, area_open_ = false;  // A402: his area sensor keeps its hit (the next / this Begin)
+    std::string spirit_area_said_;                    // the last "area sensors" line (said when it changes)
     int frees_ = 0;  // Free asks made (logged: the first few; more than one a spell = the game set it back)
     // fix-hv-link-never-shown-0143 (line L3): frames this spell whose model bits the game had set again while we held
     // Link hidden (hidden again that frame; logged: the first few, the count on "anchor: off").
