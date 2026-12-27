@@ -137,6 +137,24 @@ TEST_CASE("held bodies (A289): two held players at once, one let go") {
     CHECK(k.Size() == 1);
 }
 
+TEST_CASE("held bodies: the one set down at a door leaves the players' layers only and keeps the ground") {
+    namespace ad = CoopFormAnchor::addr;
+    constexpr std::uint64_t kGround = 1;
+    static_assert((CoopHvPossess::kCarriedOffBits & kGround) == 0);
+    hb::Keeper k{CoopHvPossess::kCarriedOffBits};
+    const std::uint64_t own = kGround | ad::kCharacterBit | ad::kPlayerBit;
+    CHECK_FALSE(k.Keeps(0xa0));
+    k.Begin({{0xa0, 7, true, {{0xb0, own, true}}}});
+    REQUIRE(k.Next());
+    CHECK(*k.Next() == hb::Set{0xb0, kGround});
+    k.Done();
+    k.FrameCut();
+    CHECK(k.Keeps(0xa0));
+    k.Begin({{0xa0, 7, false, {{0xb0, kGround, true}}}});
+    REQUIRE(k.Next());
+    CHECK(*k.Next() == hb::Set{0xb0, own});
+}
+
 TEST_CASE("held bodies (A289): the step runs for our Link and for every copy, on the game's own word") {
     const std::string src = Source("coop_objects.cpp");
     CHECK(src.find("CoopCallerOrders::kHeldBodies") != std::string::npos);

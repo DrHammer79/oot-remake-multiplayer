@@ -43,6 +43,15 @@ struct Seen {
 class Keeper {
 public:
     static constexpr std::size_t kMax = 32;
+    // `bits`: the layers taken off.
+    explicit Keeper(std::uint64_t bits = kEveryLayer) : bits_(bits) {}
+    // This actor has an entry: its bodies are to be read, and are no other keeper's to take.
+    bool Keeps(std::uint64_t actor) const {
+        for (const Entry& e : entries_) {
+            if (e.actor == actor) return true;
+        }
+        return false;
+    }
 
     // Once a frame: builds the setter calls to make. An actor not seen this frame (a load, a read that failed) is left
     // as it is and gets its masks back when seen again; its address with another id is another actor: forgotten.
@@ -60,7 +69,7 @@ public:
             if (it == entries_.end()) {
                 if (!s.held) continue;
                 if (entries_.size() >= kMax) entries_.erase(entries_.begin());
-                entries_.push_back(Entry{s.actor, s.id});
+                entries_.push_back(Entry{s.actor, s.id, false, false, CoopHvPossess::CarriedBodies{bits_}});
                 it = entries_.end() - 1;
             }
             if (!s.held && it->bodies.Kept() && !Settled(s.bodies)) continue;
@@ -121,6 +130,7 @@ private:
         }
         return true;
     }
+    std::uint64_t bits_;
     std::vector<Entry> entries_;
 };
 

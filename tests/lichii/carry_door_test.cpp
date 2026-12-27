@@ -247,11 +247,13 @@ TEST_CASE("carry door: the one set down stays where nothing calls for a move") {
         c.Door(false);
         c.Run(30);
     }
-    SUBCASE("a boss's intro follows the door") {
+    SUBCASE("a boss's intro follows the door, and its own pull brings us in") {
         c.Door(true);
         c.Run(30);
         c.n.carrier = cd::Vec3{0, 0, -4};
         c.n.carrier_passage = false;
+        c.Run(5);
+        c.n.us = cd::Vec3{0, 0, -8};
         c.Run(5);
         c.n.carrier_event = false;
         c.Run(30);
@@ -265,7 +267,7 @@ TEST_CASE("carry door: the one set down stays where nothing calls for a move") {
         c.n.carrier = cd::Vec3{0, 0, -4};
         c.Run(30);
     }
-    SUBCASE("we walked off, are down or lifted again") {
+    SUBCASE("we are out or lifted again") {
         c.Door(true);
         c.Run(30);
         c.n.free = false;
@@ -276,4 +278,36 @@ TEST_CASE("carry door: the one set down stays where nothing calls for a move") {
         c.Run(30);
     }
     CHECK_FALSE(c.to);
+}
+
+TEST_CASE("carry door: what only delays the move does not leave the carried player behind a door that shut") {
+    Carried c;
+    c.Door(true);
+    c.Run(30);
+    c.n.carrier = cd::Vec3{0, 0, -4};
+    SUBCASE("another event of the carrier's right after the door") {
+        c.n.carrier_passage = false;
+        c.Run(100);
+        CHECK_FALSE(c.to);
+        c.n.carrier_event = false;
+    }
+    SUBCASE("our own menu or event, and the carrier walks on") {
+        c.Door(false);
+        c.n.busy = true;
+        c.Run(20);
+        CHECK_FALSE(c.to);
+        c.n.carrier = cd::Vec3{0, 0, -40};
+        c.Run(20);
+        c.n.busy = false;
+    }
+    SUBCASE("our place not read for a moment") {
+        c.n.us.reset();
+        c.Door(false);
+        c.Run(20);
+        CHECK_FALSE(c.to);
+        c.n.us = cd::Vec3{0, 0, 0};
+    }
+    c.Run(20);
+    REQUIRE(c.to);
+    CHECK((*c.to)[2] == doctest::Approx(-4));
 }
