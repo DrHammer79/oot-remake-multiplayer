@@ -792,8 +792,7 @@ bool has_duplicate(std::span<const FlagEntry> flags) {
 enum class Deltas : bool { refused, allowed };
 
 Error check_delta(const FlagEntry& e, Deltas deltas) {
-  return e.kind == FlagKind::count_delta && deltas == Deltas::refused ? Error::bad_value
-                                                                      : Error::none;
+  return is_count_change(e.kind) && deltas == Deltas::refused ? Error::bad_value : Error::none;
 }
 
 // The rules every flag list follows: min_count to kMaxFlagEntries entries,
@@ -893,7 +892,7 @@ Error encode_body(const FlagLoad& m, Writer& w) {
 
 Error check_flag_delta(const FlagDelta& m) {
   if (!valid_player_or_self(m.player_number) || m.stream == 0 || m.seq == 0) return Error::bad_value;
-  if (m.entry.kind != FlagKind::count_delta || m.entry.value == 0) return Error::bad_value;
+  if (!is_count_change(m.entry.kind) || m.entry.value == 0) return Error::bad_value;
   return check_flags({m.entry}, 1, Deltas::allowed);
 }
 
@@ -7317,6 +7316,8 @@ bool valid_flag(const FlagEntry& e) {
     case FlagKind::uint32:
     case FlagKind::count_delta:  // key64 is refused above: always a bool
       return true;
+    case FlagKind::count_back:
+      return static_cast<std::int32_t>(e.value) > 0;
     case FlagKind::float32:
       return std::isfinite(std::bit_cast<float>(e.value));
   }

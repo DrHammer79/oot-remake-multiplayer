@@ -2965,6 +2965,11 @@ public:
         CoopFrameTop::Here("boss-flags-and-drops");  // fix-396: the part that just ran (coop_frame_top.h)
         if (game_store) {  // a lock opened twice: our second key back (docs/dungeon.md)
             for (const std::uint32_t key : CoopObjects::TakeKeyRefunds()) {
+                // The group's count decides how much of it comes back (FlagWatcher::give_back).
+                if (session_->give_back(coop::protocol::FlagKey{key, 0})) {
+                    LOG_INFO(Core, "coop: doors: small key {:#x} asked back from the group", key);
+                    continue;
+                }
                 const auto now = game_store->read(coop::protocol::FlagKey{key, 0});
                 if (now && now->kind == coop::protocol::FlagKind::int32) {
                     auto back = *now;
