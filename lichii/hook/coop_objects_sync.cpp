@@ -3,6 +3,7 @@
 #include "coop_boss_bones.h"  // design-boss-copies-0152 P5
 #include "coop_hit_window.h"  // P7
 #include "coop_boss_rally.h"  // fix-phantom-ganon-rally-0152: HasRally
+#include "coop_deeds.h"
 #include "coop_boss_ask.h"  // design-boss-event-flag-0142 P1
 #include "coop_every.h"     // (the boss asks' own clock)
 #include "coop_child_probe.h"  // IsEachGamesOwn
@@ -4931,6 +4932,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 // design-boss-target-steer-0142 P2: our Link hit it. A boss's own field too (hit_ours is reset for
                 // bosses): with hit_ours alone only the other players' hits counted. (Board: our steady clock.)
                 CoopBossAim::TheBoard().HitBy(o.address, 0, CoopEvery::NowUs());
+                if (o.name.starts_with("Enemy_") || IsBossOrPart(o.name)) {
+                    ++CoopDeeds::Tally().hits;  // the dungeon report card
+                }
             }
             if (s.own_hit && ours_hit && fell == 0 && stepped.value_or(0) == 0 && held == 0 && o.zero_hit_at == 0) {
                 // design-enemy-sync phase 4 (step 1, N4): our game's own hit on a copy of another player's plain
@@ -5259,6 +5263,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             o.own_hatch_us = 0;
             if (o.dead_at == 0) {
                 o.dead_now = true;  // deleted now (Removes), as a copy egg is
+                o.tallied = true;   // no kill (the dungeon report card)
                 o.dead_at = now_us;
                 notes_.emplace_back("no owner's hatchling came for ours, ended: " + o.name);
             }
@@ -5639,6 +5644,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             Object& own = made.first->second;
             own.dead_said = true;
             own.dead_at = now_us;
+            own.tallied = true;  // the copy's death was counted (the dungeon report card)
             if (own.life && *own.life > 0) {
                 Lower(own, 0, now_us, writes, 0);
                 // NEXT2-72, design-drop-owner-roll-0142 P2: its drop was rolled at the copy's death long ago: our
@@ -6698,6 +6704,11 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
     // design-form-unlock-counts 2b: the count gate's table (copies, credited kills), after this pass's owners and
     // DAMAGE (Apply) are in.
     PublishKillGate(self);
+    for (auto& [address, o] : objects_) {
+        if (o.dead_at != 0) {
+            TallyDeath(o);  // every path that found it dead
+        }
+    }
 }
 
 proto::FishLureEntry Sync::FishClaim(const Object& o, std::uint8_t self,
@@ -6852,6 +6863,7 @@ void Sync::Flush(std::uint8_t self, std::uint64_t now_us, std::vector<Object>& g
                 r.position = o.position;
                 send.emplace_back(r);
                 notes_.emplace_back("dead, said to the others: " + o.name);
+                TallyDeath(o);
             }
         } else if (o.hit_sum > 0 || broken_here || died_here) {
             proto::Damage d;
@@ -7412,6 +7424,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     o->dead_now = true;
                     o->dead_at = now_us;
                     o->hit_sum = 0;
+                    o->tallied = true;  // no kill (the dungeon report card)
                     o->hit_place.reset();
                     o->hit_record.reset();
                     o->place_seen.reset();
@@ -7432,6 +7445,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     o->dead_now = true;
                     o->dead_at = now_us;
                     o->hit_sum = 0;
+                    o->tallied = true;  // no kill (the dungeon report card)
                     o->hit_place.reset();
                     o->hit_record.reset();
                     o->place_seen.reset();
@@ -7447,6 +7461,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     o->dead_now = true;
                     o->dead_at = now_us;
                     o->hit_sum = 0;
+                    o->tallied = true;  // no kill (the dungeon report card)
                     o->hit_place.reset();
                     o->hit_record.reset();
                     o->place_seen.reset();
@@ -7512,6 +7527,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                         o->dead_now = true;
                     }
                     o->dead_at = now_us;
+                    o->tallied = o->tallied || had == owners_.end();  // (not in the dungeon report card)
                     notes_.emplace_back(had == owners_.end() ? "killed before we came: " + o->name
                                                              : "dead in its owner's game: " + o->name);
                     o->hit_sum = 0;
@@ -9145,6 +9161,13 @@ void Sync::ShareKill(Object& o, std::uint8_t self, std::uint64_t now_us, std::ve
     }
     notes_.emplace_back(std::string("shared kill (a boss the game keeps dead, or a mini-boss fight): credited to every player in the scene") +
                         (theirs ? " and to us" : "") + ": " + o.name);
+}
+
+void Sync::TallyDeath(Object& o) {
+    if (!o.tallied && o.name.starts_with("Enemy_")) {
+        o.tallied = true;
+        ++CoopDeeds::Tally().enemies;  // the dungeon report card
+    }
 }
 
 void Sync::NoteRogueDeath(Object& o) {
