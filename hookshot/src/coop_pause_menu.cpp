@@ -334,7 +334,7 @@ const char* const kHostingNoJoin =
 
 }  // namespace
 
-// design-unstuck-row-0143: the Unstuck row's help when it can be pressed (English only: no new zh lines)
+// design-unstuck-row-0143: the Unstuck row's help when it can be pressed (in both Chinese tables)
 constexpr const char* kUnstuckHelp =
     "To the nearest entrance here (in a boss fight: your boss room spot). Close the menu to go.";
 

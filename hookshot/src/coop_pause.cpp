@@ -2717,7 +2717,7 @@ void Act(const Request& r) {
         g_menu.SetNote({"Randomizer settings: the Mods tab (R), OoT Remake Randomizer."});
         break;
     case Request::Kind::kUnstuck:   // design-unstuck-row-0143: the hook's /unstuck; it moves Link once the menu is closed
-        if (CoopHook::SendChat("/unstuck")) g_menu.SetNote({"Unstuck: close the menu."});
+        if (CoopHook::SendChat("/unstuck")) g_menu.SetNote({"Close the menu to use Unstuck"});
         break;
     case Request::Kind::kOpenLobby:   // (G2b) Players / "NAME asks to join": the Lobby tab
         // (G3a: on the - menu's Multiplayer tab the Lobby tab is shown, its Let in view for an asker; elsewhere (the

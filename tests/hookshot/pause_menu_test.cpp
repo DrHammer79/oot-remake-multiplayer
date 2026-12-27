@@ -6346,14 +6346,14 @@ TEST_CASE("pause tab: unstuck-row: held off it is dim with the hook's line, a pr
     REQUIRE(r);
     CHECK(r->kind == Request::Kind::kUnstuck);
     // held off: dim, the line as its help, no request
-    s.unstuck_held = "unstuck: wait 12 s";
+    s.unstuck_held = "Unstuck is ready again in 12 s";
     Menu h;
     h.Show(CoopTitleMenu::Options{});
     h.SetSession(s);
     h.Open(Page::kYourGame);
     SelectRow(h, "Unstuck");
     CHECK(h.view().rows[static_cast<std::size_t>(h.view().selected)].fixed);
-    CHECK(h.view().help == "unstuck: wait 12 s");
+    CHECK(h.view().help == "Unstuck is ready again in 12 s");
     h.Press(Input::kDecide);
     CHECK_FALSE(h.TakeRequest().has_value());
 }
