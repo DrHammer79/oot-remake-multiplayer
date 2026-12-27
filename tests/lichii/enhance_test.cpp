@@ -81,8 +81,14 @@ TEST_CASE("multiplayer fights: a load ends a hurt fight, so a retry in the same 
     CHECK(fights.size() == 1);
     fights.TakeOut();
 
-    fights.Scene(std::nullopt);   // Try Again: no scene while it loads
-    fights.Scene(std::nullopt);
+    // A short miss: 29 frames without a scene, then the same name, keep the fight.
+    for (int i = 1; i < Fights::kNoSceneFrames; ++i) fights.Scene(std::nullopt);
+    fights.Scene(std::string("Temple"));
+    CHECK(fights.size() == 1);
+    CHECK(fights.TakeOut().empty());
+
+    // Try Again: no scene while it loads. The 30th such frame ends the fight, once.
+    for (int i = 0; i < 2 * Fights::kNoSceneFrames; ++i) fights.Scene(std::nullopt);
     const auto ended = fights.TakeOut();
     REQUIRE(ended.size() == 1);
     CHECK(ended[0].state == coop::protocol::EnhanceState::over);
@@ -93,4 +99,10 @@ TEST_CASE("multiplayer fights: a load ends a hurt fight, so a retry in the same 
     REQUIRE(again.size() == 1);
     CHECK(again[0].state == coop::protocol::EnhanceState::start);
     CHECK(again[0].players == 2);
+
+    // A fight asked in the frame the name comes back is kept.
+    for (int i = 0; i < Fights::kNoSceneFrames; ++i) fights.Scene(std::nullopt);
+    fights.Ask(key, 2, true);
+    fights.Scene(std::string("Temple"));
+    CHECK(fights.size() == 1);
 }
