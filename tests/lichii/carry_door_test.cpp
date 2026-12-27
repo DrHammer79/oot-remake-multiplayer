@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <doctest/doctest.h>
 
+#include <cmath>
 #include <cstring>
 #include <map>
 #include <string>
@@ -44,6 +45,7 @@ Memory Receiver(const std::vector<std::uint32_t>& types, std::int32_t end) {
     m.Put<std::int32_t>(0x1000 + at::kStart, 0);
     m.Put<std::int32_t>(0x1000 + at::kEnd, end);
     m.Put<std::uint64_t>(0x1000 + at::kList, 0x2000);
+    for (std::size_t i = 0; i < at::kEndMoreSlots; ++i) m.Put<std::int32_t>(0x1000 + at::kEndMore + 4 * i, -1);
     for (std::size_t i = 0; i < types.size(); ++i) {
         const std::uint64_t entry = 0x3000 + 0x10 * i, record = 0x4000 + 0x100 * i;
         m.Put<std::uint64_t>(0x2000 + 8 * i, entry);
@@ -61,6 +63,7 @@ struct Carrier {
     int drops = 0;
     bool menu = false;
     const char* missed = nullptr;
+    std::string said;  // the last step's line
     Carrier() {
         n.carrying = true;
         n.who = 2;
@@ -70,6 +73,7 @@ struct Carrier {
         const bool out = o.Pad(a, menu);
         const auto f = o.Frame(n, now += kStep);
         if (f.missed != nullptr) missed = f.missed;
+        if (f.said != nullptr) said = f.said;
         if (f.drop) {
             ++drops;
             n.carrying = false;
@@ -99,6 +103,112 @@ TEST_CASE("carry door: the door in the pick range is found, and why it is not th
     CHECK(cd::LookFor(locked.Read(), 0).look == cd::Look::unread);
     CHECK(cd::IsDoor(20));
     CHECK_FALSE(cd::IsDoor(14));
+}
+
+namespace {
+constexpr std::uint64_t kDoor = 0x10000, kLink = 0x20000, kSender = 0x31000, kRecord = 0x32000;
+
+// An actor at (x, y, z) that looks along (sin, cos) of `yaw`.
+void Stand(Memory& m, std::uint64_t actor, float x, float y, float z, float yaw) {
+    const float s = std::sin(yaw), c = std::cos(yaw);
+    const float place[3] = {x, y, z}, turn[9] = {c, 0, s, 0, 1, 0, -s, 0, c};
+    for (int i = 0; i < 3; ++i) m.Put(actor + cd::door_addr::kPosition + 4 * i, place[i]);
+    for (int i = 0; i < 9; ++i) m.Put(actor + cd::door_addr::kRotation + 4 * i, turn[i]);
+}
+
+// A door at (10, 2, -5) turned by `yaw`, with an attention sender of one client.
+Memory Door(float yaw, std::uint32_t action = 5) {
+    Memory m;
+    Stand(m, kDoor, 10.0f, 2.0f, -5.0f, yaw);
+    m.Put<std::uint64_t>(kDoor + CoopDbno::Body::addr::kActorComponents, 0x30000);
+    m.Put<std::uint64_t>(0x30000 + cd::sender::kComponentSender, kSender);
+    m.Put<std::uint32_t>(kSender + cd::sender::kInvalid, 0);
+    m.Put<std::int32_t>(kSender + cd::sender::kCount, 1);
+    m.Put<std::uint64_t>(kSender + cd::sender::kRecords, kRecord);
+    m.Put<std::uint16_t>(kRecord + CoopDbno::Body::attn::kRecordFlags, 5);
+    m.Put<std::uint32_t>(kRecord + cd::sender::kRecordKind, 1);
+    m.Put<std::uint32_t>(kRecord + CoopDbno::Body::attn::kRecordActionType, action);
+    return m;
+}
+
+// Link at (along, before) in the door's own frame, turned by `turn` from looking along the door's +Z.
+cd::Near At(Memory m, const char* name, float yaw, float along, float before, float turn, float up = 0.0f) {
+    const float s = std::sin(yaw), c = std::cos(yaw);
+    Stand(m, kLink, 10.0f + along * c + before * s, 2.0f + up, -5.0f - along * s + before * c, yaw + turn);
+    return cd::NearDoor(m.Read(), kDoor, *cd::KindOf(name), kLink);
+}
+constexpr float kPi = 3.14159265f;
+constexpr const char* kPlain = "Obj_ForestTemple_Door_A_01";
+constexpr const char* kShutter = "Obj_ForestTemple_SwitchShutter_A_04";
+}  // namespace
+
+TEST_CASE("carry door: only dungeon doors and shutters are looked for") {
+    CHECK(cd::KindOf(kPlain));
+    CHECK(cd::KindOf("Obj_FireTemple_Door_A_01"));
+    CHECK(cd::KindOf("Obj_SwitchShutter_A_01"));
+    CHECK(cd::KindOf(kShutter));
+    CHECK_FALSE(cd::KindOf("Obj_Kakariko_Door_A_01"));  // no door event: they would be left behind
+    CHECK_FALSE(cd::KindOf("Obj_DoorChainLock_A_01"));
+    CHECK_FALSE(cd::KindOf("Obj_Goron_SwitchShutterCheckActor"));
+    CHECK_FALSE(cd::KindOf("Player_Adult"));
+    CHECK_FALSE(cd::KindOf(""));
+}
+
+TEST_CASE("carry door: with no door in the attention list, the door Link stands at and faces is found by its actor") {
+    for (const float yaw : {0.0f, 0.5f * kPi, 2.0f, -1.0f}) {
+        CAPTURE(yaw);
+        const auto m = Door(yaw);
+        // A hinge door: the way is beside the actor's place, from both rooms.
+        CHECK(At(m, kPlain, yaw, -0.75f, -1.0f, 0.0f) == cd::Near::usable);
+        CHECK(At(m, kPlain, yaw, -0.75f, 1.0f, kPi) == cd::Near::usable);
+        CHECK(At(m, kPlain, yaw, 0.75f, -1.0f, 0.0f) == cd::Near::none);  // the wall on the hinge's other side
+        // A shutter (a boss door too): the way is at its place.
+        CHECK(At(m, kShutter, yaw, 0.0f, -1.2f, 0.0f) == cd::Near::usable);
+        CHECK(At(m, kShutter, yaw, 0.0f, 1.2f, kPi + 0.5f) == cd::Near::usable);
+        // Away from it, or on another floor: no door, A throws.
+        CHECK(At(m, kShutter, yaw, 0.0f, -2.0f, 0.0f) == cd::Near::none);
+        CHECK(At(m, kShutter, yaw, 1.5f, -1.0f, 0.0f) == cd::Near::none);
+        CHECK(At(m, kShutter, yaw, 0.0f, -1.0f, 0.0f, 3.0f) == cd::Near::none);
+        // Turned away or along the wall: A is the player's own, to set down or throw.
+        CHECK(At(m, kShutter, yaw, 0.0f, -1.0f, kPi) == cd::Near::turned);
+        CHECK(At(m, kShutter, yaw, 0.0f, -1.0f, 0.5f * kPi) == cd::Near::turned);
+    }
+}
+
+TEST_CASE("carry door: as played, the attention list is empty while carrying: A at the door still starts it") {
+    const auto press = [](const Memory& door, float turn) {
+        Carrier c;
+        const auto look = cd::LookFor(Receiver({}, -1).Read(), 0x1000).look;
+        CHECK(look == cd::Look::none);
+        c.n.look = look;
+        c.n.door_offered = cd::AtDoor(look, At(door, kShutter, 0.0f, 0.0f, -1.0f, turn));
+        c.Tick(false);
+        const bool a = c.Tick(true);  // (true: the press is the game's: set down or throw)
+        CHECK(a == (c.drops == 0));
+        return c.drops;
+    };
+    CHECK(press(Door(0.0f), 0.0f) == 1);
+    CHECK(press(Door(0.0f), kPi) == 0);
+    auto barred = Door(0.0f);
+    barred.Put<std::uint32_t>(kSender + cd::sender::kInvalid, 1);
+    CHECK(press(barred, 0.0f) == 0);
+}
+
+TEST_CASE("carry door: a door the game does not let be opened now is not used") {
+    const auto at = [](const Memory& m) { return At(m, kShutter, 0.0f, 0.0f, -1.0f, 0.0f); };
+    CHECK(at(Door(0.0f)) == cd::Near::usable);
+    auto barred = Door(0.0f);
+    barred.Put<std::uint32_t>(kSender + cd::sender::kInvalid, 1);
+    CHECK(at(barred) == cd::Near::shut);
+    auto off = Door(0.0f);
+    off.Put<std::uint16_t>(kRecord + CoopDbno::Body::attn::kRecordFlags, 4);
+    CHECK(at(off) == cd::Near::shut);
+    CHECK(at(Door(0.0f, 24)) == cd::Near::shut);  // a chain lock's own 'open'
+    CHECK(at(Door(0.0f, 4)) == cd::Near::shut);
+    auto unread = Door(0.0f);
+    unread.Put<std::uint64_t>(0x30000 + cd::sender::kComponentSender, 0);
+    CHECK(at(unread) == cd::Near::shut);
+    CHECK(cd::NearDoor(unread.Read(), kDoor, *cd::KindOf(kShutter), 0) == cd::Near::none);
 }
 
 TEST_CASE("carry door: A at a door sets down first, then A reaches the game") {
@@ -202,6 +312,22 @@ TEST_CASE("carry door: it gives up and A comes back, but not the press that bega
     c.Tick(false);
     c.n.can = true;
     CHECK(c.Tick(true));
+}
+
+TEST_CASE("carry door: the line of a start that is given up says what was missing, the empty hands or the door's prompt") {
+    for (const bool empty : {false, true}) {
+        CAPTURE(empty);
+        Carrier c;
+        c.Tick(false);
+        c.Tick(true);
+        CHECK(c.drops == 1);
+        c.n.hands_empty = empty;
+        for (std::uint64_t t = 0; t < cd::kGiveUpUs + 3 * kStep; t += kStep) c.Tick(false);
+        CHECK(c.o.At() == Opener::State::idle);
+        CHECK(c.drops == 1);  // set down once, no door
+        CHECK((c.said.find("no door prompt") != std::string::npos) == empty);
+        CHECK((c.said.find("hands not empty") != std::string::npos) == !empty);
+    }
 }
 
 namespace {

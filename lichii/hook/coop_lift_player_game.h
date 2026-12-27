@@ -30,9 +30,9 @@ namespace CoopLiftPlayerGame {
 bool On();
 
 // carry-doors-2 (coop_carry_door.h): a carried player goes through a door with the carrier.
-// The calc thread, once a frame: whether a door is our Link's attention target, and his do action. Reads nothing unless
-// a player is in our hands or the opening of a door goes on.
-void ReadDoor(CoopPuppet::Guest& guest, std::uint64_t link);
+// The calc thread, once a frame: whether a door is our Link's attention target or a dungeon door he stands at, and his do
+// action. Reads nothing unless a player is in our hands or the opening of a door goes on. `main`: the game's main module.
+void ReadDoor(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t link);
 // The one set down at the door that opens now (0: none). Any thread.
 std::uint8_t DoorPartner();
 // The game's pad: A (`a`: its bit) held back or given while a door is opened with a carried player.
