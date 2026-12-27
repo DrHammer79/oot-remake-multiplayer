@@ -1711,6 +1711,8 @@ std::vector<Menu::Line> Menu::Lines() const {
         }
         out.push_back({Choice("Chat key", ChatKeyWords(options_.chat_key)), Act::kChatKey,
                        "The key that opens the chat box in the game. Off: no chat box."});
+        out.push_back({Toggle("Chat background", options_.chat_background), Act::kChatBackground,
+                       "On: a dark band behind the chat text, easier to read on snow. Only on your screen."});
         if (!controller_row_.empty()) {
             out.push_back({InputChoice("Controller", controller_row_), Act::kController,
                            "Which controller this game reads: all (window in front), one (any time) or none."});
@@ -3921,6 +3923,7 @@ void Menu::Decide(Act act) {
     case Act::kOthersModels:
     case Act::kModel:
     case Act::kEnemyHearts:
+    case Act::kChatBackground:
     case Act::kCharAges:
     case Act::kSameNetwork:
     case Act::kListRoom:
@@ -4249,6 +4252,10 @@ void Menu::Change(Act act, int step) {
         break;
     case Act::kPartyHealth:   // (Hearts, Bar)
         options_.party_bar = step > 0 ? true : step < 0 ? false : !options_.party_bar;
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
+    case Act::kChatBackground:
+        options_.chat_background = step > 0 ? true : step < 0 ? false : !options_.chat_background;
         request_ = Request{Request::Kind::kSave, {}};
         break;
     case Act::kEnemyHearts:
@@ -5582,6 +5589,7 @@ void Menu::Ask(Act act) {
 Page Menu::SettingsGroup(Act act) {
     switch (act) {
     case Act::kName: case Act::kLook: case Act::kCharAges: case Act::kCharChild: case Act::kCharAdult: case Act::kChatKey:
+    case Act::kChatBackground:
         return Page::kSetYou;
     case Act::kController: case Act::kKeyboard: case Act::kOpenCommands:
     case Act::kAimStick: case Act::kAimStick2: case Act::kAimStick3: case Act::kAimStick4: case Act::kOpenDpad:

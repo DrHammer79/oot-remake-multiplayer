@@ -60,8 +60,8 @@ std::filesystem::path PlayerOptionsDir(const std::filesystem::path& game_dir, co
 // Whether `key` is one of them: the controller, its aim stick mode, the keyboard, the look.
 bool PlayerKey(std::string_view key);
 // Whether `key` is one of this game's own view options, "own, else the kit's"
-// (design-local-coop-remember-0143 phase 3): the HUD look, the chat key, the
-// players list, the map's players and names. Each is read only by this game's
+// (design-local-coop-remember-0143 phase 3): the HUD look, the chat key
+// and background, the players list, the map's players and names. Each is read only by this game's
 // own picture and input (the module's env at start, coop_hud, coop_hookshot).
 // LICHII_COOP_TUNICS is not one: the kit's scripts read it too (kit-paths.ps1
 // Your own Link's colour), so it stays the kit's, shared.
@@ -207,6 +207,7 @@ struct Options {
     // without a model, ours still worn and sent; from the next start). On by default: it shows only files this PC has.
     bool others_models = true;
     bool party_bar = false;        // LICHII_COOP_PARTY_BAR (1: the other players' health as a bar instead of hearts)
+    bool chat_background = false;  // LICHII_COOP_CHAT_BACKGROUND (1: the dark band behind the chat's text; off by default)
     bool enemy_hearts = false;     // LICHII_COOP_ENEMY_HEARTS (1: the Z-targeted enemy's hearts at the top middle of the
                                    // HUD, design-enemy-health-display; off by default)
     std::string relay = kDefaultRelay;   // relay (host and join rooms through it, Host.bat's too; kDefaultRelay without a
@@ -237,7 +238,7 @@ struct Options {
     // base (WithLaunchSwitches), so a save of something else, or the one Host makes, does not change it.
     struct Live {
         bool voice = false, voice_mic = false, chat_key = false, map = false, name_tags = false, aim_stick = false,
-             enemy_hearts = false, party_bar = false, come_back = false, dpad = false;
+             enemy_hearts = false, party_bar = false, come_back = false, dpad = false, chat_background = false;
         bool operator==(const Live&) const = default;
     };
     Live LiveChanges(const Options& base) const;

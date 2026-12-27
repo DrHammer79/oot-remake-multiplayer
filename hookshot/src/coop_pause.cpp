@@ -1870,6 +1870,7 @@ void ApplyLive(const CoopTitleMenu::Options& now, const CoopTitleMenu::Options::
     if (changed.dpad) CoopDpad::SetChoices(now.dpad);   // (the D-pad page: the same)
     if (changed.enemy_hearts) CoopHookshot::SetEnemyHearts(now.enemy_hearts);   // (design-enemy-health-display P3)
     if (changed.party_bar) CoopHookshot::SetPartyBar(now.party_bar);   // (Party health)
+    if (changed.chat_background) CoopHookshot::SetChatBackground(now.chat_background);
     if (changed.come_back) CoopTeleport::SetComeBack(now.come_back);   // design-join-load-place-0142 phase 3
 }
 

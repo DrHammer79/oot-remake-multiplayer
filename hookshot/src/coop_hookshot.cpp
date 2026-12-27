@@ -2728,6 +2728,7 @@ std::atomic<bool> g_party_native{false};     // the game's HUD showed the blocks
 // (LICHII_COOP_ENEMY_HEARTS=1 in coop-options.ini, read at the module's start; SetEnemyHearts at once); off, the
 // default, neither side touches it (no read, no call: the game as before).
 std::atomic<bool> g_enemy_hearts_on{false};
+std::atomic<bool> g_chat_background{false};   // Settings > You > Chat background (LICHII_COOP_CHAT_BACKGROUND, SetChatBackground)
 std::atomic<bool> g_party_bars{false};   // Settings > Map > Party health: Bar (LICHII_COOP_PARTY_BAR, SetPartyBar)
 std::atomic<std::uint32_t> g_enemy_hearts_turns{0};   // (each turn on: EnemyHpFrame starts from nothing)
 bool EnemyHeartsOn() { return g_enemy_hearts_on.load(std::memory_order_relaxed); }
@@ -3469,6 +3470,7 @@ void NativeStep(void* ctx) {
         } else if (live) {
             rows = CoopChatLog::Plan(g_native.chat_in.lines(), now, st);
         }
+        g_native.chat_log.ShowBand(g_chat_background.load(std::memory_order_relaxed));   // (Settings > You > Chat background)
         g_native.chat_log.Step(party, rows, box, now, &said, typing_row ? &*typing_row : nullptr);
         for (const auto& l : said) LOG_INFO(Core, "coop: {}", l);
     }
@@ -3623,6 +3625,11 @@ void SetPartyBar(bool on) {
     if (g_party_bars.exchange(on) == on) return;
     if (on) { LOG_INFO(Core, "coop: party hud: health as bars (Settings > Map > Party health)"); }
     else { LOG_INFO(Core, "coop: party hud: health as hearts (Settings > Map > Party health)"); }
+}
+
+void SetChatBackground(bool on) {
+    if (g_chat_background.exchange(on) == on) return;
+    LOG_INFO(Core, "coop: chat log: dark background {} (Settings > You > Chat background)", on ? "on" : "off");
 }
 
 void SetEnemyHearts(bool on) {
@@ -4226,6 +4233,7 @@ bool Start(const HosCoopApi* api) {
     CoopAimStick::Seats::SetAll(CoopAimStick::FromKey(Env("LICHII_COOP_AIM_STICK")));   // (design-n64-aim-stick-0152)
     CoopDpad::SetChoices(CoopDpadSlots::Read(Env("LICHII_COOP_DPAD")));   // (the D-pad page)
     SetEnemyHearts(EnvOn("LICHII_COOP_ENEMY_HEARTS"));   // (design-enemy-health-display P3: off unless the line says 1)
+    SetChatBackground(EnvOn("LICHII_COOP_CHAT_BACKGROUND"));   // (Chat background: off unless the line says 1)
     SetPartyBar(EnvOn("LICHII_COOP_PARTY_BAR"));   // (Party health: hearts unless the line says 1)
     CoopFiles::CheckName();  // never the PC's user or PC name as the co-op name (coop_name_privacy.h), before coop.ini is read
     const auto ini = CoopFiles::CoopIni();

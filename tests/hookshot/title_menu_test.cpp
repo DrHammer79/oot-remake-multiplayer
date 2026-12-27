@@ -3,6 +3,7 @@
 // Host and Join in plain words, the addresses for a home network or VPN, and the host's save loaded after a join.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -907,6 +908,41 @@ TEST_CASE("title menu: enemy hearts are off unless turned on: on writes 1, off t
     o.Write(c, opt);
     CHECK_FALSE(IniGet(opt, "LICHII_COOP_ENEMY_HEARTS").has_value());
     CHECK_FALSE(Options::Read("", "LICHII_COOP_ENEMY_HEARTS=0\r\n").enemy_hearts);
+}
+
+TEST_CASE("title menu: the chat's dark background is off unless turned on: on writes 1, off takes the line away") {
+    CHECK_FALSE(Options{}.chat_background);
+    CHECK_FALSE(Options::Read("", "").chat_background);
+    const Options base;
+    Options o;
+    o.chat_background = true;
+    CHECK(o.LiveChanges(base) == Options::Live{.chat_background = true});   // (counts at once)
+    std::string c, opt;
+    o.WriteChanges(base, c, opt);
+    CHECK(IniGet(opt, "LICHII_COOP_CHAT_BACKGROUND") == "1");
+    CHECK(Options::Read("", opt).chat_background);
+    const auto env = o.Environment();
+    CHECK(std::find(env.begin(), env.end(), std::pair<std::string, std::string>{"LICHII_COOP_CHAT_BACKGROUND", "1"}) != env.end());
+    const Options on = o;
+    o.chat_background = false;
+    o.WriteChanges(on, c, opt);
+    CHECK_FALSE(IniGet(opt, "LICHII_COOP_CHAT_BACKGROUND").has_value());
+    CHECK_FALSE(Options::Read("", "LICHII_COOP_CHAT_BACKGROUND=0\r\n").chat_background);
+    // Local co-op: a game's own, as the chat key. Game 2 turns it on, then (the kit's on) off: the kit's line stays.
+    CHECK(ViewKey("LICHII_COOP_CHAT_BACKGROUND"));
+    for (const bool kit_on : {false, true}) {
+        const std::string kit = kit_on ? "pvp = on\r\nLICHII_COOP_CHAT_BACKGROUND=1\r\n" : "pvp = on\r\n";
+        const std::string merged = WithPlayerOptions(kit, "");
+        const Options had = Options::Read("", merged);
+        CHECK(had.chat_background == kit_on);
+        Options mine = had;
+        mine.chat_background = !kit_on;
+        std::string coop, edited = merged, kit_out = kit, player;
+        mine.WriteChanges(had, coop, edited);
+        SplitPlayerOptions(edited, kit_out, player);
+        CHECK(kit_out == kit);
+        CHECK(Options::Read("", WithPlayerOptions(kit_out, player)).chat_background == !kit_on);
+    }
 }
 
 TEST_CASE("title menu: voice chat is off unless turned on: on writes open, ptt stays ptt, off writes off") {
