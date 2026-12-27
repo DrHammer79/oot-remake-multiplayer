@@ -296,7 +296,7 @@ struct ViewDefault {
 constexpr ViewDefault kViewKeys[] = {
     {"LICHII_COOP_HUD", "1"},          {"LICHII_COOP_CHAT_KEY", "T"}, {"LICHII_COOP_SHOW_PLAYERS", "0"},
     {"LICHII_COOP_MAP", "1"},          {"LICHII_COOP_MAP_NAMES", "1"},    {"LICHII_COOP_OTHERS_MODELS", "1"},
-    {"LICHII_COOP_NAME_TAGS", "1"},
+    {"LICHII_COOP_NAME_TAGS", "1"},    {"LICHII_COOP_CHAT_BACKGROUND", "0"},
 };
 
 // The value `text` gives a view key: its line's, else the default.

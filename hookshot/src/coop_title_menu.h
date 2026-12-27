@@ -60,8 +60,8 @@ std::filesystem::path PlayerOptionsDir(const std::filesystem::path& game_dir, co
 // Whether `key` is one of them: the controller, its aim stick mode, the keyboard, the look.
 bool PlayerKey(std::string_view key);
 // Whether `key` is one of this game's own view options, "own, else the kit's"
-// (design-local-coop-remember-0143 phase 3): the HUD look, the chat key, the
-// players list, the map's players and names. Each is read only by this game's
+// (design-local-coop-remember-0143 phase 3): the HUD look, the chat key
+// and background, the players list, the map's players and names. Each is read only by this game's
 // own picture and input (the module's env at start, coop_hud, coop_hookshot).
 // LICHII_COOP_TUNICS is not one: the kit's scripts read it too (kit-paths.ps1
 // Your own Link's colour), so it stays the kit's, shared.
