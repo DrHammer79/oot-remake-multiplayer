@@ -363,6 +363,12 @@ except the split shots below.
   others go for the tail: the most Four-Swords fight in the game as it is.
 - **Stage 2 (sword lost):** same.
 - Who he goes at, both stages: "Ganon's target" below.
+- **Turns faster (Multiplayer fights on; not yet seen in a game):** with two or more players there (an open fight: a game that
+  loads first is alone until the next is in, up to his first lost life), his own
+  turn speeds are 15% higher in both stages: `Enemy_DungeonBoss_Ganon.action.root`'s floats `BasicAttackMaxRotSpeed`,
+  `ClimaxBasicAttackMaxRotSpeed`, `WalkRotateSpeed` and `RunRotateSpeed`, on his own AI board in every game of the
+  fight. Written once, put back when he is dead or gone or the session ends (`coop_boss_pieces.h`; test:
+  `tests/lichii/boss_pieces_test.cpp`). His turn on the spot is an animation and keeps its speed.
 
 ### Wolfos: howl and flank (multiplayer fights)
 
@@ -498,6 +504,21 @@ own death. Dark Link runs his own AI in each game (the mirror), so two co-op cas
   for the end: asked`, then `... asked by us (taken)`. Once per stage load, again only if not taken, at most 3 times.
   Session only (solo and co-op idle never), with the boss cutscenes off too, never in a Trial run.
 - The way out of a rematch stays the game's own: the museum's Navi talk, which gives the own pouch back.
+
+### A Like Like's hold in co-op
+
+- **Freeing a friend:** any player's hit on it lets its catch go, the game's own way. The game whose Link it holds says
+  "held here" (`object_presence::grabbed_here`, as for a carried Cucco), so the server runs it in that game at once. This works with the
+  Multiplayer fights off too.
+- **It holds longer only while a friend is near (Multiplayer fights on; not yet seen in a game):** with two players who can act
+  within 30 m of it (not downed, away or gone), `GachaInputFrame` on its own `Enemy_LikeLike.action.BasicAttack.module`
+  board is 480 frames (8 s) instead of 330 (5.5 s). It lets go by itself then. The game reads the time as a hold
+  starts, so a hold that has begun keeps its time when the friend leaves. Otherwise the game's own value
+  (`coop_boss_pieces.h`; tests: `tests/lichii/boss_pieces_test.cpp`, `objects_test.cpp`).
+- **The one caught always gets free:** that module ends a hold by this one timer or by its catch being off it, and the
+  timer runs out sooner with each press (`GachaTimeSpeed` 24), so a longer time only takes more presses.
+- **To check in the game:** the same data has `MaxRestraintFrame` (360, 6 s). That module does not read it, and what
+  does is not known; if it ends a hold, the 8 seconds stop at 6.
 
 ## Whole-game survey (2026-11-21): every enemy, room event and push puzzle
 
