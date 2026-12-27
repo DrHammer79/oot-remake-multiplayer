@@ -13,11 +13,13 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "coop_mods.h"
 #include "coop_mods_rando_editor.h"
 #include "coop_pause_menu.h"
+#include "coop_rando.h"
 #include "hos_coop_menu.h"
 
 namespace CoopModsTab {
@@ -41,17 +43,20 @@ public:
         CoopMods::Loader* loader = nullptr;
         // Co-op's word on the mods (CoopModShare::Now): lines shown on the list. Empty: none.
         std::function<std::vector<std::string>()> coop{};
-        // The randomizer's last line (CoopRando::Rando::Status), on its page. Empty: none.
-        std::function<std::string()> rando{};
+        // Where the randomizer stands (CoopRando::Rando::State): its page's status row and main button. Empty: no seed.
+        std::function<CoopRando::State()> rando_state{};
         // What a valid settings string holds, in words (design-rando-settings-menu-0143 phase 1: CoopModsRuntime::
-        // RandoSettingsSummary), shown first in the Settings string row's help; "" while unknown. Empty: none.
+        // RandoSettingsSummary), shown first in the Settings row's help; "" while unknown. Empty: none.
         std::function<std::string(const std::string& settings_string)> rando_settings{};
         // design-rando-settings-menu-0143 phase 2: the installed OOTRR's schema, decode and encode (CoopRandoTool::Tool
-        // in the game): the randomizer's page gets a Customize settings row opening every page of OOTRR's settings.
-        // Not set: no such row.
+        // in the game): the randomizer's page's Settings row opens every page of OOTRR's settings.
+        // Not set: the row is fixed and says why.
         RandoTool rando_tool{};
-        // Co-op is on (CoopModShare: connected): the editor's Apply question says every player restarts. Empty: off.
+        // Co-op is on (CoopModShare: connected): Generate seed's help says every player restarts. Empty: off.
         std::function<bool()> coop_on{};
+        // The page's Generate seed and Cancel (CoopRando::Rando::Make / Cancel).
+        std::function<bool(const CoopRando::Draft& draft, std::string* problem)> rando_make{};
+        std::function<bool()> rando_cancel{};
     };
     explicit Tab(Sources sources);
     // Rows 472 + 473 (design-restart-472 phase 3): the list's last row "Reset game"; native-tabs P4: A on it asks first
@@ -80,7 +85,10 @@ public:
     void Paste(const std::optional<std::string>& clip, bool into_typing);
     // design-rando-settings-menu-0143 phase 5: Customize settings' Copy settings string: the string for the clipboard
     // (once known; taken once), and how the copy went (the page's note).
-    std::optional<std::string> TakeCopyRequest() { return editor_.TakeCopy(); }
+    // (the Advanced page's Copy settings string too)
+    std::optional<std::string> TakeCopyRequest() {
+        return copy_ ? std::exchange(copy_, std::nullopt) : editor_.TakeCopy();
+    }
     void Copied(bool ok);
     // The Host page's Randomizer settings row (Q4): the tab opens on the mod `id`'s page (the list's place kept for
     // Back), any Customize settings draft dropped. Nothing when no loader.
@@ -96,12 +104,17 @@ public:
     std::string PageTitle() const;
 
 private:
-    // kCustomize: the randomizer's Customize settings row; kEdit: a row of its pages (RandoEditor, name its key)
-    enum class Act { kNone, kNote, kMod, kOn, kSetting, kAbout, kReset, kNo, kYes, kCustomize, kEdit };
+    // kCustomize: the randomizer's Settings row; kEdit: a row of its pages (RandoEditor, name its key).
+    // The randomizer's page (design-rando-page-simple-0152): kStatus its first row (never picked), kDraft a row of what
+    // the player picks (name: "preset", "seed" or "settings"; nothing of it is stored before Generate seed), kMain its one
+    // main button (Main says which), kAdvanced its second page, kCopyString that page's Copy settings string.
+    enum class Act { kNone, kNote, kMod, kOn, kSetting, kAbout, kReset, kNo, kYes, kCustomize, kEdit, kStatus, kDraft,
+                     kMain, kAdvanced, kCopyString };
+    enum class Main { kNone, kGenerate, kCancel, kRestart, kRetry };
     struct Line {
         CoopPauseMenu::Row row;
         Act act = Act::kNone;
-        std::string name;  // kMod: the mod; kSetting: the setting's key
+        std::string name;  // kMod: the mod; kSetting, kDraft: the setting's key
         std::string mod;   // kSetting on the list (Enemy forms' own row): its mod; empty: the page's mod (mod_)
         // kMod whose switch is its own toggle setting (the randomizer's "on", native-tabs P4: every mod row on the
         // list is an On/Off box): that setting's key; empty: the mod's own on/off (Loader::SetOn)
@@ -155,9 +168,8 @@ private:
     std::string note_;  // the answer to the last press ("The host sets this")
     // Flip a toggle setting of `mod` (the row's on/off as shown); locked: says so. false: not changed.
     bool FlipSetting(const std::string& mod, const std::string& key, bool on);
-    // Row 359: a "restart" choice / number setting (the randomizer's Settings preset) is browsed with Left / Right
-    // and set only by A (Decide): every Set of it reaches the mod at once (the randomizer builds a seed for it and,
-    // hosting, sends it to the guests). The value on show until then, for pending_mod_'s pending_key_, while its
+    // Row 359: a "restart" choice / number setting is browsed with Left / Right
+    // and set only by A (Decide): every Set of it reaches the mod at once (and, hosting, the guests). The value on show until then, for pending_mod_'s pending_key_, while its
     // stored value is still pending_base_; dropped on a move, Back, Hide or another row.
     std::string pending_mod_, pending_key_, pending_value_, pending_base_;
     void DropPending() { pending_mod_.clear(), pending_key_.clear(), pending_value_.clear(), pending_base_.clear(); }
@@ -170,9 +182,44 @@ private:
     // Customize settings row when it closed).
     void FollowEditor();
     bool editor_was_open_ = false;
-    // The randomizer's Settings row reads "Custom" while a valid settings string is set (r3 R2-1).
-    static bool HasSettingsString(const std::vector<CoopMods::SettingRow>& settings);
-    std::string CustomizeValue(const std::vector<CoopMods::SettingRow>& settings) const;
+    bool EditorShown() const { return editor_.open() && !editor_hidden_; }
+    void CloseEditor() { editor_.Close(), editor_was_open_ = editor_hidden_ = copy_asked_ = false; }
+
+    // The randomizer's page (design-rando-page-simple-0152). What the player picks is draft_ (none: the stored rows, with
+    // an empty Seed); Generate seed hands it to Rando::Make, and until its seed is ready nothing is stored or sent.
+    struct RandoNow {
+        CoopRando::State state;
+        CoopRando::Draft picks;    // what the page shows: the draft, else what is stored (a guest: the host's)
+        std::vector<std::pair<std::string, std::string>> offered;   // the presets: id, name
+        bool guest = false;        // the host's rows count: nothing to pick or make here
+        bool on = false;           // the stored switch
+        bool changed = false;      // the picks are not what is stored
+        Main main = Main::kNone;
+    };
+    RandoNow Rando() const;
+    void RandoLines(std::vector<Line>& out, const RandoNow& now, const std::vector<CoopMods::SettingRow>& settings) const;
+    void AdvancedLines(std::vector<Line>& out, const RandoNow& now, const std::vector<CoopMods::SettingRow>& settings,
+                       const std::string& about) const;
+    std::string SettingsValue(const CoopRando::Draft& picks) const;   // "As the preset", "3 changed"
+    // Why the row cannot be used now ("The host sets this", a seed is being made).
+    std::string Blocked(const Line& l) const;
+    void StepPreset(int step, bool wrap);
+    void PressMain();
+    // The value of a text row (a setting's, or the draft's), and it stored where it belongs.
+    std::string TextOf(const Line& l) const;
+    bool StoreText(const Line& l, const std::string& text, std::string* problem);
+    void FollowMake();     // Make's seed ended: the draft is done with (ready) or kept (failed, cancelled)
+    void OpenPage(const std::string& mod);   // the page of `mod` from its start
+    void ShowAdvanced(bool on);
+    void CopyString();
+    void PollCopy();
+    std::optional<CoopRando::Draft> draft_;
+    bool making_ = false;      // Generate seed was pressed here and its seed is not there yet
+    bool cancelled_ = false;   // ... and Cancel after it
+    bool advanced_ = false;    // the Advanced page shows
+    // Copy settings string of a preset OOTRR itself must word: asked through the editor, not shown.
+    bool editor_hidden_ = false, copy_asked_ = false;
+    std::optional<std::string> copy_;
 };
 
 // The module's part: tab 2 of hos_coop_menu.h. Before CoopModsRuntime::Start (or with no loader): no tab.
