@@ -44,6 +44,7 @@ target_sources(core PRIVATE
     "${_coop_hook}/coop_enhance_game.cpp"
     "${_coop_hook}/coop_dbno.cpp"
     "${_coop_hook}/coop_dbno_game.cpp"
+    "${_coop_hook}/coop_dungeon_card.cpp"
     "${_coop_hook}/coop_dbno_body.cpp"
     "${_coop_hook}/coop_dbno_seats.cpp"
     "${_coop_hook}/coop_dbno_seats_game.cpp"
