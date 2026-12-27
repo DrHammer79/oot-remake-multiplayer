@@ -303,11 +303,11 @@ bool taken_out_words(std::string_view text) {
 }
 
 std::string refuse_notice(const Event& event, bool on_linux) {
-  if (event.refuse_reason != proto::RefuseReason::kicked && event.refuse_reason != proto::RefuseReason::banned) {
-    return refuse_line(event, on_linux);
-  }
-  const bool other = taken_out_words(event.text) && !event.text.ends_with(" by the host");
+  const bool removed =
+      event.refuse_reason == proto::RefuseReason::kicked || event.refuse_reason == proto::RefuseReason::banned;
+  const bool other = removed && taken_out_words(event.text) && !event.text.ends_with(" by the host");
   std::string line = other ? event.text : refuse_line(event, on_linux);
+  if (line.starts_with("refused: ")) return line;   // (every other line is a sentence of its own)
   if (!line.empty() && line[0] >= 'a' && line[0] <= 'z') line[0] = static_cast<char>(line[0] - 'a' + 'A');
   return line;
 }

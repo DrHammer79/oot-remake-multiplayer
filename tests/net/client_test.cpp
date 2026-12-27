@@ -4214,6 +4214,10 @@ TEST_CASE("a kick or a ban is told as one plain sentence, not as the server's ch
   CHECK(refuse_notice(event) == "The host banned you from this game");
   event.text.clear();
   CHECK(refuse_notice(event) == "The host banned you from this game");
+  event.refuse_reason = proto::RefuseReason::not_let_in;
+  CHECK(refuse_notice(event).starts_with("The host did not let you in"));
+  event.refuse_reason = proto::RefuseReason::host_ended;
+  CHECK(refuse_notice(event) == "The host ended the session");
   event.refuse_reason = proto::RefuseReason::server_full;
   CHECK(refuse_notice(event) == refuse_line(event));
   CHECK(taken_out_words("you were taken out: idle for 11 minutes, and the game is full"));

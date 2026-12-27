@@ -156,8 +156,12 @@ std::string Joined(const std::vector<std::string>& lines) {
 std::string JoinedTr(const std::vector<std::string>& lines) {
     std::vector<std::string> translated;
     translated.reserve(lines.size());
-    for (const std::string& line : lines) {
-        translated.push_back(CoopI18n::Tr(line));
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        translated.push_back(CoopI18n::Tr(lines[i]));
+        // (the row's "Turned away: <reason>" has no stop of its own: the help's next sentence needs one before it)
+        if (i + 1 < lines.size() && lines[i].starts_with("Turned away: ") && !translated.back().empty()) {
+            translated.back() += static_cast<unsigned char>(translated.back().back()) < 0x80 ? "." : "。";
+        }
     }
     return Joined(translated);
 }
