@@ -128,6 +128,22 @@ private:
     unsigned number_ = 0;
 };
 
+// Co-op that came with the game's start (coop.ini's server line, LICHII_COOP_SERVER): whether the game it is in is kept
+// as the last game ("Join <host> again"), as a join from the menu is once connected (fix-rejoin-port-0152: only the
+// start settings had its port, so a Join after Leave went to the default one).
+enum class KeepStart { wait, keep, never };
+// `self`, `host`: the session's player numbers (0: not heard yet). A game that hosts there keeps the friend's game it
+// was in last; so does a local co-op seat, whose Join goes to player 1's game by itself. `this_pc`: the start named this
+// very PC (127.0.0.1): Host.bat's own server, or Join.bat's helper for an invite code, which is gone after this run.
+constexpr KeepStart KeepStartGame(bool connected, bool local_seat, bool this_pc, unsigned self, unsigned host,
+                                  bool no_host) {
+    if (local_seat || this_pc) return KeepStart::never;
+    if (!connected || self == 0) return KeepStart::wait;
+    if (no_host) return KeepStart::keep;
+    if (host == 0) return KeepStart::wait;
+    return self == host ? KeepStart::never : KeepStart::keep;
+}
+
 // Whether a join made again keeps the game being played (fix-race-drop-before-told-0153). `asked`: it is made again
 // after a drop (the planner's tries, a taken name's "(2)", WayBack). That holds only while the file being played is the
 // session's: kept with the player's own file, the join never went to the title, and nothing was shared (or the host's

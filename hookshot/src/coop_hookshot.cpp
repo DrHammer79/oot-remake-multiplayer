@@ -4319,7 +4319,7 @@ bool Start(const HosCoopApi* api) {
     CoopEventRun::Init(api);     // design-pause-run-v2 phase 1: events stop only their own cast (patch 0067)
     CoopLongshotSettings::Init(api);   // Longshot's own settings for the Settings tab (patch 0032; none from an older Hookshot)
     CoopLocalPace::Init(api);   // rows 436 + 83: the local pace's hold (patch 0071's frame_cap; none from an older Hookshot)
-    CoopPause::Init(server);
+    CoopPause::Init(at_start);
     CoopTestInput::SetMenuOpener(CoopPause::TestMenu);   // (the autotest's menu step; only a commands file asks it)
     CoopTeleport::SetMenuProbe(GameMenuCovers);   // teleport-load-0130: no map change event under a game menu
     CoopPlaytest::Start(g_system, CoopRuntime::GameDir());   // the play-test bridge: off unless LICHII_COOP_PLAYTEST_PORT

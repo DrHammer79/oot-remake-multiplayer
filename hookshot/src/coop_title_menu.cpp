@@ -988,6 +988,38 @@ std::optional<std::string> LocalSeatJoinLine(std::string_view coop_ini) {
     return line;
 }
 
+std::string StartJoinLine(std::string_view host, std::uint16_t port, std::string_view password) {
+    host = Trim(host);
+    if (host.empty() || host.find(':') != std::string_view::npos || !AddressOk(host)) return {};
+    std::string line(host);
+    if (port != 0 && port != kDefaultPort) line += ":" + std::to_string(port);
+    password = Trim(password);
+    if (!password.empty() && PasswordOk(password)) line += " " + std::string(password);
+    return line;
+}
+
+std::string KeptStartLine(std::string_view coop_ini, std::string_view start_line) {
+    const std::size_t space = start_line.find(' ');
+    if (space == std::string_view::npos || IniGet(coop_ini, "last_invite").value_or("") == start_line ||
+        IniGet(coop_ini, "password").value_or("") == start_line.substr(space + 1)) {
+        return std::string(start_line);
+    }
+    return std::string(start_line.substr(0, space));
+}
+
+std::string LastInvite(std::string_view coop_ini, std::string_view start_line) {
+    std::string kept = IniGet(coop_ini, "last_invite").value_or("");
+    if (!kept.empty() && kept == start_line.substr(0, start_line.find(' '))) return std::string(start_line);
+    return kept;
+}
+
+bool ThisPcAddress(std::string_view host) {
+    host = Trim(host);
+    std::string lower(host);
+    for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return lower == "localhost" || (lower.starts_with("127.") && lower.find_first_not_of("0123456789.") == std::string::npos);
+}
+
 JoinTarget ReadJoin(std::string_view typed, const CodeResult& code) {
     const std::string_view t = Trim(typed);
     if (t.empty()) {
