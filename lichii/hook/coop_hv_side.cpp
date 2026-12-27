@@ -17,6 +17,7 @@ namespace proto = coop::protocol;
 constexpr std::string_view kLowered = "The host lowered the number of Villains: you are a Hero now.";
 constexpr std::string_view kModeOff = "Heroes vs Villains is off: you are a Hero again.";
 constexpr std::string_view kHeroNow = "You are a Hero now.";
+constexpr std::string_view kFound = "You were found: you seek now.";   // (hide and seek)
 constexpr std::string_view kTakenOut = "You were taken out: you are a Villain now.";
 constexpr std::string_view kVillainOnStart = "You are a Villain once the host starts.";
 constexpr std::string_view kVillainNow = "You are a Villain now.";
@@ -195,10 +196,11 @@ std::vector<std::string> Book::OnSides(const proto::SideState& s, std::uint8_t s
                 lines.emplace_back(kModeOff);
             } else if (changed || (!told_ && now[p] == proto::HvSide::villain)) {
                 // (one sentence a line, each one banner page: a longer line was cut mid-sentence)
-                lines.emplace_back(now[p] != proto::HvSide::villain              ? kHeroNow
-                                   : own_reason == proto::SideReason::infected ? kTakenOut
-                                   : staged                                    ? kVillainOnStart
-                                                                               : kVillainNow);
+                const bool infected = own_reason == proto::SideReason::infected;
+                lines.emplace_back(now[p] != proto::HvSide::villain ? (infected ? kFound : kHeroNow)
+                                   : infected                       ? kTakenOut
+                                   : staged                         ? kVillainOnStart
+                                                                    : kVillainNow);
                 if (now[p] == proto::HvSide::villain) {
                     lines.emplace_back(kTakeLine);
                     lines.emplace_back(kLeaveLine);
@@ -216,8 +218,11 @@ std::vector<std::string> Book::OnSides(const proto::SideState& s, std::uint8_t s
             const bool infected = std::any_of(s.players.begin(), s.players.end(), [p](const proto::SideEntry& e) {
                 return e.player == p && e.reason == proto::SideReason::infected;
             });
-            lines.push_back(infected ? name(p) + " was taken out and joins the Villains."
-                                     : name(p) + " is " + SideWord(now[p]) + " now.");
+            // (the reason is one number: a Villain made a Hero by it was found in hide and seek)
+            const bool found = infected && now[p] == proto::HvSide::hero;
+            lines.push_back(found      ? name(p) + " was found and seeks now."
+                            : infected ? name(p) + " was taken out and joins the Villains."
+                                       : name(p) + " is " + SideWord(now[p]) + " now.");
         }
     }
     sides_ = now;
@@ -234,7 +239,7 @@ bool EndLine(std::string_view line) {
 }
 
 OwnSide OwnSideLine(std::string_view line) {
-    for (const std::string_view l : {kLowered, kModeOff, kHeroNow, kTakenOut, kVillainOnStart, kVillainNow}) {
+    for (const std::string_view l : {kLowered, kModeOff, kHeroNow, kFound, kTakenOut, kVillainOnStart, kVillainNow}) {
         if (line == l) return OwnSide::first;
     }
     for (const std::string_view l : {kTakeLine, kLeaveLine, CoopHvSpirit::kButtonsLine, CoopHvSpirit::kClimbLine,
@@ -244,11 +249,14 @@ OwnSide OwnSideLine(std::string_view line) {
     return OwnSide::none;
 }
 
-std::vector<std::string> Book::OnRound(const proto::RoundState& r, std::uint8_t self, bool rounds_on) {
+std::vector<std::string> Book::OnRound(const proto::RoundState& r, std::uint8_t self, bool rounds_on, bool seek) {
     std::vector<std::string> lines;
     const proto::RoundPhase was = round_.phase;
     const std::uint16_t was_left = round_.seconds_left;
-    if (r.phase == proto::RoundPhase::running && was != proto::RoundPhase::running) {
+    if (r.phase == proto::RoundPhase::running && was != proto::RoundPhase::running && seek) {
+        lines.push_back("Hide and seek, " + Clock(r.seconds_left) + ": the Villains hide as enemies.");
+        lines.emplace_back("Heroes: a hit on a real enemy costs half a heart.");
+    } else if (r.phase == proto::RoundPhase::running && was != proto::RoundPhase::running) {
         lines.push_back(std::string("The round starts: ") +
                         (r.goal == proto::RoundGoal::banish ? "the Heroes win by banishing every Villain"
                                                             : "the Heroes win if one is up at the end") +

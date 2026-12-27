@@ -84,6 +84,9 @@ class HeroesVillains {
   void status(std::uint8_t player, std::uint8_t bits, std::uint64_t now_us);
   // Downed, away (a text box, an event, a menu, a load, dead) or just back: no Villain hits them.
   bool shielded(std::uint8_t player, std::uint64_t now_us) const;
+  // Hide and seek: a Hero's hit (or kill) found `player`, a Villain disguised in an enemy. It lets the enemy go and
+  // seeks as a Hero until the round ends; with no Villain left the Heroes win. Nothing outside a seek round.
+  HvResult found(std::uint8_t player, std::uint8_t by, std::uint64_t now_us);
   // The enemy a Villain is in took a hit.
   void hit(std::uint8_t player, std::uint64_t now_us);
   // A hit landed between this player and another: a Villain in an enemy is revealed (POSSESS_STATE to all, once).
@@ -170,6 +173,7 @@ class HeroesVillains {
     protocol::DbnoState dbno = protocol::DbnoState::up;
     bool out = false;  // a Hero spectating with no respawn left
     bool infected = false;  // Infection: a Hero again when the round ends
+    bool found = false;     // hide and seek: found, a Hero until the round ends, then a Villain again
     std::optional<protocol::ObjectId> taken;
     std::uint16_t epoch = 0;
     bool revealed = false;  // this take: a hit has landed either way
@@ -243,6 +247,8 @@ class HeroesVillains {
   bool lower_villains(std::uint64_t now_us, HvResult& r);
   // The switches asked for during a round; true if any took effect.
   bool apply_wants(std::uint64_t now_us);
+  void seeks(std::uint8_t player, std::uint64_t now_us, HvResult& r);  // hide and seek: `player` was found
+  bool hide_again(std::uint64_t now_us);  // hide and seek: the found are Villains again; true when one was
   void end_round(protocol::RoundWinner w, std::uint64_t now_us, HvResult& r);
   void check_end(std::uint64_t now_us, HvResult& r);
   // Open world: no Hero is up or still down (its Game Over comes first) and none has a respawn left, told once
