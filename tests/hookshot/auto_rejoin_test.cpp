@@ -474,6 +474,14 @@ TEST_CASE("auto-rejoin: the player's Join after the link kept dropping keeps the
     CHECK(pause.find("if (CoopTitle::Up()) g_way_back.Forget();") != std::string::npos);
 }
 
+TEST_CASE("co-op ended: what the host did is one chat line, the chat's own with its capital, not the Lobby's too") {
+    std::ifstream file(std::filesystem::path(COOP_TEST_SOURCE_DIR) / ".." / "lichii" / "hook" / "coop_lobby_game.cpp",
+                       std::ios::binary);
+    const std::string lobby((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    CHECK(lobby.find("g.Line(coop::net::refuse_line(event))") == std::string::npos);
+    CHECK(lobby.find("line.starts_with(\"refused: \")) g.Line(") != std::string::npos);
+}
+
 TEST_CASE("co-op ended: every note goes through SetEndNote, and the chat has the save's line once per end") {
     std::ifstream file(std::filesystem::path(COOP_TEST_SOURCE_DIR) / ".." / "hookshot" / "src" / "coop_pause.cpp", std::ios::binary);
     const std::string pause((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
@@ -487,7 +495,7 @@ TEST_CASE("co-op ended: every note goes through SetEndNote, and the chat has the
     CHECK(count("SetEndNote({CoopPauseTab::kHostEndedSays});") == 1);
     CHECK(count("SetEndNote({CoopPauseTab::kGaveUpSays});") == 1);
     CHECK(count("SetEndNote({says});") == 1);   // (the link loop)
-    CHECK(count("SetEndNote({\"Turned away: \"") == 1);
+    CHECK(count("SetEndNote({CoopTitleMenu::TurnedAwayLine(") == 1);
     CHECK(count("SetNote({\"Co-op stopped") == 0);
     CHECK(count("    SaySaveInChat();") == 3);   // (Leave, the tries given up, the walk not there)
     // guest-leave-to-title-0153: only the player's own Leave and the Title screen row walk; the three ends nobody asked

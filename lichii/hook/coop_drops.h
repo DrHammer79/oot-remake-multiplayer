@@ -315,6 +315,7 @@ public:
               std::vector<coop::protocol::Message>& send, std::vector<Create>& creates,
               std::vector<Remove>& removes);
 
+    // Out of the session: everything forgotten, the server's clock too.
     // `keep_unloaded`: the session ended but the scene did not, so its unloaded actors can still be listed again.
     void Reset(bool keep_unloaded = false);
     void ForgetUnloaded();
@@ -403,6 +404,7 @@ private:
     static bool Clash(const Drop& a, const Drop& b);
     void Sort(Drop& x, std::uint64_t now_us, std::vector<Remove>& removes);
     void Personal(Drop& d, std::uint64_t now_us, std::vector<Remove>& removes);
+    void ForgetScene(bool keep_unloaded);  // another scene: its drops and waits, not the clock
     // Our own roll with no source (TakeSource none): adopted as another game's drop for the same thing, kept as our
     // player's own supply, deleted (beaten), or told unsourced.
     void Unsourced(const Seen& s, std::uint64_t now_us, std::vector<Remove>& removes);
