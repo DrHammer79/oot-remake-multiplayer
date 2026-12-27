@@ -935,7 +935,9 @@ public:
     void SetFormCopies(std::uint64_t main_base, std::vector<Copy> copies);
     // Present thread (coop_story_elite.h): the game's own actors that wear a lasting effect key of their own ELink
     // user. Each is played once per body (the game's own search and emit): another actor under the same id, after a
-    // load or a scene change, gets it again.
+    // load or a scene change, gets it again. One no longer named for kTellEndMs while its body is there (the other
+    // player left, the option off) is put out with the game's own kill of what that emit started.
+    static constexpr std::uint64_t kTellEndMs = 1000;
     struct Tell {
         std::uint64_t id = 0;     // its placement hash
         std::uint64_t actor = 0;  // its body now
@@ -1076,7 +1078,8 @@ private:
         std::uint64_t loading_said_ms = 0;  // played_ms at which "still loading" is said next
         bool link_gap = false;             // our Link left the world (same scene) while it was being made
     };
-    enum class Pending { none, malloc, create, take, drop, remove, search, emit, launch, tell_search, tell_emit };
+    enum class Pending { none, malloc, create, take, drop, remove, search, emit, launch, tell_search, tell_emit,
+                         tell_kill };
 
     void NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms);
     std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, std::uint64_t now_ms);
@@ -1143,10 +1146,15 @@ private:
     std::uint64_t next_tell_base_ = 0;       // guarded
     std::vector<Tell> next_tells_;           // guarded
     std::vector<Tell> tells_;
-    std::map<std::uint64_t, Tell> told_;  // id -> the body its tell was asked for, kept while that body is there
+    struct Told {
+        Tell tell;
+        std::optional<std::uint64_t> handle{};  // what the game's emit filled; none: no emit was made
+        std::uint64_t unnamed_ms = 0;  // since when no walk names it (0: named)
+    };
+    std::map<std::uint64_t, Told> told_;  // id -> the body its tell was asked for, kept while that body is there
     std::optional<Tell> telling_;            // the search/emit under way is a tell's
     bool tell_found_ = false;
-    std::optional<CoopPuppet::Call> NextTell(CoopPuppet::Guest& guest);
+    std::optional<CoopPuppet::Call> NextTell(CoopPuppet::Guest& guest, std::uint64_t now_ms);
     std::optional<CoopPuppet::Call> TellEmit(CoopPuppet::Guest& guest);
     std::uint64_t TellBase() const { return block_ + kSlots * kSlotSize + kNameCells * kNameCell; }
     std::map<std::uint64_t, std::uint8_t> pose_of_;  // guarded: anim-sync-all P2, Copy::pose_of by key (SetInput)

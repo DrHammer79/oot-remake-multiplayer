@@ -2176,6 +2176,106 @@ TEST_CASE("spawn: a story elite's tell is asked once per body, whatever the walk
     CHECK_FALSE(lit());
 }
 
+TEST_CASE("spawn: a story elite's tell is put out when it is not named for a while, and asked again when it is") {
+    using R = EffectRig;
+    using D = CoopSpawn::Director;
+    constexpr std::uint64_t kKill = 0x7cc120, cells = 0x41008000, pool = 0x41010000, stride = 0x100;
+    EffectRig rig;
+    rig.guest.Map(R::block + D::kSlots * D::kSlotSize + D::kNameCells * D::kNameCell, D::kSlotSize);
+    rig.guest.Map(cells, 0x100);
+    rig.guest.Map(pool, stride * 4);
+    rig.guest.Map(R::base + 0x4c7e260, 0x10);
+    rig.guest.Set(R::base + 0x4c7e260, cells);
+    rig.guest.Set(R::base + 0x4c7e268, cells + 0x40);
+    rig.guest.Set(cells, pool);
+    rig.guest.Set(cells + 0x40, stride);
+    rig.guest.Set(pool + 2 * stride + 0x20, std::uint32_t{77});  // the event the emit made: pool 0, index 2, id 77
+    D d;
+    const std::uint64_t vtable = rig.guest.Get<std::uint64_t>(R::actor);
+    const std::vector<D::Tell> named{{0x1234, R::actor, vtable, "EyeLight_Omen"}};
+    std::uint64_t ms = 1000;
+    const auto lit = [&] {
+        auto c = d.Step(rig.guest, false, 0, ms += 16);
+        if (!c || c->function != R::base + R::kSearch) return false;
+        rig.guest.Set(c->x[1], R::found);
+        c = d.Step(rig.guest, true, 1, ms);
+        REQUIRE(c);
+        REQUIRE(c->function == R::base + R::kEmit);
+        rig.guest.Set(c->x[2], std::int8_t{0});
+        rig.guest.Set(c->x[2] + 2, std::int16_t{2});
+        rig.guest.Set(c->x[2] + 4, std::uint32_t{77});
+        CHECK_FALSE(d.Step(rig.guest, true, 0, ms));
+        return true;
+    };
+    d.SetScene("Market_Adult");
+    d.SetInput(R::base, {});
+    d.SetTells(R::base, named);
+    REQUIRE(d.Step(rig.guest, false, 0, ms));
+    REQUIRE(d.Step(rig.guest, true, R::block, ms));
+    REQUIRE(lit());
+    d.SetTells(R::base, {});
+    CHECK_FALSE(d.Step(rig.guest, false, 0, ms += 16));
+    CHECK_FALSE(d.Step(rig.guest, false, 0, ms += D::kTellEndMs - 1));  // (not yet)
+    SUBCASE("its own event is ended, once") {
+        const auto c = d.Step(rig.guest, false, 0, ms += 1);
+        REQUIRE(c);
+        CHECK(c->function == R::base + kKill);
+        CHECK(rig.guest.Get<std::int16_t>(c->x[0] + 2) == 2);
+        CHECK(rig.guest.Get<std::uint32_t>(c->x[0] + 4) == 77);
+        CHECK_FALSE(d.Step(rig.guest, true, 0, ms));
+        CHECK_FALSE(d.Step(rig.guest, false, 0, ms += 5000));
+    }
+    SUBCASE("the event is another effect's by now: left alone") {
+        rig.guest.Set(pool + 2 * stride + 0x20, std::uint32_t{78});
+        CHECK_FALSE(d.Step(rig.guest, false, 0, ms += 1));
+    }
+    d.SetTells(R::base, named);
+    CHECK(lit());
+    CHECK_FALSE(lit());
+}
+
+TEST_CASE("spawn: a story elite's tell that was never started is dropped, no effect is killed for it") {
+    using R = EffectRig;
+    using D = CoopSpawn::Director;
+    constexpr std::uint64_t cells = 0x41008000, pool = 0x41010000, stride = 0x100;
+    EffectRig rig;
+    rig.guest.Map(R::block + D::kSlots * D::kSlotSize + D::kNameCells * D::kNameCell, D::kSlotSize);
+    rig.guest.Map(cells, 0x100);
+    rig.guest.Map(pool, stride * 4);
+    rig.guest.Map(R::base + 0x4c7e260, 0x10);
+    rig.guest.Set(R::base + 0x4c7e260, cells);
+    rig.guest.Set(R::base + 0x4c7e268, cells + 0x40);
+    rig.guest.Set(cells, pool);
+    rig.guest.Set(cells + 0x40, stride);
+    rig.guest.Set(pool + 0x20, std::uint32_t{0});  // pool 0's event 0 has the id 0: what a handle of zeros names
+    D d;
+    const std::uint64_t vtable = rig.guest.Get<std::uint64_t>(R::actor);
+    const std::vector<D::Tell> named{{0x1234, R::actor, vtable, "EyeLight_Omen"}};
+    std::uint64_t ms = 1000;
+    d.SetScene("Market_Adult");
+    d.SetInput(R::base, {});
+    d.SetTells(R::base, named);
+    REQUIRE(d.Step(rig.guest, false, 0, ms));
+    REQUIRE(d.Step(rig.guest, true, R::block, ms));
+    const auto searched = [&] {
+        const auto c = d.Step(rig.guest, false, 0, ms += 16);
+        return c && c->function == R::base + R::kSearch ? c : std::nullopt;
+    };
+    auto c = searched();
+    REQUIRE(c);
+    SUBCASE("the search finds nothing") { CHECK_FALSE(d.Step(rig.guest, true, 0, ms)); }
+    SUBCASE("the search names nothing: no emit") {
+        rig.guest.Set(c->x[1], std::uint64_t{0});
+        CHECK_FALSE(d.Step(rig.guest, true, 1, ms));
+    }
+    d.SetTells(R::base, {});
+    CHECK_FALSE(d.Step(rig.guest, false, 0, ms += 16));
+    CHECK_FALSE(d.Step(rig.guest, false, 0, ms += D::kTellEndMs));  // (no kill)
+    CHECK_FALSE(d.Step(rig.guest, false, 0, ms += 5000));
+    d.SetTells(R::base, named);
+    CHECK(searched());  // (named again: asked again)
+}
+
 TEST_CASE("spawn: no emit when the game's search does not know the key, or the actor has no effect user") {
     using R = EffectRig;
     {

@@ -4182,9 +4182,10 @@ public:
             fight_absent_said_ = false;
         }
         fight_counter_.Reset();
-        // No walk now: no story elite's tell is asked. (Not in OweFightCount: a game without the count's flag calls that
-        // every frame of a session too.)
+        // No walk now: no story elite's tell or name is asked. (Not in OweFightCount: a game without the count's flag
+        // calls that every frame of a session too.)
         CoopSpawn::TheDirector().SetTells(main_, {});
+        CoopStoryElite::TheBoard().Set({});
         OweFightCount(system);
     }
 
@@ -4192,6 +4193,7 @@ public:
     CoopDifficulty::Preset story_elite_level_ = CoopDifficulty::Preset::normal;
     std::vector<CoopSpawn::Director::Tell> story_elite_tells_;  // this walk's
     std::set<u64> story_elite_said_;                            // log line once per placement
+    std::map<u64, std::string> story_elite_names_;              // this walk's: actor -> short name (the Board)
     // coop_story_elite.h: the players in the session (1: alone, no session, or no group fights here: the host's option
     // "Multiplayer fights" off, race mode, a Trial), Villains not counted (as Difficulty's), and the host's level.
     // Before Collect.
@@ -4206,6 +4208,7 @@ public:
         story_elite_players_ = players;
         story_elite_level_ = CoopDifficulty::Get().choice.preset;
         story_elite_tells_.clear();
+        story_elite_names_.clear();  // (a walk that ended early left its own)
     }
     // The percents of `name` placed with `hash` when it is the area's elite now, else nothing.
     std::optional<u64> StoryElite(std::string_view name, u64 hash) {
@@ -8974,6 +8977,7 @@ private:
                     // The elite's own percents in the key, as a run's enemy (Kind::rogue_enemy).
                     CoopDifficulty::TheKinds().Mark(a, CoopDifficulty::Kind::rogue_enemy, *elite);
                     const auto key = CoopRogueElite::TellKey(known.first);
+                    story_elite_names_[a] = std::string(CoopStoryElite::ShortName(known.first));
                     if (const u64 vtable = r.Get<u64>(a).value_or(0); key && vtable != 0) {
                         story_elite_tells_.push_back({known.second, a, vtable, std::string(*key)});
                         if (story_elite_said_.insert(known.second).second) {
@@ -9674,6 +9678,7 @@ private:
         // (but for one a kept give still waits on: StaleGiven), free their slots.
         CoopDifficulty::TheKinds().Sweep();
         CoopSpawn::TheDirector().SetTells(main_, story_elite_tells_);
+        CoopStoryElite::TheBoard().Set(std::exchange(story_elite_names_, {}));
 #ifdef COOP_HOOKSHOT
         CoopActorEvents::TheLifeTable().Sweep([this](u64 component) {
             return life_components_.contains(component) ||
