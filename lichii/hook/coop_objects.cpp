@@ -15222,8 +15222,11 @@ std::optional<CoopPuppet::Call> HeldBodiesCaller(CoopPuppet::Guest& guest, bool 
                 !guest.Read(actor + CoopLiftPlayer::held::kActorId, &s.id, sizeof s.id)) {
                 return;
             }
-            s.bodies = CoopFormAnchor::Anchor::SensorsOnLayers(guest, actor, CoopCarryDoor::kDoorCheckMask);
-            if (off) {
+            if (!off) {  // the ones we took off, whatever layer they are on by now: each gets its own mask back
+                s.bodies = CoopFormAnchor::Anchor::SensorsOnLayers(
+                    guest, actor, 0, [&](u64 body) { return door_sensor_keeper.KeepsBody(actor, body); });
+            } else {
+                s.bodies = CoopFormAnchor::Anchor::SensorsOnLayers(guest, actor, CoopCarryDoor::kDoorCheckMask);
                 for (const auto& b : s.bodies) sensors_off += b.settled && b.mask == 0 ? 1 : 0;
             }
             now_sensors.push_back(std::move(s));
@@ -15231,6 +15234,11 @@ std::optional<CoopPuppet::Call> HeldBodiesCaller(CoopPuppet::Guest& guest, bool 
         // (their lifted copy, and the body PvP hits when that is another one)
         for (const auto& c : copies) see_sensors(c.actor, passenger != 0 && c.player == passenger);
         if (passenger != 0) see_sensors(CoopPuppet::TheDirector().LivePvpAimActor(passenger), true);
+        // Every other body still kept is the passenger's no more: an enemy form's copy is in no list above, so its masks
+        // would never come back. (No copies while there is a passenger: the director did not run this frame.)
+        if (passenger == 0 || !copies.empty()) {
+            for (const u64 actor : door_sensor_keeper.Actors()) see_sensors(actor, false);
+        }
         CoopLiftPlayerGame::SetDoorSensorsOff(sensors_off);
         const std::size_t players = keeper.Size();
         keeper.Begin(now);

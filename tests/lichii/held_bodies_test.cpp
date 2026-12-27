@@ -166,6 +166,8 @@ TEST_CASE("held bodies (A289): the step runs for our Link and for every copy, on
     CHECK(fn.find("kStatePresent") != std::string::npos);
     // carry-doors-2: the passenger's sensors on the layers a door's checker looks at, every call and every end wired.
     CHECK(fn.find("SensorsOnLayers(guest, actor, CoopCarryDoor::kDoorCheckMask)") != std::string::npos);
+    CHECK(fn.find("door_sensor_keeper.KeepsBody(actor, body)") != std::string::npos);
+    CHECK(fn.find("for (const u64 actor : door_sensor_keeper.Actors()) see_sensors(actor, false);") != std::string::npos);
     CHECK(fn.find("CoopLiftPlayerGame::DoorPassenger()") != std::string::npos);
     for (const char* call : {"door_sensor_keeper.Reset()", "door_sensor_keeper.FrameCut()", "door_sensor_keeper.Begin(",
                              "door_sensor_keeper.Next()", ": door_sensor_keeper).Done()"}) {
