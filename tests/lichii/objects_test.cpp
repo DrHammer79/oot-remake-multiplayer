@@ -17348,6 +17348,125 @@ TEST_CASE("fix-trial-guest-pot-breaks-landing-0152: a copy its own fall broke is
     }
 }
 
+TEST_CASE("fix-gohma-larvae-pot-word-0152: a pot its owner's word broke is not made again, and its remove names the breaker") {
+    // His sample says life 0, our copy breaks by it and leaves our walk; his remove comes only after the remake's wait.
+    for (const bool fell : {false, true}) {  // (true: it was falling here too)
+        CAPTURE(fell);
+        GuestPot g(20.0f);
+        const auto key = g.guest.Creates()[0].key;
+        proto::ObjectSample word;
+        word.player_number = 1;
+        word.id = g.id;
+        word.state.life = proto::ObjectLife{0, 1};
+        g.guest.Receive(word);
+        g.Stands();
+        if (fell) g.guest.SetPropsStruck({}, {0x300});
+        g.Stands(0);
+        g.Goes();
+        g.at += Sync::kPropRemakeUs;
+        g.Goes();
+        const auto creates = g.guest.Creates();
+        CHECK(std::none_of(creates.begin(), creates.end(),
+                           [key](const auto& c) { return c.key != key || c.remakes != 0; }));
+        g.guest.TakePropsGone();
+        proto::ObjectRemove r;
+        r.id = g.id;
+        r.reason = proto::RemoveReason::dead;
+        r.player_number = 1;
+        r.breaker = 3;
+        g.guest.Receive(r);
+        g.Goes();
+        const auto gone = g.guest.TakePropsGone();
+        REQUIRE(gone.size() == 1);
+        CHECK(gone[0].broken);
+        CHECK(gone[0].by == 3);
+    }
+}
+
+TEST_CASE("fix-gohma-larvae-pot-word-0152: its owner says life 0 and leaves: the pot is ours and said broken once") {
+    for (const bool read_at_0 : {true, false}) {  // (false: it left our walk before its life was read at 0)
+        for (const bool owner_first : {false, true}) {
+            CAPTURE(read_at_0);
+            CAPTURE(owner_first);
+            GuestPot g(20.0f);
+            proto::ObjectSample word;
+            word.player_number = 1;
+            word.id = g.id;
+            word.state.life = proto::ObjectLife{0, 1};
+            g.guest.Receive(word);
+            g.Stands();
+            if (read_at_0) g.Stands(0);
+            std::vector<proto::ObjectRemove> said;
+            if (owner_first) {
+                Own(g.guest, g.id, 2, 1);
+                said = g.Goes();
+            } else {
+                CHECK(g.Goes().empty());
+                Own(g.guest, g.id, 2, 1);
+                said = g.Goes();
+            }
+            for (const auto& r : g.Goes()) said.push_back(r);
+            REQUIRE(said.size() == 1);
+            CHECK(said[0].reason == proto::RemoveReason::dead);
+            CHECK(said[0].breaker == 0);
+            const auto gone = g.guest.TakePropsGone();
+            REQUIRE(gone.size() == 1);
+            CHECK(gone[0].broken);
+            g.at += Sync::kPropRemakeUs;
+            g.Goes();
+            const auto creates = g.guest.Creates();
+            CHECK(std::none_of(creates.begin(), creates.end(), [](const auto& c) { return !c.removed; }));
+        }
+    }
+}
+
+TEST_CASE("fix-gohma-larvae-pot-word-0152: life 0 and the remove come twice, before or after our copy goes: told once") {
+    for (const bool before : {false, true}) {
+        CAPTURE(before);
+        GuestPot g(20.0f);
+        proto::ObjectSample word;
+        word.player_number = 1;
+        word.id = g.id;
+        word.state.life = proto::ObjectLife{0, 1};
+        proto::ObjectRemove r;
+        r.id = g.id;
+        r.reason = proto::RemoveReason::dead;
+        r.player_number = 1;
+        r.breaker = 1;
+        g.guest.Receive(word);
+        g.guest.Receive(word);
+        if (before) g.guest.Receive(r);
+        g.Stands();
+        g.Stands(0);
+        CHECK(g.Goes().empty());
+        g.guest.Receive(r);
+        g.guest.Receive(word);  // (for a pot already gone)
+        CHECK(g.Goes().empty());
+        const auto gone = g.guest.TakePropsGone();
+        CHECK(gone.size() == 1);
+        for (const auto& p : gone) CHECK(p.by == 1);
+        g.at += Sync::kPropRemakeUs;
+        g.Goes();
+        const auto creates = g.guest.Creates();
+        CHECK(std::none_of(creates.begin(), creates.end(), [](const auto& c) { return !c.removed; }));
+    }
+}
+
+TEST_CASE("fix-gohma-larvae-pot-word-0152: a pot whose owner still says life 1 is made again as before") {
+    GuestPot g(20.0f);
+    proto::ObjectSample word;
+    word.player_number = 1;
+    word.id = g.id;
+    word.state.life = proto::ObjectLife{1, 1};
+    g.guest.Receive(word);
+    g.Stands();
+    g.Stands(0);
+    g.Goes();
+    g.at += Sync::kPropRemakeUs;
+    g.Goes();
+    CHECK(g.guest.Creates().size() == 1);
+}
+
 TEST_CASE("fix-trial-pot-power-lost-0153: a pot that broke in the guest's game as it was handed to him is still told") {
     for (const bool struck : {false, true}) {
         CAPTURE(struck);
