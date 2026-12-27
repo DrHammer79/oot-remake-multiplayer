@@ -3581,6 +3581,8 @@ void Session::on_object_present(ConnectionId id, Connection& c, const ObjectPres
     const bool hero = hv_.side(c.number) == protocol::HvSide::hero;
     if (o.owner == id) {
       o.orphan_since = 0;
+      if (o.listed_at == 0 || now_us - o.listed_at > config_.handover_list_gap_us) o.runs_since = 0;
+      o.listed_at = stamp(now_us);
       if (e.flags & kFighting) mark_fight(o, now_us);
       if (hero && (targets || o.owner_targets == id)) o.hero_chase_at = now_us;
       if (targets) {
@@ -4161,7 +4163,7 @@ void Session::on_damage(ConnectionId id, Connection& c, Damage& d, std::uint64_t
   // hand-back or the sticky-target rule (the stun is a player's own act, sent at most every 2 s; only the
   // 1 s stun_handover_cooldown_us above holds, not the 5 s one), and every game then follows its stunned enemy.
   if (d.amount == 0) {
-    if (mine && *mine <= config_.handover_near_m &&
+    if (mine && *mine <= config_.handover_near_m && !barred(o, id, now_us) &&
         ask_handover(d.id, o, id, now_us, "a stun by a copy (ai-stuns)")) {
       ++stats_.stun_to_stunner;
     }
@@ -4825,16 +4827,21 @@ std::optional<ConnectionId> Session::best_other(const Object& o,
   std::optional<double> best_distance;
   std::uint8_t best_number = 0;
   bool best_ready = false;
+  bool best_barred = false;
   for (ConnectionId other : o.present) {
     if (other == except || !has_loaded(other, o)) continue;
     const Connection& oc = connections_.at(other);
     if (fit_only && busy(oc)) continue;
+    // One that failed to run it (handover_bar_us) only when no other is left.
+    const bool bar = barred(o, other, now_us);
     const auto d = distance_to(oc, o, now_us);
     // A game whose boss has played its intro before one whose has not
     // (unready): taken only when no other is left (boss-copy-b).
     const bool ready = !o.unready.contains(other);
     bool better = !best;
-    if (best && ready != best_ready) {
+    if (best && bar != best_barred) {
+      better = !bar;
+    } else if (best && ready != best_ready) {
       better = ready;
     } else if (best) {
       if (d.has_value() != best_distance.has_value()) {
@@ -4850,9 +4857,36 @@ std::optional<ConnectionId> Session::best_other(const Object& o,
       best_distance = d;
       best_number = oc.number;
       best_ready = ready;
+      best_barred = bar;
     }
   }
   return best;
+}
+
+bool Session::barred(const Object& o, ConnectionId id, std::uint64_t now_us) {
+  const auto it = o.barred.find(id);
+  return it != o.barred.end() && now_us < it->second;
+}
+
+bool Session::failed_handover(Object& o, const Connection& owner, std::uint64_t now_us) const {
+  if (config_.handover_failed_us == 0 || o.changed_at == 0 || o.sample_epoch == o.epoch) return false;
+  // A dying one is not sampled for long, and a possessed one is its Villain's.
+  if (o.possessed_by || (o.last_state && o.last_state->life && o.last_state->life->life <= 0)) return false;
+  // A menu, a load or a scene of its own is no failure, nor is a game that stands still (no list): the time starts
+  // again after it.
+  if (busy(owner) || owner.cutscene_since != 0 || o.listed_at == 0 ||
+      now_us - o.listed_at > config_.handover_list_gap_us) {
+    o.runs_since = 0;
+    return false;
+  }
+  // Far from its Link (about 25 m) a healthy game stops running the enemy: it still lists it and sends no sample.
+  const auto d = distance_to(owner, o, now_us);
+  if (!d || *d > config_.handover_chase_m) {
+    o.runs_since = 0;
+    return false;
+  }
+  if (o.runs_since == 0) o.runs_since = stamp(now_us);
+  return now_us - o.runs_since >= config_.handover_failed_us;
 }
 
 bool Session::owner_hit_lately(const Object& o, std::uint64_t now_us) const {
@@ -4974,7 +5008,7 @@ std::optional<ConnectionId> Session::next_turn(Object& o, ConnectionId owner, st
   std::size_t lightest_load = 0;
   if (!o.boss) owner_load = fighting_enemies(owner, now_us);
   for (ConnectionId other : o.present) {
-    if (other == owner || !has_loaded(other, o) || o.unready.contains(other)) continue;
+    if (other == owner || !has_loaded(other, o) || o.unready.contains(other) || barred(o, other, now_us)) continue;
     // An older build (no takes_turns) would keep it for the rest of the fight: it sends no attack end.
     if (!o.takes_turns.contains(other)) continue;
     const Connection& pc = connections_.at(other);
@@ -5017,6 +5051,10 @@ std::size_t Session::fighting_enemies(ConnectionId owner, std::uint64_t now_us) 
 }
 
 bool Session::hands_back_soon(const Object& o, ConnectionId to, std::uint64_t now_us) {
+  if (barred(o, to, now_us)) {  // it was given it and never ran it (handover_bar_us)
+    ++stats_.handover_back_held;
+    return true;
+  }
   if (config_.handover_back_us == 0) return false;
   const auto lately = [&](std::uint64_t at) {
     return at != 0 && now_us >= at && now_us - at < config_.handover_back_us;
@@ -5596,6 +5634,8 @@ void Session::change_owner(const ObjectId& oid, Object& o, std::optional<Connect
   o.candidate.reset();
   o.ask.reset();
   o.orphan_since = 0;
+  o.runs_since = 0;  // (failed_handover: the new owner's own time)
+  o.listed_at = 0;
   if (next) o.chased_by.erase(*next);
   ++stats_.owner_changes;
   // The state first, then the news: the new owner has it before it starts.
@@ -5959,6 +5999,22 @@ void Session::run_ownership(std::uint64_t now_us) {
       }
       continue;
     }
+    // A plain enemy whose new owner's game runs but never sampled it: nobody runs it, and every copy stands still.
+    // On to another fit game, fight or not. With nobody else fit that did not fail too, its owner keeps it.
+    if (!o.boss && !o.root && o.own_logic.empty() && failed_handover(o, oc, now_us)) {
+      if (auto next = best_other(o, owner, true, now_us); next && !barred(o, *next, now_us)) {
+        if (ask_handover(oid, o, *next, now_us, "its owner never ran it (a failed hand-over)")) {
+          o.barred[owner] = now_us + config_.handover_bar_us;
+          ++stats_.handover_failed;
+          log("hand-over failed: " + (o.actor.empty() ? std::string("an object") : o.actor) + ": player " +
+              std::to_string(oc.number) + " sent no sample of it for " +
+              std::to_string(config_.handover_failed_us / 1'000'000) + " s, on to player " +
+              std::to_string(connections_.at(*next).number));
+          continue;
+        }
+      }
+    }
+
     // Row 303 (owner 0.12.0: "gohma getting stuck"): a boss still in its pre-battle wait in its owner's game
     // (Gohma on the ceiling, 'Pre_Battle_*') starts its fight only for a Link that game's AI perceives: its owner's.
     // Another player under it looked up at a copy that never dropped, for good (lane1 hs-gohma-downed
@@ -6164,6 +6220,7 @@ void Session::run_ownership(std::uint64_t now_us) {
       for (ConnectionId other : o.present) {
         if (other == owner || !has_loaded(other, o)) continue;
         if (o.unready.contains(other)) continue;  // its boss has not begun the fight (boss-copy-b)
+        if (barred(o, other, now_us)) continue;   // it failed to run it: the next nearest one
         const Connection& pc = connections_.at(other);
         if (busy(pc)) continue;
         const auto mine = distance_to(pc, o, now_us);
@@ -6201,7 +6258,7 @@ std::optional<ConnectionId> Session::chased_by(const Object& o, ConnectionId own
   std::uint8_t best_number = 0;
   auto consider = [&](const Object& from) {
     for (const auto& [other, since] : from.chased_by) {
-      if (other == owner || !has_loaded(other, o)) continue;
+      if (other == owner || !has_loaded(other, o) || barred(o, other, now_us)) continue;
       // A boss whose intro has not played there (unready): its copy on the
       // ceiling looks at that Link, but as owner it would hold every game's
       // boss in its pre-battle phase (boss-copy-b). Row 303's pre-battle wait asks with_unready: her find there IS

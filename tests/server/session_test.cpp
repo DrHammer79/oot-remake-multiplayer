@@ -5978,6 +5978,8 @@ TEST_CASE("fix-owner-bounce-0144: an enemy biting its owner's Link stays with it
   h.receive(1, HandoverState{0, placed(7), 0, state_at(0, 12)}, kChannelOwnership);
   REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
   // The new owner flags its enemy biting its Link; 1's copy still claims: it stays with 2.
+  // (Its game runs it, so it samples it: without one it is a failed hand-over, handover_failed_us.)
+  h.receive(2, ObjectSample{0, placed(7), 1, state_at(0, 12)}, kChannelObjectSamples);
   h.clear();
   claims_for(h, 120 * kSecond, {1, 2}, {});
   CHECK(h.asks() == 0);
@@ -5998,6 +6000,8 @@ TEST_CASE("fix-owner-bounce-guard-0144: the owner's enemy attacking another play
   h.receive(1, HandoverState{0, placed(7), 0, state_at(0, 12)}, kChannelOwnership);
   REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
   // 2's game fights its own Link and flags it; 1's copy still claims: it stays with 2.
+  // (Its game runs it, so it samples it: without one it is a failed hand-over, handover_failed_us.)
+  h.receive(2, ObjectSample{0, placed(7), 1, state_at(0, 12)}, kChannelObjectSamples);
   h.clear();
   claims_for(h, 120 * kSecond, {1, 2}, {});
   CHECK(h.asks() == 0);
@@ -6052,6 +6056,140 @@ struct ThreeOwnerHarness : OwnerHarness {
     return now;
   }
 };
+
+// A failed hand-over (handover_failed_us): each player's game lists what it has every 2 s, as the hook does; `sampling`
+// (0: nobody) also samples enemy 7 once a second, as a standing enemy's owner does.
+struct FailedHandoverHarness : ThreeOwnerHarness {
+  void play(std::uint64_t us, ConnectionId sampling, std::uint16_t epoch, ConnectionId silent = 0) {
+    for (std::uint64_t t = 0; t < us; t += kSecond) {
+      if (t % (2 * kSecond) == 0) {
+        for (ConnectionId id : {1, 2, 3}) {
+          if (id != silent) receive(id, present_in("Field", {placed(7)}), kChannelOwnership);
+        }
+      }
+      if (sampling != 0) {
+        receive(sampling, ObjectSample{0, placed(7), epoch, state_at(0, 12)}, kChannelObjectSamples);
+      }
+      run(kSecond);
+    }
+  }
+};
+
+TEST_CASE("failed hand-over: an owner that lists an enemy and never samples it loses it and is barred") {
+  FailedHandoverHarness h;
+  // The risk case: 2, the one that fails, is the only one near it.
+  h.stand(1, 60);
+  h.stand(2, 5);
+  h.stand(3, 80);
+  h.give_to_2();
+  h.play(8 * kSecond, 0, 0);
+  CHECK(messages_to<HandoverAsk>(h, 2).empty());  // not before handover_failed_us
+  h.play(4 * kSecond, 0, 0);
+  REQUIRE(messages_to<HandoverAsk>(h, 2).size() >= 1);
+  CHECK(messages_to<HandoverAsk>(h, 2)[0] == HandoverAsk{placed(7), 1, 1});
+  CHECK(h.session.stats().handover_failed == 1);
+  h.play(2 * kSecond, 0, 0);  // 2 does not answer: it goes on with the last state
+  REQUIRE(h.session.object_owner(placed(7)) == owned(1, 2));
+
+  // 1 runs it. 2 stands by it and its copy chases it, but it is not given back while barred.
+  h.clear();
+  h.receive(2, chasing_in("Field", {placed(7)}), kChannelOwnership);
+  h.play(60 * kSecond, 1, 2);
+  CHECK(messages_to<HandoverAsk>(h, 1).empty());
+  CHECK(h.session.object_owner(placed(7)) == owned(1, 2));
+  // The bar is over: the near rule gives it to 2 again.
+  h.play(70 * kSecond, 1, 2);
+  REQUIRE(messages_to<HandoverAsk>(h, 1).size() >= 1);
+  CHECK(messages_to<HandoverAsk>(h, 1)[0] == HandoverAsk{placed(7), 2, 2});
+}
+
+TEST_CASE("failed hand-over: a sampled standing enemy, a busy owner and a game that stands still are no failure") {
+  SUBCASE("a standing enemy, one sample a second") {
+    FailedHandoverHarness h;
+    h.stand(2, 5);
+    h.give_to_2();
+    h.play(30 * kSecond, 2, 1);
+    CHECK(h.session.stats().handover_failed == 0);
+    CHECK(h.session.object_owner(placed(7)) == owned(2, 1));
+  }
+  SUBCASE("a menu: the time starts again after it") {
+    FailedHandoverHarness h;
+    h.stand(2, 5);
+    h.give_to_2();
+    h.play(6 * kSecond, 0, 0);
+    h.receive(2, PlayerStatus{0, status::paused}, kChannelSession);
+    h.play(4 * kSecond, 0, 0);
+    h.receive(2, PlayerStatus{0, 0}, kChannelSession);
+    h.play(6 * kSecond, 0, 0);
+    CHECK(h.session.stats().handover_failed == 0);
+    CHECK(h.session.object_owner(placed(7)) == owned(2, 1));
+  }
+  SUBCASE("no list from it: its game stands still") {
+    FailedHandoverHarness h;
+    h.stand(2, 5);
+    h.give_to_2();
+    h.play(30 * kSecond, 0, 0, 2);
+    CHECK(h.session.stats().handover_failed == 0);
+    CHECK(h.session.object_owner(placed(7)) == owned(2, 1));
+  }
+}
+
+TEST_CASE("failed hand-over: an owner far from the enemy is no failure, the time starts when it is near") {
+  FailedHandoverHarness h;
+  h.stand(1, 60);
+  h.stand(2, 40);
+  h.stand(3, 80);
+  h.give_to_2();
+  h.play(30 * kSecond, 0, 0);
+  CHECK(messages_to<HandoverAsk>(h, 2).empty());
+  CHECK(h.session.stats().handover_failed == 0);
+  CHECK(h.session.object_owner(placed(7)) == owned(2, 1));
+  h.stand(2, 5);
+  h.play(8 * kSecond, 0, 0);
+  CHECK(h.session.stats().handover_failed == 0);
+  h.play(4 * kSecond, 0, 0);
+  CHECK(h.session.stats().handover_failed == 1);
+}
+
+TEST_CASE("failed hand-over: a join or a leave inside the time") {
+  FailedHandoverHarness h;
+  h.stand(1, 15);
+  h.stand(2, 5);
+  h.stand(3, 80);
+  h.give_to_2();
+  h.play(5 * kSecond, 0, 0);
+  SUBCASE("a player who joined meanwhile can get it") {
+    h.join(4, "Ruto");
+    h.receive(4, present_in("Field", {placed(7)}), kChannelOwnership);
+    h.stand(4, 10);
+    h.play(8 * kSecond, 0, 0);
+    CHECK(h.session.stats().handover_failed == 1);
+    CHECK(h.session.object_owner(placed(7)) == owned(4, 2));
+  }
+  SUBCASE("the nearest other left: on to the one that is still there") {
+    h.session.disconnected(1, h.now);
+    h.play(8 * kSecond, 0, 0, 1);
+    CHECK(h.session.stats().handover_failed == 1);
+    CHECK(h.session.object_owner(placed(7)) == owned(3, 2));
+  }
+  SUBCASE("the owner left: the next owner has its own time") {
+    h.session.disconnected(2, h.now);
+    h.play(8 * kSecond, 0, 0, 2);
+    CHECK(h.session.stats().handover_failed == 0);
+    CHECK(h.session.object_owner(placed(7)) == owned(1, 2));
+  }
+}
+
+TEST_CASE("failed hand-over: when every game failed, the last one keeps it") {
+  FailedHandoverHarness h;
+  h.stand(1, 15);
+  h.stand(2, 5);
+  h.stand(3, 18);
+  h.give_to_2();
+  h.play(60 * kSecond, 0, 0);  // 2 -> 1 -> 3, then nobody is left that did not fail
+  CHECK(h.session.stats().handover_failed == 2);
+  CHECK(h.session.object_owner(placed(7)) == owned(3, 3));
+}
 
 TEST_CASE("report 138: an enemy that changed owner lately stays with its owner while it stands by it") {
   ThreeOwnerHarness h;
