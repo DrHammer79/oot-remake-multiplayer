@@ -334,17 +334,36 @@ TEST_CASE("fix-boss-end-hold-0144: a dead copy's held end passes at 5 s, a live 
     CHECK(alive.Gate(kDie, 1 * kS) == Verdict::hold);
     CHECK(alive.Gate(kDie, 61 * kS) == Verdict::hold);
 
-    Book thief;  // a thief's Arrest: 10 s
-    thief.Publish(std::vector<Boss>{{0x5000, "Enemy_MiddleBoss_GerudoThief", true, false}});
-    CHECK(thief.Gate("GerudoFortress_MiddleBossLose", 1 * kS) == Verdict::hold);
-    CHECK(thief.Gate("GerudoFortress_MiddleBossLose", 1 * kS + CoopBossAsk::kHoldArrestUs - 1) == Verdict::hold);
-    CHECK(thief.Gate("GerudoFortress_MiddleBossLose", 1 * kS + CoopBossAsk::kHoldArrestUs) == Verdict::held_too_long);
-
     // Held every frame for 5 s: a few lines, not one per frame.
     Book lines;
     lines.Publish(bosses);
     for (std::uint64_t t = kS; t <= kS + CoopBossAsk::kHoldDeadUs; t += 16'000) lines.Gate(kDie, t);
     CHECK(lines.TakeLines().size() <= 4);
+}
+
+TEST_CASE("a Gerudo thief's Arrest is one player's own: never held on a copy, no owner's ask for the others") {
+    constexpr std::uint64_t kThief = 0x5000;
+    for (const char* actor : {"Enemy_MiddleBoss_GerudoThief", "Enemy_MiddleBoss_GerudoThief_03"}) {
+        for (const char* lose : {"GerudoFortress_MiddleBossLose", "GerudoFortress_MiddleBossLose_02",
+                                 "GerudoFortress_MiddleBossLose_03"}) {
+            CAPTURE(actor);
+            CAPTURE(lose);
+            Book copy;  // she caught our Link in our game, another player owns her
+            copy.Publish(std::vector<Boss>{{kThief, actor, true}});
+            CHECK(copy.Gate(lose, 1 * kS) == Verdict::pass);
+            CHECK(copy.TakeLines().empty());
+
+            Book owner;  // ours caught our Link: the others are not caught
+            owner.Publish(std::vector<Boss>{{kThief, actor, false}});
+            owner.OwnerRose(kThief, 1 * kS);
+            CHECK(owner.Gate(lose, 1 * kS) == Verdict::pass);
+            CHECK_FALSE(owner.OutFor(kThief, 1 * kS, nullptr));
+            // Her death is still everybody's.
+            CHECK(owner.Gate("GerudoFortress_MiddleBossDefeat_01", 2 * kS) == Verdict::pass);
+            CHECK(owner.OutFor(kThief, 2 * kS, nullptr));
+            CHECK(copy.Gate("GerudoFortress_MiddleBossDefeat_01", 2 * kS) == Verdict::hold);
+        }
+    }
 }
 
 TEST_CASE("fix-twinrova-merge-0144: a dead copy's MiddleDemo passes at 5 s, a live copy's is still held at 60 s") {
