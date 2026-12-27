@@ -30,6 +30,7 @@
 #include "coop_rogue_items.h"
 #include "coop_rogue_items_game.h"
 #include "coop_rogue_run.h"
+#include "coop_shown_queue.h"  // design-sync-all-0152 S6
 #include "coop_svc.h"
 #include "coop_weapon_look.h"
 
@@ -56,6 +57,14 @@ fx::Bands& TheBands() {
 }
 
 std::mutex g_out_mutex;
+// design-sync-all-0152 S6: the others' waves that wait for their swing.
+struct Wave {
+    std::uint8_t player = 0;
+    fx::Element element = fx::Element::storm;
+    fx::Flight flight{};
+};
+std::mutex g_waits_mutex;
+CoopShownQueue::Queue<Wave> g_waits;  // (guarded)
 std::vector<coop::protocol::RogueWave> g_out;  // (guarded) our waves to send
 
 std::uint64_t SteadyMs() {
@@ -213,6 +222,12 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
     static fx::In in;  // (the calc thread only: one frame's, kept for its later questions)
     static std::uint64_t frames = 0, link = 0;
     if (!after_call) {
+        {
+            std::lock_guard lock(g_waits_mutex);
+            for (const Wave& w : g_waits.Take(CoopShownQueue::NowUs(SteadyMs() * 1000))) {
+                TheBands().Throw(w.player, w.element, w.flight);
+            }
+        }
         if (!TheBands().Busy() && !g_waves.load(std::memory_order_acquire)) return std::nullopt;
         in = {};
         in.main = g_main.load(std::memory_order_acquire);
@@ -268,6 +283,12 @@ void OnWave(const coop::protocol::RogueWave& wave) {
     if (!flight) return;
     flight->lean = wave.lean;
     TurnOn();
+    if (CoopShownQueue::On()) {  // thrown by Next, with the swing that made it
+        std::lock_guard lock(g_waits_mutex);
+        g_waits.Push(wave.player_number, wave.time_us, CoopShownQueue::NowUs(SteadyMs() * 1000),
+                     Wave{wave.player_number, *element, *flight});
+        return;
+    }
     TheBands().Throw(wave.player_number, *element, *flight);
 }
 
@@ -285,6 +306,10 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     static std::optional<std::string> last;  // (the present thread only)
     if (scene != last) {
         TheBands().Forget();
+        {
+            std::lock_guard lock(g_waits_mutex);
+            g_waits.Clear();
+        }
         last = scene;
     }
     g_players.store(players, std::memory_order_release);
