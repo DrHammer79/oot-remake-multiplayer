@@ -2234,7 +2234,10 @@ std::optional<CoopPuppet::Call> Director::Step(CoopPuppet::Guest& guest, bool af
             }
         } else if (telling_) {
             if (const auto it = told_.find(telling_->id); it != told_.end()) {
-                ReadValue(guest, TellBase() + kSlotEmitHandle, it->second.handle);
+                std::uint64_t handle = 0;
+                if (ReadValue(guest, TellBase() + kSlotEmitHandle, handle)) {
+                    it->second.handle = handle;
+                }
             }
             Say("elite " + Hex(telling_->id) + ": wears its tell " + telling_->key + " (the game's own emit)");
         }
@@ -3028,9 +3031,15 @@ std::optional<CoopPuppet::Call> Director::NextTell(CoopPuppet::Guest& guest, std
         if (told.unnamed_ms == 0) {
             told.unnamed_ms = std::max<std::uint64_t>(now_ms, 1);
         }
-        const std::array<std::uint64_t, 2> handle{told.handle, 0};
-        if (now_ms - std::min(now_ms, told.unnamed_ms) < kTellEndMs ||
-            !guest.Write(TellBase() + kSlotEmitHandle, handle.data(), sizeof handle)) {
+        if (now_ms - std::min(now_ms, told.unnamed_ms) < kTellEndMs) {
+            continue;
+        }
+        if (!told.handle) {
+            told_.erase(it);  // (never started: the search found nothing, or no emit; a handle of zeros could name another's)
+            break;
+        }
+        const std::array<std::uint64_t, 2> handle{*told.handle, 0};
+        if (!guest.Write(TellBase() + kSlotEmitHandle, handle.data(), sizeof handle)) {
             continue;
         }
         if (EmittedEvent(guest, TellBase() + kSlotEmitHandle) == 0) {
