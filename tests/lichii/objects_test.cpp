@@ -9563,7 +9563,7 @@ TEST_CASE("objects: King Dodongo's babies are listed for the share-out however f
     CHECK(a.BossHelperReads(300 * kMs)[0].attacking == std::optional(false));
 }
 
-TEST_CASE("objects: a sister's attack is this frame's, not her boss turn's (fix-twinrova-sisters-aim-guest-0152)") {
+TEST_CASE("objects: a boss's attack of this frame is read beside her boss turn's (fix-twinrova-sisters-aim-guest-0152)") {
     for (const char* name : {"Enemy_DungeonBoss_Koume", "Enemy_DungeonBoss_Kotake", "Enemy_DungeonBoss_Gohma"}) {
         Sync a;
         const auto walk = [&](std::optional<bool> sequence, std::optional<bool> own) {
@@ -9578,8 +9578,8 @@ TEST_CASE("objects: a sister's attack is this frame's, not her boss turn's (fix-
         CHECK(a.BossWatchReads(100 * kMs)[0].attacking == std::optional(true));
         // Hit by her own beam, the reaction over: her turn runs on, but she may change player before her next beam.
         Tick(a, 200 * kMs, walk(true, false), 1);
-        const bool sister = std::string_view(name) != "Enemy_DungeonBoss_Gohma";
-        CHECK(a.BossWatchReads(200 * kMs)[0].attacking == std::optional(!sister));
+        CHECK(a.BossWatchReads(200 * kMs)[0].own_attack == std::optional(false));
+        CHECK(a.BossWatchReads(200 * kMs)[0].attacking == std::optional(true));  // (the item rings read this one)
     }
 }
 

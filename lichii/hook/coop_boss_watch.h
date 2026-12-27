@@ -67,6 +67,8 @@ struct Read {
     // fix-boss-owner-fight-0151: a boss of ours: its own attack sequence as our walk read it (the one its samples send;
     // nothing: not read, or a copy). The aim steer writes no new target while it is true (CoopBossAim::TargetGate).
     std::optional<bool> attacking;
+    // The same boss: this frame's attack or reaction only, without that memory (CoopBossAim::AttackNow).
+    std::optional<bool> own_attack = std::nullopt;
     // bsc-scenes-ledger: the fight it belongs to, as BOSS_SCENE's boss index (nothing: not known; no scene fields).
     std::optional<std::uint8_t> fight;
 };
