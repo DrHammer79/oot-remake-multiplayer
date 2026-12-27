@@ -752,6 +752,12 @@ struct SensorItem {
     std::uint32_t name = 0;  // item +0x10 (0: unread)
 };
 std::vector<SensorItem> SensorItemsOf(CoopPuppet::Guest& guest, std::uint64_t actor);
+// Leaving: is the mask on a body ours to give back? Yes when it reads ours, and when it still reads the kept one with a
+// change waiting: that is our ask of the frame before, which would land after we left (the game's setter compares with
+// and replaces a waiting change, main+0x15b3a0). Any other mask is the game's own.
+inline bool GiveBack(const EntityOff::Body& now, std::uint64_t kept, std::uint64_t ours) {
+    return now.mask == ours || (now.mask == kept && !now.settled);
+}
 class TgtOpen {
 public:
     static constexpr int kMaxReasks = 4;  // the game put an attack layer back this often in a spell: failed
@@ -1032,6 +1038,7 @@ private:
     bool zl_now_ = false;                                // this Begin's ZL (Hide: Link may stand out)
     // fix-form-exit: his area sensor's steps (as his Tgt's: attack layers off, read back, then our no-hit off)
     TgtOpen area_;
+    bool area_loss_said_ = false;                        // TgtLoss's line for it, once a spell
     bool area_said_ = false;                             // the switch-on line, once a spell
     int area_open_frames_ = 0;                           // frames it was open this spell (AreaCheck's lines)
     std::optional<std::array<float, 3>> target_set_, target_at_;  // SetLockTarget, and this frame's
