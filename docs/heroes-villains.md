@@ -671,6 +671,11 @@ the round to 3 minutes (off again: the usual length). A change while a round run
 - The Villains are the hiders: they take an enemy and act like it. The Heroes seek.
 - A Hero sees no Villain name, map mark or spirit fairy (`CoopHvSeek::Hides`). The Lens of Truth shows the disguised
   hiders' names for 2 s, once a round.
+- A Hero sees no hearts of a Villain in the list on the screen, in an enemy or not (no Lens either), and they come back
+  when the Villain is found or the round ends. With Enemy hearts on, a Hero gets no heart gauge for any enemy of a kind
+  a Villain can take, real or not (`CoopHvSeek::HidesGauge`): a disguise has no gauge, so a real one must have none.
+- A new round does not change the take rule: the enemy a Villain was last in is not taken again until the spirit has
+  left its reach once (the log says `not asked, we were just in it`).
 - A Hero's first hit on a disguised Villain finds them (`PVP_HIT` or a taken or guard-breaking `PVP_RESULT`, or a death
   of the form by a Hero): the enemy is let go, the player seeks as a Hero (`SIDE_STATE` reason 7), and is a Villain again
   when the round ends, their Villain place kept (also over a leave and rejoin), unless they asked for Hero.

@@ -228,7 +228,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
             g.Line(std::move(line));
         }
         if (phase_change && seek) {
-            LOG_INFO(Core, "coop: hv: hide and seek on: Villain names, map marks and spirits hidden from Heroes");
+            LOG_INFO(Core, "coop: hv: hide and seek on: Villain names, map marks and spirits hidden from Heroes, their hearts and the heart gauges of takeable enemies too");
         }
         if (phase_change) {
             LOG_INFO(Core, "coop: hv: round phase {} winner {} ({} s left)", static_cast<int>(r->phase),
@@ -355,6 +355,22 @@ bool MapShown(std::uint8_t player) {
     if (const auto seek = SeekShows(g, hv, player)) return *seek;
     return CoopHvSide::MapShown(hv, g.book.SideOf(g.self), g.book.SideOf(player), g.book.Possessing(player),
                                 CoopLinkSound::LensOn(), g.book.Revealed(player));
+}
+
+bool LifeHidden(std::uint8_t player) {
+    const proto::HvSettings hv = CoopHvMode::InForce();
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    return SeekHides(g, hv, player);
+}
+
+bool GaugeHidden(std::string_view enemy) {
+    const proto::HvSettings hv = CoopHvMode::InForce();
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    const bool seeking = CoopHvSeek::Hides(CoopHvSeek::Active(InRound(g, hv), g.book.Running()),
+                                           g.book.SideOf(g.self), proto::HvSide::villain);
+    return CoopHvSeek::HidesGauge(seeking, enemy);
 }
 
 std::set<std::uint8_t> UnseenSpirits() {
