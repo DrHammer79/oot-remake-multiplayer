@@ -1994,6 +1994,24 @@ TEST_CASE("design-boss-sync-adult2 P1: a copy's hand order is put back, and a ga
     CHECK_FALSE(g.Bool(kBongoBoard, 0));  // (a guard is never put in)
 }
 
+TEST_CASE("Bongo's small hands: our own Bongo Bongo's weak point is read each frame, a copy's never") {
+    Table t;
+    t.SetClock(TestNow);
+    FakeGuest g;
+    Bongo(g, 3, 1, true);
+    CHECK_FALSE(t.OwnValue(kBongo, kWeakpoint));  // (not listed)
+    Publish(t, Ours(kBongo, kBongoName));
+    (void)Frame(t, g);
+    CHECK(t.OwnValue(kBongo, kWeakpoint) == 1);
+    Bongo(g, 3, 1, false);
+    (void)Frame(t, g);
+    CHECK(t.OwnValue(kBongo, kWeakpoint) == 0);
+    CHECK_FALSE(t.OwnValue(kBongo, kForceModel));  // (a watched key: no row)
+    Publish(t, Theirs(kBongo, kBongoName));
+    (void)Frame(t, g);
+    CHECK_FALSE(t.OwnValue(kBongo, kWeakpoint));
+}
+
 TEST_CASE("design-boss-sync-adult2 P2: Twinrova's element streak and last element are s32 rows, the streak's most only watched") {
     const std::vector<Key> keys = KeysOf(kTwinrovaName);
     for (const char* name : {kStreak, kPrevElement}) {

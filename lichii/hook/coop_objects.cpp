@@ -8711,19 +8711,20 @@ private:
                     brood[key & ~kBroodEnemyKey] = actor;
                 }
             }
-            brood_.Bind(brood);
+            // (Keep first, as the horde: one made after this walk's list was read is in the next one, not gone.)
             brood_.Keep(actors);
+            brood_.Bind(brood);
             std::map<u64, u64> hands;
             for (const auto& [key, actor] : CoopSpawn::TheDirector().Live()) {
                 if (IsHandEnemyKey(key)) {
                     hands[key & ~kHandEnemyKey] = actor;
                 }
             }
+            hands_.Keep(actors);
             for (const u64 a : hands_.Bind(hands)) {
-                sync_.ShareFight(a, std::string(CoopBongoHands::kHand));  // shared as ours in this walk
+                sync_.ShareFight(a, std::string(CoopBongoHands::kHand));  // shared as ours on its first walk
                 hands_now.push_back(a);
             }
-            hands_.Keep(actors);
             if (RogueOn()) {
                 rogue_actors_ = actors;  // Trial of Courage P0: the whole walk, for PlanRogue's Keep
             }
@@ -10817,9 +10818,14 @@ private:
         std::erase_if(players, [&inside](const H::Point& p) { return !inside(p); });
         const H::Rules rules = H::For(hands_fight_, static_cast<unsigned>(players.size()));
         const bool ours = sync_.OwnerOf(bongo->address) == self;
-        // (not read yet, right after a hand-over: taken as open, so none is made on a guess)
+        // (not read yet, right after a hand-over: taken as open, so none is made on a guess. No row of his any more: it
+        // would read as open for good, and no hand would ever come.)
+        static constexpr std::string_view kEyeOpen = "Enemy_DungeonBoss_BongoBongo_IsWeakpointEnable";
+        static_assert(std::ranges::any_of(CoopBrainState::kKeys, [](const auto& k) {
+            return k.boss == H::kBongo && k.name == kEyeOpen;
+        }));
         const bool open = ours && CoopBrainState::TheTable()
-                                          .Watched(bongo->address, "Enemy_DungeonBoss_BongoBongo_IsWeakpointEnable")
+                                          .OwnValue(bongo->address, kEyeOpen)
                                           .value_or(1) != 0;
         if (const unsigned added = hands_.Plan(rules, ours, open, small, players, drum, now)) {
             LOG_INFO(Core, "coop: bongo: {} small hands sent out ({} there, at most {})", added, small.size(),
