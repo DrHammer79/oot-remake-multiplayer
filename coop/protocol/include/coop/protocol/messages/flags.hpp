@@ -63,7 +63,15 @@ enum class FlagKind : std::uint8_t {
   // two's complement: +1 got, -1 used. FLAG_DELTA (and FLAG_SET), named keys
   // only; the host adds it to its value and states the int32 total.
   count_delta = 4,
+  // A change that gives back what the same player spent for nothing (a door two players opened at once), always above
+  // 0. The host gives back only what that spend took from the group, and nobody is told of a find. Where count_delta
+  // may go.
+  count_back = 5,
 };
+
+constexpr bool is_count_change(FlagKind kind) {
+  return kind == FlagKind::count_delta || kind == FlagKind::count_back;
+}
 
 struct FlagEntry {
   FlagKey key;
@@ -166,7 +174,7 @@ struct FlagDelta {
   std::uint64_t stream = 0;
   std::uint32_t seq = 0;
   std::uint32_t load = 0;
-  FlagEntry entry{};  // a count_delta
+  FlagEntry entry{};  // a count_delta or count_back
   bool operator==(const FlagDelta&) const = default;
 };
 
