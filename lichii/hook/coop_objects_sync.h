@@ -3514,7 +3514,7 @@ private:
     std::map<coop::protocol::ObjectId, PropGone> props_left_;
     // What a prop that left our walk was broken by, as our game knows it.
     PropGone PropLeft(const Object& o, std::uint8_t self) const;
-    // A pot's copy left our walk broken, and no player's hit is known on it: its owner's still stands.
+    // A pot's copy left our walk broken, no player's hit is known on it and its owner never said life 0: his still stands.
     bool BrokeAlone(const Object& o, const PropGone& g) const;
     // Then the director makes it again where its owner's is now. False: often enough, or no copy of the director's.
     bool RemakeProp(const Object& o, std::uint64_t now_us);
