@@ -190,6 +190,7 @@ constexpr Entry kzh_Hans[] = {
     {"Press Continue to play {}'s save.", "按「继续游戏」玩 {} 的存档。"},
     {"invite code", "邀请码"},
     {"answer code", "邀请码"},
+    {"No Heroes vs Villains setup yet.", "还没有英雄对反派设置。"},
 
     // ---- Host's and Join's plain status (PlainStatus) --------------------
     {"That answer code didn't work: ask your friend to copy it again.",
@@ -2008,6 +2009,7 @@ constexpr Entry kzh_Hant[] = {
     {"Press Continue to play {}'s save.", "按「繼續遊戲」玩 {} 的存檔。"},
     {"invite code", "邀請碼"},
     {"answer code", "邀請碼"},
+    {"No Heroes vs Villains setup yet.", "還沒有英雄對反派設定。"},
     {"Multiplayer: {}", "連線：{}"},
 
     {"That answer code didn't work: ask your friend to copy it again.",

@@ -20,6 +20,7 @@
 #include "coop_lobby_tab.h"
 #include "coop_pause_menu.h"
 #include "coop_pause_tab.h"
+#include "coop_test_paths.hpp"
 
 using namespace CoopPauseMenu;
 
@@ -535,8 +536,7 @@ TEST_CASE("coop i18n walk: the menu's note lines are in Chinese") {
     }
     CoopI18n::ForceLanguage("en");
 
-    const std::string here = __FILE__;
-    std::ifstream in(here.substr(0, here.find_last_of("/\\")) + "/../../hookshot/src/coop_pause.cpp");
+    std::ifstream in(COOP_TEST_SOURCE_DIR + "/../hookshot/src/coop_pause.cpp");
     REQUIRE(in.good());
     const std::string src((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     const std::regex call("(SetNote|LocalNotice)\\(([^;]*);"), literal("\"([^\"]*)\"(\\s*\"([^\"]*)\")*");
