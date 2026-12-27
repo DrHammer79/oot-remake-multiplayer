@@ -16,6 +16,8 @@
 #include <vector>
 
 #include "coop_difficulty.h"
+#include "coop/net/client.hpp"
+#include "coop/net/link_end.hpp"
 #include "coop_i18n.h"
 #include "coop_list_pages.h"
 #include "coop_look_menu.h"
@@ -25,6 +27,7 @@
 #include "coop_mods_tab.h"
 #include "coop_pause_tab.h"
 #include "coop_text_fit.h"
+#include "coop_title_menu.h"
 #include "coop_title_native.h"
 
 namespace {
@@ -295,10 +298,7 @@ TEST_CASE("coop i18n: 0.11.7's rows and help bodies") {
     CHECK(ng.find("Start a new file") == std::string::npos);
     // The Saves row's help, whole.
     const std::string saves = CoopI18n::Tr(
-        hans, "Solo: your own saves. Multiplayer: separate saves for playing together, made from your solo "
-              "saves the first time, so co-op progress never mixes with your own. When you join a friend "
-              "from the title screen you play the host's save, copied beside your multiplayer saves; your saves "
-              "are not touched. Switched on the title screen with no file loaded.");
+        hans, "Solo: your own saves. Multiplayer: separate saves for co-op. Switch on the title screen.");
     CHECK(saves.rfind("单人：用你的存档。", 0) == 0);
     CHECK(saves.find("联机：独立的联机存档") != std::string::npos);
 }
@@ -721,8 +721,8 @@ TEST_CASE("coop i18n: 0.11.8's screens (PR #308): the Multiplayer page, co-op's 
     CHECK(CoopI18n::Tr(hant, "This network (2)") == "本網路（2）");
     CHECK(CoopI18n::Tr(hans, "Letter: < Space >") == "字母：< 空格 >");
     // co-op's menu and its notes
-    CHECK(CoopI18n::Tr(hans, "Turns Saria away, as /deny in the chat does. They can ask again.") ==
-          "拒绝 Saria，和聊天里的 /deny 一样。对方可以再申请。");
+    CHECK(CoopI18n::Tr(hans, "Turns Saria away. They can ask again.") ==
+          "拒绝 Saria。对方可以再申请。");
     CHECK(CoopI18n::Tr(hans, "Letting Saria in.") == "正在放行 Saria。");
     CHECK(CoopI18n::Tr(hans, "Saria was turned away.") == "已拒绝 Saria。");
     CHECK(CoopI18n::Tr(hans, "Copied the VPN line") == "已复制 VPN 那一行");
@@ -788,7 +788,7 @@ TEST_CASE("coop i18n: a character not downloaded (Snail's Character Select, coop
 // the zh tables were only trimmed). A row or help that is one of them is not "English left over".
 const char* const kEnOnlyP2[] = {
     // fix-menu-nits-pages-0141 (M9 solo Down but not out; M7 the local co-op steps' real file): English only
-    "Not in a game: nothing to switch. Every game you host starts with it on; change it there (as /dbno on and /dbno off).",
+    "Every game you host starts with it on. Change it there, once you host.",
     "Steps: docs/play-lan.md on our GitHub.",
     "Two full games on this PC (experimental), 10 GB of RAM each.",
     "The host sets this",
@@ -798,19 +798,13 @@ const char* const kEnOnlyP2[] = {
     "Public games",
     "Type an address",
     "List options",
-    "Leave this game first (Your game page).",
     "A search, what to show and the order, and Refresh.",
     "The games hosted on your home network.",
     "The public games on your relay: anyone can join them.",
     "A room name, or the host's IP address or PC name, with its port and the join password.",
     // design-join-load-place-0142 phase 3 (no new zh lines)
     "Come back where I left",
-    ("When you join a friend's game again, you go back to where you were in it (within a day), not where the host's "
-     "save starts. Off: where the host's save starts."),
-    // design-mods-in-multiplayer-0152 phase 2 (no new zh lines)
-    "Match the host's mods",
-    ("On: mods that change the game are switched to the host's when you join, and come back when you host or play alone. "
-     "Looks and sound mods always stay yours. Public games need this on."),
+    ("On: joining a game again within a day puts you where you left. Off: at the host's start."),
 };
 bool EnOnlyP2(const std::string& s) {
     return std::find(std::begin(kEnOnlyP2), std::end(kEnOnlyP2), s) != std::end(kEnOnlyP2);
@@ -1245,7 +1239,7 @@ TEST_CASE("coop i18n: the Gold Skulltulas row's joined help lines are translated
         const CoopI18n::Lang* lang = ByCode(code);
         REQUIRE(lang != nullptr);
         for (const char* first : {"Applies at your next Host: stop hosting, then start again.",
-                                  "Your own setting for the next game you host; the game you are in keeps its host's."}) {
+                                  "Yours, for the next game you host."}) {
             for (const char* now : {"This game: Shared.", "This game: Not shared."}) {
                 const std::string en = std::string(first) + " " + now;
                 CAPTURE(en);
@@ -1415,7 +1409,7 @@ TEST_CASE("coop i18n (help pages): no help of any page turns its page inside a c
     const std::vector<std::string> helps = EveryPageHelps();
     std::size_t arena = 0, dbno = 0, short_ones = 0;
     for (const std::string& en : helps) {
-        const bool is_arena = en.rfind("Where the run is fought", 0) == 0, is_dbno = en.rfind("On: at no hearts", 0) == 0;
+        const bool is_arena = en.rfind("The arena: a sealed", 0) == 0, is_dbno = en.rfind("On: at no hearts", 0) == 0;
         // (A304: read as cut on their first page: the question's answer, or the rest of the choices, came 6 s later)
         const bool is_short = en.rfind("Which controller this game reads", 0) == 0 ||
                               en.rfind("The host's room name, IP address", 0) == 0 ||
@@ -1468,7 +1462,7 @@ TEST_CASE("coop i18n: Wait for the party, its help and the /wait commands' helps
             const CoopPauseMenu::View v = m.view();
             if (r >= v.rows.size()) continue;
             for (const std::string& en : {v.rows[r].name, v.help}) {
-                if (en.find("ait for the party") != std::string::npos || en.find("(as /wait on") != std::string::npos) {
+                if (en.find("ait for the party") != std::string::npos || en.find("wait for missing players") != std::string::npos) {
                     seen.insert(en);
                 }
             }
@@ -1488,8 +1482,7 @@ TEST_CASE("coop i18n (help pages): the caption's lines end by the letters' width
     CHECK(std::count(w.begin(), w.end(), '\n') > std::count(n.begin(), n.end(), '\n'));
     CheckHelpPages(wide + wide + narrow);
     // The run's help: its first line of 40 letters was cut at the screen's left edge.
-    CheckHelpPages("When you host with a room name, the room shows on "
-                   "your relay's public list, so players can pick it. Never your join password. Off: only players who know the name find it.");
+    CheckHelpPages("On: Browse games lists your named room. Off: friends need its name.");
 }
 
 TEST_CASE("coop i18n (help pages): the note of co-op ended in the friend's save: nothing cut, its first page says so") {
@@ -1585,6 +1578,13 @@ TEST_CASE("coop i18n (help pages): the title's hint line shows every help in par
     CHECK(next.hint != first.hint);
     CHECK(next.hint.rfind(CoopListPages::Line(0, first.pages, true) + "   ", 0) == 0);
     CHECK(CoopTitleNative::LookFor(v, 0).hint == first.hint);   // (no pager: the first part)
+    // A part ends with a sentence where one ends in its second half: "..., and" at the end of the line read as cut off.
+    using CoopPauseTab::LinePages;
+    const std::string first_one = "Co-op started with the game (Host.bat, Join.bat or coop.ini).";
+    CHECK(LinePages(first_one + " To host or join another game, quit and start it the usual way.", 100, 159) ==
+          std::vector<std::string>{first_one, "To host or join another game, quit and start it the usual way."});
+    CHECK(LinePages("\u8BF7\u5148\u79BB\u5F00\u3002\u518D\u52A0\u5165", 12, 159) ==
+          std::vector<std::string>{"\u8BF7\u5148\u79BB\u5F00\u3002", "\u518D\u52A0\u5165"});
 }
 
 
@@ -1597,4 +1597,64 @@ TEST_CASE("coop i18n: the lines of a new name") {
     CHECK(CoopI18n::Tr(hans, "that name is in use here or not allowed: you are still Saria") ==
           "这个名字这里有人在用，或者不允许：你还叫 Saria");
     CHECK(CoopI18n::Tr(hant, "Saved. Your new name counts now.") == "已儲存。新名字現在就生效。");
+}
+
+// The Join page's note (its row and help), the title's line and the chat's, for every way a join is turned away: a
+// sentence the tables lack was shown in English, whole or as the shape's middle.
+TEST_CASE("coop i18n: every refusal and what to do next are in the menu's language") {
+    using coop::protocol::RefuseReason;
+    std::vector<std::string> lines = {CoopPauseTab::kHostEndedSays, CoopPauseTab::kGaveUpSays,
+                                      "Match the host's mods (Mods tab), then Join again.",
+                                      "Check the room and the join password, then Join again."};
+    std::vector<std::string> reasons;
+    for (int r = 0; r < 256; ++r) {   // (every byte: not_encrypted is 200)
+        coop::net::Event e;
+        e.refuse_reason = static_cast<RefuseReason>(r);
+        if (coop::net::refuse_reason_text(e.refuse_reason) == "unknown reason") continue;
+        for (int way = 0; way < 32; ++way) {
+            e.from_menu = (way & 1) != 0;
+            e.same_network_key = (way & 2) != 0;
+            e.reconnecting = (way & 4) != 0;
+            e.world.reset();
+            if ((way & 8) != 0) e.world.emplace().mismatch = coop::protocol::WorldMismatch::enemies;
+            const bool on_linux = (way & 16) != 0;
+            reasons.push_back(coop::net::refuse_text(e, on_linux));
+            if (std::string next = coop::net::refuse_next_step(e, on_linux); !next.empty()) lines.push_back(next);
+        }
+    }
+    REQUIRE(reasons.size() >= 16 * 32);
+    for (int d = 0; d < 7; ++d) {
+        for (const bool silent : {false, true}) {
+            coop::net::Event e;
+            e.drop_reason = static_cast<coop::net::DropReason>(d);
+            e.silent = silent;
+            if (e.drop_reason == coop::net::DropReason::none) continue;   // (no such drop)
+            lines.push_back(coop::net::link_loop_text(e) + ". Co-op stopped: choose Join again to retry.");
+        }
+    }
+    const auto unique = [](std::vector<std::string>& v) {
+        std::sort(v.begin(), v.end());
+        v.erase(std::unique(v.begin(), v.end()), v.end());
+    };
+    unique(lines);
+    unique(reasons);
+    const std::regex english("[a-z]+ [a-z]+");   // (two English words in a row: a file's name is one)
+    for (const char* code : {"zh-Hans", "zh-Hant"}) {
+        CAPTURE(code);
+        const CoopI18n::Lang* lang = ByCode(code);
+        const auto check = [&](const std::string& en) {
+            const std::string text = CoopI18n::Tr(lang, en);
+            CAPTURE(en);
+            CAPTURE(text);
+            CHECK(text != en);
+            CHECK_FALSE(std::regex_search(text, english));
+        };
+        for (const std::string& line : lines) check(line);
+        for (const std::string& reason : reasons) {
+            check(reason);
+            check("refused: " + reason);
+            check(CoopTitleMenu::TurnedAwayLine(reason));
+            check(CoopTitleMenu::RefusedLine(reason));
+        }
+    }
 }

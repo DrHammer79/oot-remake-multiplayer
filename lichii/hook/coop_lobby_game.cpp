@@ -243,10 +243,10 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         if (event.kind == EventKind::refused && event.refuse_reason == proto::RefuseReason::name_taken) {
             ++g.names_taken;
         }
-        if (g.seen.host_ended) {
-            g.Line(g.seen.refused);   // (no refusal: the host ended the session, plainly)
-        } else if (!g.seen.refused.empty()) {
-            g.Line("refused: " + g.seen.refused);   // the full reason in the chat (the tabs show its first part)
+        // the full reason in the chat (the tabs show its first part). What the host did is said by the chat's own line
+        // (coop_hook.cpp Chat, coop::net::refuse_notice, its capital first): a second one here began with a small "t".
+        if (!g.seen.refused.empty()) {
+            if (std::string line = coop::net::refuse_line(event); line.starts_with("refused: ")) g.Line(std::move(line));
         }
         return;
     case EventKind::player_left:

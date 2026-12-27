@@ -589,7 +589,9 @@ keyboard of its own. These layouts of `Common` can frame one (pane names, kind 1
   nearest shown one. `f_8088ffc0(screen, button, 0)` on the pages screen moves the focus, but after it put the focus on
   System's `Pa_Button_05`, neither B nor + closed the menu. (checked)
 - A text pane's drawn width is at +0x13c (its left at +0x134, -width/2 for centred text; +0x140 its height): the tabs'
-  words were 294.7 (Collection), 312.9, 159.0, 201.2 and 325.3 (Multiplayer) at the strip's scale. The game's tabs
+  words were 294.7 (Collection), 312.9, 159.0, 201.2 and 325.3 (Multiplayer) at the strip's scale. It is 0 for
+  left-aligned text, and on a list row's value (`PaOptionBtnLevel_00`, `T_Text_00`) it read 90.0 for every word our
+  module set, so those rows are measured with the font (`coop_text_fit.h` `FitRow`, 2026-12-25), and so is the page's title. A row that can be picked keeps its words left of the value box, value or not (the focus frame shows it). Every help fits the caption at once (4 lines) and every label fits its row: `tests/hookshot/help_fit_test.cpp` measures them all. The game's tabs
   keep a place written to their own x (+0x6c) in `N_MenuChange_00`. (checked)
 - An A that reaches the game with its cursor on one of our System buttons (`Pa_Button_05`, `Pa_Button_06`) leaves the
   System page dead to A, B, + and L/R (only Up and Down still move). After our page hides, System's cursor takes a few
