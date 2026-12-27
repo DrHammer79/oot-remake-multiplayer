@@ -87,6 +87,9 @@
 #include "coop_rogue_prop_game.h"
 #include "coop_rogue_items_game.h"
 #include "coop_actor_events.h"
+#include "coop_boss_down.h"
+#include "coop_boss_sisters_hold.h"
+#include "coop_boss_group.h"
 #include "coop_boss_native.h"
 #include "coop_boss_guard.h"
 #include "coop_boss_fields.h"
@@ -2982,6 +2985,7 @@ void NativeTalk(CoopNativeUi::Game& game, std::uint64_t now, bool blocked, bool 
     if (blocked) {
         CutTalk(game, now);
         if (n.typing && n.typing_window) EndTyping(game);   // (the typed line goes to the banner meanwhile)
+        n.talk.Step(game, n.ring, now);   // (a page left open by a load is shut now, not after the arrival's cutscene)
         if (!std::exchange(n.talk_blocked, true)) LOG_DEBUG(Core, "coop: native ui: chat window waits (event, menu)");
         return;
     }
@@ -3027,16 +3031,19 @@ bool GameMenuCovers() {
     return (menu && menu->menu_open) || CoopPauseTab::GameMenuUp();
 }
 
-// ui-known-0130: the chat box's typed line cannot show (the game's windows carry it, and a game menu covers them or
-// the title is up): the chat key is the game's meanwhile and an open box closes (CoopChatBox::Box::SetHidden). The
+// ui-known-0130: the chat box's typed line cannot show (the game's windows carry it, and a game menu covers them, a
+// scene loads or the title is up): the chat key is the game's meanwhile and an open box closes (CoopChatBox::Box::SetHidden). The
 // ImGui box (no native chat) draws over everything: never hidden. Any thread; the box itself under g_box_mutex.
 bool ChatBoxHidden() {
-    return g_native_chat.load() && (CoopTitle::Up() || GameMenuCovers() || g_chat_log_cover.load());
+    return CoopChatBox::Box::Hidden({.native = g_native_chat.load(),
+                                     .play_ui_down = CoopTitle::Up() || CoopNativeUi::PlayUiDown(),
+                                     .menu = GameMenuCovers(),
+                                     .talk = g_chat_log_cover.load()});
 }
 void HideChatBox(bool hidden) {   // under g_box_mutex
     if (g_box.SetHidden(hidden)) {
         CoopHook::SetTyping(false);
-        LOG_INFO(Core, "coop: chat box closed: a game menu (or the title) is in front of the chat");
+        LOG_INFO(Core, "coop: chat box closed: a game menu, a load or the title is in front of the chat");
     }
 }
 
@@ -3384,7 +3391,8 @@ void NativeStep(void* ctx) {
     // Up / Down, PageUp / PageDown and the wheel move the box's place (CoopChatBox scroll(): rows back, never below 0);
     // the view follows its changes, clamped to the rows there, and the clamped place is written back below (HoldScroll:
     // held Up past the oldest, one Down still moves). 0: the newest (the box opened, a send).
-    if (log_box) g_native.chat_view.StopRead();   // (T while the read view shows: it does not come back after a send)
+    // (T while the read view shows: it does not come back after a send; nor after a load, as the box)
+    if (log_box || CoopNativeUi::PlayUiDown()) g_native.chat_view.StopRead();
     if (!log_box || box_scroll == 0) {
         g_native.chat_view.Newest();
     } else if (box_scroll != g_native.chat_box_scroll) {
@@ -5448,6 +5456,49 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                 if (const auto held = CoopHorseHit::TheLives().Step(a, *life, *sum)) {
                     *sum = *held;
                 }
+            }
+        }
+        // boss-down-limit: one down of a rally boss of ours takes at most its share of his life, whoever hits him
+        // (CoopBossDown::Budget). A test kill (`finishing`) goes through.
+        const auto is_life_of = [a](std::uint64_t boss) {
+            std::uint64_t table = 0, boss_life = 0;
+            return CoopRuntime::Read(boss + CoopBossNative::addr::kActorComponents, &table, sizeof table) && table != 0 &&
+                   CoopRuntime::Read(table + CoopBossNative::addr::kComponentLife, &boss_life, sizeof boss_life) &&
+                   boss_life == a;
+        };
+        // The sum stays (a 0 has no flinch, and a boss's own down counts it): what is over `allowed` is put on his life
+        // before the step reads it, so the step ends where `allowed` would.
+        const auto take_only = [a, sum](std::int32_t life, std::int32_t allowed, const char* why) {
+            if (allowed == *sum) return;
+            const std::int32_t raised = life + (*sum - allowed);
+            std::uint64_t value = 0;
+            const bool kept = CoopRuntime::Read(a + CoopDbno::kLifeValueEntry, &value, sizeof value) && value != 0 &&
+                              CoopRuntime::Write(value + 8, &raised, sizeof raised);
+            static std::atomic<std::uint32_t> said{0};
+            if (said.fetch_add(1, std::memory_order_relaxed) < 64) {
+                LOG_INFO(Core, "coop: boss down: a hit of {} at life {} takes {}: {}{}", *sum, life, allowed, why,
+                         kept ? "" : " (not written)");
+            }
+            if (!kept) *sum = allowed;
+        };
+        if (const std::uint64_t boss = CoopBossDown::TheBudget().Guarded();
+            *sum > 0 && boss != 0 && !finishing && is_life_of(boss)) {
+            if (const auto life = life_now()) {
+                take_only(*life,
+                          CoopBossDown::TheBudget().Step(
+                              boss, *life, *sum,
+                              CoopBossGroup::TheCounter().Enough(CoopBossDown::TheBudget().BossOf(boss),
+                                                                 CoopEvery::NowUs() / 1000)),
+                          "this down's share is used up");
+            }
+        }
+        // boss-group-hits: Koume and Kotake keep 1 life until enough players have sent a beam back.
+        for (const std::size_t i : {0, 1}) {
+            const std::uint64_t sister = CoopBossSistersHold::TheHold().Guarded(i);
+            if (*sum <= 0 || sister == 0 || finishing || !is_life_of(sister)) continue;
+            if (const auto life = life_now()) {
+                take_only(*life, CoopBossSistersHold::TheHold().Step(sister, *life, *sum, CoopEvery::NowUs() / 1000),
+                          "not enough players have sent a beam back");
             }
         }
         // Down but not out (coop_dbno_game.h): our Link's last life is held back, after every other
