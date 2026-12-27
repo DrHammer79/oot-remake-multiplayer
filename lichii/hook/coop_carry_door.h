@@ -120,8 +120,9 @@ constexpr std::optional<DoorKind> KindOf(std::string_view name) {
 }
 
 // The attention sender of an actor, as the game's own valid switch (main+0x6b9890, OneShotAttentionSenderChangeValid)
-// walks it: a client's record has kRecordFlags bit 0 while it may be offered. A door's logic clears it while the door is
-// locked, barred or shut in a fight.
+// walks it: a client's record has kRecordFlags bit 0 while it may be offered. That a door's logic clears it while the door
+// is locked, barred or shut in a fight is read from the doors' logic files, not seen in a game; if it does not, the
+// carried player is only set down: A still goes to the door by the game's own prompt alone.
 namespace sender {
 inline constexpr std::uint64_t kComponentSender = 0x160;
 inline constexpr std::uint64_t kInvalid = 0x38, kCount = 0x90, kRecords = 0x98, kRecordSize = 0x90;
@@ -288,8 +289,9 @@ public:
                 Go(State::pressing, now_us);
                 out.said = "hands empty, the game's door prompt is up: A goes to the door";
             } else if (in >= kGiveUpUs) {
+                out.said = empty_us_ == 0 ? "gave up (the hands not empty in 3 s): A is the player's again"
+                                          : "gave up (hands empty, but no door prompt in 3 s): A is the player's again";
                 End();
-                out.said = "gave up (no empty hands or no door prompt in 3 s): A is the player's again";
             }
             break;
         case State::pressing:
