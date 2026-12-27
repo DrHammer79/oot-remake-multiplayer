@@ -2421,6 +2421,7 @@ void Session::on_pvp_hit(ConnectionId id, Connection& c, Message& message, std::
   send(*target, kChannelOwnership, message);
   ++stats_.pvp_hits_relayed;
   ++stats_.relayed;
+  hv_send(hv_.found(victim, c.number, now_us));  // hide and seek (after the hit is on its way)
 }
 
 // Native puppets phase 3: a lift goes to the one player it names, and only
@@ -2606,10 +2607,13 @@ void Session::on_pvp_result(ConnectionId id, Connection& c, Message& message,
     return;
   }
   pending.erase(match);
-  if (m.outcome == PvpOutcome::taken || m.outcome == PvpOutcome::guard_broken) hv_.hurt(m.attacker, c.number, now_us);
+  const bool landed = m.outcome == PvpOutcome::taken || m.outcome == PvpOutcome::guard_broken;
+  if (landed) hv_.hurt(m.attacker, c.number, now_us);
+  const std::uint8_t attacker = m.attacker;
   send_to_place(c.scene, id, kChannelOwnership, message);  // the attacker may be in the other era's scene
   ++stats_.pvp_results_relayed;
   ++stats_.relayed;
+  if (landed) hv_send(hv_.found(c.number, attacker, now_us));  // hide and seek: the hider was struck
 }
 
 // The host changes down but not out for everyone, as PVP_MODE.

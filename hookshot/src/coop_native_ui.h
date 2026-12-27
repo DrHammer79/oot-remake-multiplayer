@@ -420,7 +420,9 @@ std::uint64_t PaneTextBox(Game& game, std::uint64_t screen, std::uint64_t pane_n
 class TextTint {
 public:
     bool Set(Game& game, const TextRing& ring, std::uint64_t screen, std::uint64_t pane_name, std::uint32_t rgb);
-    bool Restore(Game& game, const TextRing& ring);
+    // The game's own colours again, only on a box that is still the screen's own. No screen (the title, a load): the
+    // box may be freed, so nothing is written and it stays tinted(): asked again once the screen is back.
+    bool Restore(Game& game, const TextRing& ring, std::uint64_t screen, std::uint64_t pane_name);
     bool tinted() const { return tinted_; }
 
 private:
@@ -612,6 +614,7 @@ public:
 
 private:
     bool page_ = false;
+    bool left_open_ = false;   // a page of ours was up when a load took the window: still to be shut
     std::uint64_t ours_ = 0;   // T_Message_00's text pointer after our last set
     std::uint64_t since_ = 0, until_ = 0;
     TextTint tint_;            // the name plate's colour

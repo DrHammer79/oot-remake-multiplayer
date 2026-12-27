@@ -4624,7 +4624,16 @@ TEST_CASE("pause menu: Game modes > Heroes vs Villains: the setup page, More rul
     SelectRow(m, "Page");
     m.Press(Input::kRight);
     m.Press(Input::kRight);
-    CHECK(Names(m) == std::vector<std::string>{"Page", "Round goal", "Round length"});
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Hide and seek", "Round goal", "Round length"});
+    SelectRow(m, "Hide and seek");   // (its own length, no Round goal; off again: the usual length)
+    CHECK(m.view().help.size() <= 160);
+    m.Press(Input::kDecide);
+    CHECK(m.options().hv.seek);
+    CHECK(m.options().hv.round_min == 3);
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Hide and seek", "Round length"});
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.options().hv.seek);
+    CHECK(m.options().hv.round_min == coop::protocol::HvSettings{}.round_min);
     SelectRow(m, "Page");
     m.Press(Input::kRight);
     CHECK(Names(m) == std::vector<std::string>{"Page", "Infection", "Bound to one area", "Swap sides",
