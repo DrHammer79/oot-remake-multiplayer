@@ -2552,7 +2552,9 @@ void Sync::PropRemoved(const proto::ObjectRemove& remove, std::uint8_t self, std
         props_gone_.push_back(std::move(g));
     };
     if (o != nullptr && o->dead_at == 0) {
-        tell({o->id, o->name, o->position, 0, false, o->address, o->prop_struck_by});
+        if (!std::exchange(o->prop_told, true)) {
+            tell({o->id, o->name, o->position, 0, false, o->address, o->prop_struck_by});
+        }
     } else if (o == nullptr && left != props_left_.end()) {
         tell(left->second);
     }
@@ -5115,7 +5117,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         const auto owner = owners_.find(o.id);
         if (PropKind(o.id) != CoopRogueProp::Kind::none && owner != owners_.end() && owner->second.player != 0 &&
-            owner->second.player != self) {
+            owner->second.player != self && !o.prop_told) {
             // Broken here first (our hit goes to its owner): the owner's word on who broke it comes after (PropRemoved).
             PropGone g = PropLeft(o, self);
             if (!BrokeAlone(o, g) || !RemakeProp(o, now_us)) {
