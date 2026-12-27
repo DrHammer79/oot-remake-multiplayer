@@ -4091,9 +4091,11 @@ public:
                 sharing_ = false;
             }
             PiecesRestore(system);
-            ganon_fights_.Forget();
             if (!scene || scene->empty()) {
                 CoopBossNative::TheTable().DropReleased();  // meg-wipe-0153: a load: a released boss is gone
+                // A load: Ganon's fights are over, so a retry in the same scene asks anew. (A lost connection with the
+                // scene still there keeps them, for Reconnected.)
+                ganon_fights_.Keep({}, GanonCalls());
             }
             // (No scene check: SoloWorld does not use it, and a scene the reader cannot name, as in the adult field, must not
             // stop the play-test's world, BSA and ride reads.)
@@ -10179,6 +10181,13 @@ private:
     }
     // Small things of a fight played together (coop_boss_pieces.h). Every game of the fight sets them: whoever the
     // enemy is handed to runs it the same.
+    static CoopBossPieces::FightCalls GanonCalls() {
+        const auto key = [](u64 id) { return CoopEnhance::Key{CoopEnhance::Kind::enemy, id}; };
+        return {// (kMaxPlayers: everyone in his scene counts, the server never takes more than are there)
+                [key](u64 id) { return CoopEnhance::ForFight(key(id), coop::protocol::kMaxPlayers, true).on; },
+                [key](u64 id) { CoopEnhance::Hurt(key(id)); },
+                [key](u64 id) { CoopEnhance::End(key(id)); }};
+    }
     void PlanPieces(Reader& r, u64 server_now_us, const std::vector<Seen>& seen) {
         namespace P = CoopBossPieces;
         if (memory_ == nullptr) {
@@ -10186,12 +10195,7 @@ private:
         }
         const P::Read read = [&r](u64 at, void* out, std::size_t n) { return ReaderGuest(r).Read(at, out, n); };
         const P::Write write = PiecesWrite();
-        const auto key = [](u64 id) { return CoopEnhance::Key{CoopEnhance::Kind::enemy, id}; };
-        const P::FightCalls fight{
-            // (kMaxPlayers: everyone in his scene counts, the server never takes more than are there)
-            [key](u64 id) { return CoopEnhance::ForFight(key(id), coop::protocol::kMaxPlayers, true).on; },
-            [key](u64 id) { CoopEnhance::Hurt(key(id)); },
-            [key](u64 id) { CoopEnhance::End(key(id)); }};
+        const P::FightCalls fight = GanonCalls();
         std::set<u64> ganons, alive;
         for (const Seen& s : seen) {
             const bool dead = s.life && s.life->life <= 0;
