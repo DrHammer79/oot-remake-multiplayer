@@ -3854,11 +3854,14 @@ static CoopDraw::Scene BuildScene() {
             const std::string place = CoopI18n::Place(CoopHud::PlaceName(*row.scene));
             if (!place.empty()) b.text += "  " + place;
         }
-        if (const auto life = CoopHud::PlayerLife(row.number); life && life->max > 0) {
+        // (hide and seek: a Hero sees no hearts of a Villain, in an enemy or not: they told who had taken one)
+        const bool hidden_life = CoopHvSideGame::LifeHidden(row.number);
+        if (const auto life = CoopHud::PlayerLife(row.number); !hidden_life && life && life->max > 0) {
             b.hearts = CoopHudHearts::Quarters(life->life, life->max);
         }
         b.dim = dim_hold.Dim(row.number, row.state == "connected", dim_now);
-        b.double_defence = CoopHud::PlayerDefence(row.number);   // what their own game said (design-race-hearts-dd)
+        // what their own game said (design-race-hearts-dd)
+        b.double_defence = !hidden_life && CoopHud::PlayerDefence(row.number);
         party.push_back(std::move(b));
     }
     {   // row 141: the blocks go below the game's own HUD as it is laid out now
@@ -7420,7 +7423,8 @@ void EnemyHpFrame() {
     });
     probe.NoPart(lines, no_part);
     std::optional<CoopPartyHud::Foe> foe;
-    if (const auto shown = probe.Shown()) {
+    // (hide and seek: a disguise has no gauge, so for a Hero no enemy that could be one has a gauge either)
+    if (const auto shown = probe.Shown(); shown && !CoopHvSideGame::GaugeHidden(shown->name)) {
         // Phase 2: the SAME percent the Life step takes this component's damage at (Kinds::PctFor: enemy, boss,
         // folded, rogue; 100 with no Kind, solo), so the hearts count real hits at this difficulty.
         const int pct = CoopDifficulty::TheKinds().PctFor(shown->life.component, CoopDifficulty::Now());
