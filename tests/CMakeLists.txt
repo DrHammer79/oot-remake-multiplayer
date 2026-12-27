@@ -85,6 +85,7 @@ add_executable(coop_tests
   host/flags_test.cpp
   host/flag_digest_test.cpp
   host/flag_watcher_test.cpp
+  host/key_door_twice_test.cpp
   host/game_flags_test.cpp
   host/flag_events_test.cpp
   host/flag_census_test.cpp
