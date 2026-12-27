@@ -200,6 +200,8 @@ class HeroesVillains {
   };
   static constexpr std::size_t kMaxGone = 64;
   std::optional<Gone> take_gone(const HvWho& who);
+  // Whether the place of one who left is another's now, with `villains` of them in.
+  bool place_taken(const Gone& g, std::size_t villains) const;
 
   protocol::SideState side_state() const;
   protocol::RoundState round_state(std::uint64_t now_us) const;
