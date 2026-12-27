@@ -150,13 +150,7 @@ std::vector<std::string> Race::Step(std::uint64_t now_us, std::uint8_t me, std::
     }
     if (!had_ganon_ && read.ganon) had_ganon_ = read.ganon;
 
-    if (now_us < value_.start_us) {
-        const int left = static_cast<int>((value_.start_us - now_us + 999'999) / 1'000'000);
-        if (left <= 3 && left != counted_) {
-            counted_ = left;
-            said.push_back(std::to_string(left) + "...");
-        }
-    } else {
+    if (now_us >= value_.start_us) {
         if (!went_) {
             went_ = true;
             said.push_back(std::string("Go! Race to ") + GoalName(value_.goal) + ".");
@@ -296,6 +290,7 @@ std::vector<std::string> Frame(bool session, bool race, bool hosting, std::uint3
     if (!session || !race || me == 0 || now_us == 0) {
         if (const auto mine = g.race.Mine()) value = Encode(*mine);
         g.view.counting = false;   // no link: nobody is held
+        g.view.left_ms = 0;
         return said;
     }
     if (start && hosting) g.race.Start(now_us, g.goal, me);
@@ -311,7 +306,7 @@ std::vector<std::string> Frame(bool session, bool race, bool hosting, std::uint3
     }
     const auto mine = g.race.Mine();
     if (mine) value = Encode(*mine);
-    g.view = View{g.race.On(), g.race.Counting(now_us), g.race.Finished(), mine ? mine->run : 0,
+    g.view = View{g.race.On(), g.race.Counting(now_us), g.race.Finished(), g.race.LeftMs(now_us), mine ? mine->run : 0,
                   mine ? mine->goal : g.goal, g.race.Elapsed(now_us), g.race.Medals(), g.race.LastSplit(),
                   g.race.Standings()};
     return said;

@@ -21,7 +21,7 @@ namespace CoopRaceClock {
 
 inline constexpr const char* kModKey = "race";
 inline constexpr int kMedals = 6;
-inline constexpr std::uint64_t kCountdownUs = 5'000'000;   // Start to Go: the last three seconds are counted aloud
+inline constexpr std::uint64_t kCountdownUs = 5'000'000;   // Start to Go: the last three seconds are counted (LeftMs)
 inline constexpr std::size_t kValueBytes = 43;
 inline constexpr std::uint64_t kStartSlackUs = 2'000'000;   // a Go further off than the countdown and this is refused
 
@@ -84,6 +84,11 @@ public:
     bool On() const { return value_.run != 0 && !value_.stopped; }
     bool Finished() const { return On() && value_.finish != 0; }
     bool Counting(std::uint64_t now_us) const { return On() && now_us < value_.start_us; }
+    // Until Go, in ms (0: not counting). The module shows it as timed banner lines: as notices, each line would wait
+    // for the one before it (3 s or more each) and "1" would show after Go.
+    std::uint32_t LeftMs(std::uint64_t now_us) const {
+        return Counting(now_us) ? static_cast<std::uint32_t>((value_.start_us - now_us + 999) / 1000) : 0;
+    }
     // Tenths the clock shows: 0 before Go, my finish time once finished.
     std::uint64_t Elapsed(std::uint64_t now_us) const;
     // What I publish (none: nothing of mine).
@@ -102,7 +107,6 @@ private:
     std::optional<std::array<bool, kMedals>> had_;   // medals held when the race reached this game
     std::optional<bool> had_ganon_;
     std::array<bool, kMedals> held_{};
-    int counted_ = 0;                                // the last countdown number said
     bool went_ = false;
     std::map<std::uint8_t, Value> seen_;             // the others' marks already said
     std::vector<Standing> standings_;
@@ -119,6 +123,7 @@ struct View {
     bool on = false;
     bool counting = false;
     bool finished = false;
+    std::uint32_t left_ms = 0;   // until Go, while counting
     std::uint32_t run = 0;
     Goal goal = Goal::ganon;
     std::uint64_t elapsed = 0;   // tenths
