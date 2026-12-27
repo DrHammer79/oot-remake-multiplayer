@@ -296,7 +296,7 @@ void GatherPage(Outside& o) {
     o.newer = CoopSave::NewerSaveOffer();
     o.resync_held = CoopSave::ResyncHeld();
 }
-const Outside* g_outside = nullptr;   // (under g_mutex, set by Tick only: its Gather; null: read live)
+const Outside* g_outside = nullptr;   // (under g_mutex, set by Tick and OpenNow only: their Gather; null: read live)
 void Fresh() { g_outside = nullptr; }   // a Host, Join or Leave: what was gathered is old
 CoopLobby::Seen Lobby() { return g_outside != nullptr ? g_outside->seen : CoopLobby::Now(); }
 decltype(CoopHook::PlayerList()) Players() { return g_outside != nullptr ? g_outside->players : CoopHook::PlayerList(); }
@@ -2183,6 +2183,25 @@ void OpenRows(const Opening& o) {
         }
         const char* worn = std::getenv("LICHII_COOP_SKIN");
         g_menu.SetModels(std::move(ids), worn != nullptr ? worn : "");
+    }
+}
+
+// What OpenNow needs from outside: on the pad's thread, so read before g_mutex (row 236).
+Outside GatherOpenNow() {
+    Outside o = Gather(false);
+    GatherPage(o);
+    return o;
+}
+
+// Opens `page` from the session as it is now (g_mutex; `now` was read before it). The menu's own is refreshed only
+// while a page shows, so the first Join after co-op came or went showed the other page (title-join-first-list).
+void OpenNow(CoopPauseMenu::Page page, const Outside& now) {
+    g_outside = &now;
+    const bool old = g_menu.Open(page, SessionNow());
+    g_outside = nullptr;
+    if (old) {
+        LOG_INFO(Core, "coop: multiplayer tab: page {} opened from the session as it is now: the menu's last one was old",
+                 static_cast<int>(page));
     }
 }
 
@@ -4221,9 +4240,10 @@ bool NativeOpen() {
 }
 
 void NativeGo(CoopPauseMenu::Page page) {
+    const Outside now = GatherOpenNow();   // (before g_mutex)
     MenuLock lock(__func__);
     if (!g_native) return;
-    g_menu.Open(page);
+    OpenNow(page, now);
     Settle();
 }
 
@@ -4283,11 +4303,12 @@ void OpenJoinRoom(const std::string& room) {
 
 void Open(CoopPauseMenu::Page page) {
     const Opening o = GatherOpening();   // (before g_mutex: files and devices, row 236)
+    const Outside now = GatherOpenNow();
     MenuLock lock(__func__);
     // (as the overlay's tab, ShowTab: the pause page's Settings and look opens Customize and Co-op settings here)
     OpenRows(o);
     g_menu.SetTitle(g_native && g_native_title);   // (the title's own buttons: its pages, docs/hookshot.md "The title menu")
-    g_menu.Open(page);
+    OpenNow(page, now);
     if (page == CoopPauseMenu::Page::kJoin) {
         const auto last = CoopTitleMenu::IniGet(o.coop, "last_invite");
         g_menu.SetRejoin(CoopTitleMenu::IniGet(o.coop, "last_host").value_or(""), last.value_or(""));
@@ -4303,6 +4324,11 @@ void Open(CoopPauseMenu::Page page) {
     }
     Settle();
     g_wanted = kMultiplayerTab;
+    if (g_native && g_native_title && LauncherLive() &&
+        (page == CoopPauseMenu::Page::kHost || page == CoopPauseMenu::Page::kJoin)) {
+        LOG_INFO(Core, "coop: multiplayer tab: title: co-op came with the game's start: the page has Your game's rows "
+                       "(Leave the game)");
+    }
     LOG_INFO(Core, "coop: multiplayer tab: opened on a page (the title's rows, or the pause menu's Multiplayer page)");
 }
 
