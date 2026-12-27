@@ -620,7 +620,7 @@ The other players hear a player's Ocarina from that player's puppet (issue 152; 
 - A time more than 5 s from the receiver's server time, either way, is read as 0 (`coop/net` `Client`, for a message from the server and from a guest link alike).
 - The server passes the time on unread.
 - Shown with the move (design-sync-all-0152 S6, `lichii/hook/coop_shown_queue.h`): a receiver keeps an event until it draws that player at the event's time (now minus that player's one show delay, [presence.md](presence.md)), at most 0.6 s and 64 events a player; then it plays at once, it is never dropped. `LICHII_COOP_EVENTS_TIMED=0` plays everything on arrival, as before.
-- On arrival all the same, because they decide the game: a break's place in our own list (nobody gets a second drop), a lock, a small key or token, a seed's one-time holder, an enemy's death, a Scrub Brother's hit, Din's Fire for PvP. A pot our own Link hits or holds while its break waits breaks at once.
+- On arrival all the same, because they decide the game: a break's place in our own list (nobody gets a second drop), a lock, a small key or token, a seed's one-time holder, an enemy's death (no world object), a Scrub Brother's hit, Din's Fire for PvP. A pot our own Link hits or holds while its break waits breaks at once.
 
 ### Link sounds (`LINK_SOUND`, protocol 11)
 

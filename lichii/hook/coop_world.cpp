@@ -1306,8 +1306,8 @@ bool WorldSync::NearTakenPlace(const proto::Vec3& at) const {
 }
 
 bool WorldSync::BreakWaits(const Object& o, const Break& b, std::uint64_t now_us) const {
-    if (b.local || b.kept || o.kept || o.key || o.name.starts_with("Enemy_") || CoopPickups::IsOneTimeHolder(o.hash)) {
-        return false;  // it decides the game (a taken key, a lock, a death, a seed's item): on arrival
+    if (b.local || b.kept || o.kept || o.key || CoopPickups::IsOneTimeHolder(o.hash)) {
+        return false;  // it decides the game (a taken key, a lock, a seed's item): on arrival
     }
     if (o.ours || (o.life && *o.life <= 0)) {
         return false;  // our own Link has it, or it breaks here already: never two states of one thing
