@@ -2087,6 +2087,35 @@ TEST_CASE("objects: of a sample before the owner's news and the state in it the 
     CHECK(c.Plays(2005).empty());
 }
 
+TEST_CASE("objects: a sample whose owner's news never came is not taken with a much later one (sync-all S5)") {
+    // It goes before the news of its owner comes; the next one there, its life full, must not get the old one's.
+    for (const bool late : {false, true}) {
+        CAPTURE(late);
+        EntryCopy c("Enemy_Stalchild");
+        proto::ObjectState s = c.State(1950, 3.0f);
+        s.life = proto::ObjectLife{3, 12};
+        c.Sample(2, 0, s);
+        c.Walk(2000);
+        Tick(c.sync, 2030 * kMs, {});
+        const Seen next = Enemy(0x200, 0x11, 12, 50.0f);
+        const std::uint64_t t = late ? 9000 : 2060;
+        Tick(c.sync, t * kMs, {next});
+        REQUIRE(c.sync.IdOf(0x200) == c.id);
+        c.News(2, 0);
+        CHECK(Tick(c.sync, (t + 30) * kMs, {next}).writes.empty() == late);
+    }
+}
+
+TEST_CASE("objects: a boss's sample before the news with the same sample's place keeps its verbs (sync-all S5)") {
+    EntryCopy c("Enemy_DungeonBoss_Gohma");
+    proto::ObjectState s = c.State(1900, 3.0f);
+    s.bsa = proto::BossBsa{2, 7, std::nullopt, {}};
+    c.Sample(2, 0, s);
+    c.News(2, 0, c.State(1900, 3.0f));  // (as the server sends a boss's: no verbs)
+    c.Walk(2200);
+    CHECK(c.sync.BossVerbsIn(2205 * kMs).size() == 1);
+}
+
 TEST_CASE("objects: a copy that changes hands plays its old owner's animation on until the new owner's (sync-all S5)") {
     for (const std::string& name : kEntryKinds) {
         for (const bool on : {true, false}) {

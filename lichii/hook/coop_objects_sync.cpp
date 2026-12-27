@@ -6964,6 +6964,11 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
         std::erase_if(owners_, [](const auto& e) { return e.first.kind == proto::ObjectKind::placed; });
         early_samples_.clear();
     }
+    // (One whose news never came: too old to be shown, and the object may be another by now, with its life full again.)
+    std::erase_if(early_samples_, [now_us](const auto& e) {
+        const std::uint64_t t = e.second.state.time.server_time_us;
+        return now_us > t && now_us - t > kPoseStaleUs;
+    });
     // design-sync-all-0152 S5: the states that came with (or before) the news of an owner, taken as that owner's samples
     // once the inbox is through: one older than a sample in it is late, and dropped as any late one.
     std::vector<proto::Message> entry_states;
@@ -7498,7 +7503,8 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 const auto early = early_samples_.find(owner->id);
                 const bool came = early != early_samples_.end() && early->second.epoch == owner->epoch &&
                                   early->second.player_number == owner->owner;
-                if (owner->state && !(came && early->second.state.time.server_time_us >
+                // (Of one time they are the same sample, and a boss's in the news has no verbs: the early one.)
+                if (owner->state && !(came && early->second.state.time.server_time_us >=
                                                   owner->state->time.server_time_us)) {
                     entry_states.emplace_back(proto::ObjectSample{owner->owner, owner->id, owner->epoch, *owner->state});
                 } else if (came) {
