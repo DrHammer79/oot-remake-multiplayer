@@ -141,3 +141,22 @@ TEST_CASE("boss pieces: a float bound to another board, or shared, is not writte
     CHECK_FALSE(FloatAt(g.read, Game::kBoard, "RunRotateSpeed"));
     CHECK_FALSE(FloatAt(g.read, 0, "RunRotateSpeed"));
 }
+
+TEST_CASE("boss pieces: Ganon's fight is asked open, told its first lost life, and over when he is gone") {
+    std::vector<std::string> calls;
+    bool on = false;
+    const FightCalls fight{[&](std::uint64_t id) { calls.push_back("on " + std::to_string(id)); return on; },
+                           [&](std::uint64_t id) { calls.push_back("hurt " + std::to_string(id)); },
+                           [&](std::uint64_t id) { calls.push_back("over " + std::to_string(id)); }};
+    OpenFights f;
+    CHECK_FALSE(f.Step(7, false, fight));  // alone so far: nothing fixes it
+    f.Keep({7}, fight);
+    on = true;                             // the second game is in before the first damage
+    CHECK(f.Step(7, false, fight));
+    CHECK(f.Step(7, true, fight));
+    CHECK(calls == std::vector<std::string>{"on 7", "on 7", "on 7", "hurt 7"});
+    calls.clear();
+    f.Keep({}, fight);                     // dead or gone
+    f.Keep({}, fight);
+    CHECK(calls == std::vector<std::string>{"over 7"});
+}
