@@ -91,6 +91,7 @@ if(NOT TARGET speexdsp_aec)
   include(cmake/speexdsp.cmake)
 endif()
 
+include(cmake/program_info.cmake)   # (before coop: its version target writes the programs' version too)
 add_subdirectory(coop)
 if(COOP_BUILD_HOOKSHOT)
   add_subdirectory(hookshot)

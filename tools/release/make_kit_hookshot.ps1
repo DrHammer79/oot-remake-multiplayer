@@ -471,9 +471,10 @@ if (-not $NoZip) {
     $sum = Join-Path $OutRoot "$name-windows.sha256"
     [System.IO.File]::WriteAllText($sum, "$hash  $name-windows.zip`n", [System.Text.Encoding]::ASCII)
     if (Test-Path -LiteralPath "$zip.sha256") { Remove-Item -LiteralPath "$zip.sha256" -Force }   # (an earlier make's old name: never uploaded)
+    Write-KitProgramSums $top (Join-Path $OutRoot "$name-windows-programs.sha256")   # (our own programs, one by one: kit_pack.ps1)
     Copy-Item -LiteralPath (Join-Path $top 'Tools\Update.bat') -Destination (Join-Path $OutRoot 'Update.bat') -Force
     Write-Host ('Zip: {0} ({1:N1} MB), SHA-256 {2}' -f $zip, ((Get-Item $zip).Length / 1MB), $hash)
-    Write-Host "Release assets: $name-windows.zip, $name-windows.sha256 and Update.bat, all in $OutRoot"
+    Write-Host "Release assets: $name-windows.zip, $name-windows.sha256, $name-windows-programs.sha256 and Update.bat, all in $OutRoot"
     Mark-KitStep 'zip'
     if ($DeltaFrom) {
         if ((Split-Path -Leaf $DeltaFrom) -notmatch '^Squadala-(v\d[0-9A-Za-z.-]*)-windows\.zip$') { throw "-DeltaFrom: not a Squadala-<tag>-windows.zip: $DeltaFrom" }

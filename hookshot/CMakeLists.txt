@@ -122,3 +122,7 @@ endif()
 # The co-op version for the log and HELLO (coop/version.hpp version_text(): library coop_version, git describe on
 # every build; a configure-time string went stale: 0.11.3's module said v0.11.2-18-gab129f5b).
 target_link_libraries(hookshot_coop PRIVATE coop_version)
+if(COMMAND coop_program_info)
+  coop_program_info(hookshot_coop hookshot_coop.dll "Squadala co-op module"
+    "Copyright (C) 2026 dauro and the Squadala co-op authors. Free software: GPL-3.0")
+endif()
