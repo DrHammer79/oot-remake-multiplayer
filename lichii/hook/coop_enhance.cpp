@@ -66,6 +66,13 @@ void Fights::Clear(bool tell) {
     out_.clear();
 }
 
+void Fights::Scene(const std::optional<std::string>& scene) {
+    const std::string now = scene.value_or("");
+    if (now == scene_) return;
+    scene_ = now;
+    Clear(true);
+}
+
 void Fights::Reconnected() {
     out_.clear();
     for (auto& [key, entry] : fights_) {
