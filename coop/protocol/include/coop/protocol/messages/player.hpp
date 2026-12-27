@@ -15,7 +15,7 @@
 #include <vector>
 
 #include "coop/protocol/messages/base.hpp"
-#include "coop/protocol/messages/objects.hpp"  // the Shooter calls of a Mirror Shield
+#include "coop/protocol/messages/shooter.hpp"  // the Shooter calls of a Mirror Shield
 
 namespace coop::protocol {
 
