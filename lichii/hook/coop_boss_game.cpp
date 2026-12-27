@@ -35,6 +35,7 @@
 #include "coop_boss_rally.h"  // design-boss-rally-0151 P-C
 #include "coop_hv_mode.h"  // a Villain is no target of a rally ball
 #include "coop_hv_side_game.h"
+#include "coop_lift_player_game.h"  // fair-aggro: our Link carried
 #include "coop_dbno_game.h"  // design-boss-twinrova-ganondorf-0144 G1: OurState
 #include "coop_core_switches.h"  // design-boss-owner-model-0144 phase 1b: BossSteerAll
 #include "coop_boss_ask.h"  // design-boss-event-flag-0142 phase 1
@@ -1522,6 +1523,56 @@ CoopBossAim::TakenWatch& TheTakenWatch() {  // A253 (calc thread only)
     return watch;
 }
 
+// fair-aggro: the owner's points per scored boss (calc thread only, as the policy).
+CoopBossAim::Aggro& TheAggro() {
+    static CoopBossAim::Aggro a;
+    return a;
+}
+
+// fair-aggro: a scored boss's points into `mood`, and who cannot stand up to it now out of `candidates`. Nothing is
+// changed while nobody else fits: one player's fight is as before. One line at each attack's start: at whom, the points.
+void ScoreAggro(CoopPuppet::Guest& guest, const CoopBossWatch::AimRead& r, const coop::protocol::Vec3& boss_at,
+                std::uint64_t now_us, std::optional<bool> attacking, std::optional<std::uint8_t> held,
+                std::vector<CoopBossAim::Candidate>& candidates, CoopBossAim::Mood& mood) {
+    const auto fits = [&boss_at](const CoopBossAim::Candidate& c) {
+        return c.ok && CoopBossAim::Distance(c.at, boss_at) <= CoopBossAim::kAreaM;
+    };
+    std::vector<CoopBossAim::Aggro::Player> players;
+    std::uint32_t helpless = 0;
+    for (const auto& c : candidates) {
+        if (!fits(c) || c.player >= 32) continue;
+        const auto stance = CoopPuppet::FightStanceOf(c.player);
+        const bool ours_out = c.player == 0 && (CoopDbno::OurState() != CoopDbno::State::up ||
+                                                CoopLiftPlayerGame::Carried());
+        if (stance.helpless || ours_out) {
+            helpless |= 1u << c.player;
+        } else {
+            players.push_back({c.player, c.at, stance.facing, stance.guarding});
+        }
+    }
+    if (!players.empty()) {
+        for (auto& c : candidates) {
+            if (c.player < 32 && (helpless >> c.player & 1u) != 0) c.ok = false;
+        }
+    }
+    std::optional<CoopBossAim::Facing> facing;
+    std::array<float, 9> rows{};
+    if (guest.Read(r.key + kActorRotation, rows.data(), sizeof rows)) facing = CoopBossAim::Facing{rows[2], rows[8]};
+    const auto points = TheAggro().See(r.key, now_us, boss_at, facing, players, mood);
+    if (players.size() < 2) return;
+    mood.points = points;
+    static std::map<std::uint64_t, bool> was_attacking;
+    static std::uint32_t said = 0;
+    if (was_attacking.size() > 64) was_attacking.clear();
+    const bool now = attacking.value_or(false);
+    if (std::exchange(was_attacking[r.key], now) || !now || (++said > 200 && said % 50 != 0)) return;
+    const auto name = [](std::uint8_t p) { return p == 0 ? std::string("our Link") : "P" + std::to_string(p); };
+    std::string line;
+    for (const auto& p : players) line += fmt::format(" {} {:.1f}", name(p.player), points[p.player]);
+    LOG_INFO(Core, "coop: boss aim: {} attacks {} (points:{})", r.actor,
+             held ? name(*held) : std::string("its own target"), line);
+}
+
 // One frame of steering: the owner's picks and hits, the copies' facing. At most one ActorLink::Set this frame.
 std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint64_t link,
                                       const std::vector<CoopBossWatch::AimRead>& reads,
@@ -1551,6 +1602,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         TheAimTurns().Forget();   // bongo-poison-idle
         TheAimHold().Forget();    // design-boss-darklink-morpha-0144 C1
         TheAimGate().Forget();    // fix-boss-owner-fight-0151
+        TheAggro().Forget();      // fair-aggro
     }
     const std::uint64_t now_us = CoopEvery::NowUs();
     const auto& director = CoopPuppet::TheDirector();
@@ -2074,12 +2126,19 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                 }
             }
         }
+        bool hold_scored = false;
+        if (CoopBossAim::Scored(r.actor)) {  // fair-aggro
+            const auto a = attacks.find(r.key);
+            const auto attacking = a == attacks.end() ? std::nullopt : a->second;
+            ScoreAggro(guest, r, *boss_at, now_us, attacking, held_now, candidates, mood);
+            hold_scored = mood.points && attacking == true;
+        }
         const bool held_fits = held_now && !CoopBossAim::StageDrops(root.on_stage, held_now) &&
                                std::any_of(candidates.begin(), candidates.end(), [&](const CoopBossAim::Candidate& c) {
                                    return c.ok && c.player == *held_now;
                                });
         if (turns && turn.settled && held_fits) TheAimPolicy().Adopt(r.key, *held_now);
-        const auto pick = TheAimPolicy().Choose(r.key, *boss_at, candidates, mood, hold || turn.hold,
+        const auto pick = TheAimPolicy().Choose(r.key, *boss_at, candidates, mood, hold || turn.hold || hold_scored,
                                                 turns ? CoopBossAim::kStageMarginM : CoopBossAim::kHysteresisM);
         if (turns && pick && pick->changed) TheAimTurns().Changed(r.key);
         CoopBossAim::TheBoard().Own(r.key, pick ? std::optional(pick->player) : std::nullopt);
@@ -2319,6 +2378,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         }
     }
     TheAimPolicy().Keep(steered);
+    TheAggro().Keep(steered);  // fair-aggro
     TheFirstPick().Keep(steered);
     TheAimKeeper().Keep(steered);
     TheAimHold().Keep(steered);
