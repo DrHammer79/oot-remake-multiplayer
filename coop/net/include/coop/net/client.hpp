@@ -484,6 +484,10 @@ std::string refuse_line(const Event& event, bool on_linux = kOnLinux);
 // REFUSED: the refusal's line says it, so the chat does not show it as "server: ...".
 bool taken_out_words(std::string_view text);
 
+// A kick or ban by somebody else than the host (a vote, an admin, the server itself): Event::text says by whom, and the
+// reason's own words ("the host took you out") would be wrong.
+bool removed_by_other(const Event& event);
+
 // The chat's and the banner's line for a `refused` event: refuse_line, but a kick or ban as a sentence of its own ("The
 // host took you out of the game: you can join again"), by the server's words when somebody else than the host did it
 // ("You were kicked by a vote"). Every line that is not a "refused: ..." one begins with a capital.

@@ -1057,6 +1057,12 @@ TEST_CASE("title menu: a refusal's row keeps the part before the first ':'") {
     CHECK(TurnedAwayLine("the host banned you from this game") == "The host banned you from this game.");
     CHECK(TurnedAwayLine("server full") == "Turned away: server full");
     CHECK(IsHostSentence("The host took you out of the game."));
+    // (a vote's, an admin's or the server's own kick: never "the host took you out" on the page)
+    CHECK(TurnedAwayLine("you were kicked by a vote") == "You were kicked by a vote.");
+    CHECK(RefusedLine("you were kicked by a vote") == "You were kicked by a vote.");
+    CHECK(TurnedAwayLine("you were taken out: idle for 11 minutes, and the game is full") == "You were taken out.");
+    CHECK(IsHostSentence("You were kicked by a vote."));
+    CHECK_FALSE(IsHostSentence("You were kicked by a vote"));
     CHECK_FALSE(IsHostSentence("The host ended the session."));
     CHECK_FALSE(IsHostSentence(""));
     for (const char* code : {"zh-Hans", "zh-Hant"}) {

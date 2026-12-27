@@ -225,7 +225,8 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         g.Copy(client);
         g.seen.held = false;   // (the wait for the host's answer, if any, ended here)
         g.seen.refused = event.kind == EventKind::refused
-                             ? coop::net::refuse_text(event)
+                             // (a vote's, an admin's or the server's own kick: its words, not "the host took you out")
+                             ? coop::net::removed_by_other(event) ? event.text : coop::net::refuse_text(event)
                          : event.kind == EventKind::link_loop ? coop::net::link_loop_text(event)
                                                               : std::string();
         g.seen.refused_next = event.kind == EventKind::refused ? coop::net::refuse_next_step(event) : std::string();

@@ -1358,6 +1358,8 @@ std::string ShortReason(const std::string& reason) {
 std::string HostSentence(const std::string& reason) {
     using coop::protocol::RefuseReason;
     const std::string what = ShortReason(reason);
+    // (the server's words for a kick or ban the host did not make: coop::net::removed_by_other)
+    if (what.starts_with("you were ")) return "Y" + what.substr(1) + ".";
     for (const RefuseReason r : {RefuseReason::kicked, RefuseReason::banned}) {
         if (what == ShortReason(std::string(coop::net::refuse_reason_text(r)))) return "T" + what.substr(1) + ".";
     }
@@ -1365,7 +1367,10 @@ std::string HostSentence(const std::string& reason) {
 }
 
 bool IsHostSentence(const std::string& line) {
-    return line.starts_with("The host ") && line.ends_with('.') && HostSentence("t" + line.substr(1, line.size() - 2)) == line;
+    if (!line.ends_with('.')) return false;
+    const std::string rest = line.substr(1, line.size() - 2);
+    return (line.starts_with("The host ") && HostSentence("t" + rest) == line) ||
+           (line.starts_with("You were ") && HostSentence("y" + rest) == line);
 }
 
 std::string TurnedAwayLine(const std::string& reason) {

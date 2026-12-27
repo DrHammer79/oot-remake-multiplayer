@@ -4306,6 +4306,11 @@ TEST_CASE("a kick or a ban is told as one plain sentence, not as the server's ch
   CHECK(refuse_notice(event) == "The host took you out of the game: you can join again");
   event.text = "you were kicked by a vote";
   CHECK(refuse_notice(event) == "You were kicked by a vote");
+  CHECK(coop::net::removed_by_other(event));
+  event.text = "you were taken out: idle for 11 minutes, and the game is full";
+  CHECK(coop::net::removed_by_other(event));
+  event.text.clear();   // (an older server says nothing: the reason's own words)
+  CHECK_FALSE(coop::net::removed_by_other(event));
   event.refuse_reason = proto::RefuseReason::banned;
   event.text = "you were banned by the host";
   CHECK(refuse_notice(event) == "The host banned you from this game");
