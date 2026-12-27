@@ -13284,6 +13284,13 @@ TEST_CASE("objects: A310, a copy our event is with stays until the event ends wh
         CHECK(goes() == !member);
         // Its owner came back and its game made it again: never two here, and the new one is not lost.
         if (member) {
+            t += 10 * kMs;  // off our walk for a moment: still listed, or the director deletes it under the event
+            b.Bind({{key, 0x900}});
+            Tick(b, t, {}, 2);
+            CHECK_FALSE(goes());
+            t += 10 * kMs;
+            tick();
+            CHECK_FALSE(goes());
             b.Receive(relayed);
             for (int i = 0; i < 4; ++i) {
                 t += kEncounterWaitUs;
@@ -18054,6 +18061,36 @@ TEST_CASE("objects: two siblings 1 m apart bind by their slot, not by place (des
     const auto removes = sync.Removes();
     CHECK(std::find(removes.begin(), removes.end(), 0x200) != removes.end());
     CHECK(std::find(removes.begin(), removes.end(), 0x300) == removes.end());
+}
+
+TEST_CASE("objects: A310, a slot child our event is with stays until the event ends when its owner removes it") {
+    Sync sync;
+    Tick(sync, 10 * kMs, {BigLeever()});
+    Own(sync, kBigLeever, 2);
+    const proto::ObjectSpawn child = OwnersLeever(1, 3.0f, 0);
+    sync.Receive(child);
+    Tick(sync, 20 * kMs, {BigLeever()});
+    Seen ours = LeeverIn(0x200, 3.0f, 0);
+    Tick(sync, 30 * kMs, {BigLeever(), ours});
+    REQUIRE(sync.IdOf(0x200));
+    CHECK(*sync.IdOf(0x200) == child.id);
+    sync.SetEvent(true, 40 * kMs);
+    ours.event_member = true;
+    Tick(sync, 40 * kMs, {BigLeever(), ours});
+    sync.Receive(proto::ObjectRemove{2, child.id, 0, proto::RemoveReason::gone, {}});
+    const auto deleted = [&sync] {
+        const auto r = sync.Removes();
+        return std::find(r.begin(), r.end(), 0x200) != r.end();
+    };
+    Tick(sync, 50 * kMs, {BigLeever(), ours});
+    CHECK_FALSE(deleted());
+    Tick(sync, 60 * kMs, {BigLeever()});  // off our walk for a moment
+    Tick(sync, 70 * kMs, {BigLeever(), ours});
+    CHECK_FALSE(deleted());
+    sync.SetEvent(false, 80 * kMs);
+    ours.event_member.reset();
+    Tick(sync, 80 * kMs, {BigLeever(), ours});
+    CHECK(deleted());
 }
 
 // NEXT2-188: the slot search found one of Barinade's three arms on the first visit and none on the next, so the cut
