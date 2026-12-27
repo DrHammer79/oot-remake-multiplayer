@@ -270,10 +270,11 @@ TEST_CASE("coop i18n walk: the Heroes vs Villains setup's pages and states are i
         for (std::uint16_t bit = 1; bit <= proto::kHvCheckAll; bit = static_cast<std::uint16_t>(bit << 1)) {
             proto::HvPreflight p;
             p.players = {{1, bit}, {2, bit}};
-            p.session = static_cast<std::uint8_t>(proto::kHvSessionRace | proto::kHvSessionSides | proto::kHvSessionAlone |
-                                                  proto::kHvSessionPlace);
-            checks.emplace_back(p);
+            checks.emplace_back(p);   // (no session rows: the page holds 5, and the player rows must be on it)
         }
+        checks.emplace_back(proto::HvPreflight{});
+        checks.back()->session = static_cast<std::uint8_t>(proto::kHvSessionRace | proto::kHvSessionSides |
+                                                           proto::kHvSessionAlone | proto::kHvSessionPlace);
         for (const bool host : {false, true}) {
             for (const bool in : {false, true}) {
                 if (!in && !host) continue;   // (a guest is always in a session)
