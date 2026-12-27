@@ -239,14 +239,16 @@ inline constexpr float kWalkedM = 3.0f;    // we walked off ourselves: left alon
 
 inline float Flat(const Vec3& a, const Vec3& b) { return std::hypot(a[0] - b[0], a[2] - b[2]); }
 
-// The carried player's side.
+// The carried player's side. A door may shut for good behind the carrier, so what only delays the move (a menu or an
+// event of ours, an event of the carrier's after the door) is waited out, up to kThroughMaxUs.
 class Follower {
 public:
     struct Now {
         std::optional<Vec3> us;       // nothing: not read
-        bool free = true;             // up, in no event, not lifted, not lifting
+        bool free = true;             // not out or dead, not lifted again, not lifting, no map change (downed is free)
+        bool busy = false;            // an event or a menu of ours: moved once it is over
         std::optional<Vec3> carrier;  // nothing: gone, or in another scene
-        bool carrier_event = false;   // in an event
+        bool carrier_event = false;   // in an event, loading or dead
         bool carrier_passage = false;  // that event is a door or passage of this map
     };
     void SetDown(std::uint8_t by, const Vec3& at, std::uint64_t now_us) {
@@ -259,23 +261,36 @@ public:
     // The place to move our Link to, once.
     std::optional<Vec3> Frame(const Now& n, std::uint64_t now_us) {
         if (by_ == 0) return std::nullopt;
-        if (!n.us || !n.free || !n.carrier || Flat(*n.us, at_) > kWalkedM ||
-            now_us - since_us_ >= (passage_ ? kThroughMaxUs : kDoorSoonUs) || (n.carrier_event && !n.carrier_passage)) {
-            by_ = 0;  // (another event of the carrier's, a boss's intro: that has its own way to bring players in)
+        if (!n.free || !n.carrier || (n.us && Flat(*n.us, at_) > kWalkedM) ||
+            now_us - since_us_ >= (passage_ ? kThroughMaxUs : kDoorSoonUs)) {
+            by_ = 0;
             return std::nullopt;
         }
         if (n.carrier_passage) {
             passage_ = true;
             over_us_ = 0;
+            to_.reset();
             return std::nullopt;
         }
         if (!passage_) return std::nullopt;
-        if (over_us_ == 0) over_us_ = now_us;
-        if (now_us - over_us_ < kOverUs) return std::nullopt;
+        if (!to_) {
+            if (n.carrier_event) {  // (a boss's intro right after his door: its own pull may bring us in first)
+                over_us_ = 0;
+                return std::nullopt;
+            }
+            if (over_us_ == 0) over_us_ = now_us;
+            if (now_us - over_us_ < kOverUs) return std::nullopt;
+            const float gone = Flat(*n.carrier, at_);
+            if (gone < kThroughM || gone > kFarM) {
+                by_ = 0;
+                return std::nullopt;
+            }
+            to_ = n.carrier;  // just past the door: kept while we are busy, however far they walk on
+        }
+        if (n.busy || !n.us) return std::nullopt;
         by_ = 0;
-        const float gone = Flat(*n.carrier, at_);
-        if (gone < kThroughM || gone > kFarM || Flat(*n.carrier, *n.us) < kThroughM) return std::nullopt;
-        return n.carrier;
+        if (Flat(*to_, *n.us) < kThroughM) return std::nullopt;
+        return to_;
     }
     void Reset() { *this = Follower{}; }
 
@@ -283,6 +298,7 @@ private:
     std::uint8_t by_ = 0;
     Vec3 at_{};
     bool passage_ = false;
+    std::optional<Vec3> to_;
     std::uint64_t since_us_ = 0, over_us_ = 0;
 };
 

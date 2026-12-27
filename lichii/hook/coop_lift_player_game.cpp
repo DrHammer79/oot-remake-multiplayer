@@ -893,12 +893,15 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     if (const std::uint8_t to = g.follower.By(); to != 0) {
         CoopCarryDoor::Follower::Now n;
         n.us = local.our_link;
-        n.free = !local.event && !local.down && !local.downed && !local.lifting && !local.leaving && g.victim.By() == 0;
+        // (downed is no reason to stay: a downed player is carried to safety, and cannot walk after the carrier)
+        n.free = !local.down && !local.lifting && !local.leaving && g.victim.By() == 0;
+        n.busy = local.event;
         for (const auto& r : Remotes()) {
             if (r.number != to || !scene || !r.scene || !coop::protocol::same_place(*r.scene, *scene)) continue;
             n.carrier = Vec3{r.position[0], r.position[1], r.position[2]};
             n.carrier_passage = (r.status & proto::status::passage) != 0;
-            n.carrier_event = (r.status & proto::status::away) != 0;
+            n.carrier_event =
+                (r.status & (proto::status::in_cutscene | proto::status::loading | proto::status::dead)) != 0;
         }
         g.follow_to = g.follower.Frame(n, now_us);
         if (g.follow_to) {
