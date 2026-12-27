@@ -402,13 +402,25 @@ std::string_view SettingOf(std::string_view request) {
     return request;
 }
 
+// The table's actor, or one of its numbered actors ("_02"): "Enemy_DungeonBoss_Ganon" is not Ganondorf's.
+static bool IsAskerOf(const AskScene& s, std::string_view actor) {
+    return actor.substr(0, s.actor.size()) == s.actor &&
+           (actor.size() == s.actor.size() || actor[s.actor.size()] == '_');
+}
+
+bool AsksOneLinksOwn(std::string_view actor) {
+    for (const AskScene& s : kAskScenes) {
+        if (OneLinksOwn(s) && IsAskerOf(s, actor)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::optional<AskScene> SceneOf(std::string_view actor, std::string_view request) {
     const std::string_view setting = SettingOf(request);
     for (const AskScene& s : kAskScenes) {
-        // the table's actor, or one of its numbered actors ("_02"): "Enemy_DungeonBoss_Ganon" is not Ganondorf's
-        const bool ours = actor.substr(0, s.actor.size()) == s.actor &&
-                          (actor.size() == s.actor.size() || actor[s.actor.size()] == '_');
-        if (ours && s.setting == setting) {
+        if (IsAskerOf(s, actor) && s.setting == setting) {
             return s;
         }
     }
