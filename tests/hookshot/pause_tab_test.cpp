@@ -3051,6 +3051,38 @@ TEST_CASE("pause tab (design-menu-ux G3a): the tree's pad: Right / A in, B one p
     CHECK(p.MinusRow() == 2);
 }
 
+TEST_CASE("pause tab: a jump onto a page whose lines are not there yet enters its list when they come") {
+    // (NEXT2-372: "-" with a player asking opened Let in while the Lobby tab had no lines yet; the list was not
+    // entered and the next read went back to Players)
+    Page p = UsablePage();
+    p.SetMinusTabsUsable(true);
+    std::uint64_t now = 1000;
+    p.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode), now);
+    p.OnPad(kPadR, now + 2), p.OnPad(0, now + 4);
+    REQUIRE(p.MinusTab() == 0);
+    p.MinusShowTab(1);
+    CHECK_FALSE(p.MinusEnterListWhenShown());
+    CHECK(p.MinusInList());
+    p.SetMinusLines(0, false);   // (a read older than the press: still no lines)
+    CHECK(p.MinusInList());
+    p.SetMinusRows(0b111);
+    p.SetMinusLines(0b10, false);
+    CHECK(p.MinusInList());
+    CHECK(p.MinusLine() == 1);
+    p.MinusLeaveList();
+    CHECK_FALSE(p.MinusInList());
+    // dropped by another tab, or a press, before the lines came
+    p.MinusShowTab(0);
+    CHECK_FALSE(p.MinusEnterListWhenShown());
+    p.MinusShowTab(1);
+    p.SetMinusLines(0b10, false);
+    CHECK_FALSE(p.MinusInList());
+    p.MinusShowTab(0);
+    CHECK_FALSE(p.MinusEnterListWhenShown());
+    p.OnPad(kPadDown, now + 6), p.OnPad(0, now + 8);
+    CHECK_FALSE(p.MinusInList());
+}
+
 TEST_CASE("pause tab (design-menu-ux G3a): Your game's Players row shows the Lobby tab as R would") {
     Page p = UsablePage();
     p.SetMinusTabsUsable(true);

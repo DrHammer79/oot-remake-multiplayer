@@ -373,7 +373,8 @@ patch 0030); the check list is in coord's reports/ui-tabs-0119.md.
   the rows, `05..20` the list's lines, a name and a value each). Every page opens **on this page** (no jump to the +
   menu): Multiplayer's tree (Host a game, Join a game, Your game, Invite a friend, Local co-op, Customize Link, Settings) and the
   Lobby's Players, Chat and Let in (design-menu-ux G3b: the old views are gone). Opened while a player asks to join,
-  the menu goes to the Lobby's Let in page by itself, from the Map too (`KnockOnOpen`, F6's run). Up and down move
+  the menu goes to the Lobby's Let in page by itself, from the Map too (`KnockOnOpen`, F6's run); the page's list
+  takes the pad as soon as its lines are there (`MinusEnterListWhenShown`). Up and down move
   the rows' cursor (the button's own Select animation is the focus frame); Right goes into the list when it has a line
   to pick, up and down there, A picks it, Left or B back to the rows; on co-op's menu's page the list's moves are that
   menu's own (Left and Right change a choice). B on a page steps back one page; B on a tab's own top rows

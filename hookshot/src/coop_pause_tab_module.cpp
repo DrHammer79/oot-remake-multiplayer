@@ -3402,7 +3402,7 @@ void TreeFollow() {
         g_tree_entered = CoopPause::NativePage() != P::kMain;
         if (g_tree_entered) {
             std::lock_guard lock(g_mutex);
-            g_page.MinusEnterList();
+            g_page.MinusEnterListWhenShown();
         } else if (in_list) {
             leave();
         }
@@ -3505,7 +3505,9 @@ void LobbyFollow(bool now, bool left) {
             if (!ln.at_top) CoopLobbyTab::NativeInput(HOS_COOP_MENU_SHOW, g_lobby_chat_rows);   // (from the top)
             open(static_cast<int>(i), want == 2 ? "asks to join" : "Players");
             std::lock_guard lock(g_mutex);
-            g_page.MinusEnterList();
+            if (!g_page.MinusEnterListWhenShown()) {
+                LOG_INFO(Core, "coop: pause tab: the Lobby tab's row {}: its lines are not there yet, its list takes the pad when they are", i);
+            }
             return;
         }
     }

@@ -204,6 +204,7 @@ void Page::MinusStep(int dir) {
 
 void Page::SetMinusLines(std::uint32_t pickable, bool raw) {
     minus_lines_ = pickable, minus_raw_ = raw;
+    if (minus_list_wanted_ && pickable != 0) minus_list_ = true, minus_list_wanted_ = false;
     if (raw) return;   // (co-op's menu's own page: its selection is its own)
     if (pickable == 0) {
         minus_list_ = false, minus_line_ = -1;
@@ -227,6 +228,7 @@ void Page::SetMinusLines(std::uint32_t pickable, bool raw) {
 void Page::MinusViewChanged(int row) {
     minus_row_ = row >= 0 && row < kRows ? row : 0;
     minus_list_ = false, minus_line_ = -1, minus_line_decide_ = -1, minus_moves_ = 0, minus_list_back_ = false;
+    minus_list_wanted_ = false;
 }
 
 void Page::MinusShowTab(int tab) {
@@ -243,6 +245,12 @@ void Page::MinusEnterList() {
     if ((minus_lines_ == 0 && !minus_no_page_) || minus_tab_ < 0) return;
     minus_list_ = true;
     if (!minus_raw_) SetMinusLines(minus_lines_, false);
+}
+
+bool Page::MinusEnterListWhenShown() {
+    MinusEnterList();
+    minus_list_wanted_ = !minus_list_ && minus_tab_ >= 0;
+    return minus_list_;
 }
 
 void Page::MinusLineStep(int dir) {
@@ -263,6 +271,7 @@ void Page::MinusTabMoved() {
     minus_rows_ = 0;
     minus_list_ = false, minus_line_ = -1, minus_lines_ = 0, minus_raw_ = false, minus_raw_back_ = false;
     minus_no_page_ = false;
+    minus_list_wanted_ = false;
     minus_raw_back_keeps_ = false;
     minus_list_back_ = false, minus_moves_ = 0, minus_line_decide_ = -1;
     minus_decide_ = -1;
@@ -270,6 +279,7 @@ void Page::MinusTabMoved() {
 }
 
 std::uint64_t Page::MinusPad(std::uint64_t buttons, std::uint64_t down) {
+    if (down != 0) minus_list_wanted_ = false;   // (the player moved on meanwhile: no jump into the list later)
     if (minus_tab_ < 0) {
         const std::uint64_t right = minus_native_ ? kPadR | kPadZR : kPadR;   // (the sequence's own R / ZR)
         if ((down & right) != 0 && strip_.lit == kMapCategory) {

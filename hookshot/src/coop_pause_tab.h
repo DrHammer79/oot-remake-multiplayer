@@ -311,16 +311,20 @@ public:
     // The tree's button under the cursor opens no page: it acts at once (Title screen, Restart to wear it).
     void SetMinusNoPage(bool none) { minus_no_page_ = none; }
     // The rows have the pad again (the module: the tree's menu is back on its first page, or Left left the list).
-    void MinusLeaveList() { minus_list_ = false, minus_moves_ = 0; }
+    void MinusLeaveList() { minus_list_ = false, minus_list_wanted_ = false, minus_moves_ = 0; }
     // Another tab of ours shown as R / L would (the module: Your game's Players row opens the Lobby tab, G3a), with
     // the tab sound; nothing when no tab of ours shows or it is that one.
     void MinusShowTab(int tab);
-    bool MinusInList() const { return minus_list_; }
+    bool MinusInList() const { return minus_list_ || minus_list_wanted_; }
     // Another view shows (the module saw it change): the rows' cursor on `row` (a view's own: Co-op settings' page
     // chosen), the list without the pad. MinusEnterList: the list has the pad (A on a Co-op settings row), when it
     // has a line.
     void MinusViewChanged(int row);
     void MinusEnterList();
+    // A jump onto a page whose lines are not there yet (another tab just shown: Let in, Players, F1's page): the list
+    // has the pad as soon as they come, and MinusInList says so meanwhile, so the page is not sent back to its first
+    // one. A press, a view or tab change and MinusLeaveList drop it. True: entered at once.
+    bool MinusEnterListWhenShown();
     int MinusLine() const { return minus_line_; }
     int TakeMinusLineDecide() { return std::exchange(minus_line_decide_, -1); }
     bool TakeMinusListBack() { return std::exchange(minus_list_back_, false); }
@@ -411,6 +415,7 @@ private:
     int minus_decide_ = -1;         // TakeMinusDecide
     std::uint32_t minus_rows_ = 0;  // SetMinusRows
     bool minus_list_ = false;           // MinusInList
+    bool minus_list_wanted_ = false;    // MinusEnterListWhenShown, its lines not there yet
     bool minus_raw_ = false;            // SetMinusLines' raw
     bool minus_raw_back_ = false;       // SetMinusRawBack
     bool minus_no_page_ = false;        // SetMinusNoPage
