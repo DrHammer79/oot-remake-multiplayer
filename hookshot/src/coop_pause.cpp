@@ -497,7 +497,9 @@ void Joined() {
     g_join_host.Start();
     const std::string host = JoinedHost().value_or("your friend");
     std::string coop = ReadText(CoopIni());
-    coop = CoopTitleMenu::IniSet(coop, "last_invite", g_join_text, true);
+    // (the start's game joined again: its password as KeptStartLine has it)
+    coop = CoopTitleMenu::IniSet(coop, "last_invite",
+                                 g_join_text == g_start_line ? CoopTitleMenu::KeptStartLine(coop, g_start_line) : g_join_text, true);
     coop = CoopTitleMenu::IniSet(coop, "last_host", host, true);
     WriteText(CoopIni(), coop);
     const bool title = CoopTitle::StartSaveWait(host);
@@ -515,20 +517,23 @@ void KeepStartStep() {
     if (!g_coop_on || g_start_line.empty()) return;
     const CoopLobby::Seen seen = Lobby();
     if (!g_start_kept) {
-        const auto what = CoopAutoRejoin::KeepStartGame(seen.connected, ThisLocalSeat(), seen.self, seen.host, seen.no_host);
+        const auto what = CoopAutoRejoin::KeepStartGame(seen.connected, ThisLocalSeat(), g_start_local_port != 0, seen.self,
+                                                         seen.host, seen.no_host);
         if (what == CoopAutoRejoin::KeepStart::wait) return;
         g_start_kept = true;
         if (what == CoopAutoRejoin::KeepStart::never) return;
         g_join_host.Start();
         const std::string before = ReadText(CoopIni());
-        std::string coop = CoopTitleMenu::IniSet(before, "last_invite", g_start_line, true);
+        const std::string line = CoopTitleMenu::KeptStartLine(before, g_start_line);
+        std::string coop = CoopTitleMenu::IniSet(before, "last_invite", line, true);
         const auto host = JoinedHost();
         // (the same game as last time keeps its host's name until the player list has it)
-        if (host || CoopTitleMenu::IniGet(before, "last_invite").value_or("") != g_start_line) {
+        if (host || CoopTitleMenu::IniGet(before, "last_invite").value_or("") != line) {
             coop = CoopTitleMenu::IniSet(coop, "last_host", host.value_or("your friend"), true);
         }
-        if (coop != before) WriteText(CoopIni(), coop);
-        LOG_INFO(Core, "coop: multiplayer tab: the game joined at the game's start is kept as the last game");
+        const bool kept = coop == before || WriteText(CoopIni(), coop);
+        LOG_INFO(Core, "coop: multiplayer tab: the game joined at the game's start is {}kept as the last game{}",
+                 kept ? "" : "not ", kept ? "" : " (coop.ini could not be written)");
     } else if (const auto host = JoinedHost()) {
         WriteText(CoopIni(), CoopTitleMenu::IniSet(ReadText(CoopIni()), "last_host", *host, true));
     }
@@ -1206,15 +1211,15 @@ void Follow(const HosCoopStatus& st) {
                          "not join by itself");
     }
     if (g_rejoin.Tick(f, now)) {
-        const auto code = CoopTitleMenu::IniGet(ReadText(CoopIni()), "last_invite");
+        const std::string code = CoopTitleMenu::LastInvite(ReadText(CoopIni()), g_start_line);
         LOG_INFO(Core, "coop: multiplayer tab: auto-rejoin: the last game again ({})", g_rejoin.Why());
-        if (code && !code->empty()) {
+        if (!code.empty()) {
             ShowFiles(ReadOptions());   // (the files' settings: the name, the relay; not the menu's defaults)
             g_auto_join = true;
             // (refused or failed: the next try, if any, comes on its own. A drop's try keeps the game being played,
             // unless that is the player's own file: saved first then, as for their own Join; the start's join is a
             // first one: the host's save)
-            Join(*code, g_rejoin.Retrying(), "auto-rejoin, " + g_rejoin.Why());
+            Join(code, g_rejoin.Retrying(), "auto-rejoin, " + g_rejoin.Why());
             g_auto_join = false;
         }
     } else if (g_rejoin.TakeGaveUp()) {
@@ -1827,7 +1832,7 @@ void Leave(bool to_title) {
     if (from_start) {   // (the page may stay open: its Join again row is this game's now, KeepStartStep)
         const std::string coop = ReadText(CoopIni());
         g_menu.SetRejoin(CoopTitleMenu::IniGet(coop, "last_host").value_or(""),
-                         CoopTitleMenu::IniGet(coop, "last_invite").value_or(""));
+                         CoopTitleMenu::LastInvite(coop, g_start_line));
     }
     SetEndNote({"Co-op stopped. You play on alone."});
     SaySaveInChat();
@@ -2804,8 +2809,8 @@ void ShowTab() {
     const Opening o = g_opening != nullptr ? *g_opening : GatherOpening();
     OpenRows(o);
     g_menu.SetRandoShortcut(CoopModsTab::Available() && CoopModsRuntime::Rando() != nullptr);   // (phase 5, Q4)
-    const auto last = CoopTitleMenu::IniGet(o.coop, "last_invite");
-    g_menu.SetRejoin(CoopTitleMenu::IniGet(o.coop, "last_host").value_or(""), last.value_or(""));
+    const std::string last = CoopTitleMenu::LastInvite(o.coop, g_start_line);
+    g_menu.SetRejoin(CoopTitleMenu::IniGet(o.coop, "last_host").value_or(""), last);
     RefreshSession(true);
 }
 
@@ -3327,7 +3332,7 @@ void Init(const CoopHook::Settings& start) {
     g_coop_on = coop_on;
     if (coop_on) {
         g_start_line = CoopTitleMenu::StartJoinLine(start.server, start.port, start.password);
-        g_start_local_port = start.server == "127.0.0.1" || start.server == "localhost" ? start.port : 0;
+        g_start_local_port = CoopTitleMenu::ThisPcAddress(start.server) ? start.port : 0;
     }
     if (local != nullptr && *local != 0) {
         g_local_host = coop_on ? std::nullopt : CoopHostMenu::ParseTestHost(local);
@@ -4337,14 +4342,14 @@ void Open(CoopPauseMenu::Page page) {
     g_menu.SetTitle(g_native && g_native_title);   // (the title's own buttons: its pages, docs/hookshot.md "The title menu")
     OpenNow(page, now);
     if (page == CoopPauseMenu::Page::kJoin) {
-        const auto last = CoopTitleMenu::IniGet(o.coop, "last_invite");
-        g_menu.SetRejoin(CoopTitleMenu::IniGet(o.coop, "last_host").value_or(""), last.value_or(""));
+        const std::string last = CoopTitleMenu::LastInvite(o.coop, g_start_line);
+        g_menu.SetRejoin(CoopTitleMenu::IniGet(o.coop, "last_host").value_or(""), last);
         // A new code copied already: ready to press Join (if the Join page is still open when the clipboard is read).
         PasteThen([last](std::optional<std::string> got) {
             const std::string clip = got.value_or(std::string());
             if (g_menu.page() == CoopPauseMenu::Page::kJoin && !g_menu.seed_offer() &&   // (an offer's page: no paste)
                 coop::server::nat::looks_like_code(clip) &&
-                (!last || clip.find(*last) == std::string::npos)) {
+                (last.empty() || clip.find(last) == std::string::npos)) {
                 g_menu.Paste(clip);
             }
         });
@@ -4636,14 +4641,14 @@ void RejoinNow() {
     MenuLock lock(__func__);
     FreshMain();
     LOG_INFO(Core, "coop: multiplayer tab: the last game again from the pause menu's Multiplayer page");
-    const auto code = CoopTitleMenu::IniGet(ReadText(CoopIni()), "last_invite");
+    const std::string code = CoopTitleMenu::LastInvite(ReadText(CoopIni()), g_start_line);
     const bool live = LauncherLive();   // (not in a game: Join() ends it first, row 170)
-    if (live || !code || code->empty()) {
+    if (live || code.empty()) {
         if (!live) g_menu.SetNote({"No last game to join again: paste your friend's code."});
         SayOnPage(live ? kSayLauncher : kSayRefused);
         return;
     }
-    JoinOrSay(*code);
+    JoinOrSay(code);
 }
 
 void PasteAnswerNow() {
