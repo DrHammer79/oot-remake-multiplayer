@@ -1148,7 +1148,7 @@ private:
     std::vector<Tell> tells_;
     struct Told {
         Tell tell;
-        std::uint64_t handle = 0;      // what the game's emit filled
+        std::optional<std::uint64_t> handle{};  // what the game's emit filled; none: no emit was made
         std::uint64_t unnamed_ms = 0;  // since when no walk names it (0: named)
     };
     std::map<std::uint64_t, Told> told_;  // id -> the body its tell was asked for, kept while that body is there
