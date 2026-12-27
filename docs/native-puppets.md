@@ -252,6 +252,35 @@ her param, own file in the puppet pack), and on the owner game a "lifted" state 
   Lifter lets go first, on its place, and the park comes after. In our own event no let-go may be called (row 448): the
   carrier stays on its place, hidden, until the event ends or the scene goes. The same for a carried player on a third
   game's screen and for a held thing (a pot, a Cucco, a bomb).
+- **A carry goes on through a door the carrier opens** (2026-12-25; only a door or passage of the same map by the game's
+  own event name, `coop::host::passage_event`). Two causes ended it at every door. On the carrier's game the verbs read
+  0/0 for the whole event, and `Lifter::Carry` took that as a let-go, though its Lifter still held the copy
+  (`Lifter::SetOurEvent`: in a door event only the Lifter's held id ends the carry, and for 1 s after it, `kEventTailUs`;
+  a copy not drawn goes with our Link). On the carried game a carrier in an event was held as in a cutscene, so their
+  real Player was to be parked and `ParkOf` let our Link go first; a carrier whose status says `passage` is now shown
+  carrying (`Planner::Plan`). Every other event (a boss's intro, a talk, a map change) sets the carried player down as
+  before, also an intro that starts right after its door.
+- **A held player's bodies touch nothing** (2026-12-25, `coop_held_bodies.h`). With the carry kept through the door the
+  carrier stopped in front of it. The game carries Ruto through doors: her `LiftableType` 3056776872 is one that
+  `QueryPlayerIsKeepLiftableDoorMove` keeps (asked by the events `Common_Dungeon_OpenDoorChainLockMove`,
+  `Common_Dungeon_OpenDungeonDoorSingleMove` and `Common_Dungeon_OpenShutterMove`), and her AI gives her a small
+  `Lifting` shape (0.85 m) while bound. A lifted player kept Link's whole body (1.17 m child, 1.68 m adult) over the
+  carrier's hands, against an opening of 2.5 m. So while a Lifter holds a player (our Link, a copy in our hands, a copy
+  in a third player's) its entity bodies leave every layer by the game's own setter (`kLayerMaskSetter`), and get their
+  own masks back on the frame the hold ends. The sensors stay. In a game the carrier still stopped at the door with this
+  on, so the held body is not shown to be the cause.
+- **A at a door while a player is carried** (2026-12-26, `coop_carry_door.h`; not yet played in the game). While Link
+  carries, the game's do-action picker offers only the actions 24, 5 (`OpenShutter`) and 4 (`OpenDoor`), only for a held
+  thing of `LiftableType` 7 and after more checks, and never 20 (`OpenForEvent`); without an offer A is the throw. When a
+  door event did begin while carrying, the carrier did not get through; alone he does. So A, pressed while a door is the
+  first target of the attention's pick range (the game's own range and facing), sets the carried player down by the
+  Lifter's own drop (`Lifter::EndOurDown`). A is held back until the hands are empty and the game's own prompt is the
+  door's, then given to the game. Until then the pick answers the door, not 'Pick Up' of the player just set down, and
+  until the door's event is over that copy's bodies stay off, so it blocks nobody. After 3 s without a prompt A is the
+  player's again; a menu ends it, and A in a menu is never taken. A press while carrying that is not taken as the
+  door's logs why (`coop: carry door: A while carrying is not a door's`). On the carried player's game (`Follower`), a set-down followed within 5 s by the carrier's `passage`
+  status moves our Link to the carrier once that event is over and the carrier is 1.5 m to 15 m on. No message is new.
+  Not covered: a door without an event (a town house) or an older game on the carried side: set down, and they walk.
 
 ### Phase 3 status (native-puppets-c, branch `native-puppets-lift`)
 
