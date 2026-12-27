@@ -272,6 +272,7 @@ add_executable(coop_tests
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_hallway.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_pivot.cpp
   lichii/enhance_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_enhance.cpp
+  lichii/boss_rings_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_rings.cpp
   lichii/gohma_brood_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_gohma_brood.cpp
   lichii/bongo_hands_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_bongo_hands.cpp
   lichii/boss_pieces_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_pieces.cpp
