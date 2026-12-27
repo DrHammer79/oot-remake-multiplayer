@@ -857,8 +857,8 @@ public:
     // as under a form (Hide), with no placing; false: shown again (Show). `free` (with `hide`; fix-hv-spirit-415-0141):
     // his controller in the game's Free move state too, as under a form (MoveState: asked again when the game changes
     // it, given back to the ground when the spirit ends), so neither the ground state's snap nor a fall owns his
-    // height and the flight's speed (X up, B down) is his; and his area sensors keep their hit (IsAreaSensor), so exits
-    // and areas see him. Next then gives its calls.
+    // height and the flight's speed (X up, B down) is his; and his area sensor (kAreaSensorName) keeps its hit, opened as
+    // under a form (attack layers off, read back), so exits and areas see him. Next then gives its calls.
     void BeginHidden(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t link, bool hide, bool free = false);
     // The next game call this frame (none: nothing more this frame).
     std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest);

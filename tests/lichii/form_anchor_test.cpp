@@ -2140,51 +2140,6 @@ TEST_CASE("form world parity P3: IsTgtSensor, a Player-layer sensor whose mask h
     CHECK((kTgtMask & ~kSensorAttackBits) == kTgtWant);
 }
 
-TEST_CASE("form anchor: A402, a flying spirit's area sensor keeps its hit so an exit sees him, his damage sensor never") {
-    CHECK(IsAreaSensor(addr::kLayerPlayer, kForAreaMask));
-    CHECK_FALSE(IsAreaSensor(addr::kLayerPlayer, kTgtMask));
-    CHECK_FALSE(IsAreaSensor(addr::kLayerPlayer, 0));
-    CHECK_FALSE(IsAreaSensor(std::nullopt, kForAreaMask));
-    const auto frame = [](Mem& g, Anchor& a, bool hide, bool fly) {
-        a.BeginHidden(g, kMain, kLink, hide, fly);
-        std::vector<CoopPuppet::Call> out;
-        for (int i = 0; i < 32; ++i) {
-            const auto c = a.Next(g);
-            if (!c) break;
-            out.push_back(*c);
-            a.Answer(c->function == kMain + CoopBossNative::addr::kMalloc ? kBlock : 0);
-        }
-        return CallsOn(out, addr::kNoHitSetter, kSensor);
-    };
-    const auto ours = [](Mem& g) { return (g.Get<std::uint32_t>(kValue) & CoopEnemyForms::NoHit::kOurBit) != 0u; };
-    {
-        Mem g;
-        LayTgt(g, kForAreaMask);
-        Anchor a([](const std::string&) {});
-        CHECK(frame(g, a, true, true).empty());  // the first frame, and every one after
-        CHECK(frame(g, a, true, true).empty());
-        CHECK_FALSE(ours(g));
-        auto calls = frame(g, a, true, false);  // a possession (hidden, no flight): no-hit as before
-        REQUIRE(calls.size() == 1);
-        CHECK(calls[0].x[1] == 1);
-        CHECK(ours(g));
-        calls = frame(g, a, true, true);  // flying again: ours off
-        REQUIRE(calls.size() == 1);
-        CHECK(calls[0].x[1] == 0);
-        CHECK_FALSE(ours(g));
-        CHECK(frame(g, a, false, false).empty());  // shown: nothing of ours left on it
-    }
-    {
-        Mem g;
-        LayTgt(g, kTgtMask);  // his damage sensor
-        Anchor a([](const std::string&) {});
-        const auto calls = frame(g, a, true, true);
-        REQUIRE(calls.size() == 1);
-        CHECK(calls[0].x[1] == 1);
-        CHECK(ours(g));
-    }
-}
-
 TEST_CASE("form world parity P3: TgtOpen asks, opens only after the read-back, gives the kept mask back") {
     using St = TgtOpen::St;
     TgtOpen t;
@@ -2721,4 +2676,63 @@ TEST_CASE("form exit: left the frame after the ask: Link's body layers are asked
     const auto back = e.Back({EntityOff::Body{0xa0, kDefaultMask, false}});
     REQUIRE(back.size() == 1);
     CHECK(back[0] == EntityOff::Set{0xa0, kDefaultMask});
+}
+
+// A402: the same two sensors, a flying Villain's spirit (no form). The area sensor is found by name, although its mask
+// reads all on (0x7ffffff), opened only after its attack layers read back off; a possession has it no-hit again.
+TEST_CASE("form exit: a flying spirit's area sensor is found by name and opened, his damage sensor and a possession not") {
+    constexpr std::uint64_t kArea = 0xd000, kAreaValue = 0x7204;
+    Mem g;
+    LayTgt(g, kRealMask);
+    g.Put<std::uint32_t>(kSensorName, kBodyTgtName);
+    g.Put<std::int32_t>(0x6210, 2);
+    g.Put<std::uint64_t>(0x6320, kArea);
+    g.Put<std::uint32_t>(0x6328, kForAreaName);
+    g.Put<std::uint64_t>(kArea + addr::kBodyLayerInfo, 0x30000);
+    g.Put<std::uint64_t>(kArea + addr::kBodyMask, kRealMask);
+    g.Put<std::int32_t>(0x7000 + CoopBossNative::addr::kNoHitSlots, 2);
+    g.Put<std::uint64_t>(0x7108, kArea);
+    std::vector<std::string> said;
+    Anchor a([&](const std::string& s) { said.push_back(s); });
+    const auto frame = [&](bool hide, bool fly) {
+        a.BeginHidden(g, kMain, kLink, hide, fly);
+        std::vector<CoopPuppet::Call> out;
+        for (int i = 0; i < 32; ++i) {
+            const auto c = a.Next(g);
+            if (!c) break;
+            out.push_back(*c);
+            a.Answer(c->function == kMain + CoopBossNative::addr::kMalloc ? kBlock : 0);
+        }
+        return out;
+    };
+    const auto ours = [&](std::uint64_t value) {
+        return (g.Get<std::uint32_t>(value) & CoopEnemyForms::NoHit::kOurBit) != 0u;
+    };
+    const auto lines = [&](const char* text) {
+        return std::count_if(said.begin(), said.end(),
+                             [&](const std::string& s) { return s.find(text) != std::string::npos; });
+    };
+    auto calls = frame(true, true);
+    auto masks = CallsOn(calls, addr::kLayerMaskSetter, kArea);
+    REQUIRE(masks.size() == 1);
+    CHECK(masks[0].x[1] == kRealWant);
+    CHECK(ours(kAreaValue));  // not read back yet
+    CHECK(lines("area sensors open for the spirit: 0") == 1);
+    g.Put<std::uint64_t>(kArea + addr::kBodyMask, kRealWant);
+    calls = frame(true, true);
+    REQUIRE(CallsOn(calls, addr::kNoHitSetter, kArea).size() == 1);
+    CHECK(CallsOn(calls, addr::kNoHitSetter, kArea)[0].x[1] == 0);
+    CHECK_FALSE(ours(kAreaValue));
+    CHECK(ours(kValue));  // his damage sensor stays no-hit
+    CHECK(lines("area sensors open for the spirit: 1") == 1);
+    frame(true, false);  // a possession: hidden, no flight
+    CHECK(ours(kAreaValue));
+    frame(true, true);
+    CHECK_FALSE(ours(kAreaValue));
+    calls = frame(false, false);  // landed, shown: its own mask back, nothing of ours left
+    masks = CallsOn(calls, addr::kLayerMaskSetter, kArea);
+    REQUIRE(masks.size() == 1);
+    CHECK(masks[0].x[1] == kRealMask);
+    CHECK_FALSE(ours(kAreaValue));
+    CHECK_FALSE(ours(kValue));
 }
