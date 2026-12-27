@@ -2,11 +2,14 @@
 //
 // carry-doors-2 (A354): a carried player goes through a door with the carrier.
 //
-// While Link carries a player the game's attention list held no door at all (played with two players, 3 of 3 presses at
-// two doors of the Forest Temple; alone he was offered both), so the game's own offer cannot start this. Why the list is
-// empty is not proven: the doors' own checks (their ClientParam files) name no carrying. And a door event that did start
-// while carrying did not bring the carrier through. So the door is found by its own actor (NearDoor): a dungeon door or
-// shutter Link stands at and faces, which the game itself would let be opened now. A at such a door is:
+// While Link carried a player the game offered no door at all (played twice with two players; alone he was offered them).
+// Read from the doors' AI files and main+0xcb49b0: a door turns its own 'Open' off each frame while something is in the
+// way in front of it, and its checker looks for sensors on the layers Object and Enemy. A player's copy has its target
+// on layer Enemy while PvP is on (the default), so the player in our hands, or set down before the door, shut it. Those
+// sensors are off while they are the door's passenger (BlocksDoor, Passenger; HeldBodiesCaller). A door event that did
+// start while carrying did not bring the carrier through, so the hands are emptied first. The door is the game's own
+// offer, or found by its actor (FindDoor): a dungeon door or shutter Link stands at and faces, which the game itself
+// would let be opened now. A at such a door is:
 //   the carrier's game (Opener): the carried player is set down by the game's own drop, A is held back until the hands
 //   are empty, the picker is given the door (not 'Pick Up' of the one set down), then A reaches the game: its own door.
 //   the carried player's game (Follower): set down by a carrier who then goes through a door event: once that event is
@@ -18,8 +21,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -52,7 +57,11 @@ constexpr const char* Word(Look l) {
 struct Seen {
     Look look = Look::unread;
     std::uint64_t entry = 0;         // the first door in the pick range (the entry the game's pick answers)
+    std::uint64_t outside = 0;       // none there: the first door elsewhere in the list
     std::uint32_t first_action = 0;  // the ActionType the pick takes now (its first record with one)
+    // What the pick answers while the door is opened. The one set down stands nearer than the door ('Pick Up'), so the
+    // door counts wherever it is in the list; the game lists only what it offers.
+    std::uint64_t Pick() const { return entry != 0 ? entry : outside; }
 };
 
 // The receiver's list and pick range (attn, coop_dbno_body.h). The game's own sender decides range and facing: a door is
@@ -78,7 +87,6 @@ inline Seen LookFor(const CoopDbno::Body::GuestRead& read, std::uint64_t receive
     if (end == -1 || end > count) end = count;
     seen.look = Look::none;
     if (list == 0) return seen;
-    bool outside = false;
     for (std::int32_t i = 0; i < count && i < CoopDbno::Body::kPickEntries; ++i) {
         std::uint64_t entry = 0, record = 0;
         std::uint16_t flags = 0;
@@ -97,9 +105,9 @@ inline Seen LookFor(const CoopDbno::Body::GuestRead& read, std::uint64_t receive
             seen.look = seen.first_action == type ? Look::first : Look::not_first;
             return seen;
         }
-        outside = true;
+        if (seen.outside == 0) seen.outside = entry;
     }
-    if (outside) seen.look = Look::out_of_range;
+    if (seen.outside != 0) seen.look = Look::out_of_range;
     return seen;
 }
 
@@ -120,12 +128,15 @@ constexpr std::optional<DoorKind> KindOf(std::string_view name) {
 }
 
 // The attention sender of an actor, as the game's own valid switch (main+0x6b9890, OneShotAttentionSenderChangeValid)
-// walks it: a client's record has kRecordFlags bit 0 while it may be offered. That a door's logic clears it while the door
-// is locked, barred or shut in a fight is read from the doors' logic files, not seen in a game; if it does not, the
-// carried player is only set down: A still goes to the door by the game's own prompt alone.
+// walks it: a client's record has kRecordFlags bit 0 while it may be offered, which needs all four 'off' words at 0. A
+// door's AI writes kActionOff[OpenShutter] every frame (OneShotAttentionSenderChangeClientValid): on while its logic
+// says DoSendAttention (not locked, barred or shut in a fight) and nothing is in the way.
 namespace sender {
 inline constexpr std::uint64_t kComponentSender = 0x160;
 inline constexpr std::uint64_t kInvalid = 0x38, kCount = 0x90, kRecords = 0x98, kRecordSize = 0x90;
+inline constexpr std::uint64_t kActionOff = 0x3c;   // u8 per ActionType: why this action is off
+inline constexpr std::uint64_t kActionsOff = 0x59;  // u8: why every action is off
+inline constexpr std::uint64_t kClientsOff = 0x60;  // u64: bit n, client n is off
 inline constexpr std::uint64_t kRecordKind = 0x30;  // 1: an action
 inline constexpr std::int32_t kMaxRecords = 16;
 }  // namespace sender
@@ -134,31 +145,65 @@ namespace door_addr {
 inline constexpr std::uint64_t kPosition = 0x31c, kRotation = 0x328;  // Vec3; 9 x f32, rows of 3
 }  // namespace door_addr
 
-// Whether the game would offer this door's 'Open' (OpenShutter) to a Link in front of it now. Unread: no.
-inline bool SenderOpens(const CoopDbno::Body::GuestRead& read, std::uint64_t door) {
-    namespace at = CoopDbno::Body::attn;
-    std::uint64_t parts = 0, s = 0, records = 0;
-    std::uint32_t invalid = 1;
-    std::int32_t count = 0;
-    if (door == 0 || !read(door + CoopDbno::Body::addr::kActorComponents, &parts, sizeof parts) || parts == 0 ||
-        !read(parts + sender::kComponentSender, &s, sizeof s) || s == 0 ||
-        !read(s + sender::kInvalid, &invalid, sizeof invalid) || invalid != 0 ||
-        !read(s + sender::kCount, &count, sizeof count) || !read(s + sender::kRecords, &records, sizeof records) ||
-        records == 0) {
-        return false;
+// Whether the game would offer this door's 'Open' (OpenShutter) to a Link in front of it now, and if not, the read that
+// said no, with its value.
+enum class Offer : std::uint8_t { open, no_components, no_sender, unread, sender_off, no_client, actions_off, action_off, client_off, record_off };
+struct Offered {
+    Offer why = Offer::unread;
+    std::uint64_t value = 0;
+};
+constexpr const char* Word(Offer o) {
+    switch (o) {
+    case Offer::open: return "it offers 'Open'";
+    case Offer::no_components: return "its components are not read";
+    case Offer::no_sender: return "it has no attention sender";
+    case Offer::unread: return "its attention sender is not read";
+    case Offer::sender_off: return "its whole sender is off, reasons (+0x38)";
+    case Offer::no_client: return "no 'Open' among its clients, count (+0x90)";
+    case Offer::actions_off: return "all its actions are off, reasons (+0x59)";
+    case Offer::action_off: return "the door itself has 'Open' off (locked, barred or something in the way), reasons (+0x3c[5])";
+    case Offer::client_off: return "its 'Open' client is off, clients (+0x60)";
+    case Offer::record_off: return "its 'Open' record is not valid, flags (+0x20)";
     }
-    for (std::int32_t i = 0; i < count && i < sender::kMaxRecords; ++i) {
+    return "?";
+}
+inline Offered SenderOffer(const CoopDbno::Body::GuestRead& read, std::uint64_t door) {
+    namespace at = CoopDbno::Body::attn;
+    constexpr std::uint32_t kOpen = CoopEnemyForms::action::kOpenShutter;
+    std::uint64_t parts = 0, s = 0, records = 0, clients_off = 0;
+    std::uint32_t invalid = 0;
+    std::int32_t count = 0;
+    std::uint8_t actions_off = 0, action_off = 0;
+    if (door == 0 || !read(door + CoopDbno::Body::addr::kActorComponents, &parts, sizeof parts) || parts == 0) {
+        return {Offer::no_components, 0};
+    }
+    if (!read(parts + sender::kComponentSender, &s, sizeof s)) return {Offer::unread, 0};
+    if (s == 0) return {Offer::no_sender, 0};
+    if (!read(s + sender::kInvalid, &invalid, sizeof invalid) || !read(s + sender::kCount, &count, sizeof count) ||
+        !read(s + sender::kRecords, &records, sizeof records) ||
+        !read(s + sender::kActionsOff, &actions_off, sizeof actions_off) ||
+        !read(s + sender::kActionOff + kOpen, &action_off, sizeof action_off) ||
+        !read(s + sender::kClientsOff, &clients_off, sizeof clients_off)) {
+        return {Offer::unread, 0};
+    }
+    if (invalid != 0) return {Offer::sender_off, invalid};
+    Offered no{Offer::no_client, static_cast<std::uint32_t>(count)};
+    for (std::int32_t i = 0; records != 0 && i < count && i < sender::kMaxRecords; ++i) {
         const std::uint64_t record = records + sender::kRecordSize * static_cast<std::uint64_t>(i);
         std::uint16_t flags = 0;
         std::uint32_t kind = 0, type = 0;
-        if (read(record + at::kRecordFlags, &flags, sizeof flags) && (flags & 1) != 0 &&
-            read(record + sender::kRecordKind, &kind, sizeof kind) && kind == 1 &&
-            read(record + at::kRecordActionType, &type, sizeof type) &&
-            type == CoopEnemyForms::action::kOpenShutter) {
-            return true;
+        if (!read(record + at::kRecordFlags, &flags, sizeof flags) ||
+            !read(record + sender::kRecordKind, &kind, sizeof kind) || kind != 1 ||
+            !read(record + at::kRecordActionType, &type, sizeof type) || type != kOpen) {
+            continue;
         }
+        if ((flags & 1) != 0) return {Offer::open, 0};
+        no = actions_off != 0                 ? Offered{Offer::actions_off, actions_off}
+             : action_off != 0                ? Offered{Offer::action_off, action_off}
+             : ((clients_off >> i) & 1u) != 0 ? Offered{Offer::client_off, clients_off}
+                                              : Offered{Offer::record_off, flags};
     }
-    return false;
+    return no;
 }
 
 // What stands before the carrier, for the start and for the log.
@@ -167,7 +212,7 @@ constexpr const char* Word(Near n) {
     switch (n) {
     case Near::none: return "no dungeon door here";
     case Near::turned: return "at a dungeon door, but not facing it";
-    case Near::shut: return "at a dungeon door the game does not let be opened now (locked, barred or in use)";
+    case Near::shut: return "at a dungeon door the game does not let be opened now";
     case Near::usable: return "at a dungeon door that can be opened";
     }
     return "?";
@@ -181,27 +226,88 @@ inline constexpr float kDoorHighM = 1.0f;
 inline constexpr float kFacingCos = 0.7f;   // Link faces the door within about 45 degrees (the doors' own 90 degree fan)
 inline constexpr float kDoorWalkM = 6.0f;   // the actor walk keeps the doors this near for the next frames
 
+inline constexpr float kMarginM = 0.1f;     // the box's own margin (AutoMarginDefault)
+
+// A door against Link: in the door's own frame, how far beside the middle of the way, before it and above it he is, and
+// how far he faces it (cosine).
+struct Found {
+    Near near = Near::none;
+    float beside = 0.0f, before = 0.0f, above = 0.0f, facing = 0.0f;
+    Offered offer;  // read only when he stands at it and faces it
+    bool read = false;
+};
+
 // Link (its place and rotation) against the door `door` of kind `k`.
-inline Near NearDoor(const CoopDbno::Body::GuestRead& read, std::uint64_t door, const DoorKind& k, std::uint64_t link) {
+inline Found FindDoor(const CoopDbno::Body::GuestRead& read, std::uint64_t door, const DoorKind& k, std::uint64_t link) {
     Vec3 at{}, us{};
     std::array<float, 9> turn{}, ours{};
+    Found f;
     if (door == 0 || link == 0 || !read(door + door_addr::kPosition, at.data(), sizeof at) ||
         !read(link + door_addr::kPosition, us.data(), sizeof us) ||
         !read(door + door_addr::kRotation, turn.data(), sizeof turn) ||
         !read(link + door_addr::kRotation, ours.data(), sizeof ours)) {
-        return Near::none;
+        return f;
     }
+    f.read = true;
     const float dx = us[0] - at[0], dz = us[2] - at[2];
-    const float along = dx * turn[0] + dz * turn[6];   // the door's own X, by its first column
-    const float before = dx * turn[2] + dz * turn[8];  // and Z, by its third: through the door
+    f.beside = dx * turn[0] + dz * turn[6] - k.middle;  // the door's own X, by its first column
+    f.before = dx * turn[2] + dz * turn[8];             // and Z, by its third: through the door
+    f.above = us[1] - at[1];
+    const float along = ours[2] * turn[2] + ours[8] * turn[8];
+    f.facing = f.before > 0.0f ? -along : along;
     // (written so that a reading that is no number is no door)
-    if (!(std::abs(along - k.middle) <= k.half && std::abs(before) <= kDoorDeepM &&
-          std::abs(us[1] - at[1]) <= kDoorHighM)) {
-        return Near::none;
+    if (!(std::abs(f.beside) <= k.half + kMarginM && std::abs(f.before) <= kDoorDeepM + kMarginM &&
+          std::abs(f.above) <= kDoorHighM + kMarginM)) {
+        return f;
     }
-    const float facing = ours[2] * turn[2] + ours[8] * turn[8];
-    if (!((before > 0.0f ? -facing : facing) >= kFacingCos)) return Near::turned;
-    return SenderOpens(read, door) ? Near::usable : Near::shut;
+    if (!(f.facing >= kFacingCos)) {
+        f.near = Near::turned;
+        return f;
+    }
+    f.offer = SenderOffer(read, door);
+    f.near = f.offer.why == Offer::open ? Near::usable : Near::shut;
+    return f;
+}
+inline Near NearDoor(const CoopDbno::Body::GuestRead& read, std::uint64_t door, const DoorKind& k, std::uint64_t link) {
+    return FindDoor(read, door, k, link).near;
+}
+// The one of two that says more: the better answer, else the nearer door.
+inline bool Better(const Found& a, const Found& b) {
+    if (a.near != b.near) return a.near > b.near;
+    if (a.read != b.read) return a.read;
+    return std::hypot(a.beside, a.before) < std::hypot(b.beside, b.before);
+}
+// For the log: every read the answer came from. `sensors_off`: the passenger's sensors we have off (BlocksDoor).
+inline std::string Describe(const Found& f, std::size_t sensors_off) {
+    if (!f.read) return "no dungeon door within 6 m";
+    char where[160];
+    std::snprintf(where, sizeof where, "%s: %.2f m beside the way, %.2f m before it, %.2f m above, facing %.2f", Word(f.near),
+                  static_cast<double>(f.beside), static_cast<double>(std::abs(f.before)), static_cast<double>(f.above),
+                  static_cast<double>(f.facing));
+    std::string out = where;
+    if (f.near == Near::shut || f.near == Near::usable) {
+        out += std::string("; ") + Word(f.offer.why);
+        if (f.offer.why != Offer::open) {
+            char value[32];
+            std::snprintf(value, sizeof value, " = 0x%llx", static_cast<unsigned long long>(f.offer.value));
+            out += value;
+        }
+    }
+    return out + "; the player's sensors off for the door: " + std::to_string(sensors_off);
+}
+
+// What a door takes for something in its way: its checkers (RigidBodySensorParam ObstacleCheckerPlusZ / MinusZ, layer
+// CustomReceiver) have the mask HitToObjectAndEnemy, 0x80009 in the game's PhiveConfig: the SENSOR layers 0 Object, 3
+// Enemy, 19 CustomReceiver. The query over them (main+0xcb49b0) leaves out an actor whose main body is on SmallObject
+// and a thing held by a Lifter, the latter for contacts on Object and NPC only: a held copy's Enemy target still counts.
+inline constexpr std::uint64_t kDoorCheckMask = 0x80009;
+constexpr bool BlocksDoor(std::uint32_t sensor_layer) {
+    return sensor_layer < 64 && ((kDoorCheckMask >> sensor_layer) & 1u) != 0;
+}
+// The player whose copy must not be in the door's way: the one set down at it until the door is done, else the one in our
+// hands while a dungeon door is near. 0: none.
+constexpr std::uint8_t Passenger(std::uint8_t set_down, std::uint8_t in_hands, bool door_near) {
+    return set_down != 0 ? set_down : door_near ? in_hands : std::uint8_t{0};
 }
 
 inline constexpr std::uint64_t kEmptyUs = 100'000;       // the hands read empty this long before A goes on

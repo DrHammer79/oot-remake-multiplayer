@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "coop_carry_door.h"
+#include "coop_held_bodies.h"
 
 namespace cd = CoopCarryDoor;
 using Opener = cd::Opener;
@@ -96,6 +97,10 @@ TEST_CASE("carry door: the door in the pick range is found, and why it is not th
     const auto outside = look(Receiver({10, 4}, 1));
     CHECK(outside.look == cd::Look::out_of_range);
     CHECK(outside.entry == 0);
+    // The one set down stands nearer ('Pick Up'): the pick still answers the door, but only one the game lists.
+    CHECK(outside.Pick() == 0x3010);
+    CHECK(second.Pick() == 0x3010);
+    CHECK(look(Receiver({10}, 1)).Pick() == 0);
     CHECK(look(Receiver({10}, 1)).look == cd::Look::none);
     auto locked = Receiver({4}, 1);
     locked.Put<std::uint32_t>(0x1000 + CoopDbno::Body::attn::kMode, 2);
@@ -123,6 +128,9 @@ Memory Door(float yaw, std::uint32_t action = 5) {
     m.Put<std::uint64_t>(kDoor + CoopDbno::Body::addr::kActorComponents, 0x30000);
     m.Put<std::uint64_t>(0x30000 + cd::sender::kComponentSender, kSender);
     m.Put<std::uint32_t>(kSender + cd::sender::kInvalid, 0);
+    m.Put<std::uint8_t>(kSender + cd::sender::kActionOff + 5, 0);
+    m.Put<std::uint8_t>(kSender + cd::sender::kActionsOff, 0);
+    m.Put<std::uint64_t>(kSender + cd::sender::kClientsOff, 0);
     m.Put<std::int32_t>(kSender + cd::sender::kCount, 1);
     m.Put<std::uint64_t>(kSender + cd::sender::kRecords, kRecord);
     m.Put<std::uint16_t>(kRecord + CoopDbno::Body::attn::kRecordFlags, 5);
@@ -209,6 +217,129 @@ TEST_CASE("carry door: a door the game does not let be opened now is not used") 
     unread.Put<std::uint64_t>(0x30000 + cd::sender::kComponentSender, 0);
     CHECK(at(unread) == cd::Near::shut);
     CHECK(cd::NearDoor(unread.Read(), kDoor, *cd::KindOf(kShutter), 0) == cd::Near::none);
+}
+
+namespace {
+cd::Found FoundAt(Memory m, float beside, float before, float turn = 0.0f) {
+    Stand(m, kLink, 10.0f + beside, 2.0f, -5.0f + before, turn);
+    return cd::FindDoor(m.Read(), kDoor, *cd::KindOf(kShutter), kLink);
+}
+
+// A door as its AI runs it each frame: 'Open' is on while the door may be opened and nothing is in the way, that is no
+// sensor before it on a layer its checker looks at (a mask of 0: the sensor meets nothing).
+struct AiDoor {
+    Memory m = Door(0.0f);
+    bool may_open = true;  // DoSendAttention: not locked, barred or shut in a fight
+    std::uint32_t layer = 3;   // the copy's target: Enemy with PvP on, NoHit with it off
+    CoopHeldBodies::Body target{0xb0, 0x7ffffff, true};
+    void Frame() {
+        const bool blocked = cd::BlocksDoor(layer) && target.mask != 0;
+        const bool on = may_open && !blocked;
+        m.Put<std::uint8_t>(kSender + cd::sender::kActionOff + 5, on ? 0 : 1);
+        m.Put<std::uint16_t>(kRecord + CoopDbno::Body::attn::kRecordFlags, on ? 5 : 4);
+    }
+    cd::Found Look() const { return FoundAt(m, 0.0f, -1.0f); }
+};
+// HeldBodiesCaller's rule for the sensors, one frame.
+void Sensors(CoopHeldBodies::Keeper& k, AiDoor& d, std::uint8_t player, std::uint8_t passenger) {
+    const bool off = passenger != 0 && player == passenger;
+    if (off || k.Keeps(0xa0)) {
+        std::vector<CoopHeldBodies::Body> on_door_layers;
+        if (cd::BlocksDoor(d.layer)) on_door_layers.push_back(d.target);
+        k.Begin({{0xa0, 7, off, on_door_layers}});
+    }
+    while (const auto set = k.Next()) {
+        d.target.mask = set->second;
+        k.Done();
+    }
+    k.FrameCut();
+}
+}  // namespace
+
+TEST_CASE("carry door: the carried player's own target shut the door, and with it off for them the door opens") {
+    AiDoor d;
+    d.Frame();
+    CHECK(d.Look().near == cd::Near::shut);  // as played: carried, or set down before it
+    CoopHeldBodies::Keeper k;
+    Sensors(k, d, 2, cd::Passenger(0, 2, true));  // in our hands, a door near
+    d.Frame();
+    CHECK(d.Look().near == cd::Near::usable);
+    Sensors(k, d, 2, cd::Passenger(2, 0, false));  // set down at it
+    d.Frame();
+    CHECK(d.Look().near == cd::Near::usable);
+    Sensors(k, d, 2, cd::Passenger(0, 0, true));  // the door is done, given up, or they left: their own mask again
+    CHECK(d.target.mask == 0x7ffffff);
+    Sensors(k, d, 2, 0);
+    CHECK(k.Size() == 0);  // (the entry goes the frame after)
+}
+
+TEST_CASE("carry door: a locked or barred door stays shut with the passenger out of its way") {
+    AiDoor d;
+    d.may_open = false;
+    CoopHeldBodies::Keeper k;
+    Sensors(k, d, 2, cd::Passenger(0, 2, true));
+    d.Frame();
+    CHECK(d.target.mask == 0);
+    const auto f = d.Look();
+    CHECK(f.near == cd::Near::shut);
+    CHECK(f.offer.why == cd::Offer::action_off);
+    CHECK(f.offer.value == 1);
+}
+
+TEST_CASE("carry door: only the passenger's sensors go off, and only near a door") {
+    CHECK(cd::Passenger(0, 2, false) == 0);  // carried, no door near: PvP and all else as always
+    CHECK(cd::Passenger(0, 2, true) == 2);
+    CHECK(cd::Passenger(3, 2, true) == 3);
+    CHECK(cd::Passenger(0, 0, true) == 0);  // nobody carried
+    AiDoor d;
+    CoopHeldBodies::Keeper k;
+    Sensors(k, d, 4, cd::Passenger(0, 2, true));  // a third player's copy
+    CHECK(d.target.mask == 0x7ffffff);
+    CHECK(cd::BlocksDoor(0));
+    CHECK(cd::BlocksDoor(3));
+    CHECK_FALSE(cd::BlocksDoor(4));  // NPC: the held princess is no obstacle to her doors
+    CHECK_FALSE(cd::BlocksDoor(2));
+    CHECK_FALSE(cd::BlocksDoor(70));
+}
+
+TEST_CASE("carry door: the line names the read that said no, with its value") {
+    const auto why = [](const Memory& m) { return FoundAt(m, 0.0f, -1.0f).offer; };
+    auto m = Door(0.0f);
+    CHECK(why(m).why == cd::Offer::open);
+    m.Put<std::uint16_t>(kRecord + CoopDbno::Body::attn::kRecordFlags, 4);
+    CHECK(why(m).why == cd::Offer::record_off);
+    CHECK(why(m).value == 4);
+    m.Put<std::uint64_t>(kSender + cd::sender::kClientsOff, 1);
+    CHECK(why(m).why == cd::Offer::client_off);
+    m.Put<std::uint8_t>(kSender + cd::sender::kActionOff + 5, 3);
+    CHECK(why(m).why == cd::Offer::action_off);
+    CHECK(why(m).value == 3);
+    const auto line = cd::Describe(FoundAt(m, 0.0f, -1.0f), 2);
+    CHECK(line.find("1.00 m before it") != std::string::npos);
+    CHECK(line.find("(+0x3c[5]) = 0x3") != std::string::npos);
+    CHECK(line.find("sensors off for the door: 2") != std::string::npos);
+    m.Put<std::uint8_t>(kSender + cd::sender::kActionsOff, 8);
+    CHECK(why(m).why == cd::Offer::actions_off);
+    m.Put<std::uint32_t>(kSender + cd::sender::kInvalid, 0x80);
+    CHECK(why(m).why == cd::Offer::sender_off);
+    CHECK(why(m).value == 0x80);
+    CHECK(why(Door(0.0f, 24)).why == cd::Offer::no_client);
+    auto none = Door(0.0f);
+    none.Put<std::uint64_t>(0x30000 + cd::sender::kComponentSender, 0);
+    CHECK(why(none).why == cd::Offer::no_sender);
+    CHECK(why(Memory{}).why == cd::Offer::unread);  // (no door read at all: no answer)
+    CHECK(cd::Describe({}, 0) == "no dungeon door within 6 m");
+}
+
+TEST_CASE("carry door: it reaches as far as the game's own box and margin, and says how far a missed door was") {
+    CHECK(FoundAt(Door(0.0f), 0.0f, -1.55f).near == cd::Near::usable);
+    CHECK(FoundAt(Door(0.0f), 0.0f, -1.65f).near == cd::Near::none);
+    const auto beside = FoundAt(Door(0.0f), 2.0f, -1.1f);
+    CHECK(beside.near == cd::Near::none);
+    CHECK(cd::Describe(beside, 0).find("2.00 m beside the way, 1.10 m before it") != std::string::npos);
+    CHECK(cd::Better(FoundAt(Door(0.0f), 0.0f, -1.0f), beside));
+    CHECK(cd::Better(beside, FoundAt(Door(0.0f), 3.0f, -3.0f)));
+    CHECK(cd::Better(beside, cd::Found{}));
 }
 
 TEST_CASE("carry door: A at a door sets down first, then A reaches the game") {

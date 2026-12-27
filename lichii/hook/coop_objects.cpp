@@ -223,6 +223,7 @@
 #include "coop/protocol/spawn_guard.hpp"
 #include "coop_race_mode.h"
 #include "coop_switch_stand_mode.h"
+#include "coop_carry_door.h"
 #include "coop_held_bodies.h"
 #include "coop_form_drive.h"
 #include "coop_lift_player.h"
@@ -15160,19 +15161,24 @@ std::optional<CoopPuppet::Call> HeldBodiesCaller(CoopPuppet::Guest& guest, bool 
     // carry-doors-2: the one set down at a door blocks nobody until the carrier's door is done: off the players' layers
     // only. It stands on its own feet, so the ground stays (off every layer a real Player falls through the floor).
     static CoopHeldBodies::Keeper at_door_keeper{CoopHvPossess::kCarriedOffBits};
+    // The player we take to a door: a door shuts itself while their target (sensor layer Enemy, PvP on) is before it
+    // (CoopCarryDoor::BlocksDoor), so those sensors are off until the door is done. Sensors only: never the bodies above.
+    static CoopHeldBodies::Keeper door_sensor_keeper;
     static u64 seen_main = 0;
     const u64 main = TheBossMain().load();
     if (main == 0) return std::nullopt;
     if (after_call) {
-        (keeper.Next() ? keeper : at_door_keeper).Done();
+        (keeper.Next() ? keeper : at_door_keeper.Next() ? at_door_keeper : door_sensor_keeper).Done();
     } else {
         if (main != seen_main) {  // a new game process
             seen_main = main;
             keeper.Reset();
             at_door_keeper.Reset();
+            door_sensor_keeper.Reset();
         }
         keeper.FrameCut();  // (the last frame's calls the cap cut off)
         at_door_keeper.FrameCut();
+        door_sensor_keeper.FrameCut();
         CoopLiftPlayerGame::ReadDoor(guest, main, OurLinkActor().value_or(0));  // carry-doors-2
         std::vector<CoopHeldBodies::Seen> now, now_at_door;
         const auto see = [&](u64 actor, bool held, bool at_door) {
@@ -15201,9 +15207,35 @@ std::optional<CoopPuppet::Call> HeldBodiesCaller(CoopPuppet::Guest& guest, bool 
         if (our_held || keeper.Size() != 0) see(OurLinkActor().value_or(0), our_held, false);
         const std::uint8_t partner = CoopLiftPlayerGame::DoorPartner();
         for (const auto& c : copies) see(c.actor, c.held, partner != 0 && c.player == partner && !c.held);
+        std::vector<CoopHeldBodies::Seen> now_sensors;
+        const std::uint8_t passenger = CoopLiftPlayerGame::DoorPassenger();
+        std::size_t sensors_off = 0;
+        const auto see_sensors = [&](u64 actor, bool off) {
+            if (actor == 0 || (!off && !door_sensor_keeper.Keeps(actor))) return;
+            for (const auto& s : now_sensors) {
+                if (s.actor == actor) return;
+            }
+            CoopHeldBodies::Seen s{actor, 0, off, {}};
+            std::uint32_t state = 0;
+            if (!guest.Read(actor + CoopPuppet::addr::kActorState, &state, sizeof state) ||
+                state != CoopPuppet::addr::kStatePresent ||
+                !guest.Read(actor + CoopLiftPlayer::held::kActorId, &s.id, sizeof s.id)) {
+                return;
+            }
+            s.bodies = CoopFormAnchor::Anchor::SensorsOnLayers(guest, actor, CoopCarryDoor::kDoorCheckMask);
+            if (off) {
+                for (const auto& b : s.bodies) sensors_off += b.settled && b.mask == 0 ? 1 : 0;
+            }
+            now_sensors.push_back(std::move(s));
+        };
+        // (their lifted copy, and the body PvP hits when that is another one)
+        for (const auto& c : copies) see_sensors(c.actor, passenger != 0 && c.player == passenger);
+        if (passenger != 0) see_sensors(CoopPuppet::TheDirector().LivePvpAimActor(passenger), true);
+        CoopLiftPlayerGame::SetDoorSensorsOff(sensors_off);
         const std::size_t players = keeper.Size();
         keeper.Begin(now);
         at_door_keeper.Begin(now_at_door);
+        door_sensor_keeper.Begin(now_sensors);
         if (keeper.Size() != players) {
             LOG_INFO(Core, "coop: lift: {} lifted player(s) here with their bodies off every layer (was {})",
                      keeper.Size(), players);
@@ -15211,6 +15243,7 @@ std::optional<CoopPuppet::Call> HeldBodiesCaller(CoopPuppet::Guest& guest, bool 
     }
     auto set = keeper.Next();
     if (!set) set = at_door_keeper.Next();
+    if (!set) set = door_sensor_keeper.Next();
     if (!set) return std::nullopt;
     CoopPuppet::Call c;
     c.function = main + CoopFormAnchor::addr::kLayerMaskSetter;
