@@ -846,7 +846,7 @@ TEST_CASE("client: a refusal's next step follows how the player joined, and the 
             CHECK_FALSE(has(next, ".bat"));
           }
           if (!on_linux) CHECK_FALSE(has(text + next, ".sh"));
-          if (!(reason == R::bad_password && reconnecting)) CHECK(head(text) == head(refuse_reason_text(reason)));
+          if (!(reason == R::bad_password && reconnecting)) CHECK(refuse_reason_text(reason).starts_with(head(text)));   // (a menu's shorter words begin as the wire's)
           if (menu) CHECK(next.empty() == (reason == R::host_ended));
           // The Windows launcher keeps its words.
           if (!menu && !on_linux && !reconnecting) CHECK(text == refuse_reason_text(reason));
@@ -3616,7 +3616,7 @@ TEST_CASE("client enemy gate: a refusal for the enemy files says so, and no word
     }
   }
   e.world->mismatch = proto::WorldMismatch::missing;   // (a seed's stays as it was)
-  CHECK(refuse_text(e).starts_with("the host plays another randomizer seed:"));
+  CHECK(refuse_text(e).starts_with("the host plays another randomizer seed than this game"));
 }
 
 TEST_CASE("client race mode: the host's setting stops world messages both ways, chat goes on") {
