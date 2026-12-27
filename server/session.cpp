@@ -5059,18 +5059,25 @@ std::optional<ConnectionId> Session::beside_player(Object& o, ConnectionId owner
   }
   if (o.changed_at != 0 && now_us - o.changed_at < config_.enemy_turn_gap_us) return none();
   if (!o.grabbed.empty()) return none();  // it holds a Link: carry_owner has it with that player
-  bool wait = mid_attack(o, now_us);
+  // An attack, a hold or a scream (Shout, CryStanding: the hook's list), by name too: mid_attack lets go after
+  // attack_hold_max_us, a hold can last longer.
+  const auto acting = [&](const Object& it) {
+    if (mid_attack(it, now_us) || !it.grabbed.empty()) return true;
+    if (!it.last_state || !it.last_state->animation) return false;
+    const auto& name = it.last_state->animation->name;
+    return name.starts_with("Shout") || name.starts_with("CryStanding") || name.starts_with("Attack_Loop");
+  };
+  bool wait = acting(o);
+  for (const ObjectId& id : o.members) {  // a pack goes with its root, so none of it may be in one
+    const auto it = objects_.find(id);
+    if (it != objects_.end() && acting(it->second)) wait = true;
+  }
   if (o.last_state) {
     if (o.last_state->life && o.last_state->life->life <= 0) return none();
     if (const auto& a = o.last_state->animation;
         a && (coop::protocol::anim::IsDeath(a->name) || coop::protocol::anim::IsEvent(a->name) ||
               coop::protocol::anim::IsStun(o.actor, a->name))) {
       return none();
-    }
-    // A ReDead's scream and its hold, by name too: mid_attack lets go after attack_hold_max_us, a hold can last longer.
-    if (const auto& a = o.last_state->animation;
-        a && (a->name.starts_with("Shout") || a->name.starts_with("Attack_Loop"))) {
-      wait = true;
     }
   }
   const auto own = connections_.find(owner);

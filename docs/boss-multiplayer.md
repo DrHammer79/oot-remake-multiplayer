@@ -58,7 +58,7 @@ the plan; [dungeons-boss.md](dungeons-boss.md) says how the sync works today.
   owned by a player 8.6 m off stood 0.6 m from the other Link for about two minutes and never grabbed. Its owner's game
   only walked it, so no attack ended (no turn), and the near rule wants a player 10 m nearer than the owner, out of a
   fight. Now a fit player within 2.5 m of it (`enemy_beside_m`) and 4 m nearer than its owner (`enemy_beside_margin_m`),
-  for 1.5 s, takes it, in a fight or not. Never mid-attack (its grab or scream), in a stun, an event or its death, and
+  for 1.5 s, takes it, in a fight or not. Never mid-attack (its grab or scream, or any pack member's), in a stun, an event or its death, and
   at most one change per 15 s, turns counted (`enemy_turn_gap_us`), so it does not shuttle. Both players at it: the
   turns above. Other plain enemies (Keese, Wolfos, Tektite, ...) keep their player as before (report 138); a far owner
   loses them by the near rule and the chase rule. Log: `enemy beside: ...`; the `enemies:` line counts

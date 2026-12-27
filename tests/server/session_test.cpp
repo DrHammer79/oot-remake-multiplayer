@@ -5368,6 +5368,7 @@ TEST_CASE("enemy beside: what keeps it with its owner") {
   CHECK(asks(8.6f, 0.6f, true, "Attack_Loop", true, false) == 0);  // it holds or screams at somebody
   CHECK(asks(8.6f, 0.6f, false, "Attack_Loop", true, false) == 0);  // a hold longer than the attack cap
   CHECK(asks(8.6f, 0.6f, false, "Shout", true, false) == 0);        // its scream
+  CHECK(asks(8.6f, 0.6f, false, "CryStanding", true, false) == 0);  // its other scream
   CHECK(asks(3.0f, 0.6f, false, "Walk", true, false) == 0);        // both at it: turns, no beside move
   CHECK(asks(8.6f, 3.5f, false, "Walk", true, false) == 0);        // near, not beside
   CHECK(asks(8.6f, 0.6f, false, "Walk", false, false) == 0);       // a kind the hook does not list (report 138)
@@ -5419,6 +5420,30 @@ TEST_CASE("enemy beside: two players moving round one enemy do not shuttle it") 
   CHECK(apart >= 1);
   CHECK(apart <= 8);                     // at most one per 15 s
   CHECK(changes(2.0f, 1.0f) == 0);       // both circle it at 1 to 3 m: never
+}
+
+TEST_CASE("enemy beside: a pack stays while any member attacks or holds a Link") {
+  for (const bool holds : {false, true}) {
+    CAPTURE(holds);
+    TurnHarness h(enemy_turn_config());
+    ObjectPresent mine = turns_present("Field", {placed(7), placed(8)});
+    if (holds) mine.objects[1].flags |= object_presence::grabbed_here;
+    h.receive(1, mine, kChannelOwnership);
+    h.receive(2, turns_present("Field", {placed(7), placed(8)}), kChannelOwnership);
+    h.receive(1, ObjectGroup{0, {{placed(7), placed(7), 0}, {placed(8), placed(7), 0}}}, kChannelOwnership);
+    h.stand(1, 8.6f);
+    h.stand(2, 0.6f);
+    h.receive(1, ObjectSample{0, placed(7), 0, attack_state(12, false, "Walk")}, kChannelObjectSamples);
+    h.receive(1, ObjectSample{0, placed(8), 0, attack_state(12, !holds, "Walk")}, kChannelObjectSamples);
+    h.clear();
+    h.run(4 * kSecond);
+    CHECK(h.asks() == 0);
+    // It lets go: the pack goes.
+    h.receive(1, turns_present("Field", {placed(7), placed(8)}), kChannelOwnership);
+    h.receive(1, ObjectSample{0, placed(8), 0, attack_state(12, false, "Walk")}, kChannelObjectSamples);
+    h.run(2 * kSecond);
+    CHECK(h.session.stats().enemy_beside == 1);
+  }
 }
 
 TEST_CASE("enemy beside: a pack moves only with its root") {
