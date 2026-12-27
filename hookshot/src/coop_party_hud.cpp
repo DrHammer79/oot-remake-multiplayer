@@ -989,7 +989,11 @@ int Hud::ShowHearts(Game& game, int s, const std::vector<int>& quarters, const s
     return plan.hearts;
 }
 
-std::string FoeText(int per) { return per > 1 ? "x" + std::to_string(per) : std::string(); }
+std::string FoeText(int per, const std::string& elite) {
+    const std::string times = per > 1 ? "x" + std::to_string(per) : std::string();
+    if (elite.empty() || times.empty()) return elite.empty() ? times : elite;
+    return elite + " " + times;
+}
 
 float FoeTop() { return kFoeRowY + kLabelHeight + kStepY / 2.0f; }
 
@@ -1257,7 +1261,7 @@ void Hud::HideFoe(Game& game) {
 
 void Hud::StepFoe(Game& game, const Foe& foe, std::uint64_t now_ms, std::vector<std::string>* log) {
     const int hearts = PlanHearts(foe.hearts).hearts;
-    const std::string text = FoeText(foe.per);
+    const std::string text = FoeText(foe.per, foe.elite);
     const FoePlace place = PlaceFoe(hearts, !text.empty(), frame_, TopMiddle(game));
     const float left = place.left, top = place.top;
     if (log && place.where != foe_where_ && foe_where_says_ < 8) {

@@ -65,4 +65,26 @@ std::uint64_t Percents(std::string_view name, std::uint64_t hash, const CoopDiff
     return CoopDifficulty::RoguePercents(static_cast<std::uint16_t>(more), damage);
 }
 
+std::string_view ShortName(std::string_view actor) {
+    if (actor == "Enemy_ReDead") return "ReDead";
+    if (actor == "Enemy_Gibdo") return "Gibdo";
+    return {};
+}
+
+void Board::Set(std::map<std::uint64_t, std::string> elites) {
+    std::lock_guard lock(mutex_);
+    elites_ = std::move(elites);
+}
+
+std::optional<std::string> Board::NameOf(std::uint64_t actor) const {
+    std::lock_guard lock(mutex_);
+    const auto it = elites_.find(actor);
+    return it == elites_.end() ? std::nullopt : std::optional(it->second);
+}
+
+Board& TheBoard() {
+    static Board board;
+    return board;
+}
+
 }  // namespace CoopStoryElite

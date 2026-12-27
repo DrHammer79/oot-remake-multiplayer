@@ -8,7 +8,10 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
+#include <mutex>
 #include <optional>
+#include <string>
 #include <string_view>
 
 #include "coop_difficulty.h"
@@ -29,5 +32,22 @@ bool IsElite(std::string_view name, std::uint64_t hash, CoopDifficulty::Preset p
 // What the elite is scaled by (CoopDifficulty::RoguePercents): the percents it would have had, its life x1.5 (also
 // above the sliders' most, as a folded enemy's own are).
 std::uint64_t Percents(std::string_view name, std::uint64_t hash, const CoopDifficulty::Values& values, bool no_spot);
+
+// ---- The name on the enemy hearts' line ----
+
+// "ReDead" or "Gibdo" (the game's own names of them), "" for another actor.
+std::string_view ShortName(std::string_view actor);
+
+// The elites here now (actor -> short name): the walk writes, the game's thread reads (the hearts' name).
+class Board {
+public:
+    void Set(std::map<std::uint64_t, std::string> elites);
+    std::optional<std::string> NameOf(std::uint64_t actor) const;
+
+private:
+    mutable std::mutex mutex_;
+    std::map<std::uint64_t, std::string> elites_;
+};
+Board& TheBoard();
 
 }  // namespace CoopStoryElite

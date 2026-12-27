@@ -59,6 +59,7 @@
 #include "coop_talk_text.h"
 #include "coop_char_colours.h"
 #include "coop_gear_params.h"
+#include "coop_story_elite.h"
 #include "coop_chat_log.h"
 #include "coop_chatbox.h"
 #include "coop_draw.h"
@@ -7416,7 +7417,12 @@ void EnemyHpFrame() {
         const int pct = CoopDifficulty::TheKinds().PctFor(shown->life.component, CoopDifficulty::Now());
         if (const auto h = CoopEnemyHp::HeartsFor(CoopEnemyHp::Eff(shown->life.life, pct),
                                                   CoopEnemyHp::Eff(shown->life.max, pct))) {
-            foe = CoopPartyHud::Foe{CoopEnemyHp::HeartQuarters(*h), h->per, shown->id};
+            foe = CoopPartyHud::Foe{CoopEnemyHp::HeartQuarters(*h), h->per, shown->id, {}};
+            const std::uint64_t actor =
+                find.Find(guest, base, shown->id, frame, CoopEnemyHp::kFindEveryFrames).actor;
+            if (const auto name = CoopStoryElite::TheBoard().NameOf(actor)) {
+                foe->elite = CoopI18n::Tr("Elite") + " " + *name;
+            }
         }
         if (auto g = guesses.Kind(shown->name, shown->life.max, pct)) lines.push_back(std::move(*g));
         if (shown->owner) {

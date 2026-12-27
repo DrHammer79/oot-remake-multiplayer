@@ -7,6 +7,21 @@
 
 using CoopDifficulty::Preset;
 
+TEST_CASE("story elite: the short name") {
+    CHECK(CoopStoryElite::ShortName("Enemy_ReDead") == "ReDead");
+    CHECK(CoopStoryElite::ShortName("Enemy_Gibdo") == "Gibdo");
+    CHECK(CoopStoryElite::ShortName("Enemy_Keese").empty());
+}
+
+TEST_CASE("story elite: the board gives a name only to a listed actor") {
+    CoopStoryElite::Board board;
+    board.Set({{5, "Gibdo"}});
+    CHECK(board.NameOf(5) == "Gibdo");
+    CHECK_FALSE(board.NameOf(6));
+    board.Set({});
+    CHECK_FALSE(board.NameOf(5));
+}
+
 TEST_CASE("story elite: at most one per area, only a ReDead or Gibdo no puzzle uses") {
     std::size_t normal = 0, hard = 0;
     for (const auto& area : CoopDifficulty::Areas()) {
