@@ -183,6 +183,7 @@ TEST_CASE("rando: the control mod's mod.json is valid, with the seed and preset 
     static_assert(kSettingsMax == coop::protocol::kMaxModSettingValueChars);
     CHECK(m->settings[2].initial == "default");
     CHECK(m->settings[2].choices.size() == std::size(kPresets));
+    CHECK(m->settings[2].name == "Preset");   // (the page's Settings row is every setting of OOTRR's)
     // Each choice is {"value", "name"}: OOTRR and the folder get the value, the
     // Mods tab shows the name (English here; the loader picks the language's
     // with TextIn, which the tab's own test covers).
@@ -4293,6 +4294,7 @@ TEST_CASE("rando: a failed, cancelled or cut off Generate leaves the settings an
             CHECK_FALSE(rando.Make({"easy", "", "NEW3"}, &why));   // (two presses)
             CHECK(rando.State().kind == State::Kind::making);
             CHECK(rando.State().seed == "NEW2");
+            CHECK(rando.State().can_cancel);
             CHECK(rando.Cancel());
         }
         rando.Wait();
@@ -4324,6 +4326,47 @@ TEST_CASE("rando: a failed, cancelled or cut off Generate leaves the settings an
     }
 }
 
+TEST_CASE("rando: our own Generate cut off by joining a host says nothing about the host's seed") {
+    for (const bool seed : {false, true}) {
+        CAPTURE(seed);
+        World w;
+        CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+        loader.Start();
+        auto hooks = w.Hooks();
+        std::atomic<bool> join{false};
+        hooks.run = [&](const fs::path& p, const std::vector<std::string>& a, const fs::path& log) {
+            if (join.exchange(false)) {
+                loader.SetHostValues(seed ? std::vector<CoopMods::SharedValue>{{kId, "on", "1"}, {kId, "seed", "HOST9"}}
+                                          : std::vector<CoopMods::SharedValue>{});
+            }
+            return w.Hooks().run(p, a, log);
+        };
+        Rando rando(loader, hooks);
+        rando.Start();
+        w.Settings(loader);
+        Press(loader, rando, "OLD1");
+        join = true;
+        REQUIRE(rando.Make({"keysanity", "", "NEW2"}));
+        rando.Wait();
+        const State s = rando.State();
+        CHECK(s.kind == (seed ? State::Kind::guest : State::Kind::guest_none));
+        CHECK(s.reason.empty());
+        CHECK_FALSE(On(loader, FolderFor("NEW2", "keysanity")));   // (the host's world counts)
+        CHECK(On(loader, FolderFor("HOST9", "default")) == seed);
+        // Refused by the host's locked rows (a guest's saved rows are the host's: Loader::SetHostValues), or kept as our
+        // own when the host sends none: whole, never mixed.
+        CHECK(loader.Saved(kId, "seed").value_or("") == (seed ? "HOST9" : "NEW2"));
+        CHECK(loader.Saved(kId, "preset").value_or("default") == (seed ? "default" : "keysanity"));
+        CHECK(fs::exists(w.mods / FolderFor("NEW2", "keysanity")) == !seed);
+        loader.SetHostValues(std::nullopt);   // left: the saved rows' seed is on
+        rando.Recheck();
+        rando.Wait();
+        CHECK(On(loader, seed ? FolderFor("HOST9", "default") : FolderFor("NEW2", "keysanity")));
+        std::this_thread::sleep_for(std::chrono::milliseconds(600));   // (State is kept for half a second)
+        CHECK(rando.State().kind == State::Kind::ready);
+    }
+}
+
 TEST_CASE("rando: the page's state") {
     using Kind = State::Kind;
     const auto kind = [](const StateIn& in) { return StateFrom(in).kind; };
@@ -4346,6 +4389,8 @@ TEST_CASE("rando: the page's state") {
     CHECK(kind(in) == Kind::guest_none);
     in.on = true;
     CHECK(kind(in) == Kind::guest);
+    CHECK(StateFrom(in).reason == "why");   // (this game could not make the host's seed)
+    CHECK(StateFrom(in).built);
     in.making = true;
     CHECK(kind(in) == Kind::making);
 }
