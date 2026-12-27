@@ -200,7 +200,8 @@ private:
             return;
         }
         const bool riding = r.animation == kRide;
-        const std::uint64_t custom = made_ours || riding || r.handed || r.picked_watch || r.held != 0 ? Custom(guest, r.actor) : 0;
+        const bool waits = riding || r.animation == "Wait";  // (PR 497: the ride's verb 40 plays 'Wait' at times)
+        const std::uint64_t custom = made_ours || waits || r.handed || r.picked_watch || r.held != 0 ? Custom(guest, r.actor) : 0;
         const auto flags = custom != 0 ? Get<std::uint8_t>(guest, custom + kFlags) : std::nullopt;
         if (made_ours) {
             Forget(r);
@@ -215,7 +216,7 @@ private:
         if ((*flags & kPickAsked) != 0) {
             r.waits = 0;
             r.picked_watch = false;
-            if (riding) {
+            if (waits) {
                 Pick(guest, r, custom, *flags);
             }
             return;

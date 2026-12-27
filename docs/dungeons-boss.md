@@ -1603,6 +1603,49 @@ a brain re-choice, mid-attack still the start-over). **Not proven in game.** Che
 `made ours mid-move: its move (slot 0 verb 1|104) starts over`, the row 325 line instead; KD's y stays 73.2-73.5
 (no `diag 325` / roll centre at y 75.03) and every roll ends; screenshots on both games.
 
+## Morpha stops for good after a hand-over between attacks: her ride records (NEXT2-158 step 3)
+
+**Cause** (read from the game's code, build e0f3ccfaf50065ae; addresses in `lichii/hook/coop_morpha_ride.h`). Her actor
+holds a native block, `DungeonBossMorphaCustom`: 16 records, one per tentacle, each with a state and a "ridden" flag. It
+is no blackboard key, so the carried move state (row 149) does not cover it. Her attack (verb 112) flags the tentacle she
+goes into. Her brain picks the ride (verb 24) while any record is flagged and any has state 2 (ready), but the ride starts
+only when one record is both, and is given up only when none is flagged. Only the ride's own end clears the flags. A copy
+runs her attack's body, so it flags a tentacle; the ride and its end ran in the old owner's game. Taken over then, she
+asks verb 24 for good. Choosing again (row 325) asks the same records and gets the same answer.
+
+**Fix.** At every way she becomes ours (between moves, mid-move, by a hit, after a short event of ours, at the session's
+end) her records are cleared before her AI chooses, as the game leaves a sleeping tentacle's; the game fills them again
+from the tentacles' own messages. They are kept only when her old owner was in the ride and it can go on here. Log:
+`made ours, her old owner in verb V, ride records here ...: cleared, no ride of ours`.
+**Last net.** Our Morpha in verb 24 with a tentacle flagged and none that is flagged and ready, for 15 s without a break
+(`kRideWaitMs`, real time, counted only while her AI asks the ride: a frame cap or a menu that stops the world does not
+shorten it): cleared, and her AI chooses again (`waited 15 s for a ride that cannot start`). It asks for that
+exact state, so an intro, a stun, a down or another move never counts, nor does any event or her death; with co-op idle
+nothing is watched.
+
+**Other bosses.** Two more have a native block. Volvagia's names her holes; its readers found so far ask for hole places,
+none waits. Phantom Ganon had the same kind of fault (`coop_painting_ride.h`). Meg's brain waits for no message
+(only her dummies listen, to her), and Dead Hand's wait for a hand's message has timers and other ways out. What else a boss waits for between moves is in blackboard keys
+(carried) or has its own rule (rows 325, 361, the Twinrova sisters' lock flag). **Not proven in a game.** Tests: `boss_native_test` ("Morpha hand-over", "our Morpha waiting").
+
+## Morpha's tentacle still awake at a hand-over (PR 497)
+
+A copy's own tentacle goes back to sleep instead of being deleted ([objects.md](objects.md), "Two kinds go back to
+sleep"). When her old owner leaves in the middle of an attack, his tentacle is removed and she becomes ours while our own
+is still awake: it was then put to sleep under our own AI. Now a tentacle whose boss is ours is no longer listed for it
+(`Sync::SleeperOfOurs`, `FreeSleepersOfOurs`): the next walk finds it new in our boss's holder and shares it as ours.
+Tests: `objects_test` ("a held child ..."). Not seen in a game.
+**Server.** A part whose own game cannot keep it went to its root's owner even when that game did not have the part; the
+hand-over was dropped and asked again on every tick (`nobody fit: the root's owner`). Now none is asked then.
+
+**Still open: she idles after a hand-over in 'Wait' (2026-12-23).** In a later game a copy was made ours between moves and
+only ever asked verb 40. Her Target slot 0 named our Link, but its time stood at 0.0 for minutes; on the other game, in
+the same fight, it ran before and after her copy life. The game's BSA update runs that time on, in the Target component's
+own update (main+0xd4680), only without an update gate on the actor and with bit 0 of the component's byte +0x20 set
+(main+0xcc7dc). Which of these stopped is not known: no line said it. Her core on the floor is probably a result (nothing
+holds her up then), not the cause. The log now says it: `boss update:` (`UpdateWatch`), for a boss of ours or a copy,
+when its gate, its update kind, the component's switch or the slot's time changes. It changes nothing in the game.
+
 ## Blackboard move state: a boss made ours goes on from its old owner's state (tracker row 149, 0.12.0)
 
 **Seen.** Geno, 0.11.12 (2026-11-24): "Dodongo dragon boss bugged out on us and kept rolling in the lava". Row 325's
@@ -2068,7 +2111,8 @@ effect differs on a copy; no writer = stays per game. **Result: no row is proven
   performer's `PhantomGanonPerformer_IsDuringPerformance` went on and off: after a hand-over either can be missing for good,
   and his AI choosing again changes neither. So the new owner sends the trigger after 10 s in `Run` (20 s in
   a ride not handed over: a good one took up to 16 s), ends the shows 10 s later, and gives the picked painting's notice
-  after 20 s without one. Lines: `painting ride: ...`. The take-over watch judges `Run` only after 40 s.
+  after 20 s without one. Lines: `painting ride: ...`. The take-over watch judges `Run` only after 40 s,
+  and so every move of his ride (verbs 96, 40 and 4, not in his ball half): verb 40 plays `Wait` at times (PR 497).
 - **Twinrova, `Twinrova_MoveDir` / `_CurrentTargetPosIndex` / `_PreTargetPosIndex`:** written (`ExecuteOnce=True`) from
   the native `QueryTwinrovaSelectMoveTargetPos` [114] (`OutputOnlyOnEnter`) in the LandBattle actionseq ([115]/[84]/[13],
   [131]/[130]/[129]), _Middle and _Climax (same nodes), and rushattack.module [102]/[17]. Read by run.module (MoveDir to the

@@ -156,6 +156,20 @@ TEST_CASE("painting ride: made ours in it, the painting that waits for its trigg
     CHECK(f.g.Get<std::uint8_t>(f.imitation) == 0);
 }
 
+TEST_CASE("painting ride: verb 40 plays 'Wait' in it at times: helped all the same, a 'Wait' with no pick asked is left alone") {
+    Fight f;
+    f.block = Fight::Block::untriggered;
+    f.Frame(false, "Wait");
+    f.SetFlags(kPickAsked);
+    CHECK(f.UntilPick(5000, "Wait") == kHandedSteps);
+    Fight idle;
+    idle.block = Fight::Block::untriggered;
+    idle.Frame(false, "Wait");
+    CHECK(idle.UntilPick(3000, "Wait") == 0);
+    CHECK(idle.Flags() == 0);
+    CHECK_FALSE(idle.Said("trigger sent"));
+}
+
 TEST_CASE("painting ride: a show that never ends, or never began, is ended") {
     for (const auto block : {Fight::Block::show_on, Fight::Block::show_unstarted}) {
         Fight f;
