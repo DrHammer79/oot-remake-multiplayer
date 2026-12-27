@@ -542,6 +542,15 @@ game could never finish: a black screen, no fade back, no warp.
   nothing asked again`), and that player's warp does nothing until their Link leaves the dungeon (#88). A copy
   deleted by its owner's dead remove (gone, not dead here) reads removed alive (row 114 below), so it never gets a
   setting that would wait for it. Our own game taking the death setting itself ends the wait.
+- **The death setting is asked by the boss itself (guest-black-0153, all eight room bosses).** The setting's flow has
+  the step `EventPlayerWarpToStarterLinkAnchor`, which finds its anchor through the event's starter and is waited for.
+  Asked by name alone there is no starter: in the one stuck run read, the guest's game asked it so and the event never
+  ended (a black screen). It is now asked through our own boss's event performer (`StarterBody`, `WantByBody`), as her
+  own AI does. No boss actor here any more, or its performer busy for 3 s (`kJoinUs`): the ask is dropped (one log
+  line) and the death flow alone plays, once, when no event runs (`Director::Lost`, `WaitForLost`; no quest step, no
+  warp here), and the beaten set waits for it (`DeathHold`). Ganondorf's, Nabooru's and the sisters' merge settings
+  have no such step. Seen in game for Gohma only, on an older build with the guest's own ask refused by a test change;
+  not the other seven, not the fallback.
 - **One death cutscene per game (review-boss-0114 risk 3).** The first version asked the setting again when the copy
   died after the flow alone, so its death cutscene played a second time. That re-ask is gone, and nothing else may
   play it twice: once our game took a boss's death (the flow or a setting, ours or its own logic's: `death_played`),
@@ -1023,16 +1032,62 @@ Tests: boss_look_test, codec_test (component 45).
 | Volvagia's fire breath | not yet: the same node (controller `Default`), but only the sisters' look is sent (`SendsLook`) until it was seen in a game |
 | Nabooru's Iron Knuckle | no: its node (ExecuteLookIKArbiterActivateByTargetSlot) follows a target slot of its own game and holds no place |
 | Barinade's beam | not this cause: it is steered in each game. Her aim uses the same node on her copies too, so her look is not sent (`SendsLook`) |
-| The beam a Mirror Shield sends back | **no**, see below |
+| The beam a Mirror Shield sends back | not by this: by its own way, see below |
 | A beam taken in by a player who does not own the sister | it flies the owner's line, so it reaches a player who stands on that line, in their own game (one hit: the owner's game sends none for a boss that is not steered); not seen in a game yet |
 | A sister aiming at a player who does not own her | **no**: both sisters run in one game (`boss_parts_follow_root`) and go at that game's own Link; they go at the other player when that one owns the fight (the owner down, dead or away) |
 
-**The reflected beam is not shown to the others.** The shield of the player who reflects makes it, in that game only
-(`Twinrova_Bullet_IceBeam_MirrorShieldReflect` and the fire one; nodes SelectorMirrorShieldReflectAndAbsorb,
-ExecuteMirrorShieldReflect main+0x2733da0). It is no shot of the boss's Shooter, `coop_enemy_shots.cpp` knows no such
-name, and `spawn_guard.cpp` refuses to make one: it needs the reflecting Link's shield, which a puppet does not have.
-The shots a copy can send back (`coop_shot_reflect`, [objects.md](objects.md) "Shots sent back") are balls, not beams.
-Its hit on the sister does reach every game (row 178). Showing it needs its own design.
+## Mirror Shield beams: a player's reflect is shown to everybody (twinrova-beam-both)
+
+**Cause (read from main, build e0f3ccfa).** The reflected beam (`Twinrova_Bullet_IceBeam_MirrorShieldReflect` and the
+fire one) is shot by the shield of the player who reflects: its own AI (ExecuteMirrorShieldReflect main+0x2733da0) calls
+prepare, shoot and sleep on the shield's Shooter and gives it a new target each frame (Shooter SetTarget
+main+0x2eb3c70). The copy of that player in another game wears a real shield, but its AI never comes there.
+
+**Fix (module, PLAYER_SAMPLE components 14 and 15, no version change).** The shields go by the way of the bosses' shots
+("Boss shots" below), with a table of their own. The reflecting player's game sends its shield's calls and, while a beam
+is out, its target; every other game makes the calls on the shield their copy wears and gives it the target each frame.
+
+- **Hits.** Before the shown beam is shot its body goes on the game's NoHit sensor layer, and the shot waits (70 ms at
+  least) until that holds. A body not found in 500 ms: the beam is not shown. Only the reflecting player's own beam hits
+  the sister, and that hit reaches her owner once, as before (DAMAGE, row 178).
+- **Late.** A player who comes while a beam is out does not see that one, and sees the next.
+- **End.** A beam that ends by itself makes no sleep call: its player's game sees the record free and lists a sleep. A
+  list that is gone or starts again (the shield taken off or changed) ends the shown beam with the game's sleep.
+  Seen on 2026-12-23: a shown beam's actor stayed about 55 s after its owner's was gone. A beam whose record
+  cannot be read began its 500 ms wait anew each frame, so its shoot was never given up and the sleep behind it never
+  made. This is the only such wait found in the code; that run's log does not show whether it happened. The wait runs on
+  now (log: `not shown ... state not read`), and the owner lists the end too when the record of its beam cannot be read
+  any more. A record that sleeps before its shot does not hang: it is prepared again once, its new body goes on NoHit
+  first, and the beam is shown and ended.
+- **The first prepared one (twinrova-beam-both-5).** Seen in two games: no reflect was shown on the other screen, either
+  way. The shield's AI asks its shoot for record -1, "the first prepared one". The copy looked for the body of record -1,
+  found none and gave up after 500 ms. It now finds the first prepared record and names it in the call.
+- **What is open is always closed (twinrova-beam-both-5).** A copy's body that was hidden for a moment dropped its shield's
+  list, and the list began again with a beam still open; a shoot given up left its record prepared. The shield's list is
+  now kept for 1 s without the body, a shield no longer listed has its beam ended, and a refused shoot's record is put
+  back. Why a player's own list ends in the middle of a fight is not known; the log says it (`our shield's list ends`).
+- **A long frame is not a gap (twinrova-beam-both-5-2).** Seen in two games: a shown beam stayed until the end of the
+  phase. Our Link counts as not known once its last sight is 1.5 s old, so one frame of 2 to 3 s ended our shield's list
+  with the beam out. The end of the beam was then the first call of a new list and named a record the copy no longer held
+  (log: `not made: no such record is held here`). Our shield now keeps its list for 1 s without our Link, and a frame
+  counts for 0.1 s at most in all three gaps (our Link, a hidden copy, nobody else seen). On the copy, a shown beam is
+  asked to sleep each frame until its record says it sleeps, and is not forgotten when its record is not read for a
+  moment. Why the copy's own end of an old list's beam did not work in that run is not known: nothing was logged. It logs
+  now (`is put to sleep`, `still out after`).
+- **Boss shots too.** A copy that hears a list begin again kept nothing of the shots already in the air, so the owner's
+  sleep of one was not made. It keeps their records now until they are slept or prepared anew, for the same owner only.
+- **Alone** nothing is kept, sent or asked.
+- Code `coop_shield_shots.{h,cpp}`. Log: `coop: shield shots: ...`. Tests: shield_shots_test, codec_test (components 14
+  and 15), sampler_test. Shown in two games on 2026-12-25 (before the merge with the look controllers): a reflect
+  each way seen on the other screen and gone on both about 3 s after.
+
+| Case | Covered |
+|---|---|
+| Kotake's and Koume's beams sent back | yes |
+| The charged blast against Twinrova (ExecuteMirrorShieldMaxAbsorbShoot) | yes, the same Shooter calls; whether it sets a target was not read |
+| A Beamos beam sent back | yes, the same shield node |
+| Nabooru's Iron Knuckle, Barinade | not this cause (table above) |
+| Phantom Ganon's and Ganondorf's balls | shared already, another way ([objects.md](objects.md) "Shots sent back") |
 
 ## Mirror Shield state: the manager reads the shield of the player who reflected (fix-twinrova-0140, 0.14.0)
 

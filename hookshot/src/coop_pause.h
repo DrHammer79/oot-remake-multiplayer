@@ -177,6 +177,8 @@ bool ListRoom();
 // The kit's relay ("host" or "host:port", coop-options.ini relay), "" none: the files' setting.
 std::string Relay();
 void SetListRoom(bool on);
+// The module's start: the settings it started with (the files' then), what Save and each opening of the menu compare with.
+void StartedWith(const CoopTitleMenu::Options& options);
 // The page's own typing (the details' Router line, the browser's online list): the port when hosting, saved at once
 // (coop-options.ini server_port) and, while hosting, hosting again on it; the relay's address (relay), saved at once.
 // False when refused (not a port, not a relay address): the page's note says why.

@@ -3074,6 +3074,8 @@ private:
         bool kill_held = false;
         bool held_said = false;        // rows 257/258: said once, held by its boss kHeldSayUs past the grace
         bool dead_now = false;  // a kill from before we came: deleted at once
+        bool event_hold_said = false;  // A310: 'not deleted until that event ends' said (once per actor)
+        bool copy_gone = false;  // A310: a copy its owner removed, off our walk (its record is done)
         bool quiet_gone = false;  // report 200: its owner killed it away from our Link's fight: deleted, no death
         // enemy-sync-3 (issue 133): our enemy, killed by another game's hit
         // that our game did not take, already said dead (OBJECT_REMOVE).
@@ -3411,6 +3413,11 @@ private:
     // event plays and places it here, so it gets neither its owner's animation (Plays) nor its place (Poses) while the
     // event runs. A refused one too: it can be refused before it joins; the member test is the game's own.
     bool ActsInOurEvent(const Object& o) const;
+    // A310: the actor at `address` is an event member of the event that runs here: it is not deleted from outside until
+    // that event ends (the event waits on its members). Any kind, at any distance; the director's copies too (Creates).
+    bool HeldByOurEvent(std::uint64_t address) const;
+    // The director's copy at `address` was removed by its owner: it goes, now or when our event ends.
+    bool CopyGoing(std::uint64_t address) const;
     static bool OwnerEventKeeps(const Object& o, std::uint64_t now_us);  // S2: OwnerEventHolds
     std::uint64_t event_since_ = 0;  // row 97: when our event began (SetEvent)
     std::vector<coop::protocol::Vec3> lures_;  // our own cast lures (SetLures)

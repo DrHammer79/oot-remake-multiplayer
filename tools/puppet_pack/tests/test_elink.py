@@ -10,6 +10,7 @@ import re
 import struct
 import sys
 import unittest
+import unittest.mock
 import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -375,6 +376,37 @@ class WeaponLooksTest(unittest.TestCase):
                 elif isinstance(v, (str, int)):
                     self.assertEqual(got[k], v, (leaf["RuntimeAssetName"], k))
 
+    def test_elemental_arrow_keys_written_and_read_back(self):
+        # (issue 85: a copy's arrow has no element property, so each element's own trail, flight and burst)
+        t = weapon_looks.arrow_table()
+        self.assertEqual(sorted(t), sorted(k % e for k in (weapon_looks.ARROW_KEY, weapon_looks.ARROW_HIT_KEY)
+                                           for e in ("Fire", "Ice", "Light")))
+        # (a set the static files lack leaves out its own key only, so they are not in sets(), whose lack is an error)
+        self.assertFalse({lf["RuntimeAssetName"] for lv in t.values() for lf in lv} & set(weapon_looks.sets()))
+        e = elink.ELink(fixture())
+        for key, lv in t.items():
+            e.add_blend_key("Item_Hammer", key, lv)
+        e2 = elink.ELink(e.write())
+        e2.check()
+        got = [e2.decode_asset(c[8]) for c in e2.user("Item_Hammer").calls if c[1] != elink.CONTAINER]
+        names = [a.get("RuntimeAssetName") for a in got]
+        for lv in t.values():
+            for lf in lv:
+                self.assertIn(lf["RuntimeAssetName"], names)
+
+    def test_arrow_key_keeps_the_leaves_the_static_file_has(self):
+        e, said = elink.ELink(fixture()), []
+        own = {lf[0] for lv in weapon_looks.AURAS.values() for lf in lv} | {"Wpn_ArrowFire_Trail_00"}
+        with unittest.mock.patch.object(weapon_looks, "ARROW_USER", "Item_Hammer"):   # (the fixture's one user)
+            added = weapon_looks.apply(e, static_sets=own, log=said.append, weapons=False)
+        self.assertEqual(added, [("Item_Hammer", "Coop_Arrow_Fire")])
+        e2 = elink.ELink(e.write())
+        names = [e2.decode_asset(c[8]).get("RuntimeAssetName") for c in e2.user("Item_Hammer").calls
+                 if c[1] != elink.CONTAINER]
+        self.assertIn("Wpn_ArrowFire_Trail_00", names)
+        self.assertNotIn("Wpn_ItemArrowFire_Shoot_00", names)
+        self.assertTrue(any("Coop_Arrow_Fire without Wpn_ItemArrowFire_Shoot_00" in s for s in said), said)
+
     def test_unknown_set_is_refused(self):
         e = elink.ELink(fixture())
         with self.assertRaises(elink.ELinkError):
@@ -384,7 +416,7 @@ class WeaponLooksTest(unittest.TestCase):
         e, said = elink.ELink(fixture()), []
         own = {lf[0] for lv in weapon_looks.AURAS.values() for lf in lv}   # (all a dump without them can show)
         self.assertEqual(weapon_looks.apply(e, static_sets=own, log=said.append, weapons=False), [])
-        self.assertEqual(len(said), len(weapon_looks.AURA_USERS))   # (the fixture has no Link user)
+        self.assertEqual(len(said), len(weapon_looks.AURA_USERS) + 1)   # (the fixture has no Link user and no arrow)
         self.assertEqual(set(weapon_looks.sets(weapons=False)), own)
 
     def test_missing_user_is_skipped(self):
@@ -392,7 +424,7 @@ class WeaponLooksTest(unittest.TestCase):
         said = []
         added = weapon_looks.apply(e, static_sets=None, log=said.append)   # (the fixture's one user: Item_Hammer)
         self.assertEqual(added, [("Item_Hammer", weapon_looks.KEY % k) for k in weapon_looks.PIECES["Item_Hammer"].kinds])
-        self.assertEqual(len(said), len(weapon_looks.PIECES) - 1 + len(weapon_looks.AURA_USERS))   # (+ Player, Player_Adult)
+        self.assertEqual(len(said), len(weapon_looks.PIECES) - 1 + len(weapon_looks.AURA_USERS) + 1)   # (+ Player, Player_Adult, the arrow again)
 
 
 # The keys the module asks for by name: each power's, and _Big where it has two sizes (from level 4).
@@ -529,7 +561,8 @@ class GameFileTest(unittest.TestCase):
         e = elink.ELink(self.data)
         added = weapon_looks.apply(e, static, log=lambda *_: None)
         self.assertEqual(len(added), sum(len(p.kinds) for p in weapon_looks.PIECES.values())
-                         + len(weapon_looks.AURAS) * len(weapon_looks.AURA_USERS))   # (weapon looks + aura keys on 2 Link users)
+                         + len(weapon_looks.AURAS) * len(weapon_looks.AURA_USERS)
+                         + len(weapon_looks.arrow_table()))   # (weapon looks + aura keys on 2 Link users + arrows)
         out = e.write()
         self.assertLess(len(out) - len(self.data), 20 * 1024)   # (A2's 14 KB for the held pieces + phase 5's things)
         e2 = elink.ELink(out)
@@ -543,7 +576,7 @@ class GameFileTest(unittest.TestCase):
             rows, trig = e2.tree(ui)
             old_rows, old_trig = e0.tree(ui)
             self.assertEqual(trig, old_trig)
-            self.assertEqual([r for r in rows if not r[0].startswith(("Coop_Look_", "Coop_Aura_"))], old_rows)
+            self.assertEqual([r for r in rows if not r[0].startswith(("Coop_Look_", "Coop_Aura_", "Coop_Arrow"))], old_rows)
             if changed[ui] in weapon_looks.AURA_USERS:
                 ours = sorted(r[0] for r in rows if r[0].startswith("Coop_Aura_") and r[1] is None)
                 self.assertEqual(ours, AURA_KEYS)
@@ -631,7 +664,7 @@ class GameFileTest(unittest.TestCase):
         grew = len(new) - len(self.data)
         self.assertEqual(table.get(key), game_table.get(key) + 2 * grew + build.PACK_SIZE_MARGIN)
         keys = (sum(len(p.kinds) for p in weapon_looks.PIECES.values()) + len(weapon_looks.AURAS) * len(weapon_looks.AURA_USERS)
-                + len(POWER_KEYS) * len(power_looks.USERS))
+                + len(POWER_KEYS) * len(power_looks.USERS) + len(weapon_looks.arrow_table()))
         self.assertLess(grew, 40 * 1024)   # (every look of ours together: 26 KB measured 2026-12-26)
         users = len(weapon_looks.PIECES) + len(weapon_looks.AURA_USERS)
         self.assertTrue(any(f"{keys} look keys on {users} users" in s for s in said), said)
