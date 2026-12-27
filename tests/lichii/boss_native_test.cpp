@@ -4902,13 +4902,15 @@ TEST_CASE("native boss: fix-kd-down-stall-0144: made ours in its old owner's stu
             return n.find(std::string("made ours in its old owner's stun ('") + stun) != std::string::npos;
         }));
     }
-    // Not a stun: the old owner's attack starts over as before (row 178).
-    {
+    // Not a stun: the old owner's attack starts over as before (row 178). Nor Twinrova's 'Fall', a move of her own.
+    for (const auto& [name, plays] : {std::pair{"Enemy_DungeonBoss_Dodongo", "Attack"},
+                                      std::pair{"Enemy_DungeonBoss_Twinrova", "Fall"}}) {
+        CAPTURE(std::string(name));
         Table t;
         t.SetOn(true, true);
         t.SetTurns(true);
-        Boss copy{kActor, kBsa, Role::copy, "Enemy_DungeonBoss_Dodongo", 2};
-        copy.animation = "Attack";
+        Boss copy{kActor, kBsa, Role::copy, name, 2};
+        copy.animation = plays;
         copy.life = 19;
         t.Publish({copy});
         CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(117, kNode), true, false));
