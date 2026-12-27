@@ -7,13 +7,17 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <optional>
+#include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "coop/protocol/codec.hpp"
 #include "coop_fairy.h"
 #include "coop_pose.h"
+#include "coop_smooth_stats.h"
 
 namespace {
 
@@ -1185,4 +1189,205 @@ TEST_CASE("navi: the nearest other player's copy from our Link, none when nobody
     CHECK(*CoopFairy::NearestOtherM() == doctest::Approx(5.0f));
     CoopFairy::SetNearestOther(std::nullopt);
     CHECK_FALSE(CoopFairy::NearestOtherM());
+}
+
+// ---------------------------------------------------------------- design-sync-all-0152 S3: Navi flies evenly
+
+namespace {
+
+// Another player's Navi flies a circle of `radius_m` round her Link, once a second, in a game at 60 a second, `away_m` from
+// us; each sample takes 15 to 25 ms to come, and they are drawn here at 60 a second, 85 ms late (the slow trips + 60).
+// `timed`: LICHII_COOP_NAVI_TIMED as shipped; false: 0. `lose`: the n-th sample sent never comes.
+struct Flight {
+    float worst_m = 0.0f;  // the longest step between two draws
+    int sent = 0, held = 0;
+    unsigned jumps = 0;  // as the 30 s smooth line counts them (S0)
+};
+constexpr float kEvenM = 6.2831853f / 60.0f;  // her even step a draw
+
+Flight Fly(bool timed, float away_m, int lose = -1, float radius_m = 1.0f) {
+    constexpr std::uint64_t kSteadyUs = 5'000'000, kServerUs = 900'000'000, kDelayUs = 85'000;
+    NaviSender sender;
+    NaviSamples samples;
+    Follower follower(Still());
+    std::vector<std::pair<std::uint64_t, proto::NaviSample>> way;  // when it comes, in order of sending
+    Flight out;
+    std::optional<CoopPuppet::Vec3> last;
+    std::size_t come = 0;
+    for (int frame = 0; frame < 6 * 60; ++frame) {
+        const std::uint64_t t = static_cast<std::uint64_t>(frame) * 1'000'000 / 60;
+        const float a = 6.2831853f * static_cast<float>(t) / 1e6f;
+        NaviSeen seen;
+        seen.present = true;
+        seen.position = {radius_m * std::cos(a), 1.0f, radius_m * std::sin(a)};
+        if (auto m = sender.Tick(seen, CoopPuppet::Vec3{0, 0, 0}, std::nullopt, t / 1000 + 1, away_m, timed)) {
+            m->player_number = 2;
+            m->time_us = sender.Stamp(kServerUs + t);
+            if (out.sent++ != lose) way.emplace_back(t + 15'000 + (out.sent * 7 % 11) * 1000, *m);
+        }
+        const std::uint64_t draw = t + 7'000;
+        const std::uint64_t now_ms = (kSteadyUs + draw) / 1000;
+        for (; come < way.size() && way[come].first <= draw; ++come) {
+            samples.Receive(way[come].second, (kSteadyUs + way[come].first) / 1000);
+        }
+        std::set<std::uint8_t> past;
+        const auto navis =
+            timed ? samples.Shown(now_ms, kServerUs + draw, [](std::uint8_t) { return kDelayUs; }, &past)
+                  : samples.Fresh(now_ms, [](std::uint8_t) { return kDelayUs / 1000; }, &past);
+        const auto drawn = follower.Follow(Puppets(2, {0, 0, 0}), now_ms, ~0u, std::nullopt, navis, {}, past);
+        if (frame < 60) {  // her first samples are on their way
+            CoopSmoothStats::Instance().Forget();
+            continue;
+        }
+        out.held += static_cast<int>(past.size());
+        const CoopPuppet::Vec3 at = drawn.targets.at(0).position;
+        if (last) {
+            out.worst_m = std::max(out.worst_m, std::hypot(at[0] - (*last)[0], at[1] - (*last)[1], at[2] - (*last)[2]));
+        }
+        last = at;
+    }
+    const auto counted = CoopSmoothStats::Instance().Take();
+    out.jumps = counted.navi_held + counted.navi_moved + counted.navi_body + counted.navi_switched;
+    return out;
+}
+
+const auto kLate100 = [](std::uint8_t) -> std::uint64_t { return 100'000; };
+
+proto::NaviSample Timed(CoopPuppet::Vec3 offset, std::uint64_t time_us) {
+    auto m = Sampled(2, offset);
+    m.time_us = time_us;
+    return m;
+}
+
+}  // namespace
+
+TEST_CASE("navi timed: 30 m away she flies evenly, no step over 1.5 x the even one (sync-all S3)") {
+    const Flight on = Fly(true, 30.0f);
+    CHECK(on.worst_m < 1.5f * kEvenM);
+    CHECK(on.sent <= 6 * 15 + 1);  // at most 15 small messages a second
+    // Off: as before, a sample every 150 ms, held at it and then a jump.
+    const Flight off = Fly(false, 30.0f);
+    CHECK(off.worst_m > 3.0f * kEvenM);
+    CHECK(off.sent <= 6 * 7 + 1);
+}
+
+TEST_CASE("navi timed: a fast flight 30 m away counts no jump in the smooth line (sync-all S3)") {
+    CHECK(Fly(true, 30.0f, -1, 2.5f).jumps == 0);  // 16 m/s
+    CHECK(Fly(false, 30.0f, -1, 2.5f).jumps > 10);  // off: one for each sample
+}
+
+TEST_CASE("navi timed: beside us and in the middle range she is even too (sync-all S3)") {
+    for (const float away : {2.0f, 15.0f, 39.0f}) {
+        CAPTURE(away);
+        CHECK(Fly(true, away).worst_m < 1.5f * kEvenM);
+    }
+}
+
+TEST_CASE("navi timed: past 40 m, and over a lost sample, the jump is eased (sync-all S3)") {
+    const Flight far_on = Fly(true, 60.0f), far_off = Fly(false, 60.0f);
+    CHECK(far_on.sent == far_off.sent);  // no more messages there
+    CHECK(far_on.held > 0);
+    CHECK(far_off.worst_m > 1.2f);
+    CHECK(far_on.worst_m < 0.5f * far_off.worst_m);
+    // One lost in the middle of the flight, 30 m away: 66 ms of her flight in one step without the easing.
+    const Flight lost = Fly(true, 30.0f, 40);
+    CHECK(lost.held > 0);
+    CHECK(lost.worst_m < 2.5f * kEvenM);
+}
+
+TEST_CASE("navi timed: her place is by the sample's own time, whatever its trip (sync-all S3)") {
+    NaviSamples k;
+    k.Receive(Timed({0, 1, 0}, 1'000'000), 5010);
+    k.Receive(Timed({1, 1, 0}, 1'100'000), 5140);  // its trip 30 ms longer
+    // Server now 1'150'000 (steady 5150), shown 100 ms late: half way.
+    CHECK(k.Shown(5150, 1'150'000, kLate100)[2].offset[0] == doctest::Approx(0.5f));
+    // Off, by arrival: 40 of the 130 ms between the two arrivals.
+    CHECK(k.Fresh(5150, [](std::uint8_t) -> std::uint64_t { return 100; })[2].offset[0] ==
+          doctest::Approx(40.0f / 130.0f));
+    // Before the oldest: the oldest. Gone after kStaleMs with none new, and when her player leaves.
+    NaviSamples one;
+    one.Receive(Timed({3, 1, 0}, 1'000'000), 5010);
+    CHECK(one.Shown(5020, 1'010'000, kLate100)[2].offset[0] == doctest::Approx(3.0f));  // a join: at once, not eased
+    CHECK(one.Shown(5010 + NaviSamples::kStaleMs, 1'600'000, kLate100).empty());
+    k.Forget(2);
+    CHECK(k.Shown(5150, 1'150'000, kLate100).empty());
+    CHECK(NaviSamples{}.Shown(5150, 1'150'000, kLate100).empty());  // solo: nobody's sample, nothing
+}
+
+TEST_CASE("navi timed: a sample that comes late or twice is dropped, on and off, and a clock set back is taken (sync-all S3)") {
+    const auto newest = [](const NaviSamples& k, std::uint64_t now_ms) { return k.Fresh(now_ms).at(2).offset[0]; };
+    NaviSamples k;
+    k.Receive(Timed({0, 1, 0}, 10'000'000), 1000);
+    k.Receive(Timed({2, 1, 0}, 10'066'000), 1066);
+    k.Receive(Timed({1, 1, 0}, 10'033'000), 1070);  // sent before the last one
+    CHECK(newest(k, 1070) == doctest::Approx(2.0f));
+    k.Receive(Timed({7, 1, 0}, 10'066'000), 1071);  // the same one again
+    CHECK(newest(k, 1071) == doctest::Approx(2.0f));
+    k.Receive(Timed({4, 1, 0}, 7'000'000), 1100);  // over kLateStampUs back: another clock
+    CHECK(newest(k, 1100) == doctest::Approx(4.0f));
+    CHECK(k.Shown(1100, 7'000'000, kLate100)[2].offset[0] == doctest::Approx(4.0f));
+    // Set back by less: at most kStaleMs lost, then taken.
+    k.Receive(Timed({5, 1, 0}, 6'500'000), 1200);
+    CHECK(newest(k, 1200) == doctest::Approx(4.0f));
+    k.Receive(Timed({6, 1, 0}, 6'900'000), 1100 + NaviSamples::kStaleMs);
+    CHECK(newest(k, 1100 + NaviSamples::kStaleMs) == doctest::Approx(6.0f));
+    // No time (0): never late, placed by when it came.
+    k.Receive(Timed({8, 1, 0}, 0), 1800);
+    k.Receive(Timed({9, 1, 0}, 0), 1900);
+    CHECK(newest(k, 1900) == doctest::Approx(9.0f));
+    CHECK(k.Shown(1950, 50'000'000, kLate100)[2].offset[0] == doctest::Approx(8.5f));
+}
+
+TEST_CASE("navi timed: put away and out again at her time, at her new place at once (sync-all S3)") {
+    NaviSamples k;
+    k.Receive(Timed({0, 1, 0}, 1'000'000), 1000);
+    CHECK(k.Shown(1100, 1'100'000, kLate100)[2].flags == proto::kNaviShown);
+    k.Receive(proto::NaviSample{2, 0, {}, {0, 0, 0, 1}, 1'050'000}, 1050);
+    CHECK(k.Shown(1160, 1'160'000, kLate100)[2].flags == 0);
+    k.Receive(Timed({2, 1, 0}, 1'200'000), 1200);
+    const auto out = k.Shown(1310, 1'310'000, kLate100)[2];
+    CHECK(out.flags == proto::kNaviShown);
+    CHECK(out.offset[0] == doctest::Approx(2.0f));
+}
+
+TEST_CASE("navi timed: two readings of one game frame are sent in order (sync-all S3)") {
+    NaviSender s;
+    CHECK(s.Stamp(1'000'000) == 1'000'000);
+    CHECK(s.Stamp(1'000'000) == 1'000'001);
+    CHECK(s.Stamp(999'997) == 1'000'002);
+    CHECK(s.Stamp(1'033'000) == 1'033'000);
+    CHECK(s.Stamp(500'000) == 500'000);  // the clock set back: as it is
+    CHECK(s.Stamp(0) == 0);              // no clock
+    CHECK(NaviSender::EveryMs(true, 30.0f, true) <= 66);
+    CHECK(NaviSender::EveryMs(true, 2.0f, true) == NaviSender::kEveryMs);
+    CHECK(NaviSender::EveryMs(false, 30.0f, true) == NaviSender::kStillEveryMs);
+    CHECK(NaviSender::EveryMs(true, 41.0f, true) == NaviSender::kFarEveryMs);
+    CHECK(NaviSender::EveryMs(true, std::nullopt, true) == NaviSender::kFarEveryMs);
+}
+
+TEST_CASE("navi: far away she is held past her newest sample and jumps when the next comes, counted so (sync-all S0)") {
+    // 30 m away: a sample every 150 ms, shown 65 ms late. She flies 12 m/s in a straight line.
+    const auto fly = [](std::uint64_t every) {
+        CoopSmoothStats::Instance().Forget();
+        NaviSamples k;
+        Follower f(Still());
+        const auto delay = [](std::uint8_t) -> std::uint64_t { return 65; };
+        std::uint64_t next = 1000;
+        for (std::uint64_t t = 1000; t < 3000; t += 16) {
+            if (t >= next) {
+                k.Receive(Sampled(2, {0.0f, 0.0f, 12.0f * static_cast<float>(t - 1000) / 1000.0f}), t);
+                next += every;
+            }
+            std::set<std::uint8_t> past;
+            const auto navis = k.Fresh(t, delay, &past);
+            f.Follow(Puppets(2, {10, 0, 5}), t, ~0u, std::nullopt, navis, {}, past);
+        }
+        return CoopSmoothStats::Instance().Take();
+    };
+    const auto sparse = fly(150);
+    CHECK(sparse.navi_held >= 10);
+    CHECK(sparse.navi_moved == 0);
+    CHECK(sparse.navi_body == 0);
+    const auto often = fly(33);
+    CHECK(often.navi_held + often.navi_moved + often.navi_body + often.navi_switched == 0);
 }
