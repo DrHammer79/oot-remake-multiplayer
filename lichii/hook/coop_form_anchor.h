@@ -982,6 +982,9 @@ public:
     // none was read or it is in the list already; `entities`: the entity bodies read.
     static std::vector<EntityOff::Body> BodiesWithControllerOf(CoopPuppet::Guest& guest, std::uint64_t actor,
                                                                 std::size_t* entities, bool* controller);
+    // carry-doors-2: an actor's sensor bodies on one of `layers` (bits: PhiveConfig LayerSensorCollection), read as above.
+    static std::vector<EntityOff::Body> SensorsOnLayers(CoopPuppet::Guest& guest, std::uint64_t actor,
+                                                        std::uint64_t layers);
     std::optional<std::int32_t> LinkState(CoopPuppet::Guest& guest) const { return StateNow(guest); }
     // design-fix-492 F1b: whether our form's main body goes on entity layer Player (addr::kFormPressesSwitches; the
     // unit test turns it on).

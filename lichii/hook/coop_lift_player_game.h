@@ -35,6 +35,10 @@ bool On();
 void ReadDoor(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t link);
 // The one set down at the door that opens now (0: none). Any thread.
 std::uint8_t DoorPartner();
+// The player whose copy must not shut the door (CoopCarryDoor::Passenger; 0: none), and how many of its sensors are off for
+// it, for the log. The calc thread.
+std::uint8_t DoorPassenger();
+void SetDoorSensorsOff(std::size_t n);
 // The game's pad: A (`a`: its bit) held back or given while a door is opened with a carried player.
 // `menu`: a menu or card has the pad: A is its own.
 std::uint64_t DoorPad(std::uint64_t buttons, std::uint64_t a, bool menu);
