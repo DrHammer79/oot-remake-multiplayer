@@ -263,3 +263,43 @@ TEST_CASE("event owner: issue 200, only the game whose event it is hides others 
   CHECK(visibility(std::string_view("spot00"), local_event_hides(true, EventWhose::ours, std::nullopt),
                    std::string_view("spot00"), 0) == Visibility::hide);
 }
+
+TEST_CASE("event owner: a door or passage is told from a boss's intro (carry-through-doors)") {
+  using coop::host::passage_event;
+  for (const char* door : {"Common_Dungeon_OpenShutterMoveToPlusZ", "Common_Dungeon_OpenShutterMoveToPlusZ_Boss",
+                           "Common_Dungeon_OpenDoorChainLockMoveToPlusZ", "Common_Dungeon_OpenDungeonDoorSingleMove",
+                           "FireTemple_OpenShutterPlusZ_FocusOnEnemy_02",
+                           "ForestTemple_OpenDoor_Room01To02"}) {
+    CAPTURE(door);
+    CHECK(passage_event(door));
+  }
+  for (const char* other : {"Get_StoneOfWater_BossAppear", "Get_StoneOfFire_AppearBoss", "Dm_SY_BancChangeGo",
+                            "DoorOfTime_OpenDoor", "InsideGanonCastle_Dungeon_ShutterOpen_06_01", ""}) {
+    CAPTURE(other);
+    CHECK_FALSE(passage_event(other));
+  }
+  coop::host::EventOwnerTracker t;
+  t.GameAsked("Common_Dungeon_OpenShutterMoveToPlusZ_Boss");
+  t.Frame(true, true);
+  CHECK(t.Passage());
+  t.Frame(true, true);
+  CHECK(t.Passage());
+  t.GameAsked("Get_StoneOfFire_AppearBoss");  // the intro, in the same run
+  t.Frame(true, true);
+  CHECK_FALSE(t.Passage());
+  t.Frame(false, false);
+  t.GameAsked("Common_Dungeon_OpenShutterMoveToPlusZ");
+  t.Frame(true, true);
+  t.Frame(false, false);
+  CHECK_FALSE(t.Passage());
+  t.Frame(true, true);  // a later run nobody named
+  CHECK_FALSE(t.Passage());
+
+  coop::host::PlayerReading r;
+  r.event_running = true;
+  r.event_passage = true;
+  namespace st = coop::protocol::status;
+  CHECK((coop::host::status_bits(0, r, false) & (st::in_cutscene | st::passage)) == (st::in_cutscene | st::passage));
+  r.event_passage = false;
+  CHECK((coop::host::status_bits(st::passage, r, false) & (st::in_cutscene | st::passage)) == st::in_cutscene);
+}

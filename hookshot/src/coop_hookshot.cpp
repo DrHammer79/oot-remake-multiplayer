@@ -110,6 +110,7 @@
 #include "coop_hallway.h"
 #include "coop_dbno_body.h"
 #include "coop_carried_pose.h"
+#include "coop_card_cover.h"
 #include "coop_dbno_game.h"
 #include "coop_ping.h"
 #include "coop_ping_game.h"
@@ -123,6 +124,7 @@
 #include "coop_rogue_screens.h"   // fix-charsel-tab-crash-2-0144: CoopTalk_00 made on demand (its Lifetime)
 #include "coop_horse_hit.h"
 #include "coop_pvp_stun_game.h"
+#include "coop_dungeon_card_game.h"
 #include "coop_enemy_forms_game.h"
 #include "coop_enemy_hp.h"
 #include "coop_form_anchor.h"
@@ -1432,7 +1434,9 @@ void NativeTags(void* ctx) {
     // noted at hos_coop_view), not by the markers the present thread placed with the renderer's last finished frame:
     // those were 1-3 frames old, a varying number, so the tags shook while our own camera moved.
     const auto markers = CoopHook::MarkersNow();
-    if (markers && !markers->items.empty()) {
+    // No tag over a result card of ours (coop_card_cover.h); the game's own Game Over: game_over below.
+    const bool card_up = CoopCardCover::Up();
+    if (markers && !markers->items.empty() && !card_up) {
         std::uint8_t self = 0;
         const auto rows = CoopHook::PlayerList();
         for (const auto& row : rows) {
@@ -1522,7 +1526,7 @@ void NativeTags(void* ctx) {
         // fresh camera.
         const char* hide = nullptr;
         if (title || !have_view) hide = CoopModLabels::kTitleOrLoad;
-        else if (CoopPauseTab::GameMenuUp()) hide = CoopModLabels::kMenu;
+        else if (CoopPauseTab::GameMenuUp() || card_up) hide = CoopModLabels::kMenu;
         else if (view.event) hide = CoopModLabels::kEvent;
         else if (game_over) hide = CoopModLabels::kGameOver;
         std::optional<CoopHook::PlacedPoints> placed;
@@ -3009,7 +3013,7 @@ bool GameOverUp(void* ctx) {
 
 // Whether the chat window must wait now (NativeTalk); the party list and enemy hearts too (PartyStep).
 bool TalkBlocked(CoopNativeUi::Game& game) {
-    if (CoopNativeUi::PlayUiDown()) return true;
+    if (CoopNativeUi::PlayUiDown() || CoopCardCover::Up()) return true;   // (a result card: the chat waits behind it)
     thread_local CoopHook::MapView view;
     if (!CoopHook::CurrentMapView(view) || view.event) return true;   // (a load, no Link; a cutscene or a talk)
     if (GameMenuCovers()) return true;
@@ -3085,6 +3089,29 @@ void NativeStep(void* ctx) {
     if (CoopRogueLevels::Step(game, now, CoopRuntime::MainBuildHex(), !CoopSave::SessionLive())) {
         static CoopOffFrame::Slot rogue_levels_heap_read;   // (made or unloaded: its screen heap line now, off the frame)
         rogue_levels_heap_read.Start([] { UiHeapLog(false); });
+    }
+    // Dungeon report card (coop_dungeon_card_game.h): after a dungeon boss, in a session.
+    if (CoopDungeonCardGame::Step(game, now, CoopRuntime::MainBuildHex(), !CoopSave::SessionLive())) {
+        static CoopOffFrame::Slot card_heap_read;
+        card_heap_read.Start([] { UiHeapLog(false); });
+    }
+    {   // Behind an open result card nothing shows, as behind the game's Game Over (coop_card_cover.h).
+        static CoopCardCover::Cover cover;
+        std::vector<std::uint64_t> cards;
+        for (const std::uint64_t s : {CoopRogueLevels::ResultScreen(), CoopDungeonCardGame::OpenScreen()}) {
+            if (s != 0) cards.push_back(s);
+        }
+        CoopCardCover::SetUp(!cards.empty());
+        const bool menu_up = CoopPauseTab::GameMenuUp();
+        cover.Step(game, cards, menu_up);
+        // (a notice already up when the card came is hidden too: its time stands still meanwhile)
+        static std::uint64_t cover_ms = now;
+        const std::uint64_t gone = now - std::exchange(cover_ms, now);
+        if (!cards.empty() && !menu_up) {
+            g_native.banner.Hold(gone);
+            g_native.feed.Hold(gone);
+        }
+        for (const auto& l : cover.TakeLines()) LOG_INFO(Core, "coop: {}", l);
     }
     if (CoopRoguePickUi::DevOn() && !CoopRogueLevels::Busy()) {   // P0: the dev pick (LICHII_COOP_ROGUE_DEV=1), no run on
         if (CoopRoguePickUi::Step(game, now, CoopRuntime::MainBuildHex(), !CoopSave::SessionLive())) {
@@ -3245,7 +3272,8 @@ void NativeStep(void* ctx) {
     // a quiet session look at nothing more)
     // P3: the game's own talk window or game over covers the typing line's corner: the box is hidden meanwhile
     // (ChatBoxHidden: T is the game's, an open box closes). Looked at only with the log on.
-    g_chat_log_cover = log_mode && (CoopNativeUi::ScreenShows(game, CoopNativeUi::kGameTalkVtable) ||
+    g_chat_log_cover = log_mode && (CoopCardCover::Up() ||
+                                    CoopNativeUi::ScreenShows(game, CoopNativeUi::kGameTalkVtable) ||
                                     CoopNativeUi::ScreenShows(game, CoopNativeUi::kGameOverVtable));
     // P3: the chat box open with the log on: its typing line bottom left ("All: hello_", "To Saria: hello_").
     std::optional<CoopChatLog::Row> typing_row;
@@ -3454,6 +3482,7 @@ void NativeStep(void* ctx) {
     }
     if (held) return;
     if (g_native.feed.Busy(now) || now < g_native.failed_ms + 1000) return;
+    if (CoopCardCover::Up()) return;   // (a result card is open: the next notice comes after it)
     // design-form-unlock-banner: a form unlocked just now (coop_form_unlock_notice.h; waited for free play), only with
     // no held line and no page up: "<the game's name> form unlocked! Hold the left stick down to swap." as an ordinary notice.
     if (const auto r = CoopFormUnlockNotice::Take()) {
@@ -3563,6 +3592,7 @@ static CoopDraw::Scene BuildScene() {
         s.chat = CoopDraw::ShownChat(CoopHook::ChatLines(), s.box.has_value());
     }
     s.markers = CoopHook::MarkersNow();   // (tags-jitter-0121: this frame's camera, as the native tags)
+    if (s.markers && CoopCardCover::Up()) s.markers->items.clear();   // (nothing of ours over a result card)
     if (s.markers && !g_tags_drawn.load()) {   // the game's balloons carry the name tags (NativeTags): none drawn
         std::erase_if(s.markers->items, [](const CoopHook::Marker& m) { return !m.self; });
     }
@@ -6478,6 +6508,13 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // x1 the ActionType mask, w2 / w3). For our downed child's receiver and (0, -1, -1) the dbno body answers the
         // list's Crawl entry (the CrawlAnchor's), so a target the game sorted before it no longer hides the game's
         // crawl offer (the do action) or the crawl's enter. Fast: one compare for every other receiver.
+        // carry-doors-2: while a door is opened with a carried player just set down, our Link's pick is the door.
+        if (const auto door = CoopLiftPlayerGame::PickDoor(
+                x[0], x[1], static_cast<std::uint32_t>(x[2]), static_cast<std::uint32_t>(x[3]),
+                [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); })) {
+            x[0] = *door;
+            return 1;
+        }
         if (x[0] == 0 || x[0] != CoopDbno::Body::TheCrawl().PickReceiver()) {
             return 0;
         }
@@ -8673,7 +8710,8 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
                 // (fix-menu-while-down-0144: menu up; owner-trial-pick-while-downed-0152: a run's pick or result card)
                 const std::uint64_t raw = b;   // (the player's own read, for the pick)
                 const std::int32_t raw_x = s[0];
-                pad = CoopDbno::OnPad(pad, CoopPauseTab::GameMenuUp(), CoopRogueLevels::PageOpen());
+                pad = CoopDbno::OnPad(pad, CoopPauseTab::GameMenuUp(),
+                                      CoopRogueLevels::PageOpen() || CoopDungeonCardGame::PageOpen());
                 if (b != 0) CoopHookshot::g_test_st_dbno = pad.buttons | (b << 32);   // (in high, out low)
                 for (int i = 0; i < 4; ++i) {
                     s[i] = pad.stick[i];
@@ -8690,10 +8728,14 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
                               CoopRoguePickUi::kPadUp == CoopPauseTab::kPadUp);
                 pad.buttons = CoopRogueLevels::OnPad(pad.buttons, s, SteadyMs(), raw, raw_x);   // P1: a run's pick (no run: as it came)
                 pad.buttons = CoopRoguePickUi::OnPad(pad.buttons, s, SteadyMs());
-                CoopPadClaims::SetCardOpen(CoopRogueLevels::PageOpen());   // (its presses never reach the swap strip)
+                pad.buttons = CoopDungeonCardGame::OnPad(pad.buttons, s, SteadyMs(), CoopPauseTab::GameMenuUp());
+                const bool card_open = CoopRogueLevels::PageOpen() || CoopDungeonCardGame::PageOpen();
+                CoopPadClaims::SetCardOpen(card_open);   // (its presses never reach the swap strip)
                 // The "Look there" ping (coop_ping_game.h): ZL and the other stick's press.
-                pad.buttons = CoopPing::OnPad(pad.buttons, CoopPauseTab::GameMenuUp() || CoopRogueLevels::PageOpen());
+                pad.buttons = CoopPing::OnPad(pad.buttons, CoopPauseTab::GameMenuUp() || card_open);
                 pad.buttons = CoopEnemyFormsGame::OnPad(pad.buttons, s, SteadyMs());
+                pad.buttons = CoopLiftPlayerGame::DoorPad(pad.buttons, CoopPauseTab::kPadA,  // carry-doors-2
+                                                          CoopPauseTab::GameMenuUp() || card_open);
                 return CoopDpad::OnPad(pad.buttons, SteadyMs());   // (the D-pad's own slots: last, on what is Link's)
             });
         // (a test's view, LICHII_COOP_TEST_STATE: the last pad that came with buttons, and what the game got of it)
