@@ -317,6 +317,7 @@ std::string FailureHelp(const std::string& reason, bool guest) {
     if (has("not version 1.1.1")) {
         return "Your game files are not version 1.1.1. Add your 1.1.1 file in Start Squadala.";
     }
+    if (has("too long a path")) return "The mods folder's path is too long. Move Squadala nearer the drive's root.";
     if (guest && !has("setting)") && !has("game file") && !has("could not be moved") && !has("could not copy") &&
         !has("could not be copied")) {
         return "This game could not make it. Restart with Start Squadala, or ask the host.";
@@ -1082,7 +1083,7 @@ void Tab::RandoLines(std::vector<Line>& out, const RandoNow& now,
         help = failed_guest ? tr(FailureHelp(st.reason, true))
                : st.kind == Kind::guest_none
                    ? tr("The host plays without a seed. There is nothing to make here.")
-                   : tr("You play the host's seed. Your own comes back when you play alone.");
+                   : tr("You play the host's seed. There is nothing to make here.");
     } else {
         help = tr(making ? std::string(kMakingWait)
                   : custom ? std::string("Your own settings. Left or Right picks a preset instead.")

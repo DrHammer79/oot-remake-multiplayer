@@ -3053,7 +3053,11 @@ void Rando::MakeWork(Plan plan, Want want, std::vector<std::pair<std::string, st
         if (!loader_.SetAll(kFolder, values, &why)) {
             ok = false;
             const std::lock_guard lock(mutex_);
-            make_failed_ = "The settings could not be saved: " + why;
+            if (loader_.HostValuesSet()) {   // (joined a host meanwhile: no failure to try again)
+                lines_.push_back("Randomizer: your own seed was not made: the host's seed counts in this game.");
+            } else {
+                make_failed_ = "The settings could not be saved: " + why;
+            }
             loader_.NoteChanged(kFolder, "");   // (Build said it is ready)
         } else if (!SeedRowsOff(loader_, plan.folder, &why) && hooks_.log) {   // (one put in by hand too: two do not work)
             hooks_.log("randomizer: another seed folder could not be switched off: " + why);
@@ -3187,7 +3191,8 @@ CoopRando::State Rando::State() const {
         if (r.on && !ours(r.name) && in.hand.empty() && !CoopMods::NameSame(r.name, folder)) in.hand = r.name;
     }
     const std::lock_guard lock(mutex_);
-    in.failed = !make_failed_.empty() ? make_failed_
+    // (a guest: only about the host's seed, never our own Generate cut off by joining)
+    in.failed = !make_failed_.empty() && !want.guest ? make_failed_
                 : in.on && !in.built && !folder.empty() && CoopMods::NameSame(last_failed_, folder) ? failed_why_
                                                                                                       : std::string();
     state_kept_ = StateFrom(in);

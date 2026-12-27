@@ -1643,6 +1643,7 @@ TEST_CASE("mods tab: the randomizer's page: a failure keeps the picks and says w
           CoopRando::NoOotrrLine("", "C:/game", {}), CoopRando::NoGameLine("C:\\dump", {}), CoopRando::NoGameLine("", {}),
           CoopRando::NoGameLine("", "C:/Squadala"),
           std::string("This OOTRR cannot make the preset full_shuffle yet. Pick another one."),
+          std::string("OOTRR could not build the seed (exit 1): the folder Squadala keeps its mods in has too long a path"),
           std::string("could not copy the other mods' size tables into C:\\Users\\x"),
           std::string("the built seed could not be moved into C:\\Users\\x: held")}) {
         CAPTURE(why);
@@ -1651,6 +1652,7 @@ TEST_CASE("mods tab: the randomizer's page: a failure keeps the picks and says w
         PageFits(p, why);
         p.Pick("Try again");
         CHECK(p.View().help.find("C:") == std::string::npos);   // (no folder of the player's PC on the page)
+        if (why.find("too long a path") != std::string::npos) CHECK(p.View().help.find("path is too long") != std::string::npos);
     }
 }
 
