@@ -6,6 +6,7 @@
 #include "coop_mods_rando_editor.h"
 #include "coop_rando.h"
 #include "coop_i18n.h"
+#include "coop_menu_tint.h"
 #include "coop_text_fit.h"
 #include "coop_pause_tab.h"
 
@@ -117,6 +118,21 @@ std::string EndsShown(const std::string& s) {
     if (at.size() <= kShownChars) return s;
     const std::size_t part = (kShownChars - 3) / 2;
     return s.substr(0, at[part]) + "..." + s.substr(at[at.size() - part]);
+}
+
+// `before` + a seed word + `after` in at most `room` letters, in the player's language: the middle of a long word is left
+// out ("Seed ABCDE...WXYZ is ready"), never the words around it.
+std::string SeedIn(const std::string& before, const std::string& seed, const std::string& after, std::size_t room) {
+    const auto fits = [&](const std::string& text) {
+        const std::string said = CoopI18n::Tr(text);
+        return CoopTextFit::Fit(said, room) == said;
+    };
+    std::string text = before + seed + after;
+    const std::vector<std::size_t> at = CharStarts(seed);
+    for (std::size_t n = std::min<std::size_t>(room, at.size() - (at.empty() ? 0 : 1)); n >= 2 && !fits(text); --n) {
+        text = before + seed.substr(0, at[n - n / 2]) + "..." + seed.substr(at[at.size() - n / 2]) + after;
+    }
+    return text;
 }
 
 Row Make(std::string name, std::string value, RowKind kind) {
@@ -267,6 +283,58 @@ std::vector<std::string> NoteLines(const std::string& text, std::size_t letters)
 namespace {
 // native-tabs P4 (D7): a setting the co-op host sets, on a guest's page (the same words as the guest's Game rules note)
 const char* const kHostSetsThis = "The host sets this";
+// The randomizer's page while its seed is made: the rows that wait for it.
+const char* const kMakingWait = "A seed is being made: wait for it, or press Cancel.";
+
+const char* const kRestartHelp = "Save first. The game restarts with your seed: then choose New Game, not an old save.";
+const char* const kRestartOffHelp = "Closes the game and starts it again without the seed. Save first.";
+
+// What each preset is, in our own words (design-rando-page-simple-0152); "" one we do not know.
+std::string PresetHelp(std::string_view id) {
+    static constexpr std::pair<std::string_view, const char*> kHelp[] = {
+        {"default", "Chests, gifts and rewards are shuffled. Keys stay in their dungeon."},
+        {"races", "For racing: open start, songs anywhere, shops and scrubs shuffled."},
+        {"easy", "A good first seed: mostly open, no boss keys, short goals."},
+        {"keysanity", "Dungeon keys can be anywhere in the world. You start with maps and compasses."},
+        {"full_shuffle", "Everything is shuffled, keys in any dungeon. Long and hard."},
+        {"open_world", "Nothing blocks your way. Ganon's bridge is open."},
+        {"open", "Forest, Kakariko, Zora, fortress and Door of Time open. No boss keys or trials."},
+        {"open_fast", "As Open areas, but free one carpenter in the fortress."},
+        {"full_open", "Every kind of item spot is shuffled, and all areas are open."},
+        {"dungeons_hard", "Dungeon doors lead to other dungeons. Enemies are 1.25x stronger. Experimental."},
+    };
+    for (const auto& [name, help] : kHelp) {
+        if (name == id) return help;
+    }
+    return {};
+}
+
+// Why a seed was not made, as one cause and one thing to do. The whole reason (it may name folders) is in the log.
+// `guest`: the host's seed, which only the host can change.
+std::string FailureHelp(const std::string& reason, bool guest) {
+    const auto has = [&](std::string_view part) { return reason.find(part) != std::string::npos; };
+    if (has("sets the randomizer up")) return "OOTRR is missing. Close the game and start it with Start Squadala.";
+    if (has("not version 1.1.1")) {
+        return "Your game files are not version 1.1.1. Add your 1.1.1 file in Start Squadala.";
+    }
+    if (guest && !has("setting)") && !has("game file") && !has("could not be moved") && !has("could not copy") &&
+        !has("could not be copied")) {
+        return "This game could not make it. Restart with Start Squadala, or ask the host.";
+    }
+    if (has("Silver Rupee")) {
+        return "OOTRR cannot build Silver Rupee shuffle yet. Turn it off in Settings, or pick a preset.";
+    }
+    if (has("(the OOTRR program setting)")) return "OOTRR is not where Advanced says. Empty OOTRR program there.";
+    if (has("(the Game folder setting)")) return "No game files where Advanced says. Empty Game folder there.";
+    if (has("game file (the .nup") || has("the game's files (romfs")) {
+        return "Your game files were not found. Add your 1.1.1 file in Start Squadala.";
+    }
+    if (has("could not be moved") || has("could not copy") || has("could not be copied")) {
+        return "The seed could not be saved. Close programs that use the mods folder, then try again.";
+    }
+    if (has("OOTRR could not")) return "OOTRR could not make this seed. Try again, or pick another preset.";
+    return reason;
+}
 
 // Does the text fit the help box whole (no cut, no "...")? A fifth line would show as a cut.
 bool FitsHelp(const std::string& text) {
@@ -355,10 +423,13 @@ void Tab::Say(std::string line) {
 
 void Tab::Poll() {
     if (src_.loader == nullptr) return;
+    FollowMake();
     std::string said;
     for (const std::string& line : src_.loader->PollEdits()) said += (said.empty() ? "" : "\n") + line;
     if (!said.empty()) Say(std::move(said));
-    if (editor_.open()) {  // (OOTRR's answers: the schema, a decode, Apply's string)
+    if (editor_hidden_) {
+        PollCopy();
+    } else if (editor_.open()) {  // (OOTRR's answers: the schema, a decode, the picked settings' string)
         editor_.Poll();
         FollowEditor();
     }
@@ -381,8 +452,7 @@ const std::string* Tab::PendingFor(const CoopMods::SettingRow& s) const {
 
 void Tab::Hide() {
     DropPending();
-    editor_.Close();   // (design 4.2: the draft is dropped when the tab is left or the menu closes)
-    editor_was_open_ = false;
+    CloseEditor();   // (design 4.2: its changes are dropped when the tab is left or the menu closes; the page's picks stay)
     asking_ = false;
     typing_ = false;
     typed_.clear();
@@ -407,8 +477,10 @@ std::vector<Tab::Line> Tab::Lines() const {
         Line title;
         title.row = Make("Reset the game?", "", RowKind::kHeading);
         out.push_back(title);
-        const std::string help = "Closes the game, lets Squadala bring it up to date with your mods and randomizer, and "
-                                 "starts it again. Save first.";
+        const std::string help = mod_.empty()
+            ? "Closes the game, lets Squadala bring it up to date with your mods and randomizer, and starts it again. Save "
+              "first."
+            : Rando().on ? kRestartHelp : kRestartOffHelp;   // (the randomizer's page: its Restart the game)
         Line no;
         no.row = Make("No, stay", "", RowKind::kAction);
         no.act = Act::kNo;
@@ -421,7 +493,7 @@ std::vector<Tab::Line> Tab::Lines() const {
         out.push_back(yes);
         return out;
     }
-    if (editor_.open() && !mod_.empty()) {   // design-rando-settings-menu-0143 phase 2: the Customize settings pages
+    if (EditorShown() && !mod_.empty()) {   // design-rando-settings-menu-0143 phase 2: the Customize settings pages
         for (RandoEditor::Line& e : editor_.Lines()) {
             if (e.row.kind == RowKind::kNote) {   // (a long note is broken into the rows a note is)
                 for (const std::string& line : NoteLines(e.row.name)) note(line, e.row.own_name);
@@ -530,11 +602,17 @@ std::vector<Tab::Line> Tab::Lines() const {
             by += CoopI18n::Tr(", version") + " " + m.version;
         }
     }
-    // fix-mods-rando-page-fit-0141: the randomizer's status ("seed ... is built now") is no note row above the page
-    // (with it, About and the six settings the page was 8 rows, past the sheet's 7): it is the first line of the help of
-    // its switch row, "Randomizer", below (a guest's: after "The host sets this").
-    std::string rando_status;
-    if (m.id == CoopRando::kId && src_.rando) rando_status = src_.rando();
+    if (m.id == CoopRando::kId) {   // its own pages (design-rando-page-simple-0152)
+        const RandoNow now = Rando();
+        const std::vector<CoopMods::SettingRow> rando = src_.loader->Settings(mod_);
+        if (advanced_) {
+            const std::string text = AboutText(m, kit);
+            AdvancedLines(out, now, rando, by.empty() ? text : text.empty() ? by : by + "\n" + text);
+        } else {
+            RandoLines(out, now, rando);
+        }
+        return out;
+    }
     // owner6 (2026-12-09, "buttons that don't do anything"): an About of one page is no row (A on it did nothing);
     // its text is the help of the page's rows with none of their own, and goes before the On row's.
     std::string about_once;
@@ -570,8 +648,6 @@ std::vector<Tab::Line> Tab::Lines() const {
     // (native-tabs P4: no "Settings" heading row: it took one of the sheet's 7 slots and named nothing to pick; the
     // settings follow the On row, as on co-op's own pages)
     const std::vector<CoopMods::SettingRow> settings = src_.loader->Settings(mod_);
-    // (r3 R2-1: a valid settings string is set: the Settings row reads "Custom", its browse starts from there)
-    const bool rando_custom = m.id == CoopRando::kId && HasSettingsString(settings);
     for (const CoopMods::SettingRow& s : settings) {
         Line l;
         l.act = Act::kSetting;
@@ -596,10 +672,6 @@ std::vector<Tab::Line> Tab::Lines() const {
             l.row = Make(caption, shown, RowKind::kChoice);
             l.row.left = at > 0;
             l.row.right = at + 1 < s.setting.choices.size();
-            if (rando_custom && s.setting.key == "preset" && pending == nullptr) {
-                l.row.value = "Custom";   // (a line of ours: looked up as the row's other words)
-                l.row.left = l.row.right = !s.setting.choices.empty();
-            }
             break;
         }
         case CoopMods::SettingType::Number: {
@@ -633,43 +705,12 @@ std::vector<Tab::Line> Tab::Lines() const {
                 l.own_help = true;
             }
         }
-        if (m.id == CoopRando::kId && s.setting.key == "settings" && src_.rando_settings && pending == nullptr) {
-            // design-rando-settings-menu-0143 phase 1: a pasted string's help says what it changes, in OOTRR's own
-            // English words (Q2: shown as OOTRR words them in every language), then the row's own help.
-            if (const std::string valid = CoopRando::SettingsString(s.value); !valid.empty()) {
-                if (const std::string words = src_.rando_settings(valid); !words.empty()) {
-                    // (whole: the help box pages it)
-                    l.help = words + (words.back() == '.' ? " " : ". ") + (l.own_help ? l.help : CoopI18n::Tr(l.help));
-                    l.own_help = true;
-                }
-            }
-        }
         if (pending != nullptr) {
             // (row 359: A sets it; the line is already in the player's language, shown as it is)
             l.help = CoopI18n::Tr("Press again to confirm");
             l.own_help = true;
-        } else if (!rando_status.empty() && s.setting.key == "on") {
-            // (the randomizer's status, a line of the table by itself: "Randomizer: {}"; a guest's row says first
-            // that the host sets it)
-            const std::string own = l.own_help ? l.help : CoopI18n::Tr(l.help);
-            const std::string status = CoopI18n::Tr("Randomizer: " + rando_status);
-            l.help = own.empty() ? status : s.locked ? own + "\n" + status : status + "\n" + own;
-            l.own_help = true;
         }
-        const bool customize_after = m.id == CoopRando::kId && s.setting.key == "preset" && static_cast<bool>(src_.rando_tool);
         out.push_back(std::move(l));
-        if (customize_after) {
-            // design-rando-settings-menu-0143 phase 2: every setting of OOTRR's website, on its pages (4.2); its value
-            // what the settings are now ("Default", a preset's name, "3 changed"). A guest's opens read only (phase 3).
-            Line c;
-            c.act = Act::kCustomize;
-            c.name = "customize";
-            c.row = Make("Customize settings", CustomizeValue(settings), RowKind::kAction);
-            c.row.own_value = true;
-            c.help = s.locked ? std::string(kHostSetsThis) + ": A shows the host's settings."
-                              : "Every setting of OOTRR's website, page by page. Apply there builds a seed with them.";
-            out.push_back(std::move(c));
-        }
     }
     if (!about_once.empty()) {
         bool taken = false;
@@ -700,7 +741,7 @@ std::vector<Tab::Line> Tab::Lines() const {
 }
 
 bool Tab::Selectable(const Line& l) {
-    return l.row.kind != RowKind::kHeading && l.row.kind != RowKind::kNote;
+    return l.act != Act::kStatus && l.row.kind != RowKind::kHeading && l.row.kind != RowKind::kNote;
 }
 
 namespace {
@@ -724,7 +765,11 @@ std::size_t Tab::Resolve(const std::vector<Line>& lines) const {
     if (picked_known_) {
         for (std::size_t i = 0; i < lines.size(); ++i) {
             const Line& l = lines[i];
-            if (Selectable(l) && l.act == picked_act_ && l.name == picked_name_ && l.row.name == picked_caption_) return i;
+            // (the randomizer's main button stays the one picked while its word changes with the state)
+            if (Selectable(l) && l.act == picked_act_ && l.name == picked_name_ &&
+                (l.act == Act::kMain || l.row.name == picked_caption_)) {
+                return i;
+            }
         }
     }
     return NearestPickable(lines, selected_, &Tab::Selectable);
@@ -768,6 +813,11 @@ void Tab::Change(const Line& l, int step) {
         // native-tabs P4 (D4, N10): an On/Off box flips on Left and on Right alike (both ways always work)
         if (l.row.kind != RowKind::kToggle) break;
         if (!l.key.empty()) {   // (the randomizer's row: its own switch setting)
+            // (no seed to switch on: its page, where one is made; nothing is set)
+            if (l.mod == CoopRando::kFolder && !l.row.on && !l.row.fixed && !Rando().state.built) {
+                Decide(l);
+                return;
+            }
             FlipSetting(l.mod, l.key, l.row.on);
             return;
         }
@@ -781,6 +831,13 @@ void Tab::Change(const Line& l, int step) {
     case Act::kEdit:
         editor_.Change(l.name, step);
         FollowEditor();
+        return;
+    case Act::kDraft:   // (the text rows ask for a Paste: Press, Click)
+        if (l.row.fixed) {
+            Say(Blocked(l));
+        } else if (l.name == "preset") {
+            StepPreset(step, false);
+        }
         return;
     case Act::kSetting: {
         const std::string mod = l.mod.empty() ? mod_ : l.mod;   // (Enemy forms' row on the list: its own mod)
@@ -797,14 +854,8 @@ void Tab::Change(const Line& l, int step) {
             const std::string* pending = PendingFor(s);
             const std::string from = pending != nullptr ? *pending : s.value;
             std::string value = from;
-            // (r3 R2-1: the randomizer's Settings row on "Custom": the first press shows the stored preset, kept as the
-            // browsed value, so A on it leaves Custom for the saved preset)
-            const bool custom = browse && s.setting.key == "preset" && mod == CoopRando::kFolder &&
-                                HasSettingsString(loader.Settings(mod));
             if (s.setting.type == CoopMods::SettingType::Toggle) {
                 value = l.row.on ? "0" : "1";   // (native-tabs P4, D4: Left and Right both flip it)
-            } else if (custom && pending == nullptr) {
-                value = s.value;
             } else if (s.setting.type == CoopMods::SettingType::Choice) {
                 const auto& c = s.setting.choices;
                 auto at = std::find_if(c.begin(), c.end(), [&](const auto& p) { return p.first == from; });
@@ -819,7 +870,7 @@ void Tab::Change(const Line& l, int step) {
                 break;
             }
             if (browse) {
-                if (value == s.value && !custom) {
+                if (value == s.value) {
                     DropPending();   // back on the value set: nothing to confirm
                 } else {
                     pending_mod_ = mod, pending_key_ = l.name, pending_value_ = value, pending_base_ = s.value;
@@ -841,11 +892,7 @@ void Tab::Decide(const Line& l) {
     switch (l.act) {
     case Act::kMod:
         list_selected_ = selected_;
-        mod_ = l.name;
-        about_page_ = 0;
-        selected_ = 0;
-        picked_known_ = false;   // (row 355 (d): the page's first row that can be picked)
-        Clamp();
+        OpenPage(l.name);
         return;
     case Act::kOn:
         Change(l, l.row.on ? -1 : 1);
@@ -867,7 +914,39 @@ void Tab::Decide(const Line& l) {
         Answer(true);
         return;
     case Act::kCustomize:
-        OpenEditor();
+        if (l.row.fixed) {
+            Say(Blocked(l));
+        } else {
+            OpenEditor();
+            FollowEditor();
+        }
+        return;
+    case Act::kDraft:
+        if (l.row.fixed) {
+            Say(Blocked(l));
+        } else if (l.name == "preset") {
+            StepPreset(1, true);
+        } else {
+            typed_ = TextOf(l);
+            typing_ = true;
+        }
+        return;
+    case Act::kMain:
+        if (l.row.fixed) {
+            Say("This seed cannot be stopped now. It is ready soon.");
+        } else {
+            PressMain();
+        }
+        return;
+    case Act::kAdvanced:
+        if (l.row.fixed) {
+            Say(Blocked(l));
+        } else {
+            ShowAdvanced(true);
+        }
+        return;
+    case Act::kCopyString:
+        CopyString();
         return;
     case Act::kEdit:
         editor_.Decide(l.name);
@@ -881,27 +960,18 @@ void Tab::Decide(const Line& l) {
         if (l.row.kind == RowKind::kToggle) {
             Change(l, l.row.on ? -1 : 1);
         } else if (!pending_key_.empty() && pending_mod_ == mod_ && pending_key_ == l.name) {
-            // Row 359: the browsed value is set now (the one Set: the randomizer builds and shares only this one).
+            // Row 359: the browsed value is set now (the one Set).
             for (const CoopMods::SettingRow& s : src_.loader->Settings(mod_)) {
                 if (const std::string* pending = PendingFor(s)) {
                     const std::string value = *pending;
                     DropPending();
-                    // (r2 F5: a preset picked over a settings string: the preset FIRST (the string still wins, so this
-                    // Set plans no build), THEN the string cleared: the one change, one build of the preset)
-                    const bool clear = l.name == "preset" && mod_ == CoopRando::kFolder &&
-                                       HasSettingsString(src_.loader->Settings(mod_));
-                    if (!src_.loader->Set(mod_, l.name, value, &problem) ||
-                        (clear && !src_.loader->Set(mod_, "settings", "", &problem))) {
-                        Say(problem);
-                    }
+                    if (!src_.loader->Set(mod_, l.name, value, &problem)) Say(problem);
                     return;
                 }
             }
             DropPending();   // (its stored value changed meanwhile: nothing set)
         } else if (l.row.kind == RowKind::kAction) {  // text: type it
-            for (const CoopMods::SettingRow& s : src_.loader->Settings(mod_)) {
-                if (s.setting.key == l.name) typed_ = s.value;
-            }
+            typed_ = TextOf(l);
             typing_ = true;
         } else {
             Change(l, 1);
@@ -912,26 +982,255 @@ void Tab::Decide(const Line& l) {
     }
 }
 
-bool Tab::HasSettingsString(const std::vector<CoopMods::SettingRow>& settings) {
-    for (const CoopMods::SettingRow& s : settings) {
-        if (s.setting.key == "settings") return !CoopRando::SettingsString(s.value).empty();
+Tab::RandoNow Tab::Rando() const {
+    RandoNow now;
+    if (src_.loader == nullptr) return now;
+    CoopRando::Draft stored;
+    std::string host_seed;
+    for (const CoopMods::SettingRow& s : src_.loader->Settings(CoopRando::kFolder)) {
+        const std::string& key = s.setting.key;
+        if (key == "on") now.on = s.value == "1";
+        if (key == "seed") host_seed = s.value;
+        if (key == "settings") stored.settings = CoopRando::SettingsString(s.value);
+        if (key == "preset") {
+            stored.preset = s.value;
+            for (const auto& [id, name] : s.setting.choices) now.offered.emplace_back(id, name.empty() ? id : name);
+        }
+        if (s.locked && (key == "on" || key == "seed" || key == "preset" || key == "settings")) now.guest = true;
     }
-    return false;
+    using Kind = CoopRando::State::Kind;
+    if (src_.rando_state) now.state = src_.rando_state();
+    Kind& kind = now.state.kind;
+    if (kind == Kind::guest || kind == Kind::guest_none) now.guest = true;
+    if (now.guest && kind != Kind::making && kind != Kind::guest && kind != Kind::guest_none) {
+        kind = now.on && !host_seed.empty() ? Kind::guest : Kind::guest_none;   // (the rows were locked just now)
+        now.state.seed = CoopRando::SeedWord(host_seed);
+        now.state.reason.clear();
+    }
+    now.picks = draft_ && !now.guest ? *draft_ : stored;
+    now.changed = now.picks.preset != stored.preset || now.picks.settings != stored.settings || !now.picks.seed.empty();
+    if (now.guest) {
+        now.main = Main::kNone;
+    } else if (kind == Kind::making) {
+        now.main = Main::kCancel;
+    } else if (kind == Kind::failed) {
+        now.main = Main::kRetry;
+    } else if ((kind == Kind::ready || kind == Kind::turning_off) && !now.changed && restart_) {
+        now.main = Main::kRestart;
+    } else {
+        now.main = Main::kGenerate;
+    }
+    return now;
 }
 
-std::string Tab::CustomizeValue(const std::vector<CoopMods::SettingRow>& settings) const {
-    std::string string, preset;
-    for (const CoopMods::SettingRow& s : settings) {
-        if (s.setting.key == "settings") string = CoopRando::SettingsString(s.value);
-        if (s.setting.key != "preset") continue;
-        preset = s.value;
-        for (const auto& [id, name] : s.setting.choices) {
-            if (id == s.value) preset = name.empty() ? id : name;
+void Tab::RandoLines(std::vector<Line>& out, const RandoNow& now,
+                     const std::vector<CoopMods::SettingRow>& settings) const {
+    using Kind = CoopRando::State::Kind;
+    const CoopRando::State& st = now.state;
+    const auto with_seed = [&](const char* before, const char* after) {
+        return SeedIn(before, st.seed, after, CoopPauseTab::kListNameChars);
+    };
+    const bool making = st.kind == Kind::making;
+    const bool failed_guest = now.guest && !making && !st.reason.empty();
+    const auto tr = [](const std::string& s) { return CoopI18n::Tr(s); };
+    // Every help here is put together from whole lines of the table, already in the player's language.
+    const auto add = [&](Act act, std::string name, Row row, std::string help) {
+        Line l;
+        l.act = act;
+        l.name = std::move(name);
+        l.row = std::move(row);
+        l.help = std::move(help);
+        l.own_help = true;
+        out.push_back(std::move(l));
+        return &out.back();
+    };
+
+    // 1. Where it stands, and what to do next
+    std::string left, right;
+    switch (st.kind) {
+    case Kind::none: left = "No seed yet", right = "Pick, then generate"; break;
+    case Kind::making:
+        left = with_seed("Making seed ", "");
+        right = st.step <= 0 ? "Checking presets, " + std::to_string(st.seconds) + " s"
+                             : "Step " + std::to_string(st.step) + " of 3, " + std::to_string(st.seconds) + " s";
+        break;
+    case Kind::ready: left = with_seed("Seed ", " is ready"), right = "Restart, then New Game"; break;
+    case Kind::playing: left = with_seed("Playing seed ", ""), right = "Use its own save"; break;
+    case Kind::off: left = with_seed("Seed ", " is off"), right = "Turn on to play it"; break;
+    case Kind::turning_off: left = "Randomizer turns off", right = "Restart the game"; break;
+    case Kind::failed: left = "Seed was not made", right = "See why, try again"; break;
+    case Kind::guest: left = with_seed("Host's seed ", ""), right = failed_guest ? "Not made here" : "Nothing to do"; break;
+    case Kind::guest_none: left = "Host plays without it", right = "Nothing to do"; break;
+    case Kind::hand: left = "Playing your own seed", right = "Mods tab turns it off"; break;
+    }
+    Line* status = add(Act::kStatus, "status", Make(std::move(left), std::move(right), RowKind::kAction), {});
+    status->row.fixed = true;
+    status->row.tint = CoopMenuTint::kGold;
+
+    // 2. Preset
+    const CoopRando::Draft picks = !making ? now.picks
+                                   : CoopRando::IsSettingsString(st.preset) ? CoopRando::Draft{now.picks.preset, st.preset, {}}
+                                                                            : CoopRando::Draft{st.preset, {}, {}};
+    const bool custom = !picks.settings.empty();
+    std::size_t at = 0;
+    std::string shown = picks.preset;
+    for (std::size_t i = 0; i < now.offered.size(); ++i) {
+        if (now.offered[i].first == picks.preset) at = i, shown = now.offered[i].second;
+    }
+    std::string help;
+    if (now.guest) {
+        help = failed_guest ? tr(FailureHelp(st.reason, true))
+               : st.kind == Kind::guest_none
+                   ? tr("The host plays without a seed. There is nothing to make here.")
+                   : tr("You play the host's seed. Your own comes back when you play alone.");
+    } else {
+        help = tr(making ? std::string(kMakingWait)
+                  : custom ? std::string("Your own settings. Left or Right picks a preset instead.")
+                           : PresetHelp(picks.preset));
+    }
+    Line* preset = add(Act::kDraft, "preset", Make("Preset", custom ? "Custom" : shown, RowKind::kChoice), help);
+    preset->row.fixed = now.guest || making;
+    preset->row.left = !preset->row.fixed && (custom || at > 0);
+    preset->row.right = !preset->row.fixed && (custom || at + 1 < now.offered.size());
+
+    // 3. Settings: every setting of OOTRR's, over the preset
+    help = tr(now.guest ? "The host sets this: A shows the host's settings."
+              : making  ? kMakingWait
+                        : "Every setting of OOTRR's website, page by page.");
+    if (!src_.rando_tool) help = tr("Needs the kit's OOTRR.");
+    if (custom && !making && src_.rando_settings) {   // (what a string changes, in OOTRR's own English words: Q2)
+        if (const std::string words = src_.rando_settings(picks.settings); !words.empty()) help = words + "\n" + help;
+    }
+    Line* custom_row = add(Act::kCustomize, "customize",
+                           Make("Settings", now.guest ? tr("View") : tr(SettingsValue(picks)), RowKind::kAction), help);
+    custom_row->row.own_value = true;
+    custom_row->row.fixed = making || !src_.rando_tool;
+
+    if (!now.guest) {
+        // 4. Seed
+        const std::string seed = !making && picks.seed.empty() ? tr("(random)") : SeedIn("", making ? st.seed : picks.seed, "", 16);
+        Line* s = add(Act::kDraft, "seed", Make("Seed", seed, RowKind::kAction),
+                      tr(making ? kMakingWait
+                                : "Letters and digits. Empty: a random one. Same word and settings: same world."));
+        s->row.own_value = true;
+        s->row.fixed = making;
+
+        // 5. The main button
+        switch (now.main) {
+        case Main::kCancel: {
+            const char* what = !st.can_cancel ? "This seed cannot be stopped now. It is ready soon."
+                               : st.step <= 0 ? "OOTRR's presets are checked first, once for each new OOTRR. Keep the game open."
+                               : st.step == 1 ? "The items are being placed. You can keep playing; keep the game open."
+                               : st.step == 2 ? "The game files are being made. You can keep playing; keep the game open."
+                                              : "The seed is almost ready. Keep the game open.";
+            add(Act::kMain, "main", Make("Cancel", "Stop making it", RowKind::kAction), tr(what))->row.fixed = !st.can_cancel;
+            break;
+        }
+        case Main::kRestart:
+            add(Act::kMain, "main", Make("Restart the game", "Asks first", RowKind::kAction),
+                tr(now.on ? kRestartHelp : kRestartOffHelp));
+            break;
+        case Main::kRetry: {
+            help = tr(FailureHelp(st.reason, false));
+            if (const std::string both = help + "\n" + tr("Nothing else was changed."); FitsHelp(both)) help = both;
+            add(Act::kMain, "main", Make("Try again", "About a minute", RowKind::kAction), help);
+            break;
+        }
+        case Main::kGenerate:
+        case Main::kNone:
+            // (one help box: in co-op what everyone has to do goes before the seed made earlier)
+            if (src_.coop_on && src_.coop_on()) {
+                help = tr("Makes a new seed.") + " " + tr("In co-op every player restarts for it.");
+            } else if (st.built && !st.seed.empty() && st.kind != Kind::hand) {
+                help = tr("Makes a new seed. " + SeedIn("", st.seed, "", 12) + " stays until the new one is ready.");
+            } else {
+                help = tr("Makes a new seed from these picks. You can keep playing.");
+            }
+            add(Act::kMain, "main", Make("Generate seed", "About a minute", RowKind::kAction), help);
+            break;
+        }
+
+        // 6. Its switch, once there is a seed to switch (or one that is on and could not be made)
+        if (!making && (st.built || now.on)) {
+            for (const CoopMods::SettingRow& r : settings) {
+                if (r.setting.key != "on") continue;
+                Line* sw = add(Act::kSetting, "on", Make("Randomizer", "", RowKind::kToggle),
+                               tr(r.setting.help) + " " + tr("Counts after a restart."));
+                sw->row.on = now.on;
+            }
         }
     }
-    if (string.empty()) return preset;   // (a preset: its name, "Default" too)
+
+    // 7. Advanced
+    add(Act::kAdvanced, "advanced", Make("Advanced", "", RowKind::kAction),
+        tr(making ? kMakingWait : "Settings strings, other game files or another OOTRR, and what this is."))
+        ->row.fixed = making;
+}
+
+void Tab::AdvancedLines(std::vector<Line>& out, const RandoNow& now, const std::vector<CoopMods::SettingRow>& settings,
+                        const std::string& about) const {
+    const auto tr = [](const std::string& s) { return CoopI18n::Tr(s); };
+    const bool making = now.state.kind == CoopRando::State::Kind::making;
+    {
+        Line l;
+        l.act = Act::kDraft;
+        l.name = "settings";
+        l.row = Make("Import settings string", now.picks.settings.empty() ? tr("(empty)") : EndsShown(now.picks.settings),
+                     RowKind::kAction);
+        l.row.own_value = true;
+        l.row.fixed = now.guest || making;
+        l.help = tr(now.guest ? kHostSetsThis
+                    : making  ? kMakingWait
+                              : "A string from OOTRR's page (OOTRR1-...). It replaces the preset and Settings.");
+        l.own_help = true;
+        out.push_back(std::move(l));
+    }
+    {
+        Line l;
+        l.act = Act::kCopyString;
+        l.name = "copy";
+        l.row = Make("Copy settings string", "", RowKind::kAction);
+        l.help = "Puts these settings on the clipboard as OOTRR's string, for its website or a friend.";
+        out.push_back(std::move(l));
+    }
+    for (const CoopMods::SettingRow& s : settings) {   // (this PC's own: never the host's)
+        if (s.setting.key != "game_folder" && s.setting.key != "ootrr") continue;
+        Line l;
+        l.act = Act::kSetting;
+        l.name = s.setting.key;
+        l.row = Make(s.setting.name.empty() ? s.setting.key : s.setting.name,
+                     s.value.empty() ? tr("(empty)") : EndsShown(s.value), RowKind::kAction);
+        l.row.own_value = true;
+        l.row.fixed = s.locked;
+        l.help = s.setting.help;
+        out.push_back(std::move(l));
+    }
+    const std::vector<std::string>& pages = AboutPages(about);
+    if (pages.empty()) return;
+    if (pages.size() == 1) {   // (a row whose A turns no page does nothing: owner6)
+        for (const std::string& line : NoteLines(about)) {
+            Line n;
+            n.act = Act::kNote;
+            n.row = Make(line, "", RowKind::kNote);
+            n.row.own_name = true;
+            out.push_back(std::move(n));
+        }
+        return;
+    }
+    const std::size_t at = std::min(about_page_, pages.size() - 1);
+    Line a;
+    a.act = Act::kAbout;
+    a.row = Make("About", std::to_string(at + 1) + "/" + std::to_string(pages.size()), RowKind::kAction);
+    a.help = pages[at];
+    a.own_help = true;
+    a.pages = pages.size();
+    out.push_back(std::move(a));
+}
+
+std::string Tab::SettingsValue(const CoopRando::Draft& picks) const {
+    if (picks.settings.empty()) return "As the preset";
     // (a string: its words from OOTRR's decode, "Custom: 3 changed: ..." -> "3 changed"; a preset's name; "Default")
-    std::string words = src_.rando_settings ? src_.rando_settings(string) : std::string();
+    std::string words = src_.rando_settings ? src_.rando_settings(picks.settings) : std::string();
     if (const std::size_t at = words.find(". OOTRR:"); at != std::string::npos) words.resize(at);
     if (words.rfind("Custom: ", 0) == 0) {
         words = words.substr(8);
@@ -939,30 +1238,177 @@ std::string Tab::CustomizeValue(const std::vector<CoopMods::SettingRow>& setting
         return words;
     }
     // (a preset's name or "Default" is short; OOTRR's reason it could not read the string is not: then "Custom")
-    return words.empty() || words.size() > 32 || words.find("OOTRR") != std::string::npos ? "Custom" : words;
+    return words.empty() || words.size() > 30 || words.find("OOTRR") != std::string::npos ? "Custom" : words;
+}
+
+std::string Tab::Blocked(const Line& l) const {
+    if (mod_ != CoopRando::kFolder || l.act == Act::kSetting) return kHostSetsThis;
+    if (l.act == Act::kCustomize && !src_.rando_tool) return "Needs the kit's OOTRR.";
+    return Rando().guest ? kHostSetsThis : kMakingWait;
+}
+
+void Tab::StepPreset(int step, bool wrap) {
+    const RandoNow now = Rando();
+    if (now.offered.empty()) return;
+    CoopRando::Draft next = now.picks;
+    const auto n = static_cast<std::ptrdiff_t>(now.offered.size());
+    std::ptrdiff_t at = -1;
+    for (std::ptrdiff_t i = 0; i < n; ++i) {
+        if (now.offered[static_cast<std::size_t>(i)].first == next.preset) at = i;
+    }
+    if (at < 0) {
+        at = 0;
+    } else if (next.settings.empty()) {   // (from Custom the first press shows the preset it was before)
+        at += step;
+        if (wrap) at = (at + n) % n;
+        if (at < 0 || at >= n) return;
+    }
+    next.preset = now.offered[static_cast<std::size_t>(at)].first;
+    next.settings.clear();
+    draft_ = std::move(next);
+}
+
+void Tab::PressMain() {
+    const RandoNow now = Rando();
+    switch (now.main) {
+    case Main::kNone: return;
+    case Main::kRestart:   // (as Reset game: asks first, No, stay under the cursor)
+        asking_ = true;
+        selected_ = 1;
+        picked_known_ = false;
+        Clamp();
+        return;
+    case Main::kCancel:
+        if (src_.rando_cancel && src_.rando_cancel()) {
+            cancelled_ = true;
+            Say("Stopping...");
+        }
+        return;
+    case Main::kGenerate:
+    case Main::kRetry: {
+        std::string why;
+        if (!src_.rando_make) return;
+        if (!src_.rando_make(now.picks, &why)) {
+            Say(why);
+            return;
+        }
+        draft_ = now.picks;   // (kept for Try again)
+        making_ = true;
+        cancelled_ = false;
+        return;
+    }
+    }
+}
+
+void Tab::FollowMake() {
+    if (!making_ || !src_.rando_state) return;
+    const CoopRando::State::Kind kind = src_.rando_state().kind;
+    if (kind == CoopRando::State::Kind::making) return;
+    making_ = false;
+    if (std::exchange(cancelled_, false)) {   // (Cancel was in time: nothing was stored)
+        Say("Stopped. Nothing was changed.");
+    } else if (kind != CoopRando::State::Kind::failed) {
+        draft_.reset();   // (stored now; the next seed is a new world: Seed is empty again)
+    }
+}
+
+std::string Tab::TextOf(const Line& l) const {
+    if (l.act == Act::kDraft) {
+        const CoopRando::Draft picks = Rando().picks;
+        return l.name == "seed" ? picks.seed : picks.settings;
+    }
+    for (const CoopMods::SettingRow& s : src_.loader->Settings(mod_)) {
+        if (s.setting.key == l.name) return s.value;
+    }
+    return {};
+}
+
+bool Tab::StoreText(const Line& l, const std::string& text, std::string* problem) {
+    if (l.act != Act::kDraft) return src_.loader->Set(mod_, l.name, text, problem);
+    CoopRando::Draft next = Rando().picks;
+    if (l.name == "seed") {
+        const std::size_t first = text.find_first_not_of(' ');
+        next.seed = first == std::string::npos ? std::string() : text.substr(first, text.find_last_not_of(' ') - first + 1);
+    } else {
+        next.settings = CoopRando::SettingsString(text);   // (Refused let it through: valid or empty)
+    }
+    draft_ = std::move(next);
+    return true;
+}
+
+void Tab::OpenPage(const std::string& mod) {
+    mod_ = mod;
+    about_page_ = 0;
+    selected_ = 0;
+    picked_known_ = false;   // (row 355 (d): the page's first row that can be picked)
+    advanced_ = false;
+    // The randomizer's page opens on what is stored; a seed being made here, or one that failed, keeps its picks.
+    if (mod == CoopRando::kFolder && !making_ && Rando().state.kind != CoopRando::State::Kind::failed) draft_.reset();
+    Clamp();
+}
+
+void Tab::ShowAdvanced(bool on) {
+    advanced_ = on;
+    about_page_ = 0;
+    selected_ = 0;
+    picked_known_ = false;
+    if (!on) {   // (back on its row)
+        const std::vector<Line> lines = Lines();
+        for (std::size_t i = 0; i < lines.size(); ++i) {
+            if (lines[i].act == Act::kAdvanced) selected_ = i;
+        }
+    }
+    Clamp();
+}
+
+void Tab::CopyString() {
+    const CoopRando::Draft picks = Rando().picks;
+    const std::string known = picks.settings.empty() ? CoopRando::OwnPresetString(picks.preset) : picks.settings;
+    if (!known.empty()) {
+        copy_ = known;
+    } else if (!src_.rando_tool) {
+        Say("Needs the kit's OOTRR.");
+    } else {   // (OOTRR's own preset: OOTRR words it, a moment later)
+        OpenEditor();
+        editor_hidden_ = true;
+        editor_was_open_ = false;
+    }
+}
+
+void Tab::PollCopy() {
+    editor_.Poll();
+    if (!editor_.broken().empty()) {
+        Say(editor_.broken());
+        CloseEditor();
+    } else if (!copy_asked_) {
+        if (!editor_.ready()) return;
+        editor_.Decide("copy");
+        copy_asked_ = true;
+    } else if (!editor_.copying()) {
+        copy_ = editor_.TakeCopy();
+        if (std::string said = editor_.TakeNote(); !said.empty()) Say(std::move(said));
+        CloseEditor();
+    }
 }
 
 void Tab::OpenEditor() {
     if (src_.loader == nullptr || !src_.rando_tool) return;
     DropPending();
+    CloseEditor();
+    const RandoNow now = Rando();
     RandoEditor::Context c;
-    for (const CoopMods::SettingRow& s : src_.loader->Settings(mod_)) {
-        if (s.setting.key == "settings") {
-            c.settings = CoopRando::SettingsString(s.value);
-            c.locked = c.locked || s.locked;
-        } else if (s.setting.key == "preset") {
-            c.preset = s.value;
-            c.locked = c.locked || s.locked;
-            for (const auto& [id, name] : s.setting.choices) c.offered.push_back({id, name.empty() ? id : name});
-        }
-    }
-    c.session = src_.coop_on && src_.coop_on();
-    c.set = [loader = src_.loader, mod = mod_](const std::string& key, const std::string& value, std::string* problem) {
-        return loader->Set(mod, key, value, problem);
+    c.settings = now.picks.settings;
+    c.preset = now.picks.preset;
+    c.locked = now.guest;
+    for (const auto& [id, name] : now.offered) c.offered.push_back({id, name});
+    c.set = [this](const std::string& key, const std::string& value, std::string*) {   // (the page's picks, nothing stored)
+        CoopRando::Draft next = Rando().picks;
+        (key == "settings" ? next.settings : next.preset) = value;
+        draft_ = std::move(next);
+        return true;
     };
     editor_.Open(std::move(c));
     editor_was_open_ = true;
-    FollowEditor();
 }
 
 void Tab::FollowEditor() {
@@ -985,10 +1431,10 @@ void Tab::FollowEditor() {
 
 void Tab::Answer(bool yes) {
     asking_ = false;
-    // (back on the Reset game row, wherever the list has it now)
+    // (back on the Reset game row, or the randomizer's main button, wherever the page has it now)
     const std::vector<Line> list = Lines();
     for (std::size_t i = 0; i < list.size(); ++i) {
-        if (list[i].act == Act::kReset) selected_ = i;
+        if (list[i].act == Act::kReset || list[i].act == Act::kMain) selected_ = i;
     }
     picked_known_ = false;
     Remember(list);
@@ -1037,7 +1483,7 @@ bool Tab::Press(Input input) {
                 return true;
             }
             std::string problem;
-            if (!src_.loader->Set(mod_, lines[selected_].name, typed_, &problem)) Say(problem);
+            if (!StoreText(lines[selected_], typed_, &problem)) Say(problem);
             typing_ = false;
         } else if (input == Input::kBack) {
             typing_ = false;
@@ -1068,7 +1514,11 @@ bool Tab::Press(Input input) {
     case Input::kBack:
         if (mod_.empty()) return false;
         DropPending();
-        if (editor_.open()) {   // (back one page; on its first page with a change: its question first)
+        if (advanced_) {
+            ShowAdvanced(false);
+            return true;
+        }
+        if (EditorShown()) {   // (back one page; on its first page with a change: its question first)
             editor_.Back();
             FollowEditor();
             return true;
@@ -1077,6 +1527,7 @@ bool Tab::Press(Input input) {
             const std::string was = mod_;
             mod_.clear();
             about_page_ = 0;
+            if (editor_hidden_) CloseEditor();
             selected_ = list_selected_;
             picked_known_ = false;
             // (row 355 (d): back on the row of the mod whose page it was, wherever the list has it now)
@@ -1118,7 +1569,7 @@ void Tab::Click(std::size_t row, int side) {
 }
 
 bool Tab::IsText(const Line& l) {
-    return l.act == Act::kSetting && l.row.kind == RowKind::kAction;
+    return (l.act == Act::kSetting || l.act == Act::kDraft) && l.row.kind == RowKind::kAction;
 }
 
 // owner-rando-settings-string-too-long-0152: the randomizer's Settings string is stored only when it is one (CoopRando::
@@ -1154,7 +1605,7 @@ std::size_t Tab::MaxLength(const std::string& key) const {
 
 void Tab::AskPaste(const Line& l) {
     if (l.row.fixed) {
-        Say(kHostSetsThis);
+        Say(Blocked(l));
         return;
     }
     paste_wanted_ = true;
@@ -1168,18 +1619,16 @@ void Tab::Copied(bool ok) {
 
 void Tab::OpenMod(const std::string& id) {
     if (src_.loader == nullptr || id.empty()) return;
-    editor_.Close();
-    editor_was_open_ = false;
+    CloseEditor();
     DropPending();
     asking_ = false;
     typing_ = false;
     typed_.clear();
     if (mod_ != id) {
         if (mod_.empty()) list_selected_ = selected_;
-        mod_ = id;
-        about_page_ = 0;
-        selected_ = 0;
-        picked_known_ = false;
+        OpenPage(id);
+    } else if (advanced_) {
+        ShowAdvanced(false);
     }
     Clamp();
 }
@@ -1224,7 +1673,7 @@ void Tab::Paste(const std::optional<std::string>& clip, bool into_typing) {
         return;
     }
     std::string problem;
-    if (src_.loader->Set(mod_, l.name, text, &problem)) {
+    if (StoreText(l, text, &problem)) {
         Say("Pasted: " + std::to_string(CharStarts(text).size()) + " characters.");
     } else {
         Say(problem);
@@ -1259,11 +1708,12 @@ bool Tab::Char(std::uint32_t cp) {
 
 std::string Tab::PageTitle() const {
     if (src_.loader == nullptr || mod_.empty() || asking_) return {};
-    if (editor_.open()) {   // (its page's or setting's label: OOTRR's words; "Customize settings": ours)
+    if (EditorShown()) {   // (its page's or setting's label: OOTRR's words; "Customize settings": ours)
         bool own = false;
         const std::string title = editor_.Title(&own);
         return own ? title : CoopI18n::Tr(title);
     }
+    if (advanced_) return CoopI18n::Tr("Advanced");
     for (const CoopMods::Row& m : src_.loader->Rows()) {
         if (m.name != mod_) continue;
         // (the kit's own mods' names have table lines; every other mod's is its author's own, shown as it is)

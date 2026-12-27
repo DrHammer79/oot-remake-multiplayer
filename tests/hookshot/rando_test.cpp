@@ -183,6 +183,7 @@ TEST_CASE("rando: the control mod's mod.json is valid, with the seed and preset 
     static_assert(kSettingsMax == coop::protocol::kMaxModSettingValueChars);
     CHECK(m->settings[2].initial == "default");
     CHECK(m->settings[2].choices.size() == std::size(kPresets));
+    CHECK(m->settings[2].name == "Preset");   // (the page's Settings row is every setting of OOTRR's)
     // Each choice is {"value", "name"}: OOTRR and the folder get the value, the
     // Mods tab shows the name (English here; the loader picks the language's
     // with TextIn, which the tab's own test covers).
@@ -4291,6 +4292,7 @@ TEST_CASE("rando: a failed, cancelled or cut off Generate leaves the settings an
             CHECK_FALSE(rando.Make({"easy", "", "NEW3"}, &why));   // (two presses)
             CHECK(rando.State().kind == State::Kind::making);
             CHECK(rando.State().seed == "NEW2");
+            CHECK(rando.State().can_cancel);
             CHECK(rando.Cancel());
         }
         rando.Wait();
@@ -4344,6 +4346,8 @@ TEST_CASE("rando: the page's state") {
     CHECK(kind(in) == Kind::guest_none);
     in.on = true;
     CHECK(kind(in) == Kind::guest);
+    CHECK(StateFrom(in).reason == "why");   // (this game could not make the host's seed)
+    CHECK(StateFrom(in).built);
     in.making = true;
     CHECK(kind(in) == Kind::making);
 }
