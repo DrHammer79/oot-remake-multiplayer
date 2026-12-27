@@ -111,6 +111,21 @@ enum class ObjectComponent : std::uint16_t {
   // fix-twinrova-field: the ice or fire the owner's boss's shots left on the floor (ShotFields below). 46 to 48 and 50 are
   // taken by other branches. Older builds skip it by its length (no version change).
   shot_fields = 51,
+  // Who has hit a boss at this opening (ObjectState::boss_group). Older builds skip it by its length.
+  boss_group = 52,
+};
+
+// Component 52: who has hit a boss at this opening, from his owner (6 bytes: flags, opening, done, group).
+struct BossGroup {
+  static constexpr std::uint8_t kLast = 1;   // flags: the last opening, everyone of the group must hit
+  static constexpr std::uint8_t kTurns = 2;  // flags: the server lets her go at the players of `group` not in `done`
+  std::uint8_t flags = 0;                    // unknown bits are kept, not refused
+  std::uint8_t opening = 0;                  // the owner's count of openings, from 1 (0: none yet)
+  std::uint16_t done = 0;                    // bit n - 1: player n has hit
+  std::uint16_t group = 0;                   // bit n - 1: player n was up when his down began
+  bool last() const { return (flags & kLast) != 0; }
+  bool turns() const { return (flags & kTurns) != 0; }
+  bool operator==(const BossGroup&) const = default;
 };
 
 // Component 43's value: FNV-1a (32 bits) of the actor name, never 0.
@@ -596,6 +611,7 @@ struct ObjectState {
   std::optional<std::uint8_t> guard{};              // design-boss-owner-model-0144 P2: object_guard bits (38)
   std::optional<BossShooterBodies> shooter_body{};  // design-ganon-copy-shots-0144: the shooter calls' bodies (39)
   std::optional<std::uint16_t> rally_done{};        // the final rally volley: bit n - 1 player n returned a ball (44)
+  std::optional<BossGroup> boss_group{};            // who has hit him at this opening (52)
   std::optional<std::uint8_t> shot_look{};          // design-trial-weapon-looks-0144 P5: its Trial look bits (40)
   std::optional<std::vector<std::uint8_t>> anim_plays{};  // design-boss-copy-smooth-0151 S1: play count per slot (41)
   std::optional<BossLookIk> look_ik{};              // fix-twinrova-beam: where its look-IK bones turn (45)

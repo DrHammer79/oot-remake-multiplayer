@@ -68,8 +68,9 @@ public:
     std::vector<std::string> OnSides(const coop::protocol::SideState& s, std::uint8_t self, const Names& name,
                                      bool staged = false);
     // ROUND_STATE: the lines to show (a start, an end, a stop, and the last minute).
-    std::vector<std::string> OnRound(const coop::protocol::RoundState& r, std::uint8_t self,
-                                     bool rounds_on = true);  // (off: Open world, an end is the match's news)
+    // `rounds_on` off: Open world, an end is the match's news. `seek`: a hide and seek round.
+    std::vector<std::string> OnRound(const coop::protocol::RoundState& r, std::uint8_t self, bool rounds_on = true,
+                                     bool seek = false);
 
     // HV_SCORE: the lines under a round's end.
     static std::vector<std::string> OnScore(const coop::protocol::HvScore& s, const Names& name);

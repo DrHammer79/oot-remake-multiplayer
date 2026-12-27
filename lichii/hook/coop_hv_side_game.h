@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -60,5 +61,11 @@ std::size_t Heroes(const std::vector<std::uint8_t>& players);
 bool TagShown(std::uint8_t player);
 // The same for the maps' marks (CoopHvSide::MapShown).
 bool MapShown(std::uint8_t player);
+
+// Hide and seek (coop_hv_seek.h). Any thread. UnseenSpirits: we are a Hero in a seek round: the Villains, whose
+// spirits' fairies are not drawn here (none otherwise). WrongHit: our own hit landed on a real enemy named `enemy`; true when it
+// costs half a heart (the caller hurts our Link).
+std::set<std::uint8_t> UnseenSpirits();
+bool WrongHit(std::string_view enemy);
 
 }  // namespace CoopHvSideGame
