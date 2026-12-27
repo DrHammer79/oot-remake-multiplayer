@@ -22,6 +22,7 @@
 #include "coop/host/save_transfer.hpp"
 #include "coop/protocol/os_random.hpp"
 #include "coop_auto_press.h"
+#include "coop_fresh.h"
 #include "coop_game_clock.h"
 #include "coop_nav_lock.h"
 #include "coop_hook.h"
@@ -139,6 +140,8 @@ bool g_native = false;   // LICHII_COOP_TITLE_NATIVE=1: the 4th title button (Pa
 
 std::atomic<std::uint64_t> g_screen{0};
 std::atomic<std::uint64_t> g_last_step_ms{0};
+std::atomic<std::uint64_t> g_last_step_present{0};   // (CoopFresh::Presents at that step)
+constexpr std::uint64_t kTitleGoneMs = 300, kTitleGonePresents = 4;   // (TitleUp)
 std::atomic<bool> g_step_seen{false};
 std::atomic<bool> g_rows{false};
 
@@ -163,6 +166,7 @@ std::atomic<int> g_native_page{-1};
 std::atomic<bool> g_join_page_asked{false};   // AskJoinPage: OnPad opens co-op's Join page (the seed gate's offer)
 int g_native_top = 0;                 // (g_mutex)
 bool g_native_refocus = false;        // (g_mutex)
+bool g_native_to_back = false;        // (g_mutex) the cursor to be put on Back at the next step (Up / Down, CursorMove)
 int g_native_key = CoopTitleNative::kFirstKey;   // (g_mutex)
 std::size_t g_native_letter = 0;                   // (g_mutex: its place in CoopTitleNative::Letters())
 bool g_title_mouse_held = false;     // (the left button: OnPad)
@@ -241,7 +245,9 @@ bool HasScratch() {
 
 // The title screen, while it is up and showing its buttons: the object is
 // still a UITitleScreen, its step's flag is on, and (once its step has been
-// seen) a step came in the last 300 ms.
+// seen) a step came in the last 300 ms or the last few presents: a game that stalls (a hitch, the play-test bridge's
+// hold) steps nothing and presents nothing, and by the clock alone the title was "gone" for that moment, which closed
+// co-op's page on its buttons (Settings' 8 rows became Multiplayer's 4).
 bool TitleUp() {
     const std::uint64_t s = g_screen.load();
     if (s == 0 || Read64(s) != Main(kTitleVtable)) {
@@ -251,7 +257,10 @@ bool TitleUp() {
     if (!CoopRuntime::Read(s + kTitleActive, &active, 1) || active != 1) {
         return false;
     }
-    return !g_step_seen.load() || NowMs() - g_last_step_ms.load() < 300;
+    if (!g_step_seen.load()) return true;
+    const std::uint64_t at = g_last_step_ms.load(), present = g_last_step_present.load();   // (before the clocks)
+    const std::uint64_t now = NowMs();
+    return now < at || !CoopFresh::Stale(now - at, kTitleGoneMs, present, CoopFresh::Presents(), kTitleGonePresents);
 }
 
 void LogButtons(std::uint64_t screen) {
@@ -1108,7 +1117,7 @@ void StepNative(void* ctx, std::uint64_t screen, const CoopModsRuntime::MatchTit
     const std::uint64_t layout = Read64(screen + kTitleLayout);
     if (layout == 0) return;
     CoopTitleNative::Look look;
-    bool refocus = false;
+    bool refocus = false, to_back = false;
     const char* sound = nullptr;
     float frame = 4;
     bool apply = false;
@@ -1123,6 +1132,7 @@ void StepNative(void* ctx, std::uint64_t screen, const CoopModsRuntime::MatchTit
             g_native_top = look.top;
         }
         refocus = std::exchange(g_native_refocus, false);
+        to_back = std::exchange(g_native_to_back, false) && !v.typing;
         // (the menu's selected row changed by itself or by a key, typing ended by Enter (Join next), a pick: the title's
         // cursor goes with it, unless the mouse leads (its hover is the selection then). Left on Password after Enter,
         // the next A typed the password again, a test run 2026-11-20)
@@ -1167,6 +1177,7 @@ void StepNative(void* ctx, std::uint64_t screen, const CoopModsRuntime::MatchTit
     if (!missing && failed) {   // (a call failed this step only: the page stays and its texts go on at the next step)
         std::lock_guard lock(g_mutex);
         g_native_refocus = g_native_refocus || refocus;
+        g_native_to_back = g_native_to_back || (to_back && !g_native_refocus);
         if (sound != nullptr && g_sound == nullptr) g_sound = sound;
         return;
     }
@@ -1178,8 +1189,8 @@ void StepNative(void* ctx, std::uint64_t screen, const CoopModsRuntime::MatchTit
         g_apply_until = NowMs() + kApplyForMs, g_apply_next = 0;
         return;
     }
-    if (refocus) {
-        if (const std::uint64_t button = TitleButton(screen, look.focus); button != 0) AskFocus(ctx, screen, button);
+    if (refocus || to_back) {
+        if (const std::uint64_t button = TitleButton(screen, to_back ? look.back : look.focus); button != 0) AskFocus(ctx, screen, button);
     }
     KeepFocusShown(ctx, screen, look.buttons);   // (after the page's own cursor, which it then leaves alone)
     if (sound != nullptr) TitleSound(ctx, screen, sound);
@@ -1765,6 +1776,7 @@ void OnTitle(void* ctx, std::uint64_t screen, int event) {
         }
         RefreshSaveList(ctx);
         StepMenu(ctx, screen);
+        g_last_step_present = CoopFresh::Presents();
         g_last_step_ms = NowMs();
         const int f = FocusedIndex(screen);
         std::lock_guard lock(g_mutex);
@@ -1918,15 +1930,18 @@ std::uint64_t NativePad(std::uint64_t buttons, std::int32_t stick[4]) {
             // (the step from the row the title shows lit: the mouse's hover moves the game's focus, not the menu's own
             // row, and Down on the last shown row went from an older row, wrapping to the top instead of scrolling on
             // to Room name and Relay, a test run 2026-11-20)
-            // (Up and Down on the shared cursor, CoopTitleNative::RowStep: the menu's own Up or Down is sent only when
-            // the step lands on another row, so a held direction stops at the last row (Menu::Move alone goes round)
-            // and the move sound plays only for a real move)
-            const bool on_row = focused >= 0 && focused < look.back && look.rows[static_cast<std::size_t>(focused)] >= 0;
-            const int from = on_row ? look.rows[static_cast<std::size_t>(focused)] : v.selected;
+            // (Up and Down on the shared cursor, CoopTitleNative::CursorMove: over the rows and Back, which is drawn as
+            // a button under them; the row it lands on is selected (Menu::Move alone goes round), a held direction
+            // stops at the column's end, and the move sound plays only for a real move)
             const int dir = (down & kDown) != 0 ? 1 : (down & kUp) != 0 ? -1 : 0;
-            if (dir != 0 && CoopTitleNative::RowStep(v, from, dir, (repeats & (kUp | kDown)) != 0) != from) {
-                if (on_row) events.emplace_back(HOS_COOP_MENU_SELECT, from);
-                events.emplace_back(dir < 0 ? HOS_COOP_MENU_UP : HOS_COOP_MENU_DOWN, 0);
+            const CoopTitleNative::Move move =
+                CoopTitleNative::CursorMove(v, look, focused, dir, (repeats & (kUp | kDown)) != 0);
+            if (move.row >= 0) {
+                events.emplace_back(HOS_COOP_MENU_SELECT, move.row);
+                g_native_refocus = true, g_native_to_back = false;   // (from Back the selected row may be the same one)
+                g_sound = CoopMenuNav::kSoundMove;
+            } else if (move.back) {
+                g_native_to_back = true;
                 g_sound = CoopMenuNav::kSoundMove;
             }
             if ((down & kLeft) != 0) events.emplace_back(HOS_COOP_MENU_LEFT, 0);
@@ -2257,7 +2272,7 @@ static std::uint64_t OnPadRun(std::uint64_t buttons, std::int32_t stick[4], bool
                 g_native_repeat.Forget(buttons);
                 g_native_fresh = true;   // (A9: the stick's held direction too, at the page's first read)
                 // (the title's own buttons show the page: no overlay; StepNative falls back to it for an older pack)
-                g_native_page = static_cast<int>(p), g_native_top = 0, g_native_refocus = !clicked;
+                g_native_page = static_cast<int>(p), g_native_top = 0, g_native_refocus = !clicked, g_native_to_back = false;
                 g_title_view_ms = NowMs(), g_native_seen = -1;   // (a click's next A is not the page's: NativePad)
                 g_native_key = CoopTitleNative::kFirstKey, g_native_letter = 0;
                 open_native = true;
