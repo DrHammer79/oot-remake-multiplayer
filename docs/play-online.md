@@ -644,7 +644,7 @@ Some messages still name `Join.bat` or a server window. In the Longshot kit ther
 
 ### Join fails
 
-After a refusal the game says `Turned away: <reason>` (on the title screen: `Your friend's game turned this one away: <reason>.`). The reason can stop at the first colon of the message below. A kick or a ban is said as a sentence of its own: `The host took you out of the game.`, `The host banned you from this game.`
+After a refusal the game says `Turned away: <reason>` (on the title screen: `Your friend's game turned this one away: <reason>.`). The reason can stop at the first colon of the message below. A kick or a ban is said as a sentence of its own: `The host took you out of the game.`, `The host banned you from this game.` When a vote, an admin or the server did it, it says so: `You were kicked by a vote.`
 
 | What you see | What to do |
 |---|---|
