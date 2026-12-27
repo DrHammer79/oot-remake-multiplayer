@@ -328,6 +328,74 @@ std::uint8_t Machine::PickBeside(const Input& in) const {
     return best != nullptr ? best->number : lowest != nullptr ? lowest->number : 0;
 }
 
+void Machine::NoticeRespawns(const Input& in) {
+    if ((!in.hv_free_play && !in.hv_round) || !in.connected) {
+        paid_on_ = false;
+        paid_.fill({});  // (own_paid_ stays: a respawn under way is ours over a dropped connection too)
+        hold_wait_us_ = 0;
+        return;
+    }
+    paid_on_ = true;
+    for (const Teammate& t : in.team) {
+        if (!ValidPlayer(t.number)) {
+            continue;
+        }
+        Paid& p = paid_[t.number];
+        if (p.left != proto::kRoundUnlimited && p.left > 0 && t.respawns_left == p.left - 1) {
+            p.since_us = std::max<std::uint64_t>(in.now_us, 1);
+            p.spectating = false;
+        }
+        p.left = t.respawns_left;
+        p.seen = !t.villain;
+        if (p.since_us == 0) {
+            continue;
+        }
+        if (t.state == State::spectating) {
+            p.spectating = true;
+        } else if (p.spectating || in.now_us >= p.since_us + kRespawnToldUs) {
+            p.since_us = 0;  // back up (or down once more): that respawn is used
+        }
+    }
+}
+
+bool Machine::MateSpent(std::uint8_t number) const {
+    if (!ValidPlayer(number) || !paid_on_) return false;
+    const Paid& p = paid_[number];
+    return p.seen && p.left == 0 && p.since_us == 0;
+}
+
+bool Machine::OwnRespawn(const Input& in) const {
+    return (in.hv_free_play || in.hv_round) && in.connected && !in.villain && !in.run.on &&
+           (own_paid_ || in.respawns_left > 0);
+}
+
+bool Machine::ModeOff(const Input& in) const {
+    return mode_off_since_us_ != 0 && in.now_us >= mode_off_since_us_ + kModeOffUs;
+}
+
+bool Machine::NoRespawn(const Input& in) {
+    const bool on = in.hv_free_play || in.hv_round;
+    if (on || !in.connected) {
+        mode_off_since_us_ = 0;
+    } else if (mode_off_since_us_ == 0) {
+        mode_off_since_us_ = std::max<std::uint64_t>(in.now_us, 1);
+    }
+    if (in.villain || in.run.on || ModeOff(in)) {
+        none_left_ = false;
+    } else if (on && in.connected) {
+        none_left_ = in.respawns_left == 0;
+    }
+    return none_left_;   // (offline, or back and not told yet: what was heard last)
+}
+
+bool Machine::TeamRespawn(const Input& in) const {
+    return in.hv_free_play && in.connected && !in.villain && !in.run.on &&
+           std::any_of(in.team.begin(), in.team.end(), [&](const Teammate& t) {
+               return ValidPlayer(t.number) && !t.villain && (t.in_game || t.loading) &&
+                      (t.respawns_left > 0 || paid_[t.number].since_us != 0);
+           });
+}
+
 bool Machine::Quiet(const Input& in) const {
     // The one watched, and everyone up in its scene: no enemy near any of them.
     const Teammate* watched = nullptr;
@@ -418,6 +486,41 @@ Output Machine::Frame(const Input& in) {
                                                 : in.rules.revive_life);
 
     Notice(in);
+    NoticeRespawns(in);
+    // Heroes vs Villains: in free play nobody up is no Game Over yet while a Hero has a respawn left; in a round it
+    // never is one (the server ends the round), nor for a Hero the round's end found down.
+    const State before = state_;
+    const bool own_respawn = OwnRespawn(in);
+    if (someone_up || own_respawn || state_ == State::up || state_ == State::out) {
+        hold_wait_us_ = 0;
+    } else {
+        hold_wait_us_ += step;
+    }
+    const bool round = in.hv_round && in.connected && !in.villain && !run;
+    // Heroes vs Villains: a Hero past their respawns watches until the count is full again, a round starts or ends, or
+    // the mode goes off (docs/heroes-villains.md). A dropped connection is none of these,
+    // nor is a new one that has not heard of the mode yet.
+    const bool no_respawn = NoRespawn(in);
+    if (in.connected && (!no_respawn || (in.hv_round && !in_round_))) {
+        spent_ = false;
+    }
+    // Told to watch: the word comes before the mode itself does, so it waits for it. Then the same ends it, but the
+    // first round seen on this connection is the one we are out of, not a new one.
+    const bool mode_on = in.hv_free_play || in.hv_round;
+    // Down but not out turned off ends it too: nobody watches then, and nobody is told that we do.
+    put_out_ = (put_out_ || in.hv_put_out) && in.connected && in.rules.on && !in.villain && !run && !ModeOff(in) &&
+               !(mode_on && (!no_respawn || (in.hv_round && !in_round_ && mode_seen_)));
+    mode_seen_ = in.connected && mode_on;
+    if (in.connected) {
+        if (in_round_ && in.hv_no_round) {
+            round_over_ = !run && (state_ == State::downed || state_ == State::spectating);
+        }
+        in_round_ = in.hv_round || (in_round_ && !in.hv_no_round);
+    }
+    if (in.hv_round || state_ == State::up || state_ == State::out) {
+        round_over_ = false;
+    }
+    const bool hold_wipe = own_respawn || round || round_over_ || (TeamRespawn(in) && hold_wait_us_ < kRespawnHoldUs);
 
     // design-dbno-boss-revive-grow-0142: our downs in this boss fight, forgotten kBossDownsKeepUs after it.
     if (in.boss_fight) {
@@ -443,13 +546,36 @@ Output Machine::Frame(const Input& in) {
         out.write_life = revive_life;
         out.events.push_back(Event::got_up);
     }
+    // Heroes vs Villains: the round is over. A Hero who watches comes back beside one who is up (the respawn's own
+    // move, below); a downed one, and everyone when nobody is up, gets up where they are.
+    // No line of our own: the server's "The round is over" says it.
+    if (round_over_ && in.life && *in.life > 0 && in.rules.on && move_ == Move::none) {
+        const std::uint8_t beside = state_ == State::spectating ? PickBeside(in) : 0;
+        if (beside != 0) {
+            move_ = Move::beside;
+            move_to_ = beside;
+            move_since_us_ = in.now_us;
+            out.move_beside = beside;
+        } else {
+            Enter(State::up, in.now_us);
+            round_over_ = false;
+            mercy_until_us_ = in.now_us + kMercyUs;
+            out.write_life = revive_life;
+        }
+    }
 
     switch (state_) {
     case State::up:
-        if (active && in.lethal && someone_up && !AnyNearby(in) && !run) {
+        if (active && put_out_ && no_respawn && in.life && *in.life > 0) {
+            Enter(State::spectating, in.now_us);
+            watch_ = PickWatch(in);
+            out.by = watch_;
+            out.events.push_back(Event::still_out);
+        } else if (active && in.lethal && someone_up && !AnyNearby(in) && !run && !no_respawn) {
             // Row 334: nobody nearby could revive us: no downed wait, the
             // row 318 respawn at once (our entrance, then up). Nobody up
             // anywhere is the downed path below, so the wipe check stands.
+            // (Heroes vs Villains, no respawn left: downed, somebody may still come and revive us.)
             Enter(State::spectating, in.now_us);
             ToEntranceAlone(out, in.now_us);
         } else if (active && in.lethal) {
@@ -499,6 +625,7 @@ Output Machine::Frame(const Input& in) {
         }
         if (gone_since_us_ != 0 && in.now_us >= gone_since_us_ + kGoneUs) {
             Enter(State::up, in.now_us);  // left the game: the next save's life stands
+            put_out_ = no_respawn;        // (Heroes vs Villains, it was the last respawn: we watch once back)
             break;
         }
         // Offline (a blip, or the rules not yet heard) nobody is counted:
@@ -511,7 +638,7 @@ Output Machine::Frame(const Input& in) {
         if (in.life && !in.world_held) {
             reviver_ = PickReviver(in);
         }
-        if (reviver_ == 0 && someone_up && !AnyNearby(in) && !run) {
+        if (reviver_ == 0 && someone_up && !AnyNearby(in) && !run && !no_respawn) {
             // Rows 318 + 334: downed only with someone nearby. The last one
             // nearby left (past kNearbyGraceUs; a door's load from beside us
             // still counts): the entrance at once, as when the one watched leaves.
@@ -533,7 +660,7 @@ Output Machine::Frame(const Input& in) {
             // beside them once no enemy is near (never the Game Over's last save).
             Enter(State::spectating, in.now_us);
             watch_ = PickWatch(in);
-            if (watch_ == 0 && !run) {   // (a run: the next wave brings us up beside one standing)
+            if (watch_ == 0 && !run && !no_respawn) {   // (a run: the next wave brings us up beside one standing)
                 // Nobody nearby to watch (a moment's gap): beside whoever is up.
                 move_to_ = PickBeside(in);
                 if (move_to_ != 0) {
@@ -569,7 +696,14 @@ Output Machine::Frame(const Input& in) {
             if (in.life && *in.life != kDownedLife) {
                 out.write_life = kDownedLife;
             }
-        } else if (alone_us_ >= kWipeGraceUs) {
+        } else if (alone_us_ >= kWipeGraceUs && own_respawn) {
+            // Heroes vs Villains: nobody is up to revive us and we have a respawn: back at the entrance.
+            Enter(State::spectating, in.now_us);
+            ToEntranceAlone(out, in.now_us);
+            if (in.life && *in.life != kDownedLife) {
+                out.write_life = kDownedLife;
+            }
+        } else if (alone_us_ >= kWipeGraceUs && !hold_wipe) {
             out.events.push_back(Event::wiped);
             Enter(State::out, in.now_us);
             out.write_life = 0;
@@ -577,7 +711,7 @@ Output Machine::Frame(const Input& in) {
             // Not revived in time: watch the others until the fight is over.
             Enter(State::spectating, in.now_us);
             watch_ = PickWatch(in);
-            if (watch_ == 0 && someone_up && !run) {
+            if (watch_ == 0 && someone_up && !run && !no_respawn) {
                 ToEntranceAlone(out, in.now_us);  // row 318: nobody nearby to watch
             } else {
                 out.by = watch_;
@@ -610,6 +744,7 @@ Output Machine::Frame(const Input& in) {
             break;
         }
         if (gone_since_us_ != 0 && in.now_us >= gone_since_us_ + kGoneUs) {
+            put_out_ = spent_;   // (the title screen is no way around the limit: we watch again once back)
             Enter(State::up, in.now_us);
             break;
         }
@@ -621,7 +756,7 @@ Output Machine::Frame(const Input& in) {
             }
             break;
         }
-        if (alone_us_ >= kWipeGraceUs) {
+        if (alone_us_ >= kWipeGraceUs && !hold_wipe) {
             out.events.push_back(Event::wiped);
             Enter(State::out, in.now_us);
             out.write_life = 0;
@@ -633,7 +768,7 @@ Output Machine::Frame(const Input& in) {
             // (CoopBoss::Fighting over: its death's outro ran, or its defeat was heard). The quiet rule waits: a
             // boss away from the one watched (under the floor, across the room) is no end of the fight. A move
             // already asked, the row 318 entrance (nobody here to watch) and the wipe stand as they are.
-            const bool boss_hold = in.boss_spectate && !run;
+            const bool boss_hold = in.boss_spectate && !run && !spent_;
             if (boss_hold && !boss_told_ && move_ == Move::none && watch_ != 0) {
                 boss_told_ = true;
                 out.by = watch_;
@@ -675,9 +810,14 @@ Output Machine::Frame(const Input& in) {
                         out.move_beside = move_to_;
                     }
                 }
-            } else if (watch_ == 0 && someone_up && in.connected && in.now_us >= alone_retry_us_) {
+            } else if (spent_) {
+                // Heroes vs Villains, no respawn left: we watch. Neither the quiet rule nor the entrance.
+                quiet_us_ = 0;
+            } else if (watch_ == 0 && (someone_up || (own_respawn && alone_us_ >= kWipeGraceUs)) && in.connected &&
+                       in.now_us >= alone_retry_us_) {
                 // Row 318: nobody nearby to watch (the one watched left by a
                 // door or a warp, kNearbyGraceUs past): the entrance at once.
+                // Heroes vs Villains: also with nobody up, on our own respawn.
                 ToEntranceAlone(out, in.now_us);
             } else if (quiet_us_ >= kQuietUs && in.now_us >= spectate_since_us_ + kSpectateMinUs) {
                 move_ = Move::beside;
@@ -722,6 +862,16 @@ Output Machine::Frame(const Input& in) {
         break;
     }
 
+    if (state_ != State::up) {
+        put_out_ = false;
+    }
+    if (state_ != State::spectating) {
+        own_paid_ = spent_ = false;
+    } else if (before != State::spectating) {
+        spent_ = no_respawn;
+        own_paid_ = (in.hv_free_play || in.hv_round) && in.respawns_left > 0;  // (the server takes it off the count once told)
+    }
+
     out.state = state_;
     switch (state_) {
     case State::up:
@@ -730,7 +880,9 @@ Output Machine::Frame(const Input& in) {
         out.guard = in.now_us < mercy_until_us_                   ? Guard::shielded
                     // (a run: one life also alone; design-rogue-core P2: a bottled fairy saves us there too, by the
                     // game's own rule before LifeGuard, as outside a run; its failure is out, the run's Game Over rule)
-                    : active && (someone_up || run) && !in.bottled_fairy ? Guard::last_stand
+                    // (Heroes vs Villains: the last Hero up is downed too, in a round always, in free play while a Hero
+                    // has a respawn left)
+                    : active && (someone_up || run || hold_wipe) && !in.bottled_fairy ? Guard::last_stand
                                                                                    : Guard::off;
         break;
     case State::downed:
@@ -745,7 +897,7 @@ Output Machine::Frame(const Input& in) {
         out.guard = Guard::shielded;
         out.watching = watch_;
         out.why = why_;
-        out.back = run ? Back::wave : in.boss_spectate ? Back::boss : Back::quiet;
+        out.back = run ? Back::wave : spent_ ? Back::spent : in.boss_spectate ? Back::boss : Back::quiet;
         break;
     case State::out:
         out.guard = Guard::off;
@@ -759,7 +911,8 @@ Output Machine::Frame(const Input& in) {
         return out;
     }
     proto::DbnoStatus status;
-    status.state = state_;
+    // Out, with no Link in the game (the title screen, a load): still out to the others and the server.
+    status.state = state_ == State::up && put_out_ ? State::spectating : state_;
     if (state_ == State::downed) {
         status.left_tenths = static_cast<std::uint16_t>(
             std::min<std::uint64_t>((left_us_ + 99'999) / 100'000, proto::kDbnoMaxLeftTenths));
@@ -769,13 +922,13 @@ Output Machine::Frame(const Input& in) {
     }
     bool due = false;
     if (!sent_) {
-        due = state_ != State::up;
+        due = status.state != State::up;
     } else if (sent_->state != status.state || sent_->reviver != status.reviver) {
         due = true;
     } else if (*sent_ != status) {
         due = in.now_us >= sent_us_ + (reviver_ != 0 ? kStateSendRevivingUs : kStateSendUs);
     }
-    if (tell_again_ && state_ != State::up) {
+    if (tell_again_ && status.state != State::up) {
         due = true;
     }
     tell_again_ = false;
@@ -1060,18 +1213,21 @@ std::string RulesLine(const Rules& rules, std::uint8_t self, std::string_view by
     return line;
 }
 
-std::optional<std::string> OwnLine(Event event, std::string_view by_name) {
+std::optional<std::string> OwnLine(Event event, std::string_view by_name, bool spent) {
     switch (event) {
     case Event::went_down:
         return "You are down. A teammate can revive you";
     case Event::revived:
         return std::string(by_name.empty() ? "A teammate" : by_name) + " revived you";
     case Event::bled_out:
+        if (spent) {
+            return std::string("Nobody reached you in time: you have no respawns left");
+        }
         return "Nobody reached you in time: you watch " + std::string(by_name.empty() ? "a teammate" : by_name) +
                " and come back once no enemy is near (A: watch the next player)";
     case Event::respawned:
         if (by_name.empty()) {
-            return std::string("No teammate is near: you are back at the entrance");
+            return std::string("No teammate is near: you are back up");
         }
         return "No enemy is near: you are back beside " + std::string(by_name);
     case Event::wiped:
@@ -1082,6 +1238,9 @@ std::optional<std::string> OwnLine(Event event, std::string_view by_name) {
         if (by_name.empty()) {
             return std::string("You gave up");
         }
+        if (spent) {
+            return std::string("You gave up: you have no respawns left");
+        }
         return "You gave up: you watch " + std::string(by_name) + " and come back beside them once no enemy is near";
     case Event::back:
         if (!by_name.empty()) {
@@ -1091,6 +1250,8 @@ std::optional<std::string> OwnLine(Event event, std::string_view by_name) {
     case Event::boss_watch:
         return "The boss fight goes on: you watch " + std::string(by_name.empty() ? "a teammate" : by_name) +
                " until the boss falls";
+    case Event::still_out:
+        return "You left with no respawns left: you watch until they are full again";
     case Event::died:
     case Event::alone:  // the respawned line that follows says it
         break;
@@ -1110,7 +1271,7 @@ BannerUse BannerUseOf(std::string_view own_line) {
 
 std::optional<std::string> TheirLine(const std::optional<proto::DbnoStatus>& before,
                                      const proto::DbnoStatus& now, std::string_view name,
-                                     std::string_view reviver_name) {
+                                     std::string_view reviver_name, bool spent) {
     const State was = before ? before->state : State::up;
     if (was == now.state) {
         return std::nullopt;
@@ -1122,7 +1283,7 @@ std::optional<std::string> TheirLine(const std::optional<proto::DbnoStatus>& bef
     case State::out:
         return who + " is out";
     case State::spectating:
-        return who + " is watching: back once no enemy is near";
+        return spent ? who + " is watching: no respawns left" : who + " is watching: back once no enemy is near";
     case State::up:
         if (was == State::downed && before->reviver != 0) {
             return std::string(reviver_name.empty() ? "P" + std::to_string(before->reviver)

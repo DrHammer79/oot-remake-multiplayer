@@ -15,6 +15,7 @@ bool WorldStore::on_break(const WorldBreak& b) {
     }
     if (kept.size() >= kMaxWorldKept || kept_total_ >= kMaxWorldKeptTotal) return false;
     kept.push_back(b);
+    kept.back().time_us = 0;  // (kept for a later player: it applies at once, design-sync-all-0152 SW)
     ++kept_total_;
     return true;
   }
@@ -25,7 +26,9 @@ bool WorldStore::on_break(const WorldBreak& b) {
     return true;
   }
   Scene& s = scenes_[b.scene];
-  if (!s.breaks.emplace(b.hash, b).second) return false;
+  const auto [at, added] = s.breaks.emplace(b.hash, b);
+  if (!added) return false;
+  at->second.time_us = 0;  // (as a kept one)
   s.order.push_back(b.hash);
   s.places.erase(b.hash);  // a broken object rests nowhere
   if (s.order.size() > kMaxWorldBreaks) {
@@ -54,6 +57,7 @@ void WorldStore::on_hit(const WorldHit& h) {
     it = s.hits.emplace(h.hash, std::deque<WorldHit>{}).first;
   }
   it->second.push_back(h);
+  it->second.back().time_us = 0;  // (as a kept break)
   if (it->second.size() > kMaxWorldHitsPerObject) it->second.pop_front();
 }
 

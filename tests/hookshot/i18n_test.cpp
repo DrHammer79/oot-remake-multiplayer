@@ -167,6 +167,8 @@ TEST_CASE("coop i18n: the chat's join and leave notices around a name") {
     // teleport's stop notice keeps its own sentence (coop_teleport.cpp).
     CHECK(CoopI18n::Tr(hans, "teleport: stopped: Saria left") == "传送：已停下：Saria 离开了");
     CHECK(CoopI18n::Tr(hant, "teleport: stopped: Saria left") == "傳送：已停下：Saria 離開了");
+    CHECK(CoopI18n::Tr(hans, "teleport: Saria is in Goron City now: not moved there") ==
+          "传送：Saria 现在在 哥隆城：没有过去");
     CHECK(CoopI18n::Tr(hans, "teleport: stopped: you left Hyrule Field") ==
           "传送：已停下：你离开了 海拉鲁平原");
     // The chat's own notices with a number or a note (the player saw "joined as
@@ -1276,7 +1278,8 @@ std::vector<std::string> MenuHelps() {
     for (const auto& session : sessions) {
         for (const auto& [page, options] : std::vector<std::pair<Page, CoopTitleMenu::Options>>{
                  {Page::kMain, {}}, {Page::kHost, {}}, {Page::kJoin, {}}, {Page::kLocal, {}}, {Page::kSettings, {}},
-                 {Page::kSettings, voice_on}, {Page::kCommands, {}}, {Page::kCustomize, {}}, {Page::kFind, {}}}) {
+                 {Page::kSettings, voice_on}, {Page::kCommands, {}}, {Page::kCustomize, {}}, {Page::kFind, {}},
+                 {Page::kSetControls, {}}, {Page::kDpad, {}}}) {
             CoopPauseMenu::Menu m;
             m.Show(options);
             m.SetSession(session);
@@ -1306,6 +1309,27 @@ std::vector<std::string> MenuHelps() {
         for (std::size_t r = 0; r < rows && r < 64; ++r) {
             m.Select(r);
             if (!m.view().typing) out.push_back(m.view().help);
+        }
+    }
+    // (A314: Heroes vs Villains' setup page and every page of More rules, for both match types: Round goal's help ran
+    // off the bottom)
+    for (const bool rounds : {false, true}) {
+        CoopTitleMenu::Options hv;
+        hv.hv.on = true, hv.hv.rounds = rounds;
+        for (const Page page : {Page::kGameModes, Page::kHvSetup, Page::kHvRules}) {
+            CoopPauseMenu::Menu m;
+            m.Show(hv);
+            m.Open(page);
+            for (int turn = 0; turn < 8; ++turn) {
+                const std::size_t rows = m.view().rows.size();
+                for (std::size_t r = 0; r < rows && r < 64; ++r) {
+                    m.Select(r);
+                    if (!m.view().typing) out.push_back(m.view().help);
+                }
+                if (page != Page::kHvRules) break;
+                m.Select(0);   // ("Page")
+                m.Press(Input::kRight);
+            }
         }
     }
     // The look page in pages (Character Select's Customize screen, coop_snail_custom.h): every page of Link's and of a

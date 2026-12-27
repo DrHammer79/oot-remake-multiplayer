@@ -19,6 +19,7 @@
 #include <functional>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -29,6 +30,7 @@
 
 #include "coop/protocol/messages.hpp"
 #include "coop_bomb_share.h"
+#include "coop_create_gate.h"  // fix-create-oom-guard-v4-0152: the scene's one back-off
 #include "coop_enemy_shots.h"
 #include "coop_lift_player.h"
 #include "coop_pose.h"  // anim-sync-all P2: CopyTarget
@@ -148,6 +150,10 @@ struct Copy {
     // director emits once on it with the game's own search and emit, where
     // it is.
     std::string effect;
+    // A cast field or a boss fight's ring: `effect` is all there is to see, and the game's emit answers nothing when it
+    // makes none. The director looks whether it runs (NoteFieldSeen), says so, and emits again while it does not
+    // (kFieldEmits times in all).
+    bool field = false;
     // Issue 166: not empty: a key of the actor's own SLink user, played
     // once on it the same way after `effect` (the landing sound).
     std::string sound;
@@ -274,6 +280,9 @@ public:
     // P1b (design N4): the actors here that are live copies of another player's effect actor (its spawn had the
     // effect bit). Their hits on our own Link are dropped (CoopRogueMake, PvP off).
     std::set<std::uint64_t> EffectCopyAddresses() const;
+    // fix-trial-spawns-powers-0152: one of them that explodes is in blast reach of our Link (CoopRogueMake::BlastShield),
+    // from its spawn message until its actor is gone.
+    bool EffectBlastNear() const;
     // Our taken bombs whose fuse ran out this Tick: the director sets their
     // life to 0 (the game's own explosion) if the actor still has `vtable`.
     const std::vector<Doomed>& BlowOwn() const { return blow_own_; }
@@ -505,6 +514,7 @@ private:
         std::string effect;           // ... and, in copy mode, the key its copy plays from then on
         std::string sound;            // ... and its landing sound's key (HitSound)
         bool live = false;            // the director had it on the list
+        bool ended = false;           // ... and has it no more: its actor is gone (EffectBlastNear)
         bool rogue_effect = false;    // Trial of Courage P1b: its spawn had object_spawn::effect
         std::uint8_t look = 0;        // weapon looks P5: its owner's look bits (component 40; 0: none)
         // Issue 169: in the owner's hands (shown as the held stand-in, along
@@ -746,6 +756,33 @@ std::set<std::string> StandInsIn(std::string_view manifest);
 std::string_view CastFieldKey(std::string_view actor);
 // The stand-in a received cast key is shown as (DinFire: CoopFx_DinFire), empty for any other key.
 std::string_view CastFieldStandIn(std::string_view key);
+// A boss fight's fire or ice ring (coop_boss_rings.h), shown by the same path under a number no player has: Twinrova's
+// burning or frozen floor field (its omen, its start, its end) on a stand-in of its effect and sound users only.
+inline constexpr std::uint8_t kBossRingPlayer = 0xff;
+inline constexpr std::string_view kFireRingActor = "CoopFx_FireRing";
+inline constexpr std::string_view kFireRingWarning = "FireField_Omen";
+inline constexpr std::string_view kFireRingBurning = "FireField_Start";
+inline constexpr std::string_view kFireRingEnd = "FireField_End";
+inline constexpr std::string_view kIceRingActor = "CoopFx_IceRing";
+inline constexpr std::string_view kIceRingWarning = "IceField_Omen";
+inline constexpr std::string_view kIceRingBurning = "IceField_Start";
+inline constexpr std::string_view kIceRingEnd = "IceField_End";
+// The stand-in a ring's key is played on, empty for any other key.
+std::string_view BossRingStandIn(std::string_view key);
+// The game makes one such field of 19 emits: one in the middle, 6 round it at 2 m, 12 at 4 m (read from its own fields'
+// events in a run, and from its field node, main+0x2879fd0 and +0x287a250). Where piece `i` is from the middle, x and z.
+inline constexpr int kRingPieces = 19;
+std::array<float, 2> RingPieceAt(int i);
+// Whether the installed pack has the fire ring's stand-in, and for a fight with `ice` that one too (read once; any thread).
+bool BossRingsHere(bool ice);
+// A field's effect, by its key, runs on its stand-in's effect user now (the director, each frame it does), and whether
+// it did within the last kFieldSeenUs (any thread). By the key, not the stand-in: a ring's warning runs on the same one.
+inline constexpr std::uint64_t kFieldSeenUs = 500'000;
+inline constexpr int kFieldEmits = 10;  // emits for one copy at most: were a running effect not found, they would pile up
+void NoteFieldSeen(const std::string& key, std::uint64_t now_us);
+bool FieldSeen(std::string_view key, std::uint64_t now_us);
+// The ring's burn is seen (its warning is not enough): a fire nobody sees must hurt nobody.
+bool RingBurnSeen(bool ice, std::uint64_t now_us);
 inline constexpr std::uint64_t kFieldLifeUs = 5'000'000;  // a lost end (DinFireParam: 20 + 20 + 30 frames)
 inline constexpr std::size_t kMaxFields = 4;
 inline constexpr float kFieldAtLinkM = 3.0f;  // ours when first seen this near our Link (made at its maker)
@@ -816,7 +853,7 @@ public:
     // never written again with another name).
     static constexpr std::uint64_t kNameCell = 0x40;
     static constexpr std::size_t kNameCells = 32;
-    static constexpr std::uint64_t kBlockSize = kSlots * kSlotSize + kNameCells * kNameCell;
+    static constexpr std::uint64_t kBlockSize = kSlots * kSlotSize + kNameCells * kNameCell + kSlotSize;  // (+ the tells')
     // A create the game gave no request for in this much PLAY (our Link in the world, frames a short step apart) is
     // given up (row 622: wall time ran out over a load, before our game could make any actor).
     static constexpr std::uint64_t kCreateTimeoutMs = 3000;
@@ -858,6 +895,16 @@ public:
     // CoopFormCopy_* (Copy::real). Keys have bit 58 set (kFormCopyKeyBit).
     static constexpr std::uint64_t kFormCopyKeyBit = 1ull << 58;
     void SetFormCopies(std::uint64_t main_base, std::vector<Copy> copies);
+    // Present thread (coop_story_elite.h): the game's own actors that wear a lasting effect key of their own ELink
+    // user. Each is played once per body (the game's own search and emit): another actor under the same id, after a
+    // load or a scene change, gets it again.
+    struct Tell {
+        std::uint64_t id = 0;     // its placement hash
+        std::uint64_t actor = 0;  // its body now
+        std::uint64_t vtable = 0;
+        std::string key;
+    };
+    void SetTells(std::uint64_t main_base, std::vector<Tell> tells);
     // Present thread: enemy shots of copy enemies to delete (Sync::Doom).
     // Each is deleted once, with the game's delete request, only if it is
     // still on the actor list with the same vtable and is none of ours.
@@ -890,6 +937,12 @@ public:
     void ForgetOurLink() {
         link_told_.store(false, std::memory_order_relaxed);
         our_link_.store(0, std::memory_order_relaxed);
+    }
+    // fix-create-oom-guard-v4-0152 (row 2571): the scene's create back-off shared with the puppets' and the fairies'
+    // Directors (CoopCreateGate::Shared()): a create of ours the game drops (state 4: no actor memory) starts the wait,
+    // and no copy is asked for while it lasts, whoever's drop began it. A Director made alone (tests) has its own.
+    void SetCreateGate(std::shared_ptr<CoopCreateGate::Gate> gate) {
+        if (gate) create_gate_ = std::move(gate);
     }
     // design-copy-giveup-retry-0141 (rule E): the local scene this frame ("" = not known, no scene read). A creating
     // copy asked in one scene and not made before the told scene is another (not empty) one is ended: the load ends
@@ -955,6 +1008,15 @@ private:
         bool emitted = false;   // Copy::effect was played (or could not be) once
         bool sounded = false;   // Copy::sound was played (or could not be) once
         std::uint8_t looked = 0;  // Copy::look_keys emitted (or refused) once each
+        // Copy::field (WatchField)
+        std::uint64_t emit_ms = 0;       // the last emit asked for
+        std::uint64_t effect_ms = 0;     // its effect last ran (0: not since that emit)
+        int emit_asks = 0;               // emits asked for
+        int short_lives = 0;             // effects that ran and were gone at once
+        int effect_notes = 0;            // the later looks said: 0.5 s, 2 s
+        bool effect_ended = false;       // ran long enough and ended: never again
+        bool emits_spent = false;        // kFieldEmits asked for, none runs (said once)
+        int pieces = 0;                  // a boss ring's pieces placed in the last emit (PlaceRingPiece)
         std::string copy_of;  // the shared actor's name (Copy::actor)
         bool prop = false;    // Copy::prop: in the props' share
         bool reflected = false;  // row 177: our Link sent this shot copy back (said once)
@@ -974,7 +1036,7 @@ private:
         std::uint64_t loading_said_ms = 0;  // played_ms at which "still loading" is said next
         bool link_gap = false;             // our Link left the world (same scene) while it was being made
     };
-    enum class Pending { none, malloc, create, take, drop, remove, search, emit, launch };
+    enum class Pending { none, malloc, create, take, drop, remove, search, emit, launch, tell_search, tell_emit };
 
     void NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms);
     std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, std::uint64_t now_ms);
@@ -987,6 +1049,14 @@ private:
     // Issue 166: the game's own xlink search, then (EmitCall) its emit, for a
     // live copy with a Copy::effect not played yet.
     std::optional<CoopPuppet::Call> NextEmit(CoopPuppet::Guest& guest);
+    // Copy::field: whether its effect runs, said a few times a copy; one that made nothing is asked for again.
+    void WatchField(CoopPuppet::Guest& guest, Slot& slot, const Copy& copy, std::uint64_t now_ms);
+    bool EffectRuns(CoopPuppet::Guest& guest, const Slot& slot, const std::string& key) const;
+    std::string FieldReport(CoopPuppet::Guest& guest, const Slot& slot) const;
+    // The event a filled emit handle names (id checked, as the game does), or 0.
+    std::uint64_t EmittedEvent(CoopPuppet::Guest& guest, std::uint64_t handle) const;
+    // A boss ring: gives the piece just emitted its size and place. True: emit the next one.
+    bool PlaceRingPiece(CoopPuppet::Guest& guest, Slot& slot);
     std::optional<CoopPuppet::Call> EmitCall(CoopPuppet::Guest& guest, std::size_t i);
     // Copy::launch: OneShotPhysicsRigidBodySetVelocityMps's own call for the live copy of slot `i`.
     std::optional<CoopPuppet::Call> LaunchCall(CoopPuppet::Guest& guest, std::size_t i, const Vec3& speed);
@@ -1030,6 +1100,15 @@ private:
     std::uint64_t next_rogue_base_ = 0;      // guarded
     std::vector<Copy> next_rogue_;           // guarded
     std::map<std::uint64_t, std::uint64_t> live_;  // guarded
+    std::uint64_t next_tell_base_ = 0;       // guarded
+    std::vector<Tell> next_tells_;           // guarded
+    std::vector<Tell> tells_;
+    std::map<std::uint64_t, Tell> told_;  // id -> the body its tell was asked for, kept while that body is there
+    std::optional<Tell> telling_;            // the search/emit under way is a tell's
+    bool tell_found_ = false;
+    std::optional<CoopPuppet::Call> NextTell(CoopPuppet::Guest& guest);
+    std::optional<CoopPuppet::Call> TellEmit(CoopPuppet::Guest& guest);
+    std::uint64_t TellBase() const { return block_ + kSlots * kSlotSize + kNameCells * kNameCell; }
     std::map<std::uint64_t, std::uint8_t> pose_of_;  // guarded: anim-sync-all P2, Copy::pose_of by key (SetInput)
 
     std::uint64_t base_ = 0;
@@ -1068,6 +1147,8 @@ private:
     std::map<std::string, int> trail_fails_;   // TrailStandIn failures in a row, by shared actor
     std::set<std::string> no_trails_;          // ... kStandInTries times: the EffectStandIn again
     std::size_t emits_done_ = 0;
+    std::uint32_t emit_flags_ = 0;  // the effect user's flags before the emit under way
+    int ring_piece_ = 0;            // a boss ring: the piece whose emit is under way
     std::size_t emit_notes_ = 0;
     std::map<std::string, std::size_t> name_cells_;  // animation name to its cell
     std::set<std::string> stand_ins_;            // guarded: what the pack has
@@ -1085,6 +1166,7 @@ private:
     std::set<std::uint64_t> lifted_said_;            // the director's own: logged once a hold
     bool OurLifterHolds(CoopPuppet::Guest& guest, const std::optional<CoopLiftPlayer::GameHeld>& held,
                         const Slot& slot, std::set<std::uint64_t>& lifted) const;
+    std::shared_ptr<CoopCreateGate::Gate> create_gate_ = std::make_shared<CoopCreateGate::Gate>();  // SetCreateGate
     std::string scene_;                         // guarded (SetScene)
     std::string scene_now_;                     // the scene told for this frame (the director's own copy)
     std::string last_scene_;                    // the last not-empty scene told (the director's own)

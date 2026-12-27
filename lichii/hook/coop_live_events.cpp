@@ -506,6 +506,7 @@ std::optional<CoopPuppet::Call> Requester::Ask(CoopPuppet::Guest& guest, std::ui
         notes_.push_back("live event " + current_ + ": no event manager; not asked");
         return FreeFirst(guest, main);  // still free what the build made
     }
+    TheSpiritStory().Ours(current_);
     CoopPuppet::Call c;
     c.function = main + addr::kRequest;
     c.x[0] = manager;
@@ -610,6 +611,7 @@ std::optional<CoopPuppet::Call> Requester::Step(CoopPuppet::Guest& guest, bool a
         case Next::link:
             return Ask(guest, main);
         case Next::own_request:
+            TheSpiritStory().Answered(current_);
             if (!current_body_.empty()) {  // fix-ganon-p2-starter-0144 P1
                 notes_.push_back("live event " + current_ + " asked by its starter " + current_body_ +
                                  " itself (result " + std::to_string(result & 0xff) + ")");
@@ -627,6 +629,7 @@ std::optional<CoopPuppet::Call> Requester::Step(CoopPuppet::Guest& guest, bool a
             current_room_asker_ = false;
             return std::nullopt;  // its own call built and freed its arg; one event a frame
         case Next::request: {
+            TheSpiritStory().Answered(current_);
             notes_.push_back("live event " + current_ + " asked of the game (result " + std::to_string(result & 0xff) +
                              ")");
             if ((result & 0xff) != 0 && on_taken_) {
@@ -745,6 +748,7 @@ std::optional<CoopPuppet::Call> Requester::Step(CoopPuppet::Guest& guest, bool a
         c.function = main + addr::kPerformerRequest;
         c.x[0] = performer;
         c.x[1] = at;
+        TheSpiritStory().Ours(current_);
         next_ = Next::own_request;
         return c;
     }
@@ -792,6 +796,7 @@ std::optional<CoopPuppet::Call> Requester::Step(CoopPuppet::Guest& guest, bool a
                     c.function = main + addr::kPerformerRequest;
                     c.x[0] = performer;
                     c.x[1] = at;
+                    TheSpiritStory().Ours(current_);
                     next_ = Next::own_request;
                     return c;
                 }
