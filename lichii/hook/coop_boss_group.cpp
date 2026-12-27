@@ -63,7 +63,7 @@ void Counter::Hit(std::string_view boss, std::uint8_t player, bool took_life, st
 }
 
 bool Counter::Met(const State& s, std::uint64_t now_ms) {
-    if (!s.on || s.opening == 0) return true;
+    if (!s.on || s.opening == 0 || s.tries >= kLetOffTries) return true;
     if (s.ours && now_ms - s.fit_ms > kFitKeepMs) return true;
     // Who went down, left or was kicked is not waited for. Who came up during this down is, from the next one on.
     const std::uint16_t here = s.ours ? static_cast<std::uint16_t>(s.group & s.fit) : s.group;
@@ -109,9 +109,9 @@ bool Counter::See(std::string_view boss, const Look& look, std::uint64_t now_ms)
     }
     if (!s.down) {
         s.down = true;
+        const bool met = Met(s, now_ms);
         if (look.ours) {
             // (The last one, once everyone has hit, stays so until he dies.)
-            const bool met = Met(s, now_ms);
             s.again = s.opening != 0 && (s.last || !met);
             if (!s.again) {
                 s.opening = static_cast<std::uint8_t>(s.opening == 255 ? 1 : s.opening + 1);
@@ -128,6 +128,11 @@ bool Counter::See(std::string_view boss, const Look& look, std::uint64_t now_ms)
             // The owner's count says which opening it is (In). None came: a new one.
             s.again = s.opening != 0 && s.opening == s.down_opening;
             if (!s.again) s.start = look.life;
+        }
+        if (!s.again) {
+            s.tries = 0;
+        } else if (!met && ++s.tries == kLetOffTries) {  // (a copy counts too: it may be the owner next)
+            lines_.push_back(std::string(rule->title) + ": enough tries, nobody is waited for now");
         }
         if (look.ours) s.early.clear();
         s.began_ms = now_ms;

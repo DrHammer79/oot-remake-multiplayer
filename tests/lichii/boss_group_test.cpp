@@ -207,20 +207,30 @@ TEST_CASE("boss group: a new owner goes on with the count, a new body starts ane
     CHECK_FALSE(b.counter.Out(kGohma));
 }
 
-TEST_CASE("boss group: a player who never hits is never let off, only not waited for once gone") {
+TEST_CASE("boss group: a player whose hits never count is waited for some tries, then the boss can die") {
     Fight f;
     f.life = 7;
     f.Down();
-    for (int downs = 0; downs < 20; ++downs) {
+    for (int tries = 0; tries < CoopBossGroup::kLetOffTries; ++tries) {
         for (const std::uint8_t p : {1, 2, 3}) f.Hit(p, 30);
         CHECK(f.life == 1);
         f.Up();
         f.Down();
     }
-    f.up = 0x0007;  // the host kicks player 4
-    f.See();
-    f.Hit(1, 30);
+    f.Hit(1, 30);  // player 4 is still up
     CHECK(f.life <= 0);
+    Fight half;  // the first opening too: 1 of 2 only
+    half.See();
+    half.Down();
+    for (int tries = 0; tries <= CoopBossGroup::kLetOffTries; ++tries) {
+        half.Hit(1, 30);
+        CHECK(half.life == 14);
+        half.Up();
+        half.Down();
+    }
+    half.Hit(1, 30);
+    CHECK(half.life == 7);
+    CHECK_FALSE(half.counter.Enough(kGohma, half.now));  // the next opening waits again
 }
 
 TEST_CASE("boss group: Ganon's last opening is all in the same down, one miss and all go again") {
@@ -237,13 +247,11 @@ TEST_CASE("boss group: Ganon's last opening is all in the same down, one miss an
     CHECK(f.counter.Out(f.boss)->done == 0);
     f.Hit(3, 30);
     CHECK(f.life == 1);
-    for (int i = 0; i < 6; ++i) {  // everyone can hit: never let through
-        f.Up();
-        f.Down();
-        f.Hit(1, 30);
-        f.Hit(2, 30);
-        CHECK(f.life == 1);
-    }
+    f.Up();
+    f.Down();
+    f.Hit(1, 30);
+    f.Hit(2, 30);
+    CHECK(f.life == 1);
     f.Hit(3, 30);
     CHECK(f.life <= 0);
 }

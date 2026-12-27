@@ -209,11 +209,14 @@ off: the game's own fight. Not proven in game yet.
   Ganondorf's and Ganon's last opening is all in one down: one miss and all go again; the first Ganon has no last
   opening. The banner says "King Dodongo: 1/2".
 - **Who is waited for:** players who are up in the room when the down begins. Down, gone or kicked: not waited for, so
-  no boss can become unkillable that way. There is no idle rule: the host kicks. **Known limit:** nobody can kick an
-  idle host. The owner sends the count in component 48, so a new owner goes on with it.
+  no boss can become unkillable that way. There is no idle rule: the host kicks. But an opening that came again three
+  times with too few waits for nobody any more, so one player's missing hits never keep a boss alive for good: a
+  standing host, or a guest's split-screen player, whose hits come as that guest's. The owner sends the count in
+  component 52, so a new owner goes on with it.
 - **Koume and Kotake** (`coop_boss_sisters_hold.h`): no sister falls before half of the players up (rounded up) have
   each sent a beam back; until then she keeps 1 life and goes on attacking, and the server hands her on after each
   attack to a player who has not done it (`group_wait`). After the first falls the count starts again for the other.
+  Six beams in a row with nobody new end the wait here too.
 
 ### Phantom Ganon (Forest Temple, adult)
 - **Stage 1, paintings:** he rides out of a painting toward his target; the others can shoot him. With turns each

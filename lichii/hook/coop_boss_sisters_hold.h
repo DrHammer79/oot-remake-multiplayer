@@ -6,7 +6,7 @@
 //
 // Until then a beam still hits and stuns her, she only keeps 1 life. Her moves are the game's own: she goes on
 // attacking, and the server lets her go at the players who are still to do it (server/boss_parts.hpp, `group_wait`).
-// Every game keeps the count (component 48 on the sisters' samples), so a new owner goes on with it.
+// Every game keeps the count (component 52 on the sisters' samples), so a new owner goes on with it.
 #ifndef COOP_BOSS_SISTERS_HOLD_H
 #define COOP_BOSS_SISTERS_HOLD_H
 
@@ -27,7 +27,10 @@ namespace CoopBossSistersHold {
 std::optional<std::size_t> IndexOf(std::string_view boss);
 
 inline constexpr std::uint64_t kSwallowMs = 500;  // a hit that took no life was a beam: her Life step cut it this lately
-// No time lets a player off who is up in the room (asked for: no idle rule, the host kicks).
+// No time lets a player off who is up in the room (no idle rule, the host kicks), but this many beams cut in a row with
+// nobody new do (CoopBossGroup::kLetOffTries says why). Cuts this near in time are one beam's.
+inline constexpr int kLetOffBeams = 6;
+inline constexpr std::uint64_t kOneBeamMs = 1000;
 
 // A body at full life is a new fight, unless the other sister was read hurt this lately (we just came in).
 inline constexpr std::uint64_t kSameFightMs = 1'000;
@@ -51,7 +54,7 @@ public:
     // The sisters whose Life step is limited now (0: none). Any thread.
     std::uint64_t Guarded(std::size_t sister) const { return guarded_[sister].load(std::memory_order_acquire); }
 
-    std::optional<coop::protocol::BossGroup> Out(std::string_view boss) const;  // component 48
+    std::optional<coop::protocol::BossGroup> Out(std::string_view boss) const;  // component 52
     void In(std::string_view boss, const coop::protocol::BossGroup& in);
     std::vector<std::string> TakeLines();  // banner notices
     void Forget();
@@ -75,7 +78,8 @@ private:
     bool on_ = false;
     std::uint16_t players_ = 0;
     std::uint16_t done_ = 0;
-    std::uint8_t step_ = 1;  // 1: both stand, 2: one has fallen (component 48 `opening`)
+    int cuts_ = 0;  // beams cut since the last new player's
+    std::uint8_t step_ = 1;  // 1: both stand, 2: one has fallen (component 52 `opening`)
     std::uint16_t said_done_ = 0;
     std::vector<std::string> lines_;
 };
