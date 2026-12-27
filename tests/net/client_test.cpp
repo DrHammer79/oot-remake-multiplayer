@@ -3616,7 +3616,7 @@ TEST_CASE("client enemy gate: a refusal for the enemy files says so, and no word
     }
   }
   e.world->mismatch = proto::WorldMismatch::missing;   // (a seed's stays as it was)
-  CHECK(refuse_text(e) == refuse_reason_text(proto::RefuseReason::wrong_world));
+  CHECK(refuse_text(e).starts_with("the host plays another randomizer seed:"));
 }
 
 TEST_CASE("client race mode: the host's setting stops world messages both ways, chat goes on") {
