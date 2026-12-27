@@ -177,6 +177,11 @@ except the split shots below.
 - **Inhale / fire breath:** aimed at one player; any player can throw the bomb in. **Roll:** chases one player.
 - Fun with turns: yes (whoever he faces is the bait, another bombs him). **Change:** turn after **every** roll and
   every breath (turn length = every attack), so nobody waits a whole minute.
+- **Second breath (2 or more players in the fight; built, not run in a game).** `enemies/extra/001-king-dodongo.json`:
+  his `BasicAttack` (inhale, then fire) becomes two of them with 6 frames between and 60 frames after. The second
+  inhale is a second open mouth for a bomb; a bomb he eats in either one stuns him as before and ends the move. The
+  chain sits on `Run`, an action his land battle graph never asks for; with one player `BasicAttack` is his own node.
+  Each game reads its own count, so a downed player's screen may show one breath only.
 
 ### Barinade (Jabu-Jabu, child)
 - **Tentacles (3), jellyfish ring, body:** the beam is aimed at one player.
