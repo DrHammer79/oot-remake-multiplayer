@@ -3057,7 +3057,7 @@ TEST_CASE("hookshot: forms-solo-0153: Enemy forms run with no session") {
     const std::string objects = ReadFile(kRepo / "lichii" / "hook" / "coop_objects.cpp");
     const auto give = objects.find("void GivePvp(Reader& r,");
     REQUIRE(give != std::string::npos);
-    CHECK(objects.substr(give, 400).find("TheHitGiverAt().store(") != std::string::npos);
+    CHECK(objects.substr(give, 400).find("TheHitGiverAt().Set(") != std::string::npos);
     const auto alone = objects.find("void RogueOurLink(");
     REQUIRE(alone != std::string::npos);
     CHECK(objects.substr(alone, objects.find("\n    }\n", alone) - alone).find("TheHitGiverAt") == std::string::npos);
