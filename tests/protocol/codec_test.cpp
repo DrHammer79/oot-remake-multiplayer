@@ -144,6 +144,39 @@ TEST_CASE("fix-twinrova-0140: an older peer skips component 11 and keeps the res
   CHECK(back == Message{test::full_sample()});
 }
 
+TEST_CASE("twinrova-beam-both: a sample carries what the Mirror Shield shot, components 14 and 15 (no bump)") {
+  PlayerSample s = test::full_sample();
+  ShieldShots& shots = s.shield_shots.emplace();
+  shots.calls.seq = 2;
+  shots.calls.recent.resize(2);
+  shots.calls.recent[0].seq = 1;
+  shots.calls.recent[0].index = 3;
+  shots.calls.recent[1].seq = 2;
+  shots.calls.recent[1].kind = BossShooterKind::shoot;
+  shots.calls.recent[1].asked = 3;
+  shots.aim = std::array<float, 3>{1.0f, 2.0f, 3.0f};
+  BossShooterBody& body = s.shield_shot_bodies.emplace().recent.emplace_back();
+  body.seq = 1;
+  body.name = "Skl_Root";
+  Message back;
+  REQUIRE(decode(encoded_sample(s), back) == Error::none);
+  CHECK(back == Message{s});
+  s.shield_shots->aim.reset();
+  REQUIRE(decode(encoded_sample(s), back) == Error::none);
+  CHECK(back == Message{s});
+  // Cut short, or a call past the newest: refused.
+  Bytes b = encoded_sample(test::full_sample());
+  put_u16(b, 14);
+  put_u16(b, 2);
+  b.push_back(1);
+  b.push_back(2);
+  fix_length(b);
+  CHECK(decode(b, back) != Error::none);
+  s.shield_shots->calls.seq = 1;
+  Bytes none;
+  CHECK(encode(Message{s}, none) == Error::bad_value);
+}
+
 TEST_CASE("build-pvp-shield-block-p1: a sample carries the Link's guard, component 12 (no bump)") {
   PlayerSample s = test::full_sample();
   s.guard_state = kGuardStateGuarding | kGuardStateLockOn;
@@ -6126,6 +6159,29 @@ TEST_CASE("object samples carry their enemy's kind, component 43 (fix-brain-root
   Bytes out;
   m.state.actor = 0;
   CHECK(encode(Message{m}, out) == Error::bad_value);
+}
+
+TEST_CASE("object spawns and samples carry an arrow's own type, component 49 (issue 85)") {
+  CHECK(static_cast<int>(ObjectComponent::arrow_type) == 49);
+  ObjectSpawn s{0, test::kMadeId, "NormalArrow", 0, {}};
+  s.state.time = {100, 1};
+  s.state.position = Vec3{1.0f, 2.0f, 3.0f};
+  const Bytes none = must_encode(s);
+  Message back;
+  REQUIRE(decode(none, back) == Error::none);  // (an older sender: none)
+  CHECK_FALSE(std::get<ObjectSpawn>(back).state.arrow_type);
+  for (const std::uint8_t type : {0, 1, 2, 6, 11, 255}) {  // plain is said too, a type we do not know passes
+    s.state.arrow_type = type;
+    const Bytes bytes = must_encode(s);
+    CHECK(bytes.size() == none.size() + 4 + 1);
+    REQUIRE(decode(bytes, back) == Error::none);
+    CHECK(std::get<ObjectSpawn>(back) == s);
+  }
+  ObjectSample m{0, test::kMadeId, 2, {}};
+  m.state.time = {120, 2};
+  m.state.arrow_type = std::uint8_t{6};
+  REQUIRE(decode(must_encode(m), back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == m);
 }
 
 TEST_CASE("object spawns and samples carry a thing's Trial weapon look, component 40 (design-trial-weapon-looks-0144 P5)") {

@@ -542,7 +542,7 @@ void FallFrame(Core::System& system, std::uint64_t main_base, const Local& local
         LOG_INFO(Core, "coop: unstuck: you kept falling: beside player {}", step.partner->number);
         g.unstuck_moved_us = now;
         g.falls.Clear();
-        lines.push_back("unstuck: you kept falling: beside " + step.partner->name);
+        lines.push_back("You kept falling: now beside " + step.partner->name);
         break;
     case FallRescue::Kind::to_target:
     {
@@ -551,7 +551,7 @@ void FallFrame(Core::System& system, std::uint64_t main_base, const Local& local
         g.falls.Clear();  // placed or refused: this fall loop is over
         if (const auto* no = std::get_if<UnstuckNo>(&plan)) {
             lines.push_back(UnstuckLine(*no, in));
-            LOG_INFO(Core, "coop: unstuck: you kept falling: refused: {} ({}, in {})", lines.back(),
+            LOG_INFO(Core, "coop: unstuck: you kept falling: refused: {} ({}, in {})", UnstuckLogText(*no, in),
                      FallWhyText(step.why), local.scene.value_or("-"));
             break;
         }
@@ -565,7 +565,7 @@ void FallFrame(Core::System& system, std::uint64_t main_base, const Local& local
             g.unstuck_moved_us = now;
             lines.push_back(FallDoneLine(p));
         } else {
-            lines.push_back("unstuck: could not move Link");
+            lines.push_back("Unstuck could not move you");
         }
     }
         break;
@@ -698,7 +698,7 @@ void ComeBackFrame(Core::System& system, std::uint64_t main_base, const Local& l
                      p.place->y, p.place->z, ok ? "asked" : "NOT asked");
             if (ok) {
                 std::lock_guard lock(g.mutex);
-                g.lines.push_back("come back: you are back where you left");
+                g.lines.push_back("You are back where you left off");
                 g.come_back_check = Glue::MoveCheck{*p.place, now + 1'000'000, 0};
             }
             g.come_back.reset();
@@ -736,7 +736,7 @@ void ComeBackFrame(Core::System& system, std::uint64_t main_base, const Local& l
     if (!p.place) {
         LOG_INFO(Core, "coop: come back: at {} of {} (start point only)", p.start, p.scene);
         std::lock_guard lock(g.mutex);
-        g.lines.push_back("come back: you are back where you left");
+        g.lines.push_back("You are back where you left off");
         return;
     }
     const bool ok = CoopBoss::MoveLink(system, main_base, CoopBoss::Vec{p.place->x, p.place->y, p.place->z});
@@ -746,7 +746,7 @@ void ComeBackFrame(Core::System& system, std::uint64_t main_base, const Local& l
         g.come_back_check = Glue::MoveCheck{*p.place, now + 1'000'000, 0};
     }
     std::lock_guard lock(g.mutex);
-    g.lines.push_back("come back: you are back where you left");
+    g.lines.push_back("You are back where you left off");
 }
 
 // The guess line's answer: where Link stands 1 s after the come-back's place move.
@@ -839,11 +839,11 @@ void UnstuckFrame(Core::System& system, std::uint64_t main_base, const Local& lo
         break;
     case UnstuckWant::Step::dropped_menu:
         LOG_INFO(Core, "coop: unstuck: refused: the menu stayed open");
-        lines.push_back("unstuck: stopped: the menu stayed open");
+        lines.push_back("Unstuck stopped: the menu stayed open");
         break;
     case UnstuckWant::Step::dropped_form:
         LOG_INFO(Core, "coop: unstuck: refused: our enemy form did not end");
-        lines.push_back("unstuck: stopped: your form did not end");
+        lines.push_back("Unstuck stopped: your form did not end");
         break;
     case UnstuckWant::Step::dropped_scene:
         LOG_INFO(Core, "coop: unstuck: dropped: the scene changed or a load ran");
@@ -854,7 +854,7 @@ void UnstuckFrame(Core::System& system, std::uint64_t main_base, const Local& lo
         const auto plan = PlanUnstuck(in);  // again, on the free frame (the menu is closed now)
         if (const auto* no = std::get_if<UnstuckNo>(&plan)) {
             lines.push_back(UnstuckLine(*no, in));
-            LOG_INFO(Core, "coop: unstuck: refused: {}", lines.back());
+            LOG_INFO(Core, "coop: unstuck: refused: {}", UnstuckLogText(*no, in));
             break;
         }
         const UnstuckPlan& p = std::get<UnstuckPlan>(plan);
@@ -879,7 +879,7 @@ void UnstuckFrame(Core::System& system, std::uint64_t main_base, const Local& lo
             g.rescue.Drop();
             lines.push_back(UnstuckDoneLine(p));
         } else {
-            lines.push_back("unstuck: could not move Link");
+            lines.push_back("Unstuck could not move you");
         }
     }
         break;
