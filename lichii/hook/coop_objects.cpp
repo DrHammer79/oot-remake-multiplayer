@@ -127,6 +127,8 @@
 #include "coop_horse_hit.h"
 #include "coop_heroes_villains_game.h"
 #include "coop_hv_probe.h"
+#include "coop_hv_side.h"             // story elites: the players' numbers
+#include "coop_hv_side_game.h"        // story elites: the Heroes in the session
 #include "coop_hv_spirit_game.h"
 #include "coop_ride.h"
 #include "coop_pvp_native_game.h"
@@ -4134,24 +4136,24 @@ public:
             fight_absent_said_ = false;
         }
         fight_counter_.Reset();
+        // No walk now: no story elite's tell is asked. (Not in OweFightCount: a game without the count's flag calls that
+        // every frame of a session too.)
+        CoopSpawn::TheDirector().SetTells(main_, {});
         OweFightCount(system);
     }
 
-    // The flag may still hold another number than 1 (the setter queue was full, or its data was not there in a load):
-    // tried again until it is 1, with no session too. Nothing owed: nothing is read.
     unsigned story_elite_players_ = 1;  // coop_story_elite.h (StoryElitePlayers)
     CoopDifficulty::Preset story_elite_level_ = CoopDifficulty::Preset::normal;
     std::vector<CoopSpawn::Director::Tell> story_elite_tells_;  // this walk's
     std::set<u64> story_elite_said_;                            // log line once per placement
-    // coop_story_elite.h: the players in the session (1: alone, or no session), and the host's level. Before Collect.
+    // coop_story_elite.h: the players in the session (1: alone, no session, or no group fights here: the host's option
+    // "Multiplayer fights" off, race mode, a Trial), Villains not counted (as Difficulty's), and the host's level.
+    // Before Collect.
     void StoryElitePlayers(coop::host::Session* session) {
         unsigned players = 1;
-        if (session != nullptr && !RogueOn()) {
-            const u8 self = CoopBossAim::TheBoard().Self();
+        if (session != nullptr && CoopEnhance::On() && CoopFightCount::GroupFights(CoopRaceMode::InForce(), RogueOn())) {
             session->with_client([&](coop::net::Client& c) {
-                for (const auto& p : c.players()) {
-                    players += p.number != 0 && p.number != self ? 1 : 0;
-                }
+                players = static_cast<unsigned>(CoopHvSideGame::Heroes(CoopHvSide::Numbers(c.players())));  // (us too)
                 return 0;
             });
         }
@@ -4166,8 +4168,9 @@ public:
         }
         return CoopStoryElite::Percents(name, hash, CoopDifficulty::Now(), extras_.NoSpot(hash));
     }
+    // The flag may still hold another number than 1 (the setter queue was full, or its data was not there in a load):
+    // tried again until it is 1, with no session too. Nothing owed: nothing is read.
     void OweFightCount(Core::System& system) {
-        CoopSpawn::TheDirector().SetTells(main_, {});  // (no session walk: no story elite's tell is asked)
         if (fight_writer_.Raised() && Ready(system) && main_ != 0) {
             CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main_);
             WriteFightCount(memory, 1);
