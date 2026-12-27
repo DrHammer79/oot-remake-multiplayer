@@ -4461,6 +4461,7 @@ void Session::drop_presence(ConnectionId id, std::uint8_t number, const ObjectId
   // Row 212: was it one that only a game whose logic made it may own?
   const bool kept = o.own_logic.erase(id) != 0 || !o.own_logic.empty();
   if (o.candidate == id) o.candidate.reset();
+  if (o.beside == id) o.beside.reset();
   if (o.made) {
     const auto gone_for_all = [&] {
       ObjectRemove r{number, oid, o.epoch, RemoveReason::gone, {}};
@@ -5044,6 +5045,58 @@ std::optional<ConnectionId> Session::next_turn(Object& o, ConnectionId owner, st
     return std::nullopt;
   }
   return after ? after : first;
+}
+
+std::optional<ConnectionId> Session::beside_player(Object& o, ConnectionId owner, std::uint64_t now_us) const {
+  const auto none = [&o]() -> std::optional<ConnectionId> {
+    o.beside.reset();
+    return std::nullopt;
+  };
+  // Only the kinds the hook lists (takes_turns): any other plain enemy keeps the player it fights (report 138).
+  if (config_.enemy_beside_m <= 0 || !config_.enemy_turns || o.boss || o.root || o.fish || o.projectile ||
+      !o.takes_turns.contains(owner)) {
+    return none();
+  }
+  if (o.changed_at != 0 && now_us - o.changed_at < config_.enemy_turn_gap_us) return none();
+  if (!o.grabbed.empty()) return none();  // it holds a Link: carry_owner has it with that player
+  bool wait = mid_attack(o, now_us);
+  if (o.last_state) {
+    if (o.last_state->life && o.last_state->life->life <= 0) return none();
+    if (const auto& a = o.last_state->animation;
+        a && (coop::protocol::anim::IsDeath(a->name) || coop::protocol::anim::IsEvent(a->name) ||
+              coop::protocol::anim::IsStun(o.actor, a->name))) {
+      return none();
+    }
+    // A ReDead's scream and its hold, by name too: mid_attack lets go after attack_hold_max_us, a hold can last longer.
+    if (const auto& a = o.last_state->animation;
+        a && (a->name.starts_with("Shout") || a->name.starts_with("Attack_Loop"))) {
+      wait = true;
+    }
+  }
+  const auto own = connections_.find(owner);
+  if (own == connections_.end()) return none();
+  const auto theirs = distance_to(own->second, o, now_us);
+  if (!theirs) return none();
+  std::optional<ConnectionId> want;
+  double best = 0;
+  for (ConnectionId other : o.present) {
+    if (other == owner || !has_loaded(other, o) || o.unready.contains(other) || barred(o, other, now_us)) continue;
+    if (!o.takes_turns.contains(other)) continue;  // an older build: it would keep it (next_turn)
+    const Connection& pc = connections_.at(other);
+    if (busy(pc)) continue;
+    const auto mine = distance_to(pc, o, now_us);
+    if (!mine || *mine > config_.enemy_beside_m || *mine + config_.enemy_beside_margin_m > *theirs) continue;
+    if (!want || *mine < best) {
+      want = other;
+      best = *mine;
+    }
+  }
+  if (!want) return none();
+  if (o.beside != want) {
+    o.beside = want;
+    o.beside_since = now_us;
+  }
+  return !wait && now_us - o.beside_since >= config_.enemy_beside_hold_us ? want : std::nullopt;
 }
 
 std::size_t Session::fighting_enemies(ConnectionId owner, std::uint64_t now_us) const {
@@ -6123,6 +6176,23 @@ void Session::run_ownership(std::uint64_t now_us) {
         if (o.ask) o.ask->turn = true;  // no hitter cooldown from a turn (hitter_changed_at)
         continue;
       }
+    }
+
+    // redead-both-players-0152: a listed plain enemy goes to the player right beside it when its owner is not.
+    if (auto next = beside_player(o, owner, now_us)) {
+      o.beside.reset();
+      if (ask_handover(oid, o, *next, now_us, "a player is right beside it, its owner is not")) {
+        ++stats_.enemy_beside;
+        const auto to = connections_.find(*next);
+        const auto metres_of = [&](const Connection& c) {
+          const auto d = distance_to(c, o, now_us);
+          return d ? std::to_string(static_cast<int>(*d * 10) / 10.0).substr(0, 4) : std::string("?");
+        };
+        log("enemy beside: " + (o.actor.empty() ? std::string("an enemy") : o.actor) + " of player " +
+            std::to_string(oc.number) + " (" + metres_of(oc) + " m off): to player " +
+            std::to_string(to->second.number) + " (" + metres_of(to->second) + " m), who stands right beside it");
+      }
+      continue;
     }
 
     // Never mid-attack (attack_hold_max_us): a grab or hold stays on the player it holds until it lets go.

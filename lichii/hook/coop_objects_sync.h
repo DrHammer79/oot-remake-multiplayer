@@ -1073,7 +1073,7 @@ private:
 OwnerLives& TheOwnerLives();
 // ai-turns: a plain enemy kind that takes turns between players like a boss (Session::next_turn, listed in its
 // presence with object_presence::takes_turns): the big one-on-one melee fighters whose attacks come one at a time
-// (Moblin, Lizalfos, Dinolfos, Stalfos, Like Like, Iron Knuckle). Exact actor names; never a boss, a part, a pack
+// (Moblin, Lizalfos, Dinolfos, Stalfos, Like Like, Iron Knuckle, ReDead, Gibdo). Exact actor names; never a boss, a part, a pack
 // helper (Haribote decoys), a shot (Moblin club shock wave) or a Wolfos (a pack that circles: known-issues.md).
 bool TurnsAsEnemy(std::string_view name);
 // Pair/pack survey: the family of enemies that fight together by messages between their AIs ("lizalfos" for

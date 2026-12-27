@@ -41,7 +41,7 @@ the plan; [dungeons-boss.md](dungeons-boss.md) says how the sync works today.
 - **A steered boss stays with its first fighter for every stun** (design-boss-sync-plus-0151 E1, owner rc-0151-2: "the boss stays with the player who fights it first; no broken boss"). Since design-boss-owner-model P3 a stun by a copy with its hit record stays with the owner, who replays it; one WITHOUT a record (an older game, a weak-point hit that moved no hit id) still handed the boss to the stunner mid-move. For a steered boss (`TurnRule::steered`: Gohma, King Dodongo, Barinade, Volvagia, Ganon) that hand-over is off too (`SessionConfig::boss_steered_stun_stays`): its DAMAGE 0 goes to the owner, nothing is replayed (stat `boss_stun_kept_unreplayed`), the boss keeps its owner. The leave, pause, down and death hand-overs and Twinrova's and Bongo Bongo's turns are kept; Since design-boss-takeover-stuck-0153 P1 every other boss and mini-boss (Lizalfos, Flare Dancer, Phantom Ganon, Morpha, ...) keeps its owner the same way once its fight began under one owner (`boss_one_owner`, `Session::begun_fight`); before the fight, and once it ended or stood still, such a stun still hands an unsteered one to the stunner. The `boss fight:` line says how many were lost (`no hit record, lost N`). Way back: `LICHII_COOP_BOSS_STUN_HANDOVER=1` in the host's environment (coop_server and the in-game host). Tests: `session_test.cpp` (design-boss-sync-plus-0151 E1), `objects_test.cpp` (every boss part's zero-life hit goes to its owner with its record).
 - **Nor on a player held in a cutscene of their own** (row 164 follow-up): an item get, Navi's talk or a late intro of their own game holds the owner's Link, and the boss's AI (which fights that Link alone) stood with it on every screen. A boss whose owner has been `in_cutscene` for 3 s (`fight_owner_cutscene_us`; 0 off) goes to a player up, playing and in no cutscene. Never while the boss itself plays an event or its death or is at life 0 (its own intro, phase change or death: every game is in that one, the owner's AI is in it on purpose), and never to a game in a cutscene too. Only a boss whose AI stands in that event: never in its attack (`attack_hold_max_us`), never while a piece of it holds its owner's Link (row 232), and only once its owner's samples show one move (animation, action verb, life) unchanged for those 3 s, so a boss that grabs or throws its owner's Link (Morpha's tentacle: an event of about 6 s in its owner's game) keeps it. Stat `boss_from_cutscene`. Tests: `session_test.cpp` (row 164 follow-up).
 - **Plain enemies take turns too, for the big melee kinds only** (`enemy_turns`, on; the kinds are the hook's list
-  `TurnsAsEnemy`: Moblin, Lizalfos, Dinolfos, Stalfos, Like Like, Iron Knuckle, each with its variants; the hook sets
+  `TurnsAsEnemy`: Moblin, Lizalfos, Dinolfos, Stalfos, Like Like, Iron Knuckle, ReDead, Gibdo, each with its variants; the hook sets
   `object_presence::takes_turns` for them, so a kind not listed never turns, and an older build never does). The
   rule is a boss's, with caps: only at the end of the owner's own attack (never mid-attack), at most one move per
   enemy per 15 s (`enemy_turn_gap_us`), and only while the owner and the next player are both up (not downed,
@@ -54,6 +54,16 @@ the plan; [dungeons-boss.md](dungeons-boss.md) says how the sync works today.
   turns. Solo, or with one fit player near: nothing changes. No setting (the switch is `enemy_turns` in the server
   config), no message change. The server's `enemies:` line counts them as `enemy turns`. Tests: `session_test.cpp`
   (`ai-turns:` cases, among them 3 players round with no back and forth), `objects_test.cpp` (`TurnsAsEnemy`).
+- **A player right beside one of these kinds gets it** (redead-both-players-0152). Seen in a two-game run: a ReDead
+  owned by a player 8.6 m off stood 0.6 m from the other Link for about two minutes and never grabbed. Its owner's game
+  only walked it, so no attack ended (no turn), and the near rule wants a player 10 m nearer than the owner, out of a
+  fight. Now a fit player within 2.5 m of it (`enemy_beside_m`) and 4 m nearer than its owner (`enemy_beside_margin_m`),
+  for 1.5 s, takes it, in a fight or not. Never mid-attack (its grab or scream), in a stun, an event or its death, and
+  at most one change per 15 s, turns counted (`enemy_turn_gap_us`), so it does not shuttle. Both players at it: the
+  turns above. Other plain enemies (Keese, Wolfos, Tektite, ...) keep their player as before (report 138); a far owner
+  loses them by the near rule and the chase rule. Log: `enemy beside: ...`; the `enemies:` line counts
+  `to the player beside it`. Way back: `enemy_beside_m` 0. Tests: `session_test.cpp` (`enemy beside:`). The fix is not
+  yet seen in game.
 - **A stun hands the boss to the stunner, also right after a turn:** a stun in another player's game (Gohma's eye,
   a ball sent back into a copy Phantom Ganon or Ganondorf) asks the boss over at most every 8 s
   (`boss_hitter_cooldown_us`), counted from the last change that was no turn (`Object::hitter_changed_at`): with a

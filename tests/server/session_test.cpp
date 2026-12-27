@@ -5319,6 +5319,131 @@ TEST_CASE("ai-turns: a plain enemy in a fight takes a turn among the players nea
   }
 }
 
+// redead-both-players-0152 (seen in a two-game run: a ReDead of player 2, 8.6 m off, stood 0.6 m from player 1).
+TEST_CASE("enemy beside: a listed enemy goes to the player right beside it, its owner 8.6 m off, in a fight or not") {
+  const SessionConfig config = enemy_turn_config();
+  for (const bool fight : {false, true}) {
+    CAPTURE(fight);
+    TurnHarness h(config);
+    h.stand(1, 8.6f);
+    h.stand(2, 0.6f);
+    h.receive(1, ObjectSample{0, placed(7), 0, attack_state(12, false, "Walk")}, kChannelObjectSamples);
+    if (fight) h.receive(1, ObjectSample{0, placed(7), 0, attack_state(11, false, "Walk")}, kChannelObjectSamples);
+    h.clear();
+    h.run(kSecond);
+    CHECK(h.asks() == 0);  // not in passing
+    h.run(kSecond);
+    REQUIRE(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+    CHECK(h.session.stats().enemy_beside == 1);
+    // The players change places: not back before 15 s, then once.
+    h.receive(1, HandoverState{0, placed(7), 0, attack_state(11, false, "Walk")}, kChannelOwnership);
+    REQUIRE(h.session.object_owner(placed(7)) == owned(2, 1));
+    h.receive(2, ObjectSample{0, placed(7), 1, attack_state(11, false, "Walk")}, kChannelObjectSamples);
+    h.stand(1, 0.6f);
+    h.stand(2, 8.6f);
+    h.clear();
+    h.run(14 * kSecond);
+    CHECK(messages_to<HandoverAsk>(h, 2).empty());
+    h.run(4 * kSecond);
+    CHECK(messages_to<HandoverAsk>(h, 2).size() == 1);
+  }
+}
+
+TEST_CASE("enemy beside: what keeps it with its owner") {
+  const auto asks = [](float owner_x, float other_x, bool attacking, const char* animation, bool listed, bool dead,
+                       float beside_m = SessionConfig{}.enemy_beside_m) {
+    SessionConfig config = enemy_turn_config();
+    config.enemy_beside_m = beside_m;
+    TurnHarness h(config);
+    if (!listed) h.receive(1, present_in("Field", {placed(7)}), kChannelOwnership);
+    h.stand(1, owner_x);
+    h.stand(2, other_x);
+    if (dead) h.receive(2, PlayerStatus{0, status::dead}, kChannelSession);
+    h.receive(1, ObjectSample{0, placed(7), 0, attack_state(12, attacking, animation)}, kChannelObjectSamples);
+    h.clear();
+    h.run(4 * kSecond);
+    return h.asks();
+  };
+  CHECK(asks(8.6f, 0.6f, false, "Walk", true, false) == 1);
+  CHECK(asks(8.6f, 0.6f, true, "Attack_Loop", true, false) == 0);  // it holds or screams at somebody
+  CHECK(asks(8.6f, 0.6f, false, "Attack_Loop", true, false) == 0);  // a hold longer than the attack cap
+  CHECK(asks(8.6f, 0.6f, false, "Shout", true, false) == 0);        // its scream
+  CHECK(asks(3.0f, 0.6f, false, "Walk", true, false) == 0);        // both at it: turns, no beside move
+  CHECK(asks(8.6f, 3.5f, false, "Walk", true, false) == 0);        // near, not beside
+  CHECK(asks(8.6f, 0.6f, false, "Walk", false, false) == 0);       // a kind the hook does not list (report 138)
+  CHECK(asks(8.6f, 0.6f, false, "Walk", true, true) == 0);         // the player beside it is dead
+  CHECK(asks(8.6f, 0.6f, false, "Walk", true, false, 0.0f) == 0);  // the switch
+}
+
+TEST_CASE("enemy beside: a Link it holds (grabbed_here) keeps it where it is") {
+  TurnHarness h(enemy_turn_config());
+  h.stand(1, 8.6f);
+  h.stand(2, 0.6f);
+  h.receive(1, turns_present("Field", {placed(7)}, object_presence::grabbed_here), kChannelOwnership);
+  h.receive(1, ObjectSample{0, placed(7), 0, attack_state(12, false, "Walk")}, kChannelObjectSamples);
+  h.clear();
+  h.run(5 * kSecond);
+  CHECK(h.asks() == 0);
+  CHECK(h.session.stats().enemy_beside == 0);
+}
+
+// Two players walk to and from one enemy for two minutes, in a fight all along, each beside it in turn.
+TEST_CASE("enemy beside: two players moving round one enemy do not shuttle it") {
+  const auto changes = [](float middle, float swing) {
+    TurnHarness h(enemy_turn_config());
+    int count = 0;
+    ConnectionId owner = 1;
+    std::uint16_t epoch = 0;
+    std::uint64_t last = 0;
+    for (int step = 0; step < 480; ++step) {  // 250 ms each
+      const bool first_near = step / 12 % 2 == 1;  // they change places every 3 s
+      h.stand(1, first_near ? middle - swing : middle + swing);
+      h.stand(2, first_near ? middle + swing : middle - swing);
+      h.receive(owner, ObjectSample{0, placed(7), epoch, attack_state(1000 - step, false, "Walk")},
+                kChannelObjectSamples);
+      h.clear();
+      h.run(250'000);
+      if (messages_to<HandoverAsk>(h, owner).empty()) continue;
+      h.receive(owner, HandoverState{0, placed(7), epoch, attack_state(1000 - step, false, "Walk")}, kChannelOwnership);
+      owner = owner == 1 ? 2 : 1;
+      ++epoch;
+      REQUIRE(h.session.object_owner(placed(7)) == owned(owner, epoch));
+      const std::uint64_t at = static_cast<std::uint64_t>(step) * 250'000;
+      if (count > 0) CHECK(at - last >= 15 * kSecond - 250'000);
+      last = at;
+      ++count;
+    }
+    return count;
+  };
+  const int apart = changes(4.6f, 4.0f);  // 0.6 m and 8.6 m
+  CHECK(apart >= 1);
+  CHECK(apart <= 8);                     // at most one per 15 s
+  CHECK(changes(2.0f, 1.0f) == 0);       // both circle it at 1 to 3 m: never
+}
+
+TEST_CASE("enemy beside: a pack moves only with its root") {
+  TurnHarness h(enemy_turn_config());
+  h.receive(1, turns_present("Field", {placed(7), placed(8)}), kChannelOwnership);
+  h.receive(2, turns_present("Field", {placed(7), placed(8)}), kChannelOwnership);
+  h.receive(1, ObjectGroup{0, {{placed(7), placed(7), 0}, {placed(8), placed(7), 0}}}, kChannelOwnership);
+  h.stand(1, 8.6f);
+  h.stand(2, 0.6f);
+  h.receive(1, ObjectSample{0, placed(7), 0, attack_state(12, false, "Walk")}, kChannelObjectSamples);
+  h.receive(1, ObjectSample{0, placed(8), 0, attack_state(12, false, "Walk")}, kChannelObjectSamples);
+  h.clear();
+  h.run(2 * kSecond);
+  const auto asked = messages_to<HandoverAsk>(h, 1);
+  REQUIRE(!asked.empty());
+  CHECK(h.session.stats().enemy_beside == 1);  // the root's, none of the member's own
+  CHECK(asked.front().id == placed(7));
+  h.receive(1, HandoverState{0, placed(7), 0, attack_state(12, false, "Walk")}, kChannelOwnership);
+  h.run(kSecond);
+  REQUIRE(h.session.object_owner(placed(7)).has_value());
+  REQUIRE(h.session.object_owner(placed(8)).has_value());
+  CHECK(h.session.object_owner(placed(7))->first == 2);
+  CHECK(h.session.object_owner(placed(8))->first == 2);
+}
+
 TEST_CASE("ai-turns: a turn goes to the near player with fewer fighting enemies, never to an equal one") {
   const SessionConfig config = enemy_turn_config();
   {  // player 1 owns two fighting enemies, player 2 none: the turn of the first goes to player 2

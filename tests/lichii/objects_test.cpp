@@ -5740,14 +5740,16 @@ TEST_CASE("ai-turns: TurnsAsEnemy lists the big melee kinds only, never a boss o
     for (const char* name : {"Enemy_Moblin", "Enemy_Moblin_Club", "Enemy_Lizalfos", "Enemy_Dinolfos", "Enemy_Stalfos",
                              "Enemy_Stalfos_Weak", "Enemy_Stalfos_ForChild", "Enemy_Stalfos_AlwaysRespawn",
                              "Enemy_LikeLike", "Enemy_IronKnuckle_Black", "Enemy_IronKnuckle_White",
-                             "Enemy_IronKnuckle_Silver"}) {
+                             "Enemy_IronKnuckle_Silver", "Enemy_ReDead", "Enemy_ReDead_AlwaysRespawn",
+                             "Enemy_ReDead_ClimaxOnly", "Enemy_Gibdo"}) {
         CAPTURE(name);
         CHECK(CoopObjects::TurnsAsEnemy(name));
         CHECK_FALSE(CoopObjects::IsBossOrPart(name));
     }
     for (const char* name : {"Enemy_Keese", "Enemy_Tektite", "Enemy_Poe_Amy", "Enemy_Dodongo", "Enemy_Ganondorf",
                              "Enemy_Wolfos_White", "Enemy_Anubis", "Enemy_Stalfos_Haribote", "Enemy_Dinolfos_Haribote",
-                             "Enemy_MoblinClub_ShockWave", "Enemy_Moblin_Dictionary", "Enemy_IronKnuckle", ""}) {
+                             "Enemy_MoblinClub_ShockWave", "Enemy_Moblin_Dictionary", "Enemy_IronKnuckle",
+                             "Enemy_ReDead_Dictionary", "Enemy_Gibdo_Dictionary", ""}) {
         CAPTURE(name);
         CHECK_FALSE(CoopObjects::TurnsAsEnemy(name));
     }

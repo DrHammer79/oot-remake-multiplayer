@@ -505,7 +505,7 @@ struct SessionConfig {
   float boss_turn_m = 40.0f;
   // A plain enemy takes turns too (#308), among the players near it (enemy_turn_m): the same rule as a boss's, only
   // for the kinds the hook lists with object_presence::takes_turns (the big melee kinds: Moblin, Lizalfos, Dinolfos,
-  // Stalfos, Like Like, Iron Knuckle; coop_objects_sync.h TurnsAsEnemy), so any other plain enemy keeps the player it
+  // Stalfos, Like Like, Iron Knuckle, ReDead, Gibdo; coop_objects_sync.h TurnsAsEnemy), so any other plain enemy keeps the player it
   // fights. Report 138's shuttle (a turn at each attack's end walked it to the other player and back) is held by
   // caps: at most one move per enemy per enemy_turn_gap_us (counted from its last change of owner or its fight's
   // start), never mid-attack, only when its owner and the next player are both up and within enemy_turn_m of it
@@ -515,6 +515,15 @@ struct SessionConfig {
   bool enemy_turns = true;
   float enemy_turn_m = 12.0f;
   std::uint64_t enemy_turn_gap_us = 15'000'000;
+  // redead-both-players-0152: the same kinds, for a player standing right beside one its owner is not at. Its AI goes
+  // only after its owner's Link, so a ReDead of a player 8.6 m off stood 0.6 m from another Link for two minutes and
+  // did nothing: the near rule wants 10 m between the two players and no fight, and a turn an attack's end, which an
+  // enemy that only walks never has. A fit player within enemy_beside_m of it and enemy_beside_margin_m nearer than
+  // its owner, for enemy_beside_hold_us in a row, takes it, in a fight or not: never mid-attack (a grab, a scream),
+  // in a stun, an event or its death, and at most one move per enemy_turn_gap_us, turns counted. enemy_beside_m 0: off.
+  float enemy_beside_m = 2.5f;
+  float enemy_beside_margin_m = 4.0f;
+  std::uint64_t enemy_beside_hold_us = 1'500'000;
   // ...and only right at the end of the boss's own attack (boss-turns-0119): its owner's samples say an attack
   // ran (object_state::attacking, the hook's addr::InAttackSequence: after a reaction it stays on until the
   // boss's own next attack ends) and the latest one says it ended, within boss_turn_edge_us. An owner whose
@@ -889,6 +898,7 @@ struct Stats {
   std::uint64_t boss_part_moves = 0;     // design-boss-part-targets S1: an own part asked over (pick_part_owner)
   std::uint64_t keyed_dropped = 0;       // protocol 18: keyed values (components 25-28) not kept, list full
   std::uint64_t enemy_turns = 0;         // a plain enemy asked over to the next player's turn (enemy_turns)
+  std::uint64_t enemy_beside = 0;        // ... to the player right beside it, its owner farther (enemy_beside_m)
   std::uint64_t boss_from_cutscene = 0;  // a boss asked away from an owner in a cutscene of its own
   std::uint64_t boss_kept_mid_roll = 0;  // row 361: ticks a rolling boss stayed with an unfit owner whose game runs it
   std::uint64_t boss_kept_mid_stun = 0;  // fix-kd-down-stall-0144: ticks a stunned boss stayed with such an owner
@@ -1547,6 +1557,9 @@ class Session {
     // The player the distance rule would give it to, and since when.
     std::optional<ConnectionId> candidate;
     std::uint64_t candidate_since = 0;
+    // The player right beside it whose owner is farther (enemy_beside_m), and since when.
+    std::optional<ConnectionId> beside;
+    std::uint64_t beside_since = 0;
     // Games other than the owner whose copy chases their Link, and since when.
     std::map<ConnectionId, std::uint64_t> chased_by;
     // Games whose boss is not ready to be owned (object_presence::unready).
@@ -2126,6 +2139,8 @@ class Session {
   bool owner_hit_lately(const Object& o, std::uint64_t now_us) const;
   // attack_hold_max_us: its owner's attack runs (never moved but by a turn or an unfit owner).
   bool mid_attack(const Object& o, std::uint64_t now_us) const;
+  // redead-both-players-0152: who stands right beside it while its owner does not (enemy_beside_m), held long enough.
+  std::optional<ConnectionId> beside_player(Object& o, ConnectionId owner, std::uint64_t now_us) const;
   // ai-turns: how many plain enemies in a fight this game owns (a turn goes to the near player with the fewest).
   std::size_t fighting_enemies(ConnectionId owner, std::uint64_t now_us) const;
   // Boss turns (boss_turn_us): the player whose turn it is now, if a boss
