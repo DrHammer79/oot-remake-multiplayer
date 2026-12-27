@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Co-op's chat log in the bottom left corner (coop_chat_log.h).
 #include "coop_chat_log.h"
+#include "coop_pane_alpha.h"
 
 #include <algorithm>
 #include <cmath>
@@ -601,6 +602,7 @@ void Log::SetPane(CoopPartyHud::Game& game, Pane& p, std::size_t slot, const std
     // Shown the first time with its own alpha 0 (nothing drawn before it is placed and set), lit the step after.
     const float want = p.shown ? alpha : 0.0f;
     if (p.alpha != want && game.CallFloat(game.At(hud::kPaneAlpha), p.pane, want)) p.alpha = want;
+    if (p.shown && want > 0.0f) CoopPaneAlpha::Refresh(game, game.At(0), p.pane);   // (A277)
     if (!p.shown && game.Call(game.At(hud::kPaneShow), {p.pane, 1, 0, 0, 0})) p.shown = true;
 }
 
@@ -627,6 +629,7 @@ void Log::SetPart(CoopPartyHud::Game& game, Pane& p, bool want, const std::array
     }
     const float a = p.shown ? 1.0f : 0.0f;
     if (p.alpha != a && game.CallFloat(game.At(hud::kPaneAlpha), p.pane, a)) p.alpha = a;
+    if (p.shown) CoopPaneAlpha::Refresh(game, game.At(0), p.pane);   // (A277)
     if (!p.shown && game.Call(game.At(hud::kPaneShow), {p.pane, 1, 0, 0, 0})) p.shown = true;
 }
 
@@ -643,6 +646,7 @@ void Log::SetBand(CoopPartyHud::Game& game, const std::optional<CoopPartyHud::Ba
     }
     const float a = back_.shown ? alpha : 0.0f;
     if (back_.alpha != a && game.CallFloat(game.At(hud::kPaneAlpha), back_.pane, a)) back_.alpha = a;
+    if (back_.shown && a > 0.0f) CoopPaneAlpha::Refresh(game, game.At(0), back_.pane);   // (A277: as its rows)
     if (!back_.shown && game.Call(game.At(hud::kPaneShow), {back_.pane, 1, 0, 0, 0})) back_.shown = true;
 }
 
