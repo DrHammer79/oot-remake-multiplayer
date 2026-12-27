@@ -8869,7 +8869,7 @@ void Sync::JudgeShots(std::uint8_t self, std::uint64_t now_us, std::vector<LifeW
         w.hit_at = at->at;
         w.way = end.way;
         w.from = PlaceOf(end.player, now_us);
-        CoopBossAim::TheBoard().HitBy(o.address, end.player, now_us);
+        CoopBossAim::TheBoard().HitBy(o.address, end.player, CoopEvery::NowUs());  // (the board's clock, as every other hit)
         o.judged_at[end.player] = std::max<std::uint64_t>(now_us, 1);
         o.stun_watch_until = now_us + kStunWatchUs;
         o.stun_watch_from = end.player;
