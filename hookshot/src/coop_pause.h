@@ -26,6 +26,10 @@
 #include "hos_coop_menu.h"
 #include "hos_coop_menu_picture.h"
 
+namespace CoopHook {
+struct Settings;
+}
+
 namespace CoopMenuHandoff {
 struct Page;
 }
@@ -34,8 +38,8 @@ namespace CoopPause {
 
 // At the module's start: whether co-op runs already (coop.ini named a server,
 // or the kit's Host.bat / Join.bat started it): the tab then shows that and
-// leaves Host and Join alone.
-void Init(bool coop_on);
+// leaves Host and Join alone. `start`: the settings it started with (coop.ini and the LICHII_COOP_* over it).
+void Init(const CoopHook::Settings& start);
 
 // The game folder's exefs_patches.txt: the mods' code patches the game was built with (read once: another build needs
 // the game started again). The - strip's slot 3 and the home of Link's look follow it (charsel-tab-0119).

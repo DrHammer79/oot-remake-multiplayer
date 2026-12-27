@@ -607,6 +607,17 @@ TEST_CASE("auto-rejoin: the joined host's name is kept once, when the player lis
     CHECK_FALSE(k.Tick(3, true, both));   // (nobody hosts)
 }
 
+TEST_CASE("auto-rejoin: the game joined at the game's start is kept as the last game, a guest's only") {
+    CHECK(KeepStartGame(false, false, false, 0, 0, false) == KeepStart::wait);
+    CHECK(KeepStartGame(true, false, false, 2, 0, false) == KeepStart::wait);    // (the host is not heard yet)
+    CHECK(KeepStartGame(true, false, false, 2, 1, false) == KeepStart::keep);
+    CHECK(KeepStartGame(true, false, false, 1, 1, false) == KeepStart::never);   // (Host.bat: this game hosts)
+    CHECK(KeepStartGame(true, false, false, 2, 0, true) == KeepStart::keep);     // (a server with no hosting game)
+    CHECK(KeepStartGame(true, true, false, 2, 1, false) == KeepStart::never);    // (a local co-op seat)
+    CHECK(KeepStartGame(true, false, true, 2, 1, false) == KeepStart::never);   // (Join.bat's helper for an invite code)
+    CHECK(KeepStartGame(true, false, true, 1, 0, true) == KeepStart::never);
+}
+
 TEST_CASE("auto-rejoin: no join by itself after a refusal joining again cannot change, until the player's own") {
     CHECK(MayJoinByItself(0, 0));         // (the start's join; a full game or a taken name is not counted)
     CHECK_FALSE(MayJoinByItself(0, 1));   // (another version: StopsRejoin)
