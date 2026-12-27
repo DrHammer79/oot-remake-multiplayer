@@ -90,6 +90,25 @@ TEST_CASE("sisters: an idle player is waited for, one who left is not") {
     CHECK(f.life[1] <= 0);
 }
 
+TEST_CASE("sisters: a player whose beams never count does not keep her up for good") {
+    Fight f;
+    f.See();
+    f.life[0] = 1;
+    for (int i = 0; i < CoopBossSistersHold::kLetOffBeams + 1; ++i) {  // (the first one is player 1's count)
+        f.now += 5'000;
+        f.Beam(0, 1);
+        CHECK(f.life[0] == 1);
+    }
+    f.now += 5'000;
+    f.Beam(0, 1);
+    CHECK(f.life[0] <= 0);
+    f.now += 5'000;
+    f.life[1] = 1;
+    f.See();
+    f.Beam(1, 1);  // the last one waits again
+    CHECK(f.life[1] == 1);
+}
+
 TEST_CASE("sisters: a new owner and a joiner go on with the count, a new fight starts at none") {
     Fight owner;
     owner.See();

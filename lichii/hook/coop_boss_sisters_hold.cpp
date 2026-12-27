@@ -22,7 +22,7 @@ std::optional<std::size_t> IndexOf(std::string_view boss) {
 }
 
 bool Hold::Met() const {
-    if (!on_ || Count(players_) < 2) return true;
+    if (!on_ || Count(players_) < 2 || cuts_ >= kLetOffBeams) return true;
     return Count(done_) >= CoopBossGroup::Need(Count(players_), false);  // (who went down since stays counted)
 }
 
@@ -30,6 +30,7 @@ void Hold::NextStep() {
     if (step_ != 1) return;
     step_ = 2;
     done_ = said_done_ = 0;
+    cuts_ = 0;
 }
 
 void Hold::See(std::string_view boss, const Look& look, std::uint64_t now_ms) {
@@ -47,6 +48,7 @@ void Hold::See(std::string_view boss, const Look& look, std::uint64_t now_ms) {
             if (other.life < other.max) other = Sister{};
             done_ = 0;
             said_done_ = 0;
+            cuts_ = 0;
             step_ = 1;
             on_ = false;
         }
@@ -73,6 +75,7 @@ void Hold::Hit(std::string_view boss, std::uint8_t player, bool took_life, std::
     const auto bit = static_cast<std::uint16_t>(1u << (player - 1));
     if ((done_ & bit) != 0) return;
     done_ |= bit;
+    cuts_ = 0;
     Say();
 }
 
@@ -83,7 +86,10 @@ std::int32_t Hold::Step(std::uint64_t actor, std::int32_t life, std::int32_t hur
         Sister& s = sisters_[i];
         if (s.actor != actor || !s.ours || Met()) continue;
         const std::int32_t allowed = std::min(hurt, std::max(0, life - 1));
-        if (allowed != hurt) s.cut_ms = now_ms;
+        if (allowed != hurt) {
+            if (s.cut_ms == 0 || now_ms - s.cut_ms > kOneBeamMs) ++cuts_;
+            s.cut_ms = now_ms;
+        }
         return allowed;
     }
     return hurt;
@@ -136,6 +142,7 @@ void Hold::Forget() {
     for (auto& g : guarded_) g.store(0, std::memory_order_release);
     on_ = false;
     players_ = done_ = said_done_ = 0;
+    cuts_ = 0;
     step_ = 1;
     lines_.clear();
 }
