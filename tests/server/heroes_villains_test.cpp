@@ -1545,8 +1545,8 @@ TEST_CASE("heroes villains: hide and seek, the found one's own pick, their place
   {  // their Villain place is kept: another Hero is told so, not "at the round's end"
     HeroesVillains hv = started();
     hv.found(1, 3, 2 * kS);
-    CHECK(entry(all_of<SideState>(hv.pick(3, 1, 2 * kS)).back(), 3)->reason == SideReason::villains_full);
-    CHECK(entry(all_of<SideState>(hv.pick(1, 1, 2 * kS)).back(), 1)->reason == SideReason::round_running);
+    CHECK(entry(all_of<SideState>(hv.pick(3, 1, 2 * kS), 3).at(0), 3)->reason == SideReason::villains_full);
+    CHECK(entry(all_of<SideState>(hv.pick(1, 1, 2 * kS), 1).at(0), 1)->reason == SideReason::round_running);
     hv.round_from(true, 0, 3 * kS, r);
     CHECK(hv.side(1) == HvSide::villain);
     CHECK(hv.side(3) == HvSide::hero);
