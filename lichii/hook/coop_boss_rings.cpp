@@ -225,10 +225,13 @@ Out Rings::Step(const In& in) {
         costs_since_ = in.now_us;
     }
 
-    // His attacks do not end it. (A beaten sister's ring goes with her.)
-    if (ring_ && !ring_->out_us && in.judged.lead &&
-        (in.cutscene || !in.on || !in.judged.of(ring_->kind).living)) {
-        out.send.push_back({0, proto::BossRingWhat::cancelled, ring_->kind, ring_->id, *boss_, ring_->at});
+    // His attacks do not end it. (A beaten sister's ring goes with her.) A game whose own fight is the game's own shows
+    // no ring and is not hurt by one, whoever placed it: only the game that leads calls it off for the others.
+    if (ring_ && !ring_->out_us &&
+        (!in.on || (in.judged.lead && (in.cutscene || !in.judged.of(ring_->kind).living)))) {
+        if (in.judged.lead) {
+            out.send.push_back({0, proto::BossRingWhat::cancelled, ring_->kind, ring_->id, *boss_, ring_->at});
+        }
         GoOut(in.now_us, true);
     }
     if (ring_) {
@@ -255,9 +258,10 @@ Out Rings::Step(const In& in) {
         }
         if (r.touched && !r.settled) {
             r.settled = true;
-            if (in.may_be_hurt && in.seen) out.hurt_quarters = QuartersOf(*boss_);
+            if (in.on && in.may_be_hurt && in.seen) out.hurt_quarters = QuartersOf(*boss_);
         }
-        if (r.out_us && in.now_us - *r.out_us >= kOutUs) {
+        // (a call-off the network thread took may be newer than this step's clock)
+        if (r.out_us && in.now_us >= *r.out_us + kOutUs) {
             ring_.reset();
             look_ = Look::none;
         }

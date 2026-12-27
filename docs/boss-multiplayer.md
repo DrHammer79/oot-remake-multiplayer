@@ -995,7 +995,7 @@ No other fight has one. Code: `lichii/hook/coop_boss_rings.{h,cpp}` (rules), `co
   the bomb); Volvagia's head out of a hole (`Wait`); a sister tired, confused or cowering. With two sisters, either one's
   opening is enough. The sisters' beam is an attack, though it is sent back at them. An animation not listed, a boss not
   read for 0.5 s and a cutscene are free too.
-- **Called off** in every game (`BOSS_RING` cancelled) only by a cutscene, the option off, or the boss or sister that
+- **Called off** in every game (`BOSS_RING` cancelled; a game whose own fight has no changes shows none) only by a cutscene, the option off, or the boss or sister that
   sends it gone; the end of the fight and a wipe forget it. The other games show the fire 0.2 s after the one that leads,
   so a call-off at the end of the warning lets no fire start there.
 - **In the log** while a ring is up: `coop: ring N: touch costs|touch free: <boss> '<animation>' calm|busy|opening|not
@@ -1007,7 +1007,8 @@ No other fight has one. Code: `lichii/hook/coop_boss_rings.{h,cpp}` (rules), `co
   walk out: any way out will do.
 - **The touch:** each game judges its own Link (4 m, 1 m up or down, from 0.3 s into the fire, no opening) and asks
   (`BOSS_RING` ask); the game that owns the first living body has the last word by its own view of the boss (touched). Every
-  game then hurts its own Link through the game's own hit. Down, gone or in a cutscene: not hurt, not waited for.
+  game then hurts its own Link through the game's own hit; one the game refuses (his invincible frames just after another
+  hit) is dropped, as any enemy's. Down, gone or in a cutscene: not hurt, not waited for.
 - **Hand-over, joiner, wipe:** the ring runs by itself in every game, so a new owner changes nothing; one who comes in
   later has no part in it; leaving the fight forgets it.
 - **Try Again:** a wipe ends the option's fight in that game (`Attempt`): with our Link's visit to the boss room, and for
