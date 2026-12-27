@@ -3840,6 +3840,7 @@ void Session::on_object_message(ConnectionId id, Connection& c, std::uint8_t cha
       return;
     }
     o.sample_epoch = sample->epoch;
+    if (!o.barred.empty()) o.barred.erase(id);  // its game runs it after all (failed_handover)
     if (sent != 0) o.sample_us = sent;
     const bool life_changed = sample->state.life && o.last_state && o.last_state->life &&
                               sample->state.life->life != o.last_state->life->life;
@@ -4832,9 +4833,10 @@ std::optional<ConnectionId> Session::best_other(const Object& o,
     if (other == except || !has_loaded(other, o)) continue;
     const Connection& oc = connections_.at(other);
     if (fit_only && busy(oc)) continue;
-    // One that failed to run it (handover_bar_us) only when no other is left.
-    const bool bar = barred(o, other, now_us);
     const auto d = distance_to(oc, o, now_us);
+    // After a failed hand-over, one that failed to run it only when no other is left that would: from about 25 m on a
+    // game does not run it either (failed_handover), so a far one is no better.
+    const bool bar = !o.barred.empty() && (o.barred.contains(other) || !d || *d > config_.handover_chase_m);
     // A game whose boss has played its intro before one whose has not
     // (unready): taken only when no other is left (boss-copy-b).
     const bool ready = !o.unready.contains(other);
@@ -4864,8 +4866,12 @@ std::optional<ConnectionId> Session::best_other(const Object& o,
 }
 
 bool Session::barred(const Object& o, ConnectionId id, std::uint64_t now_us) {
-  const auto it = o.barred.find(id);
-  return it != o.barred.end() && now_us < it->second;
+  const auto held = [&](ConnectionId who) {
+    const auto it = o.barred.find(who);
+    return it != o.barred.end() && now_us < it->second;
+  };
+  // The owner's game failed too: nobody runs it, so a chase, a hit or the near rule may give it to any game.
+  return held(id) && !(o.owner && held(*o.owner));
 }
 
 bool Session::failed_handover(Object& o, const Connection& owner, std::uint64_t now_us) const {
@@ -6000,11 +6006,14 @@ void Session::run_ownership(std::uint64_t now_us) {
       continue;
     }
     // A plain enemy whose new owner's game runs but never sampled it: nobody runs it, and every copy stands still.
-    // On to another fit game, fight or not. With nobody else fit that did not fail too, its owner keeps it.
+    // On to another fit game near it, fight or not, each game once (no endless round). With none left its owner keeps
+    // it, and the bars no longer hold (barred).
     if (!o.boss && !o.root && o.own_logic.empty() && failed_handover(o, oc, now_us)) {
-      if (auto next = best_other(o, owner, true, now_us); next && !barred(o, *next, now_us)) {
+      o.barred[owner] = now_us + config_.handover_bar_us;
+      const auto next = best_other(o, owner, true, now_us);
+      const auto near = next ? distance_to(connections_.at(*next), o, now_us) : std::nullopt;
+      if (next && !o.barred.contains(*next) && near && *near <= config_.handover_chase_m) {
         if (ask_handover(oid, o, *next, now_us, "its owner never ran it (a failed hand-over)")) {
-          o.barred[owner] = now_us + config_.handover_bar_us;
           ++stats_.handover_failed;
           log("hand-over failed: " + (o.actor.empty() ? std::string("an object") : o.actor) + ": player " +
               std::to_string(oc.number) + " sent no sample of it for " +
