@@ -115,7 +115,9 @@
 #include "coop_ping_game.h"
 #include "coop_pvp_native.h"
 #include "coop_heroes_villains_game.h"
+#include "coop_hv_side.h"
 #include "coop_hv_side_game.h"
+#include "coop_hv_mode.h"
 #include "coop_hv_spirit_game.h"
 #include "coop_rogue_levels.h"
 #include "coop_rogue_module.h"
@@ -1694,6 +1696,13 @@ constexpr std::uint64_t kAutoSaveRetryUs = 250'000;
 // GameDataList). Read only.
 constexpr std::uint32_t kAutoSaveOffBool = 0x7c138e1f;
 constexpr std::uint64_t kTestAutoSaveUs = 30'000'000;
+// The gate's step 4: the u16 at +0x50 of the game system's component 28 (the list the Navi manager is read from,
+// coop_navi_override.h); with both bits of 0x48 set the gate refuses. Read for the log only.
+constexpr std::uint64_t kSystemComponents = 0x1f0;       // system: -> its component list
+constexpr std::uint64_t kComponentCount = 0x50;          // list: s32
+constexpr std::uint64_t kComponentArray = 0x58;          // list: -> the component pointers
+constexpr std::uint64_t kPlayerStateIndex = 28;
+constexpr std::uint64_t kPlayerState = 0x50;             // component: u16
 
 struct AutoSaveAsk {   // the calc thread's ask still open (RequestHostAutoSave only)
     CoopSave::SaveRequest kind = CoopSave::SaveRequest::none;
@@ -1724,6 +1733,27 @@ std::uint64_t AutoSaveNowUs() {
             .count());
 }
 
+// The player state the gate's step 4 tests, in the log's words ("0x2ce8", or "unread"). No ')' in it: the problem
+// report reads the refusal line up to the first one.
+std::string AutoSavePlayerState() {
+    const auto read64 = [](std::uint64_t at) {
+        std::uint64_t v = 0;
+        return at != 0 && g_api->read(at, &v, sizeof v) != 0 ? v : 0;
+    };
+    const std::uint64_t system = read64(read64(CoopRuntime::MainBase() + kGameSystemGot));
+    const std::uint64_t list = system != 0 ? read64(system + kSystemComponents) : 0;
+    std::int32_t count = 0;
+    if (list == 0 || g_api->read(list + kComponentCount, &count, sizeof count) == 0 ||
+        count <= static_cast<std::int32_t>(kPlayerStateIndex)) {
+        return "unread";
+    }
+    const std::uint64_t array = read64(list + kComponentArray);
+    const std::uint64_t component = array != 0 ? read64(array + kPlayerStateIndex * 8) : 0;
+    std::uint16_t state = 0;
+    if (component == 0 || g_api->read(component + kPlayerState, &state, sizeof state) == 0) return "unread";
+    return fmt::format("{:#x}", state);
+}
+
 // The gate's inputs we can read (main+0xba72d0): which of its steps refused (save::Planner::refusal, in the gate's
 // order), and the log's words for it. An unreadable Bool counts as 0 (row 620: then step 4, the player state).
 coop::host::save::Planner::Refusal AutoSaveRefusalStep(std::uint64_t mgr, std::string* why) {
@@ -1748,8 +1778,8 @@ coop::host::save::Planner::Refusal AutoSaveRefusalStep(std::uint64_t mgr, std::s
             break;
         case Refusal::player:
             *why = fmt::format("step 4, a player state it does not save in (a talk or a cutscene), +0x158 = {:#x}, "
-                               "Bool {:#x} clear, no cooldown",
-                               off, kAutoSaveOffBool);
+                               "Bool {:#x} clear, no cooldown, player state {}",
+                               off, kAutoSaveOffBool, AutoSavePlayerState());
             break;
         }
     }
@@ -1972,10 +2002,11 @@ void RequestHostAutoSave(void* ctx) {
     }
     if (marked(state)) {
         LOG_INFO(Core, "coop: save: our game's gate took the autosave ask{} after {} refusals: it saves at its own "
-                       "next step{}",
+                       "next step{}; player state {}",
                  before ? " (an earlier ask was still marked)" : "", g_autosave_ask.refusals,
                  test ? "" : fmt::format(" (the end of a talk or a cutscene): the guests wait for that save, at most {} s",
-                                         coop::host::save::Planner::kFreshSaveCapUs / 1'000'000));
+                                         coop::host::save::Planner::kFreshSaveCapUs / 1'000'000),
+                 AutoSavePlayerState());
         // row 600/620: the round waits for that save past its first 6 s, up to the cap (guests' asks only)
         if (!test) CoopSave::NoteSaveTaken();
         if (test) CoopSave::NoteOwnAutoSave(CoopSave::OwnAutoSave::Gate::taken);
@@ -2814,6 +2845,7 @@ void PartyStep(NativeGame& game, void* ctx, std::uint64_t now) {
         std::lock_guard lock(g_enemy_hearts.mutex);
         foe = g_enemy_hearts.foe;
     }
+    hud.HideOwnHearts(CoopHvSpiritGame::NoHeartsShown());
     // Game Over, a cutscene or talk, a load, a menu: nothing of ours up, as the chat does it; back the next step after.
     if ((!blocks.empty() || foe) && TalkBlocked(game)) blocks.clear(), own.clear(), foe.reset();
     const bool on = hud.Step(party, blocks, bottom, &log, now, own, foe ? &*foe : nullptr);
@@ -3118,7 +3150,7 @@ void NativeStep(void* ctx) {
         g_native_chat = true;
         LOG_INFO(Core, "coop: native ui: chat on the game's banner (SimpleInfo_00; texts at {:#x})", *block);
     }
-    const auto lines = CoopHook::ChatLines();
+    const auto lines = CoopHook::ChatLines(CoopChat::kFeed);
     const auto players = CoopHook::PlayerList();
     const Colours colours = SpeakerColours(players);
     std::uint8_t self_number = 0;
@@ -3216,7 +3248,15 @@ void NativeStep(void* ctx) {
                 }
             }
         }
+        c.quiet = l.notice && CoopHvSideGame::BannerOff(l.text);
         c.held = use == CoopDbno::BannerUse::held;
+        c.keep = l.notice && CoopHvSide::EndLine(l.text);
+        c.hold = c.keep && l.text == CoopHvSide::kVillainsWon;
+        if (l.notice) {
+            const CoopHvSide::OwnSide own = CoopHvSide::OwnSideLine(l.text);
+            c.topic = own == CoopHvSide::OwnSide::none ? 0 : 1;
+            c.fresh = own == CoopHvSide::OwnSide::first;
+        }
         in.push_back(std::move(c));
     }
     // (P3: CoopChatLog::RouteOf; log_mode false = 0.14.2's routing exactly)
@@ -3456,8 +3496,18 @@ void NativeStep(void* ctx) {
             LOG_INFO(Core, "coop: native ui: form unlock notice: {}", text);
         }
     }
-    std::optional<CoopNativeUi::Shown> line = g_native.feed.Next(now);
+    // The loss line comes with the last Hero's Game Over (docs/heroes-villains.md): its page ran out behind the death
+    // and nobody read it. It waits for free play: no event, no Game Over screen, no load, no menu.
+    // (CoopDbno out: the death event has not begun yet)
+    const bool hold = g_native.feed.Holds() && (TalkBlocked(game) || CoopDbno::OurState() == CoopDbno::State::out);
+    static bool held_loss = false;
+    if (hold && !std::exchange(held_loss, true)) LOG_INFO(Core, "coop: native ui: the match's loss line waits for free play");
+    std::optional<CoopNativeUi::Shown> line = g_native.feed.Next(now, hold);
     if (!line) return;
+    if (line->hold) {
+        held_loss = false;
+        LOG_INFO(Core, "coop: native ui: the match's loss line goes to the banner");
+    }
     if (g_native.banner.Show(game, g_native.ring, *line, now)) {
         static bool said = false;
         if (!std::exchange(said, true)) {
@@ -5000,7 +5050,8 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                 }
                 // design-form-grab phase 2 step 4 (NG5): our own form's bite ("...ToPlayer") naming our own hidden
                 // Link is refused (sum 0), as OnOurLinkStep refuses a closed gate's; said once per hold.
-                if (CoopFormCopiesGame::RefuseOwnFormBite(attacker)) {
+                // A Heroes vs Villains Villain has no life of his own: no player is credited with a hit on him.
+                if (CoopFormCopiesGame::RefuseOwnFormBite(attacker) || CoopHvSpiritGame::NoLifeOfOurOwn()) {
                     *sum = 0;
                 } else {
                     *sum = CoopPvpNativeGame::OnOurLinkStep(attacker, *sum, life_before,
@@ -5008,6 +5059,7 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                 }
                 CoopObjects::NoteOurLinkStepHit(id, rec, *sum);
             }
+            if (*sum > 0 && CoopHvSpiritGame::NoLifeOfOurOwn()) *sum = 0;  // (nor does any other hit take his hearts)
         }
         // design-form-attack A1 step 4b: the hits our own form's Life takes, read here where its step has them (the
         // form's Life step is a Life step as any: TakeHits on the present thread only sees the life fall). A new record
@@ -5944,6 +5996,15 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                 x[0] = 0;
                 return 1;
             }
+            // A402: a flying Villain's spirit starts no story scene (x0 is the event manager).
+            if (named && CoopLiveEvents::TheSpiritStory().On() &&
+                CoopBossScenes::RefuseStory(
+                    name, CoopLiveEvents::ManagerBusy(
+                              [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); },
+                              x[0]))) {
+                x[0] = 0;
+                return 1;
+            }
             // design-boss-event-flag-0142 P1: a boss copy's own request of one of its boss's scenes waits for its
             // owner's ask (coop_boss_ask.h Gate; at most 90 s). Any other request (doors, story, ours) passes.
             if (named && CoopBossAsk::On() &&
@@ -6008,6 +6069,7 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                 if (std::string_view(name) == "OutOfNoEscapeArea") SayNoEscapeAsk(x[0] != 0);  // row 509 (F3)
                 if (x[0] != 0) CoopTeleport::NoteEventTaken(name);
                 CoopLiveEvents::TheGameRequests().Push(name, x[0] != 0);
+                if (x[0] != 0) CoopLiveEvents::TheSpiritStory().Taken(name);
                 CoopEventRun::NoteRequest(name, x[0] != 0);  // (design-pause-run-v2: the kept latch, the log's event)
             }
         }
@@ -6917,6 +6979,27 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                 }
             }
         }
+        // Heroes vs Villains: a flying spirit's Link starts no climb by himself (CoopHvSpirit::ClimbAsk).
+        if (!t_own_call && crawl.IsOurs(x[0]) && CoopHvSpiritGame::RefusesClimb()) {
+            std::int32_t main_now = 0;
+            const auto ask = CoopBossNative::ActionFromRequest(r);
+            if (ask && ask->slot == static_cast<std::int32_t>(CoopLiftPlayer::kMainSlot) &&
+                CoopRuntime::Read(CoopBossNative::addr::ActionVerbAt(x[0], CoopLiftPlayer::kMainSlot), &main_now,
+                                  sizeof main_now)) {
+                const CoopLiftPlayer::HeldAsk what = CoopHvSpirit::ClimbAsk(true, ask->verb, main_now);
+                if (what != CoopLiftPlayer::HeldAsk::pass) {
+                    CoopHvSpiritGame::NoteClimbRefused(ask->verb);
+                    if (what == CoopLiftPlayer::HeldAsk::to_wait) {
+                        CoopLiftPlayer::RequestToWait(r);
+                        if (CoopRuntime::Write(x[1], r.data(), r.size())) {
+                            return 0;  // (the game takes its own request, now Wait)
+                        }
+                    }
+                    x[0] = CoopBossNative::addr::kActionTaken;
+                    return 1;
+                }
+            }
+        }
         if (!t.ActionsOn()) {
             return 0;
         }
@@ -7154,7 +7237,9 @@ void NaviGlowFrame() {
     std::size_t glows = 0;
     std::uint32_t first = 0;  // the first glow listed (the log line)
     const std::optional<std::uint32_t> own_glow = CoopLook::Worn()[CoopLook::Part::navi_glow];
-    ever = ever || own_glow.has_value();
+    const bool own_hidden = CoopHvSpiritGame::OurNaviHidden();  // (a spirit in the Fairy look: her halo black, so none)
+    // (Heroes vs Villains: her halo is emitted once, at her start, so it is kept from then on for the spirit's black)
+    ever = ever || own_glow.has_value() || CoopHvMode::InForce().on;
     if (ever) {
         const std::uint64_t now_ms = SteadyMs();
         if (own_navi != 0 && !CoopFairy::ActorNamed(guest, own_navi, "Npc_Navi")) {
@@ -7172,9 +7257,11 @@ void NaviGlowFrame() {
             CoopNaviState::OwnGlow(own_glow, own_type.has_value(), own_type.value_or(0));
         const std::uint64_t user = CoopNaviGlow::UserOf(own_navi, read);
         if (user != 0) {
-            entries[count++] = {user, own_shown ? (*own_shown & 0xFFFFFFu) : CoopNaviGlow::kNeutral};
-            glows += own_shown ? 1 : 0;
-            first = own_shown ? (*own_shown & 0xFFFFFFu) : first;
+            entries[count++] = {user, own_hidden  ? 0u
+                                      : own_shown ? (*own_shown & 0xFFFFFFu)
+                                                  : CoopNaviGlow::kNeutral};
+            glows += own_shown && !own_hidden ? 1 : 0;
+            first = own_shown && !own_hidden ? (*own_shown & 0xFFFFFFu) : first;
         }
     }
     for (std::uint8_t number = 1; number <= coop::protocol::kMaxPlayers && count < entries.size(); ++number) {

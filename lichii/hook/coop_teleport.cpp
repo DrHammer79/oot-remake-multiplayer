@@ -642,6 +642,10 @@ Trip::Actions Trip::Start(std::uint8_t number, std::string name, const Local& lo
         a.lines.push_back("teleport: not during a cutscene or a talk");
         return a;
     }
+    if (local.dying) {
+        a.lines.push_back("teleport: not during a Game Over");
+        return a;
+    }
     if (local.fighting) {
         a.lines.push_back("teleport: not during your boss fight");
         return a;
@@ -676,7 +680,7 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
         return a;
     }
     phase_ = Phase::idle;
-    if (!local.scene || !local.position || local.event || local.fighting) {
+    if (!local.scene || !local.position || local.event || local.dying || local.fighting) {
         a.lines.push_back("teleport: stopped: your game got busy (a load, a cutscene or a fight)");
         return a;
     }
@@ -734,14 +738,17 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     event_us_ = now_us;
     // teleport-load-0130: never under a game menu (Local::menu): its load would wait for the menu, and the trip be given
     // up meanwhile. Tick asks it at the first frame with no menu.
+    // A314: nor before a load's arrival is over, nor right after an event (kEventGapUs): Tick asks it then.
     // warp-held-softlock: nor in another player's hands (Local::in_hands): Tick asks it once our Link is let go.
-    const bool event_now = map_event_ && !local.menu && !local.in_hands;
+    const bool gap = any_event_us_ != 0 && now_us < any_event_us_ + kEventGapUs;
+    const bool event_now = map_event_ && !local.menu && !local.in_hands && !local.landing && !gap;
     event_asks_ = event_now ? 1 : 0;
     if (map_event_ && !event_now) {
         event_us_ = now_us >= kEventAgainUs ? now_us - kEventAgainUs : 0;
     }
     settle_us_ = 0;
     menu_up_ = false;
+    event_up_ = false;
     taken_ = false;
     seen_request_ = false;
     loaded_ = false;
@@ -808,6 +815,9 @@ Trip::Actions Trip::Left(std::uint8_t number) {
 
 Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
     Actions a;
+    if (local.event) {
+        any_event_us_ = std::max<std::uint64_t>(now_us, 1);
+    }
     // A trip that ended (settle given up, left) in the middle of a load with
     // our request still there: emptied on the first tick outside a load, or a
     // request the game keeps taking would load the scene again and again.
@@ -855,7 +865,12 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
             menu_over_ = true;
             a.menu_wait_over = true;   // (once a stretch)
         }
-        if (menu_holds || (local.load_pending && reserved_ours)) {
+        // A322: nor while an event runs after our ask: it may be our own map change event, its load still to come.
+        const bool event_up = local.event && event_asks_ > 0;
+        if (event_up && !event_up_) event_up_us_ = now_us;
+        event_up_ = event_up;
+        const bool event_holds = event_up && now_us - event_up_us_ < kEventWaitUs;
+        if (menu_holds || event_holds || (local.load_pending && reserved_ours)) {
             since_us_ = now_us;
         }
         if (local.scene && *local.scene == scene_) {
@@ -874,6 +889,7 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
             a.cancel_scene = true;
             a.restore_start = !loaded_;
             requested_ = false;
+            a.gave_up = true;
             a.lines.push_back("teleport: the game did not change scene in time; stopped");
             return a;
         } else {
@@ -917,14 +933,17 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
             if (local.event) {
                 event_us_ = now_us;
             }
-            if (map_event_ && !local.menu && !local.in_hands && !local.event && !local.loading_banc && !reserved_ours &&
-                !LoadReserved(local) &&
-                now_us - event_us_ >= kEventAgainUs) {
+            // A314: nor before a load's arrival is over; the first ask not within kEventGapUs of an event's end.
+            const bool gap = any_event_us_ != 0 && now_us < any_event_us_ + kEventGapUs;
+            const bool due = event_asks_ == 0 ? !gap : now_us - event_us_ >= kEventAgainUs;
+            if (map_event_ && !local.menu && !local.in_hands && !local.event && !local.landing && !local.dying &&
+                !local.loading_banc && !reserved_ours && !LoadReserved(local) && due) {
                 if (event_asks_ >= kMaxEventAsks) {
                     phase_ = Phase::idle;
                     a.cancel_scene = requested_;
                     a.restore_start = a.cancel_scene && !loaded_;
                     requested_ = false;
+                    a.gave_up = true;
                     a.lines.push_back("teleport: the game did not start the map change; stand on firm ground "
                                       "(not in the air or the water) and type /teleport again");
                     return a;
@@ -974,6 +993,60 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
 bool LoadReserved(const Local& local) {
     return !local.loading_banc && local.reserved_banc && !local.reserved_banc->empty() &&
            (!local.scene || *local.reserved_banc != *local.scene);
+}
+
+bool Landing::Tick(const Local& local, bool load_runs, std::uint64_t now_us) {
+    if (load_runs || local.loading_banc) {
+        at_ = At::loading;
+    }
+    if (!local.scene) {
+        if (blank_us_ == 0) blank_us_ = std::max<std::uint64_t>(now_us, 1);
+        if (now_us >= blank_us_ + kBlankUs) at_ = At::loading;
+        return at_ != At::none;
+    }
+    blank_us_ = 0;
+    if (*local.scene != scene_) {
+        if (!scene_.empty()) at_ = At::loading;
+        scene_ = *local.scene;
+    }
+    const bool free = local.link && !local.event && !load_runs && !local.loading_banc;
+    switch (at_) {
+    case At::none:
+        break;
+    case At::loading:
+        if (free) {
+            at_ = At::landed;
+            landed_us_ = now_us;
+        }
+        break;
+    case At::landed:
+        if (local.event) {
+            at_ = At::event;
+        } else if (now_us >= landed_us_ + kNoEventUs) {
+            at_ = At::none;  // (no event on this arrival)
+        }
+        break;
+    case At::event:
+        if (free) at_ = At::none;
+        break;
+    }
+    return at_ != At::none;
+}
+
+bool Dying::Tick(std::optional<std::int32_t> life, bool owed, bool event, std::uint64_t now_us) {
+    if (owed) return on_ = false;
+    if (life && *life <= 0) {
+        if (!on_) event_ = false;
+        on_ = true;
+        zero_us_ = now_us;
+    }
+    if (!on_) return false;
+    if (event) {
+        event_ = true;
+    } else if (!(life && *life <= 0) && (event_ || now_us >= zero_us_ + kNoEventUs)) {
+        on_ = false;
+    }
+    return on_;
 }
 
 bool LetGoWanted(const Local& local, bool map_held, bool travelling) {
@@ -1167,6 +1240,20 @@ MapAsk::Act MapAsk::Tick(const Local& local, bool game, std::uint64_t now_us) {
             }
             return Act::none;
         }
+        // The last load's arrival event (A314): it ends by itself and may be longer than kBusyFrames, so only the time
+        // is used up.
+        if (local.event && local.landing && !retry_) {
+            if (now_us - since_us_ >= kHoldUs) {
+                Fail("no free frame in " + std::to_string(kHoldUs / 1'000'000) + " s (the last load's arrival event runs)");
+                return Act::failed;
+            }
+            return Act::none;
+        }
+        if (local.dying && !retry_) {  // (A322: the Game Over is still to come, or its event or menu runs: only the time is used up)
+            if (now_us - since_us_ < kHoldUs) return Act::none;
+            Fail("no free frame in " + std::to_string(kHoldUs / 1'000'000) + " s (our Link's life is out)");
+            return Act::failed;
+        }
         if (local.event || local.menu || LoadReserved(local)) {
             if (--busy_left_ <= 0) {
                 Fail(std::string("no free frame for 5 s (") +
@@ -1175,6 +1262,9 @@ MapAsk::Act MapAsk::Tick(const Local& local, bool game, std::uint64_t now_us) {
                 return Act::failed;
             }
             return Act::none;
+        }
+        if (local.landing && !retry_) {
+            return Act::none;  // (A314: its arrival event is still to come; Landing ends by itself)
         }
         return Act::ask;
     }

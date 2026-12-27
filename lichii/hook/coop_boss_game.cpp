@@ -330,6 +330,7 @@ struct Glue {
     bool scenes_on = true;
     bool scenes_live = false;  // logged once
     std::uint64_t requests_cursor = 0;
+    std::uint32_t lone_before = 0;  // CoopBossScenes::LoneRooms at the last scenes tick
     std::optional<std::int32_t> max_life;          // set by the hook (SetMaxLife)
     std::atomic<std::int32_t> max_life_from_others{0};   // the maximum another game's pickup gave us (0 none)
     std::optional<std::int32_t> max_life_write;    // for the hook (TakeMaxLifeWrite)
@@ -579,6 +580,9 @@ struct Glue {
             }
         }
         local.self = session->with_client([](coop::net::Client& c) { return c.player_number(); });
+        if (const Room* room = scene ? RoomOfScene(*scene) : nullptr) {
+            local.lone_villain = (CoopBossScenes::LoneRooms().load(std::memory_order_acquire) >> room->index & 1u) != 0;
+        }
         local.stage_scene = scenes.StageChangePlaying();  // T1: the sisters' merge is no death
         // Whether Scenes below returns true (its own first check).
         const bool area_rules =
@@ -721,6 +725,7 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
         CoopObjects::SetDyingBosses({});
         CoopBossScenes::RefusedDeaths().store(0, std::memory_order_release);  // (no Director: nothing refused)
         CoopBossScenes::HeldAsks().store(0, std::memory_order_release);
+        CoopBossScenes::HallFight().store(false, std::memory_order_release);
         std::lock_guard lock(searched_mutex);
         searched.clear();  // nothing takes them: none applied late when the rules come on
         return false;
@@ -736,7 +741,8 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             // Every event the game asked, as the wrap names it (the boss's own may be a setting, not its flow).
             // A refusal once, not at every frame it is asked again (AskLines).
             static CoopBossScenes::AskLines asked;
-            if (const auto line = asked.Line(r.name, r.taken, CoopBossScenes::RefuseAsk(r.name))) {
+            if (const auto line = asked.Line(r.name, r.taken, CoopBossScenes::RefuseAsk(r.name) ||
+                                                                  CoopLiveEvents::TheSpiritStory().WasRefused(r.name))) {
                 LOG_INFO(Core, "coop: boss: {}", *line);
             }
         }
@@ -750,8 +756,12 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
         }
         searched.clear();
     }
+    // hv-spirit-all-doors: a lone Villain's refused intro asks are no start of a fight.
+    const std::uint32_t lone_now = CoopBossScenes::LoneRooms().load(std::memory_order_acquire);
+    CoopBossScenes::DropLoneAsks(ours, lone_now | std::exchange(lone_before, lone_now));
     CoopBossScenes::Local here;
     here.scene = local.scene;
+    here.lone_villain = local.lone_villain;
     here.position = local.position;
     here.event = event;
     here.self = local.self;
@@ -872,6 +882,11 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
     CoopBossScenes::RefusedDeaths().store(a.refuse_deaths, std::memory_order_release);
     // build-boss-rally-pd: our own boss intro / death asks held for the area's shared start (before any ask below).
     CoopBossScenes::HeldAsks().store(a.hold, std::memory_order_release);
+    // hv-spirit-all-doors: Ganondorf has no BOSS_ROOM to say that a Hero is at him.
+    const CoopBossScenes::Director::Phase hall = scenes.phase(8);
+    CoopBossScenes::HallFight().store(hall != CoopBossScenes::Director::Phase::none &&
+                                          hall != CoopBossScenes::Director::Phase::done,
+                                      std::memory_order_release);
     // Player report #105 (a black screen after Gohma's death): once her death has begun in any game, our copy is
     // no copy any more; its own game runs its death (the setting we ask it, its warp and its container).
     std::vector<std::string> dying;
@@ -2806,6 +2821,7 @@ void ResetFights(Glue& g) {
     g.scenes.Reset();
     CoopBossScenes::RefusedDeaths().store(0, std::memory_order_release);
     CoopBossScenes::HeldAsks().store(0, std::memory_order_release);
+    CoopBossScenes::HallFight().store(false, std::memory_order_release);
     g.readiness.Reset();
 }
 } // namespace

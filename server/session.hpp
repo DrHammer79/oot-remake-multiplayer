@@ -1769,7 +1769,8 @@ class Session {
                        std::optional<ConnectionId> parent, std::uint8_t seat) const;
   std::string lobby_id(const Connection& c) const;
   // Heroes vs Villains: what proves this player on a rejoin, as the rejoin itself does: its player key and `token` (its
-  // connection's rejoin token when it leaves, the one it claims when it joins). Nothing for an extra local player.
+  // connection's rejoin token when it leaves, with the one it showed if its game may still hold that; the one it claims
+  // when it joins).
   static HvWho hv_who(const std::optional<protocol::PlayerKey>& key,
                       const std::optional<protocol::RejoinTokenBytes>& token,
                       const std::optional<protocol::RejoinTokenBytes>& shown = {});
