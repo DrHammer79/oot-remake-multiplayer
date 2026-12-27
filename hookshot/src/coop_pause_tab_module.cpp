@@ -2600,6 +2600,7 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
         }
         picked = ml.picked >= 0 ? ml.picked + 1 : -1;
     };
+    bool no_page = false;    // (the tree's button under the cursor opens no page: SetMinusNoPage)
     std::string menu_help;   // (co-op's menu's or the Mods tab's help for their row picked)
     std::vector<bool> mods_pickable;
     int mods_selected = -1;
@@ -2631,7 +2632,9 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
             menu_help = mv.help;
         } else {
             int top = 0;
-            menu_list(CoopPause::NativeChild(mrow), -1, &top, "");
+            const CoopPauseMenu::View child = CoopPause::NativeChild(mrow);
+            no_page = mrow >= 0 && child.rows.empty();
+            menu_list(child, -1, &top, "");
             picked = -1;
             menu_help = !b.note.empty() ? b.note : CoopPause::NativeFirst(mrow).help;
         }
@@ -2836,6 +2839,7 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     g_minus_pane_line = frame.pane_line, g_minus_pane_kind = frame.kind, g_minus_foot_want = frame.look.foot;
     g_minus_keys_bare = keys_paged && lines[0].name.empty();
     g_page.SetMinusLines(pickable, raw);
+    g_page.SetMinusNoPage(no_page);
     g_page.SetMinusRawBack(raw_back);
     g_page.SetMinusRawBackKeeps(tree || lobby);   // (G3b: the Lobby's pages too, LobbyFollow)   // (G3a: B one page back; the module gives the buttons the pad, TreeFollow)
     if (mods_read) {
@@ -2880,6 +2884,7 @@ void SayCharactersHeld(const char* how) {
 // window's or present's thread, OnPad on the input thread). g_players_no_tabs: a - menu opened without tabs of ours.
 std::mutex g_players_mutex;
 CoopPlayersOpen::Run g_players_run;
+bool g_players_let_in = false;   // the run is a knock's (KnockOnOpen): it ends on the Lobby's Let in page. g_players_mutex
 // Free play as the module last read it (SetFreePlay: our Link in a scene, no event, no load), when and at which present:
 // stale by FreePlayFresh (coop_pause_tab.h: kFreePlayFreshMs old AND presents went on without a new stamp).
 std::atomic<bool> g_free_play{false};
@@ -3500,7 +3505,7 @@ void LobbyFollow(bool now, bool left) {
             if (!ln.at_top) CoopLobbyTab::NativeInput(HOS_COOP_MENU_SHOW, g_lobby_chat_rows);   // (from the top)
             open(static_cast<int>(i), want == 2 ? "asks to join" : "Players");
             std::lock_guard lock(g_mutex);
-            g_page.MinusEnterList();
+            g_page.MinusHoldList();   // (the tab came this moment: its lines may not be read yet)
             return;
         }
     }
@@ -4182,7 +4187,8 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                                 : g_minus_ok                                                ? CoopPlayersOpen::Tabs::kYes
                                                                                             : CoopPlayersOpen::Tabs::kNo;
                     seen.free_play = !seen.strip_open && FreePlayNow();
-                    seen.blocked = g_page.Typing() >= 0 || CoopHookshot::ChatOpen() || g_hop_on.load();
+                    seen.blocked = g_page.Typing() >= 0 || CoopHookshot::ChatOpen() || g_hop_on.load() ||
+                                   (g_players_let_in && CoopLobby::Asking().empty());   // (answered: the Map stays)
                     const bool was_open = g_players_run.opened_after_second();
                     switch (g_players_run.Next(seen, CoopGameClock::NowMs())) {
                     case CoopPlayersOpen::Step::kPressMinus: in |= kPadMinus; break;
@@ -4194,7 +4200,11 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                         // change (MinusTabChanged: back to the main view), so it undid the view set here. The run's view
                         // is the one for the tab it landed on: the change is taken now.
                         (void)g_page.MinusTabChanged();
-                        if (g_players_to_main.load()) {
+                        if (g_players_let_in) {
+                            WantLobby(2, NowMs());
+                            LOG_INFO(Core, "coop: pause tab: a player asks to join: to the Lobby's Let in page, after {} tap(s)",
+                                     g_players_run.taps());
+                        } else if (g_players_to_main.load()) {
                             ShowRunPage(g_run_page.exchange(-1));   // (it says which view)
                         } else {
                             WantLobby(1, NowMs());   // (design-menu-ux G3b: the Lobby tab's Players page, as Your game's row)
@@ -4213,8 +4223,11 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                                        "Minus not pressed ({} pressed before)", g_players_run.presses());
                         break;
                     case CoopPlayersOpen::Step::kGiveUp:
-                        LOG_INFO(Core, "coop: pause tab: F6: given up (the - menu did not come, was shut, or typing) "
-                                       "after {} press(es), {} tap(s)",
+                        if (g_players_let_in && seen.strip_open && !CoopLobby::Asking().empty()) {
+                            WantLobby(2, NowMs());   // (no tab of ours reached: at the player's own next L or R)
+                        }
+                        LOG_INFO(Core, "coop: pause tab: {}: given up (the - menu did not come, was shut, or typing) "
+                                       "after {} press(es), {} tap(s)", g_players_let_in ? "a player asks" : "F6",
                                  g_players_run.presses(), g_players_run.taps());
                         break;
                     default: break;
@@ -4260,12 +4273,24 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
             minus_tab = g_page.MinusTab();
             {   // design-host-approval-unanswered P2: the - menu opened while a player asks to join (only the host's game
                 // has open knocks, CoopLobby::Asking): it shows the Lobby tab's Let in page, at once when the menu opens on
-                // one of our tabs, else when L / R first reaches one (the want, as Your game's row's, kWantMs)
+                // one of our tabs; on a game's tab (the Map) F6's run taps R to ours first (KnockOnOpen). The want is
+                // put when that run ends: taken while its R is still held, the run saw the Lobby and tapped L back.
                 static bool strip_was = false;
                 const bool strip_now = g_page.MinusStripOpen();
                 if (strip_now && !strip_was && !CoopLobby::Asking().empty()) {
-                    WantLobby(2, NowMs());
-                    LOG_INFO(Core, "coop: pause tab: the - menu opened with a player asking to join: the Lobby's Let in page");
+                    std::lock_guard players_lock(g_players_mutex);
+                    const bool blocked = g_page.Typing() >= 0 || CoopHookshot::ChatOpen() || g_hop_on.load();
+                    const auto knock = CoopPlayersOpen::KnockOnOpen(true, true, minus_tab, g_players_run.On(), blocked);
+                    if (knock == CoopPlayersOpen::Knock::kWant) {
+                        WantLobby(2, NowMs());
+                    } else if (knock == CoopPlayersOpen::Knock::kRun) {
+                        g_players_let_in = true, g_players_to_main = false;
+                        g_players_run.Start(CoopGameClock::NowMs(), true, CoopPlayersOpen::kTapGapMs);
+                    }
+                    LOG_INFO(Core, "coop: pause tab: the - menu opened with a player asking to join: {}",
+                             knock == CoopPlayersOpen::Knock::kRun    ? "on a game's tab, R to ours, then the Let in page"
+                             : knock == CoopPlayersOpen::Knock::kWant ? "the Let in page with a tab of ours"
+                                                                      : "F6's or F1's run goes on");
                 }
                 strip_was = strip_now;
             }
@@ -4524,7 +4549,7 @@ bool OpenPlayers() noexcept {
     try {
         std::lock_guard lock(g_players_mutex);
         if (!g_players_run.On()) {
-            g_players_to_main = false;
+            g_players_to_main = false, g_players_let_in = false;
             const bool menu_up = GameMenuUp();
             if (!menu_up && !FreePlayNow()) {   // (f1-event-c31: the held list, as a pack without our - tabs)
                 LOG_INFO(Core, "coop: pause tab: F6: not in free play (an event, a load or another screen): the held list");
@@ -4548,7 +4573,7 @@ static bool StartMultiplayerRun(int page) noexcept {
         if (!g_players_run.On()) {
             const bool menu_up = GameMenuUp();
             if (!menu_up && !FreePlayNow()) return false;   // (an event, a load: F1 stays Longshot's)
-            g_players_to_main = true;
+            g_players_to_main = true, g_players_let_in = false;
             g_run_page = page;
             g_players_run.Start(CoopGameClock::NowMs(), menu_up);
             LOG_INFO(Core, "coop: pause tab: F1: to the Multiplayer tab ({})",

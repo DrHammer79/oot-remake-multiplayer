@@ -25,7 +25,7 @@ void push(std::vector<Outgoing>& out, const protocol::Message& message) {
   }
 }
 
-bool is_delta(const FlagEntry& e) { return e.kind == protocol::FlagKind::count_delta; }
+bool is_delta(const FlagEntry& e) { return protocol::is_count_change(e.kind); }
 
 // design-progress-loss-0152: a count our own game lowered in play (a key used on a lock).
 constexpr ProgressCause::Why kOwnSpend{DropCause::spend, 0, 0, "our own game, in play"};
@@ -604,6 +604,9 @@ void FlagWatcher::reset() {
   after_save_.clear();
   dropped_counts_.clear();
   count_acks_.clear();
+  short_.clear();
+  quiet_.clear();
+  back_waits_.clear();
   away_ = {};  // a reconnect: its join snapshot is whole (set_run keeps it over its own reset)
   reset_holds_.clear();  // rows 136/137: the old session's host's save
   window_lowered_.clear();
@@ -767,10 +770,15 @@ void FlagWatcher::keep_away(Incoming& message) {
     if (role_ != FlagRole::host) return;
     away_.from = delta->player_number;
     if (listed(key_of(delta->entry))) {
-      Table one{{key_of(delta->entry), delta->entry}};
+      const bool back = delta->entry.kind == protocol::FlagKind::count_back;
+      Table one{{key_of(delta->entry), back ? settle_back(delta->player_number, delta->entry) : delta->entry}};
       sum_into(away_.deltas, one);
+      if (back) back_waits_.insert(key_of(delta->entry));
     }
-    count_acks_.push_back({delta->player_number, delta->stream, delta->seq, delta->entry});
+    // Player 0: our own give-back from before we hosted (net::Client::on_count_ack), settled already.
+    if (delta->player_number != protocol::kPlayerSelf) {
+      count_acks_.push_back({delta->player_number, delta->stream, delta->seq, delta->entry});
+    }
     return;
   }
   if (const auto* load = std::get_if<protocol::FlagLoad>(&message)) {
@@ -1087,6 +1095,7 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& game) {
       // H2: our save decides. What came before it goes with the game it replaced; what came after it is in the save's
       // game, before its values go out.
       sum_into(dropped_counts_, unadded_);
+      short_.clear();  // the spends of the game it replaced
       add_waited(store, std::exchange(after_save_, {}));
       drop_before_save(store);
     }
@@ -1147,6 +1156,7 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& game) {
       resend = pending_;
       resend_pending_ = false;
     }
+    if (role_ == FlagRole::host) pay_backs(store);
     judge_rewards();  // row 272: what other players' writes of this frame gave, before our own changes
     diff(store, changes);
     // What we gained in the drop: judged by the number our game had, as a resent change is. An old host has none.
@@ -1164,6 +1174,7 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& game) {
   restate_.clear();
   added_.clear();
   Table own_counts = std::exchange(own_counts_, {});  // host: our game's own count changes of this frame
+  const Table own_backs = std::exchange(own_backs_, {});
   stats_.pending_now = pending_.size();
 
   if (role_ == FlagRole::player) {
@@ -1186,9 +1197,19 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& game) {
       for (auto& [key, entry] : changes) resend.insert_or_assign(key, entry);  // as before: one list, the diff's last
       push_list<protocol::FlagSet>(out, resend, stats_.entries_unsent);
     }
+    if (!holding_ && !backs_.empty()) {
+      // After the spend it is for. Not written in our game: the host decides how much comes back, its total brings it.
+      Table backs;
+      for (const auto& [key, by] : std::exchange(backs_, {})) {
+        backs[key] = FlagEntry{key, protocol::FlagKind::count_back, as_bits(by)};
+        quiet_[key] = frames_;
+      }
+      push_list<protocol::FlagSet>(out, backs, stats_.entries_unsent);
+    }
   } else {
     // Our own count changes first: the totals below have them (diff()).
     push_list<protocol::FlagSet>(out, own_counts, stats_.entries_unsent);
+    push_list<protocol::FlagSet>(out, own_backs, stats_.entries_unsent);
     // Answers already updated last_, so the two never hold the same flag.
     answers.merge(changes);
     ack_counts(store, answers, out);  // before the totals: a player's game adds what it is still owed to a total
@@ -1215,7 +1236,14 @@ void FlagWatcher::handle(FlagStore& store, Incoming& message, Table& answers) {
     // frames, so it never names a later change to the same flag.
     std::erase_if(origin_, [&](const auto& o) { return frames_ - o.second.second > kOriginFrames; });
     if (origin_.size() > 4 * kMaxReceived) origin_.clear();
-    for (const auto& entry : origin->flags) origin_[key_of(entry)] = {origin->player_number, frames_};
+    for (const auto& entry : origin->flags) {
+      if (entry.kind == protocol::FlagKind::count_back) {
+        quiet_[key_of(entry)] = frames_;  // no find
+        continue;
+      }
+      origin_[key_of(entry)] = {origin->player_number, frames_};
+      quiet_.erase(key_of(entry));
+    }
     return;
   }
   if (auto* delta = std::get_if<protocol::FlagDelta>(&message)) {
@@ -1226,10 +1254,23 @@ void FlagWatcher::handle(FlagStore& store, Incoming& message, Table& answers) {
     ++stats_.entries_in;
     from_ = delta->player_number;
     received_kind_ = ReceivedKind::live;
-    recording_ = true;
-    apply_state(store, {delta->entry});
-    recording_ = false;
-    count_acks_.push_back({delta->player_number, delta->stream, delta->seq, delta->entry});
+    if (delta->entry.kind == protocol::FlagKind::count_back) {
+      const FlagEntry left = settle_back(delta->player_number, delta->entry);
+      back_ = true;  // no find: not recorded for the notices
+      if (as_int(left.value) != 0) {
+        apply_state(store, {left});
+      } else if (listed(key_of(left))) {
+        restate_.insert(key_of(left));  // nothing to add: the total still answers it
+      }
+      back_ = false;
+    } else {
+      recording_ = true;
+      apply_state(store, {delta->entry});
+      recording_ = false;
+    }
+    if (delta->player_number != protocol::kPlayerSelf) {  // (0: our own from before we hosted, settled already)
+      count_acks_.push_back({delta->player_number, delta->stream, delta->seq, delta->entry});
+    }
     return;
   }
   if (auto* set = std::get_if<protocol::FlagSet>(&message)) {
@@ -1421,6 +1462,7 @@ void FlagWatcher::apply_reset(FlagStore& store, const std::vector<FlagEntry>& fl
     if (!shared_.contains(key) || is_delta(entry)) continue;  // no one-way rule here
     pending_.erase(key);  // the host's save wins over a change of ours
     kept_.erase(key);
+    backs_.erase(key);  // the save has the count from before the spend, or without it
     // Rows 136/137: what our game had before, for a max-rule int the save lowers (ResetHold).
     const std::optional<FlagEntry> had = entry.kind == protocol::FlagKind::int32 && store.is_max(key)
                                              ? store.read(key)
@@ -1522,7 +1564,7 @@ void FlagWatcher::unpark_unknown() {
 }
 
 void FlagWatcher::say_gain(const FlagKey& key, std::int64_t had, std::int64_t now, std::uint8_t player) {
-  if (now <= had) return;  // down: the drop's own line
+  if (now <= had || back_) return;  // down: the drop's own line. A give-back has its own too (settle_back)
   progress_.note("counts: " + (player == 0 ? std::string("our game") : "player " + std::to_string(player)) + " got " +
                  progress_name(key) + " " + std::to_string(had) + " -> " + std::to_string(now));
 }
@@ -2179,9 +2221,9 @@ bool FlagWatcher::write(FlagStore& store, const FlagEntry& entry) {
     return true;
   }
   const auto seen = last_.find(key);
-  const std::optional<FlagEntry> before =
-      seen != last_.end() ? std::optional<FlagEntry>(seen->second) : std::nullopt;
+  std::optional<FlagEntry> before = seen != last_.end() ? std::optional<FlagEntry>(seen->second) : std::nullopt;
   FlagEntry to_write = entry;
+  std::optional<FlagEntry> empty;  // the count as last seen, when the total and our own spends come out below 0
   if (entry.kind == protocol::FlagKind::int32 && store.is_count(key)) {
     // A count total from the host. A change the game made since last frame
     // is not in it (diff() has not sent it yet): write the total plus that
@@ -2193,6 +2235,15 @@ bool FlagWatcher::write(FlagStore& store, const FlagEntry& entry) {
       to_write.value = as_bits(as_int(entry.value) + as_int(now->value) -
                                as_int(known->second.value));
     }
+    if (as_int(to_write.value) < 0) {
+      // Another player spent the last one before the host had our spend (one door, both at once): our game shows 0,
+      // and what diff() has not sent yet still goes out as what our game did, no more.
+      const std::int64_t unsent = std::int64_t{as_int(to_write.value)} - as_int(entry.value);
+      to_write.value = 0;
+      empty = to_write;
+      empty->value = as_bits(-unsent);
+    }
+    if (before && before->kind == protocol::FlagKind::int32 && as_int(before->value) < 0) before->value = 0;
   }
   // A gain guard_count holds is in the game but not in the total yet.
   const auto guard = guards_.find(key);
@@ -2223,8 +2274,8 @@ bool FlagWatcher::write(FlagStore& store, const FlagEntry& entry) {
     const auto known = last_.find(key);
     note_group(entry, known != last_.end() ? &known->second : nullptr);
   }
-  last_[key] = entry;  // so the next diff does not send it back
-  if (held != 0) last_[key].value = as_bits(as_int(entry.value) + held);
+  last_[key] = empty ? *empty : entry;  // so the next diff does not send it back
+  if (held != 0) last_[key].value = as_bits(as_int(last_[key].value) + held);
   if (role_ == FlagRole::player && containers_.contains(key) && !max_caps_.contains(key) && before &&
       before->kind == protocol::FlagKind::int32 && entry.kind == protocol::FlagKind::int32 &&
       as_int(before->value) > as_int(entry.value)) {
@@ -2232,14 +2283,91 @@ bool FlagWatcher::write(FlagStore& store, const FlagEntry& entry) {
     // its higher maximum (the max rule), and all of it was sent. Seen as the total's, the diff sent the second again.
     last_[key] = *before;
   }
-  if (before) note_received(key, *before, last_[key]);
+  if (before) note_received(key, *before, empty ? to_write : last_[key]);
   return true;
 }
 
 void FlagWatcher::note_received(const FlagKey& key, const FlagEntry& before, const FlagEntry& after) {
   if (!recording_ || received_.size() >= kMaxReceived) return;
   if (before.kind == after.kind && before.value == after.value) return;
+  if (const auto q = quiet_.find(key); q != quiet_.end() && before.kind == protocol::FlagKind::int32 &&
+                                       after.kind == protocol::FlagKind::int32 &&
+                                       as_int(after.value) > as_int(before.value)) {
+    const bool named = frames_ - q->second <= kOriginFrames;
+    quiet_.erase(q);
+    if (named) return;  // a key given back: nobody found one
+  }
   received_.push_back(Received{key, before, after, from_, received_kind_});
+}
+
+void FlagWatcher::give_back(FlagKey key) {
+  std::int32_t by = 1;
+  if (const auto size = own_drop_size_.find(key); size != own_drop_size_.end()) {
+    by = (std::max)(by, size->second);
+    own_drop_size_.erase(size);
+  }
+  backs_[key] += by;
+}
+
+void FlagWatcher::note_own_drop(const FlagKey& key, std::int64_t before, std::int64_t now) {
+  std::int64_t own = now - before;
+  if (const auto a = added_.find(key); a != added_.end()) own -= as_int(a->second.value);
+  if (own >= 0 || own_count_drops_.size() >= kMaxOwnCountDrops) return;
+  own_count_drops_.push_back(key);  // our game spent one (a key on a door)
+  own_drop_size_[key] = static_cast<std::int32_t>(-own);
+}
+
+void FlagWatcher::note_short(const FlagKey& key, std::int64_t by) {
+  Short& s = short_[key];
+  if (frames_ - s.at > kShortFrames) s.by = 0;
+  s.by += static_cast<std::int32_t>(by);
+  s.at = frames_;
+}
+
+FlagEntry FlagWatcher::settle_back(std::uint8_t player, const FlagEntry& back) {
+  const FlagKey key = key_of(back);
+  std::int32_t by = static_cast<std::int32_t>(as_int(back.value));
+  if (const auto s = short_.find(key); s != short_.end()) {
+    const std::int32_t none = frames_ - s->second.at > kShortFrames ? 0 : (std::min)(by, s->second.by);
+    by -= none;
+    s->second.by -= none;
+    if (none == 0 || s->second.by == 0) short_.erase(s);
+  }
+  progress_.note("counts: " + (player == 0 ? std::string("our game") : "player " + std::to_string(player)) +
+                 " gives back " + std::to_string(as_int(back.value)) + " " + progress_name(key) + " (spent twice): " +
+                 std::to_string(by) + " had come from the group");
+  return FlagEntry{key, protocol::FlagKind::count_delta, as_bits(by)};
+}
+
+void FlagWatcher::pay_backs(FlagStore& store) {
+  if (backs_.empty() || counts_wait()) return;
+  for (auto it = backs_.begin(); it != backs_.end();) {
+    const FlagKey key = it->first;
+    const auto known = last_.find(key);
+    std::optional<FlagEntry> now = store.read(key);
+    if (known == last_.end() || !now || now->kind != protocol::FlagKind::int32) {
+      it = backs_.erase(it);
+      continue;
+    }
+    if (store.holds(key) || store.busy(key)) {  // our game takes it later
+      ++it;
+      continue;
+    }
+    const FlagEntry left = settle_back(0, FlagEntry{key, protocol::FlagKind::count_back, as_bits(it->second)});
+    const std::int32_t by = static_cast<std::int32_t>(as_int(left.value));
+    it = backs_.erase(it);
+    if (by == 0) continue;
+    now->key = key;
+    now->value = as_bits(as_int(now->value) + by);
+    if (!store.write(*now)) {
+      note_write_failure(store, key, "give back");
+      backs_[key] = by;  // tried again next frame
+      return;
+    }
+    known->second.value = as_bits(as_int(known->second.value) + by);  // no gain of our game's for diff()
+    own_backs_[key] = FlagEntry{key, protocol::FlagKind::count_back, as_bits(by)};
+    restate_.insert(key);  // and the total after it
+  }
 }
 
 void FlagWatcher::ack_counts(FlagStore& store, const Table& totals, std::vector<Outgoing>& out) {
@@ -2404,11 +2532,13 @@ void FlagWatcher::wait_count(const FlagEntry& delta) {
   const bool save_in = native_loads_ && (native_loaded_ || (window_ && moved_ && !native_loading_));
   Table one{{key, delta}};
   sum_into(save_in ? after_save_ : unadded_, one);
+  if (back_) back_waits_.insert(key);
   ++stats_.counts_waited;
 }
 
 void FlagWatcher::add_waited(FlagStore& store, Table deltas) {
   for (const auto& [key, entry] : deltas) {
+    const bool back = back_waits_.erase(key) != 0;
     if (as_int(entry.value) == 0) {  // got and used meanwhile: nothing to add, the total still answers both
       restate_.insert(key);
       continue;
@@ -2417,8 +2547,10 @@ void FlagWatcher::add_waited(FlagStore& store, Table deltas) {
     const ProgressCause again(why);
     from_ = why.player;
     received_kind_ = ReceivedKind::live;
-    recording_ = why.player != 0;
+    recording_ = why.player != 0 && !back;
+    back_ = back;
     add(store, entry);
+    back_ = false;
     recording_ = false;
   }
 }
@@ -2434,6 +2566,7 @@ void FlagWatcher::add(FlagStore& store, const FlagEntry& delta) {
   if (!store.write(delta)) {
     note_write_failure(store, key, "add");
     // Tried again next frame, with any other change to the same count.
+    if (back_) back_waits_.insert(key);
     auto [it, fresh] = unadded_.try_emplace(key, delta);
     if (!fresh) it->second.value = as_bits(as_int(it->second.value) + as_int(delta.value));
     return;
@@ -2441,14 +2574,28 @@ void FlagWatcher::add(FlagStore& store, const FlagEntry& delta) {
   ++stats_.applied;
   ++stats_.deltas_added;
   if (was) say_gain(key, as_int(was->value), as_int(was->value) + as_int(delta.value), from_);
+  FlagEntry took = delta;  // what went into our game: a count stops at 0
+  if (was && was->kind == protocol::FlagKind::int32 && store.is_count(key) && as_int(delta.value) < 0) {
+    const std::int64_t left = std::int64_t{as_int(was->value)} + as_int(delta.value);
+    if (left < 0) {
+      if (as_int(was->value) < 0) {
+        // Our own game used one the group no longer had in this same frame: the write above put 0 over it, so diff()
+        // sees nothing of it. It is short too, and still a use of ours.
+        note_own_drop(key, 0, as_int(was->value));
+        note_short(key, -std::int64_t{as_int(was->value)});
+      }
+      took.value = as_bits(-(std::max)(std::int64_t{as_int(was->value)}, std::int64_t{0}));
+      note_short(key, as_int(took.value) - as_int(delta.value));
+    }
+  }
   {  // every count: the host's diff takes it off the change it sees, the rest is our game's own (own_counts_)
-    auto [a, fresh] = added_.try_emplace(key, delta);
-    if (!fresh) a->second.value = as_bits(as_int(a->second.value) + as_int(delta.value));
+    auto [a, fresh] = added_.try_emplace(key, took);
+    if (!fresh) a->second.value = as_bits(as_int(a->second.value) + as_int(took.value));
   }
   if (was && was->kind == protocol::FlagKind::int32) {
     was->key = key;
     FlagEntry now = *was;
-    now.value = as_bits(as_int(was->value) + as_int(delta.value));
+    now.value = as_bits(as_int(was->value) + as_int(took.value));
     note_received(key, *was, now);
   }
   // last_ is left as it was, so diff() sees the new total and sends it; and
@@ -2635,6 +2782,32 @@ void FlagWatcher::diff(FlagStore& store, Table& changes) {
       continue;
     }
     const FlagEntry before = it->second;
+    if (store.is_count(key) && !guards_.contains(key) && before.kind == protocol::FlagKind::int32 &&
+        now->kind == protocol::FlagKind::int32 && as_int(now->value) < 0) {
+      // Our game used one the group no longer had (another player's use came in just before): it shows 0. As a player
+      // the use still goes out whole (the host's count stops at 0 too); as host only what there was goes out.
+      const std::int64_t left = as_int(now->value);
+      FlagEntry none = *now;
+      none.key = key;
+      none.value = 0;
+      const ProgressCause because(DropCause::put_back, "a count below 0");
+      if (store.write(none)) {
+        note_own_drop(key, as_int(before.value), left);
+        if (role_ == FlagRole::player) {
+          changes[key] = FlagEntry{key, protocol::FlagKind::count_delta, as_bits(left - as_int(before.value))};
+          ++stats_.changes_sent;
+          it->second = none;
+          continue;
+        }
+        note_short(key, -left);
+        std::int64_t own = -as_int(before.value);
+        if (const auto a = added_.find(key); a != added_.end()) own -= as_int(a->second.value);
+        if (own != 0) own_counts_[key] = FlagEntry{key, protocol::FlagKind::count_delta, as_bits(own)};
+        changes[key] = none;
+        it->second = none;
+        continue;
+      }
+    }
     it->second = *now;
     if (!restate_.contains(key) && reward_put_back(store, key, before, *now)) {
       it->second = before;  // row 272: the same reward twice, put back, never sent
@@ -2880,9 +3053,8 @@ void FlagWatcher::diff(FlagStore& store, Table& changes) {
     ++stats_.changes_sent;
     if (store.is_count(key) && !restate_.contains(key)) progress_.record(key, before, *now, true, kOwnSpend);
     if (store.is_count(key) && before.kind == protocol::FlagKind::int32 &&
-        now->kind == protocol::FlagKind::int32 && as_int(now->value) < as_int(before.value) &&
-        own_count_drops_.size() < kMaxOwnCountDrops) {
-      own_count_drops_.push_back(key);  // our game spent one (a key on a door)
+        now->kind == protocol::FlagKind::int32) {
+      note_own_drop(key, as_int(before.value), as_int(now->value));
     }
     if (role_ == FlagRole::player && store.is_count(key) &&
         before.kind == protocol::FlagKind::int32 && now->kind == protocol::FlagKind::int32) {

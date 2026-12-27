@@ -2204,6 +2204,11 @@ TEST_CASE("hookshot: a guest that joins with a file loaded asks for the host's s
     CHECK(pending.find("const bool safe = KeepGroupLocked(g_pending, true, true);", first) <
           pending.find("safe ? save::clear_coop_slots(g_pending) : 0", first));
     CHECK(pending.find("g_remount(") == std::string::npos);
+    // A join with a file loaded: a newer save that could not be kept keeps its tag, or the title takes its slots out.
+    const std::string decide_loaded = body("void DecideInGame(coop::net::Client& client) {");
+    const auto hold = decide_loaded.find("if (!g_own_walk && kept) HoldTagLocked(StoryDirLocked());");
+    REQUIRE(hold != std::string::npos);
+    CHECK(decide_loaded.find("const bool kept = KeepGroupLocked(StoryDirLocked());") < hold);
 }
 
 TEST_CASE("hookshot: a guest's ask makes the host's game save first, with the call its own event node makes") {
@@ -2242,6 +2247,9 @@ TEST_CASE("hookshot: a guest's ask makes the host's game save first, with the ca
     CHECK(module.find("constexpr std::uint32_t kAutoSaveOffBool = 0x7c138e1f;") != std::string::npos);
     CHECK(module.find("CoopHookshot::GameBoolNow(kAutoSaveOffBool) == 1") != std::string::npos);
     CHECK(ask.find("if (!test) CoopSave::NoteSaveTaken();") < ask.find("std::string why;"));
+    // both answers name the player state step 4 tests, so a refusal can be compared with an ask that was taken
+    CHECK(module.find("no cooldown, player state {}\",") != std::string::npos);
+    CHECK(ask.find("next step{}; player state {}\",") != std::string::npos);
     const auto off_at = ask.find("if (!test && step == Refusal::off) {");
     REQUIRE(off_at != std::string::npos);
     CHECK(ask.find("CoopSave::NoteSaveOff();", off_at) < ask.find("if (!test && step == Refusal::player", off_at));
@@ -2640,6 +2648,14 @@ TEST_CASE("hookshot: every switch of the save folder marks the game's save list 
     const auto step = title.find("if (event == HOS_COOP_TITLE_STEP) {");
     REQUIRE(step != std::string::npos);
     CHECK(title.find("RefreshSaveList(ctx);", step) != std::string::npos);
+    // The title is gone by time and by presents: a stall (no presents) must not close co-op's page on its buttons.
+    const auto up = title.find("bool TitleUp() {");
+    REQUIRE(up != std::string::npos);
+    const std::string up_body = title.substr(up, title.find("\n}", up) - up);
+    CHECK(up_body.find("CoopFresh::Stale(") != std::string::npos);
+    CHECK(title.find("g_last_step_present = CoopFresh::Presents();", step) != std::string::npos);
+    // Left and Right on Back change no row (the selected one is not the one lit).
+    CHECK(title.find("if (focused != look.back) {\n                if ((down & kLeft) != 0)") != std::string::npos);
     // The open title is arranged again only once the game has read the list again (the done case, so only after a
     // switch of the save folder: solo with co-op idle never switches), and a failure changes nothing.
     const auto done = title.find("case R::Action::done:");
@@ -3009,6 +3025,47 @@ TEST_CASE("hookshot: rca-trial-no-enemies-0144: a Trial run played alone runs it
     const auto busy = objects.find("bool RogueBusy() {");
     REQUIRE(busy != std::string::npos);
     CHECK(objects.substr(busy, objects.find("\n}\n", busy) - busy).find("Instance()") == std::string::npos);
+}
+
+TEST_CASE("hookshot: A281: the D-pad's own slots run with no session") {
+    // Only the session's frame called CoopDpad::Frame, so alone the choices did nothing and the page knew no items.
+    const std::string hook = ReadFile(kRepo / "lichii" / "hook" / "coop_hook.cpp");
+    const std::string head = "void LocalFrameOff(Core::System& system, bool writes) {";
+    const auto at = hook.find(head);
+    REQUIRE(at != std::string::npos);
+    const std::string solo = hook.substr(at, hook.find("\n}\n", at) - at);
+    const auto call = solo.find("DpadFrame(");
+    REQUIRE(call != std::string::npos);
+    CHECK(call > solo.find("return;  // a code mod: only the reading above"));
+    CHECK(call < solo.find("if (!step.Publish(CoopLocalGame::HasSeats())) return;"));
+    // One function for both, so the rule for free play is the same.
+    std::size_t calls = 0;
+    for (auto p = hook.find("CoopDpad::Frame("); p != std::string::npos; p = hook.find("CoopDpad::Frame(", p + 1)) ++calls;
+    CHECK(calls == 1);
+}
+
+TEST_CASE("hookshot: A281: a menu in front is known with no session too") {
+    // Only the session's Read filled in_menu, so alone the D-pad's choices and a Trial run went on in the menus.
+    const std::string hook = ReadFile(kRepo / "lichii" / "hook" / "coop_hook.cpp");
+    const auto at = hook.find("void LocalFrameOff(Core::System& system, bool writes) {");
+    REQUIRE(at != std::string::npos);
+    const std::string solo = hook.substr(at, hook.find("\n}\n", at) - at);
+    const std::string fill = "FillMenuAlone(reading);";
+    const auto dpad = solo.find(fill);
+    REQUIRE(dpad != std::string::npos);
+    CHECK(dpad < solo.find("DpadFrame("));
+    const auto rogue = solo.find(fill, dpad + 1);
+    REQUIRE(rogue != std::string::npos);
+    CHECK(rogue > solo.find("DpadFrame("));
+    CHECK(rogue < solo.find("RogueSoloFrame(system"));
+    // One rule for both: the session's Read asks the same function, and nobody else asks for the quick-switch menu.
+    CHECK(hook.find("if (const auto front = FrontMenuNow()) {") != std::string::npos);
+    const auto quick = hook.find("CoopMapPage::QuickSwitchOpen(*menu)");
+    REQUIRE(quick != std::string::npos);
+    CHECK(hook.find("CoopMapPage::QuickSwitchOpen(*menu)", quick + 1) == std::string::npos);
+    // A load (nothing seen): the HUD step hears that there is no layout.
+    CHECK(ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp")
+              .find("hud.Step(game, dpad ? CoopMapPage::StatusLayout() : 0,") != std::string::npos);
 }
 
 TEST_CASE("hookshot: chat-box-340 (B #185): the unread notice counts only the lines H shows again") {

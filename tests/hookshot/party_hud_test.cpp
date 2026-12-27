@@ -979,6 +979,44 @@ TEST_CASE("party hud: the slots the pack has, the rest in +N (row R3)") {
 // party-hud-crash-c126 (reports/party-hud-crash-c126-4.md): the game's part clone, called from the module outside a
 // screen's own set-up, crashed every game that ran it. The module's HUD makes none: the pack's slots show, the rest
 // go to "+N" (0.11.12's rule), and without a pack nothing is shown; not one clone call, with the game's gauge there.
+TEST_CASE("party hud: a Villain in no enemy: the game's own heart row put out, and shown again") {
+    FakeGame game;
+    game.Hud();
+    game.game_gauge = true;
+    party::Hud hud;
+    std::vector<std::string> log;
+    const std::vector<party::Block> blocks = {{"Saria", Quarters(11, 20)}};
+    REQUIRE(hud.Step(game, blocks, 0.15, &log));
+    CHECK(game.alphas.count(game.panes.at("Pa_HeartGauge_00")) == 0);  // (never touched for anyone else)
+    const auto row = [&game]() -> int& { return game.shown[game.panes.at("Pa_HeartGauge_00")]; };
+    row() = 1;
+    hud.HideOwnHearts(true);
+    REQUIRE(hud.Step(game, blocks, 0.15, &log));
+    CHECK(game.Alpha("Pa_HeartGauge_00") == 0.0f);
+    CHECK(row() == 0);  // (not drawn, whatever alpha the game's own calc gives it)
+    game.alphas[game.panes.at("Pa_HeartGauge_00")] = 1.0f;   // (the game sets it back, as after a warp)
+    row() = 1;
+    REQUIRE(hud.Step(game, blocks, 0.15, &log));
+    CHECK(game.Alpha("Pa_HeartGauge_00") == 0.0f);
+    CHECK(row() == 0);
+    CHECK(game.Shown(HeartName(0, 0)));  // the other players' stay
+    hud.HideOwnHearts(false);
+    REQUIRE(hud.Step(game, blocks, 0.15, &log));
+    CHECK(game.Alpha("Pa_HeartGauge_00") == 1.0f);
+    CHECK(row() == 1);
+    // A Hero again (or the session ended) while the status screen was away in a load, back with the same layout.
+    hud.HideOwnHearts(true);
+    REQUIRE(hud.Step(game, blocks, 0.15, &log));
+    CHECK(game.Alpha("Pa_HeartGauge_00") == 0.0f);
+    game.Put(kStatus + ui::addr::kScreenLayout, 0);
+    hud.HideOwnHearts(false);
+    CHECK_FALSE(hud.Step(game, blocks, 0.15, &log));
+    game.Hud();
+    REQUIRE(hud.Step(game, blocks, 0.15, &log));
+    CHECK(game.Alpha("Pa_HeartGauge_00") == 1.0f);
+    CHECK(row() == 1);
+}
+
 TEST_CASE("party hud: run-time clones are off by default: the pack's slots and +N, no clone call") {
     FakeGame game;
     game.Hud();
@@ -1394,7 +1432,7 @@ TEST_CASE("party hud: row 434, an older pack: primed once at alpha 0, lit from t
     CHECK(game.show_while_lit == 0);
     const std::vector<party::Block> one = {{"Saria", Quarters(11, 12)}};
     REQUIRE(hud.Step(game, one, 0.15, &log));   // first wanted: made visible at alpha 0, not lit yet
-    CHECK(game.pack_shows == 6);                 // (the dark band, 3 hearts, the part heart, the name line)
+    CHECK(game.pack_shows == 5);                 // (3 hearts, the part heart, the name line)
     CHECK_FALSE(game.Shown(HeartName(0, 0)));
     CHECK(game.shown[game.panes.at(HeartName(0, 0))] == 1);
     game.Frame();                                // (drawn once never calculated, at alpha 0; then calculated)
@@ -1406,11 +1444,11 @@ TEST_CASE("party hud: row 434, an older pack: primed once at alpha 0, lit from t
         REQUIRE(hud.Step(game, k % 2 ? one : std::vector<party::Block>{}, 0.15, &log));
         game.Frame();
     }
-    CHECK(game.pack_shows == 6);    // (once per pane per layout)
+    CHECK(game.pack_shows == 5);    // (once per pane per layout)
     CHECK(game.pack_hides == 0);
     CHECK(game.show_while_lit == 0);
     for (const auto& [pane, n] : game.show_calls) CHECK(n == 1);
-    CHECK(game.drawn_uncalculated == 6);   // (the one primed frame each, at alpha 0: an older pack only)
+    CHECK(game.drawn_uncalculated == 5);   // (the one primed frame each, at alpha 0: an older pack only)
     int said = 0;
     for (const auto& l : log) said += l.find("older pack stores our parts hidden") != std::string::npos;
     CHECK(said == 1);
@@ -1523,7 +1561,7 @@ TEST_CASE("party hud: row 434 watch, ours or the game's: a heart drawn at the ca
     CHECK(log.back().find("pause closed: 1 of our HUD parts") != std::string::npos);
 }
 
-TEST_CASE("party hud: the dark band covers the list and the foe's line, follows them, and an older pack has none") {
+TEST_CASE("party hud: the dark band is behind the foe's line alone, never the list, and an older pack has none") {
     const party::Backing b = party::BackingFor(100.0f, 700.0f, -300.0f, -100.0f);
     CHECK(b.at[0] == doctest::Approx(400.0f));
     CHECK(b.at[1] == doctest::Approx(-200.0f));
@@ -1546,18 +1584,19 @@ TEST_CASE("party hud: the dark band covers the list and the foe's line, follows 
         return s;
     };
     REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 0, {}, &foe));
-    CHECK(game.Shown("Pa_CoopBack_0"));
+    CHECK(game.Shown("Pa_CoopName_0"));
+    CHECK(game.panes.count("Pa_CoopBack_0") == 0);   // (the pack has it; not even looked for, so it stays at alpha 0)
     CHECK(game.Shown("Pa_CoopFoeBack_0"));
-    CHECK(game.shown[game.panes.at("Pa_CoopBack_0/T_Message_00")] == 0);   // (the band's own text hidden)
-    CHECK(game.alphas[game.panes.at("Pa_CoopBack_0/P_MessageBase_00")] == 1.0f);   // (stored at 0.5: too light on snow)
-    CHECK(game.size_told[game.panes.at("Pa_CoopBack_0/P_MessageBase_00")] == 1);   // (the game told of the size)
-    CHECK(game.size_told[game.panes.at("Pa_CoopFoeBack_0/P_MessageBase_00")] == 1);
-    const float one = size("Pa_CoopBack_0")[1];
+    CHECK(game.shown[game.panes.at("Pa_CoopFoeBack_0/T_Message_00")] == 0);   // (the band's own text hidden)
+    CHECK(game.alphas[game.panes.at("Pa_CoopFoeBack_0/P_MessageBase_00")] == 1.0f);   // (stored at 0.5: too light on snow)
+    CHECK(game.size_told[game.panes.at("Pa_CoopFoeBack_0/P_MessageBase_00")] == 1);   // (the game told of the size)
+    const float one = size("Pa_CoopFoeBack_0")[0];
     blocks.push_back({"Ruto", Quarters(12, 12)});
-    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 100, {}, &foe));
-    CHECK(size("Pa_CoopBack_0")[1] > one);   // (taller with a second player)
+    const party::Foe wider{Quarters(8, 8), 200, 77};
+    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 100, {}, &wider));
+    CHECK(size("Pa_CoopFoeBack_0")[0] > one);   // (wider with a longer line)
+    CHECK(game.panes.count("Pa_CoopBack_0") == 0);
     REQUIRE(hud.Step(game, {}, 0.15, nullptr, 200));
-    CHECK_FALSE(game.Shown("Pa_CoopBack_0"));
     CHECK_FALSE(game.Shown("Pa_CoopFoeBack_0"));
 
     FakeGame old;
