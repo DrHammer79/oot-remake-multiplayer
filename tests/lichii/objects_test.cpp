@@ -25,6 +25,7 @@
 #include "coop_bomb_share.h"
 #include "coop_copy_gate.h"
 #include "coop_boss_aim.h"
+#include "coop_deeds.h"
 #include "coop_enemy_shots.h"
 #include "coop_form_drive.h"
 #include "coop_every.h"
@@ -5196,6 +5197,7 @@ TEST_CASE("objects: report 99 review, our own one of a copy killed here is dead,
     b.Bind({{creates[0].key, 0x900}});
     Tick(b, 10100 * kMs, {Enemy(0x900, ~0ULL, 0, 23.0f, kThief)}, 2);
     Tick(b, 12000 * kMs, {}, 2);
+    CoopDeeds::Tally().enemies = 0;
 
     // The guest then walks into the cell: its own logic makes the guard.
     const auto step = Tick(b, 15000 * kMs, {Enemy(0x950, kHash, 4, 23.0f, kThief)}, 2);
@@ -5206,6 +5208,7 @@ TEST_CASE("objects: report 99 review, our own one of a copy killed here is dead,
     }
     CHECK(lowered);
     CHECK(DiedByWord(b, 0x950));  // NEXT2-72: no second drop (the copy's death rolled it; verdict rule 2)
+    CHECK(CoopDeeds::Tally().enemies.exchange(0) == 0);  // (the report card counted the copy's death)
     // ... is never listed (the server keeps the kill: no respawn) and never
     // announced.
     for (const auto& p : All<proto::ObjectPresent>(step)) {
@@ -8166,6 +8169,29 @@ TEST_CASE("objects: a taken falling floor or web part has 6 s for its own end, t
         Tick(sync, 6100 * kMs, {part});
         CHECK(sync.Removes() == std::vector<std::uint64_t>{0x710});
     }
+}
+
+TEST_CASE("objects: the report card counts an enemy that falls here, not one dead before we came or gone alive") {
+    auto& fallen = CoopDeeds::Tally().enemies;
+    const auto told = [&](bool owned, proto::RemoveReason reason) {
+        Sync sync;
+        Tick(sync, 0, {Enemy(0x100, 0x11, 2)}, 2);
+        const proto::ObjectId id = *sync.IdOf(0x100);
+        if (owned) {
+            Own(sync, id, 1);
+        }
+        Tick(sync, 20 * kMs, {Enemy(0x100, 0x11, 2)}, 2);
+        fallen = 0;
+        auto remove = Dead(id, 1);
+        remove.reason = reason;
+        sync.Receive(remove);
+        Tick(sync, 50 * kMs, {Enemy(0x100, 0x11, 2)}, 2);
+        Tick(sync, 100 * kMs, {Enemy(0x100, 0x11, 0)}, 2);
+        return fallen.exchange(0);
+    };
+    CHECK(told(true, proto::RemoveReason::dead) == 1);
+    CHECK(told(false, proto::RemoveReason::dead) == 0);  // killed before we came
+    CHECK(told(true, proto::RemoveReason::gone) == 0);   // its owner's game deleted it, no death
 }
 
 TEST_CASE("objects: a kill from before we came dies through our game, deleted only as a fallback (issue 133)") {
@@ -16346,6 +16372,28 @@ TEST_CASE("build-rogue-p2-elites-0145 N4: another game's elite comes to our dire
         elites += c.elite ? 1 : 0;
     }
     CHECK(elites == 1);
+}
+
+TEST_CASE("Bongo's small hands: one made here is shared as an ordinary enemy and made in the other game") {
+    const std::string hand = "Enemy_Floormaster_Little";
+    const std::uint64_t none = 0;
+    Sync a;  // player 3
+    Tick(a, 0, {}, 3);
+    a.ShareFight(0x100, hand);
+    const auto spawns = All<proto::ObjectSpawn>(Tick(a, 5 * kMs, {Enemy(0x100, none, 2, 0.0f, hand)}, 3));
+    REQUIRE(spawns.size() == 1);
+    CHECK_FALSE(a.IsRogue(spawns[0].id));
+    CHECK_FALSE(Sync::IsRaised(spawns[0].id));
+    Sync b;  // player 1
+    b.SetPlayer(proto::Vec3{0.0f, 0.0f, 0.0f});
+    Tick(b, 0, {}, 1);
+    auto heard = spawns[0];
+    heard.player_number = 3;
+    b.Receive(heard);
+    std::uint64_t t = 10 * kMs;
+    for (int i = 0; i < 4 && b.Creates().empty(); ++i, t += kEncounterWaitUs) Tick(b, t, {}, 1);
+    REQUIRE(b.Creates().size() == 1);
+    CHECK(b.Creates()[0].name == hand);
 }
 
 TEST_CASE("hv raise: every raised kind is made in the other games, and is no twin of a spawn of theirs") {
