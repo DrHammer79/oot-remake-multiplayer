@@ -131,6 +131,9 @@
 #include "coop_joint_costs.h"
 #include "coop_shop_sale.h"
 #include "coop_shot_reflect.h"
+#include "coop/host/mirror_shield.hpp"
+#include "coop_hv_mode.h"
+#include "coop_hv_side_game.h"
 #include "coop_pvp.h"
 #include "coop_pvp_game.h"
 #include "coop_pvp_native.h"
@@ -3214,6 +3217,82 @@ CoopFresh::Stamp& TheHitGiverAt() {
     static CoopFresh::Stamp ms;
     return ms;
 }
+
+// feat/twinrova-phase2-shots: her shots in this game go at our own Link (CoopBossAim::ShotsForEach has the rule). `places`:
+// the other players' sent places in our scene. Alone, or offline: never.
+bool ShotsForEach(const std::optional<coop::protocol::Vec3>& boss_at,
+                  const std::map<u8, coop::protocol::Vec3>& places) {
+    const bool sides = CoopHvMode::InForce().on;
+    const std::string_view ours =
+        CoopDbno::OurState() != CoopDbno::State::up       ? "down"
+        : TheLinkActorAt().Old(SteadyNowMs(), 1500)       ? "not read"
+        : sides && CoopHvSideGame::MySide() == coop::protocol::HvSide::villain ? "a villain"
+                                                                               : "";
+    const std::uint32_t unfightable = CoopPuppet::UnfightablePlayers();  // downed or away
+    const std::uint8_t self = CoopBossAim::TheBoard().Self();
+    std::vector<CoopBossAim::ShotPlayer> others;
+    for (std::uint8_t p = 1; p <= coop::protocol::kMaxPlayers; ++p) {
+        const auto place = places.find(p);
+        const bool out = (unfightable >> p & 1u) != 0;
+        if (p == self || (place == places.end() && !out)) {
+            continue;
+        }
+        CoopBossAim::ShotPlayer o;
+        o.number = p;
+        o.downed = CoopDbno::StateOfPlayer(p) != CoopDbno::State::up;
+        o.away = out;
+        o.villain = sides && CoopHvSideGame::SideOf(p) == coop::protocol::HvSide::villain;
+        if (place != places.end()) {
+            o.place = place->second;
+        }
+        if (!CoopPuppet::FightCandidatePlace(p)) {
+            o.body = CoopPuppet::FightOutWhy(p);
+        }
+        others.push_back(std::move(o));
+    }
+    const CoopBossAim::ShotsEach each = CoopBossAim::ShotsForEach(ours, boss_at, others);
+    static std::string said;  // (the walk's thread only)
+    if (each.key != said) {
+        said = each.key;
+        LOG_INFO(Core, "coop: bosses: Twinrova: a shot for every player: {}", each.why);
+    }
+    return each.on;
+}
+// What became of her shots at our own Link, for the log: did our Mirror Shield take the last one in (its charge goes up,
+// coop/host/mirror_shield.hpp charge_of), and when was the charge let go. `shots`: Table::ShotsSeen.
+template <typename GuestReader>
+void SayShieldTook(GuestReader& r, std::uint64_t shots) {
+    constexpr u64 kFlightMs = 5000;  // a shot not taken in by then was not caught
+    static std::uint64_t seen = 0;
+    static u64 waits_since = 0;  // 0: no shot is out
+    static std::optional<coop::host::mirror_shield::Charge> last;
+    const u64 link = TheLinkActor().load();
+    const auto now = link == 0 ? std::nullopt
+                               : coop::host::mirror_shield::charge_of(
+                                     [&r](u64 at, void* out, std::size_t size) { return r.Read(at, out, size); }, link);
+    if (shots != seen) {
+        if (waits_since != 0) {
+            LOG_INFO(Core, "coop: bosses: Twinrova: shot {} was not absorbed before the next", seen);
+        }
+        seen = shots;
+        waits_since = SteadyNowMs();
+    }
+    if (now && last && *now != *last) {
+        const bool took = now->step > last->step || (now->step != 0 && now->element != last->element);
+        LOG_INFO(Core, "coop: bosses: Twinrova: {} (after shot {}): our Mirror Shield's charge {} -> {}, element {} -> {}",
+                 took ? "absorbed" : "the charge was let go", seen, last->step, now->step, last->element, now->element);
+        if (took) {
+            waits_since = 0;
+        }
+    }
+    if (now) {
+        last = now;
+    }
+    if (waits_since != 0 && SteadyNowMs() - waits_since > kFlightMs) {
+        LOG_INFO(Core, "coop: bosses: Twinrova: shot {} was not absorbed within 5 s", seen);
+        waits_since = 0;
+    }
+}
 // True PvP's guard probe (docs/native-puppets.md 5.3 B, U5; reports/fable-puppet-pvp-2.md step 2): our Link's two
 // guard words as the last walk read them, packed: bits 0-7 the player part's byte +0x32 (QueryDynamicEquipmentIs
 // PlayerGuardFront's bit 4), bits 8-39 the low word at EquipmentUser +0x13a0 (QueryTargetIsGuarding's bit 5), bit 63
@@ -5420,6 +5499,14 @@ public:
                                        b.owner, b.name, CoopEnemyShots::FiresGuardBall(b.name)});
                 }
                 shooter.Publish(members, SteadyNowMs());
+                // feat/twinrova-phase2-shots: the fused Twinrova's shots, one for each living player.
+                for (const CoopBossNative::Boss& b : list) {
+                    if (b.name == "Enemy_DungeonBoss_Twinrova") {
+                        shooter.SetAim(b.actor, TheLinkActor().load(),
+                                       ShotsForEach(b.position, sync_.OtherPlacesHere(share_now_us_)));
+                        SayShieldTook(r, shooter.ShotsSeen());
+                    }
+                }
                 ShooterCallsIn(server_now_us);
                 // fix-twinrova-field (coop_boss_fields.h): the same parts, then what the owners' shots left.
                 CoopBossFields::Table& fields = CoopBossFields::TheTable();
