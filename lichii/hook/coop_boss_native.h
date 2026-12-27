@@ -1100,6 +1100,25 @@ struct Counts {
     std::uint64_t seq_restarts = 0;
 };
 
+// P7: our hits on a copy (Entry::hit_window). Out here, not in Entry: clang finds an optional of a struct nested in
+// Table not default constructible (its member initializers are read at the end of Table).
+struct CopyHitWindow {
+    std::vector<std::uint64_t> hits{};  // when each was seen, the server's clock
+    std::uint64_t until = 0;
+    std::size_t starts = 0;    // reactions its AI started since
+    std::size_t answers = 0;   // of its owner's, left out
+    std::int32_t verb = 0;     // the reaction that runs
+    std::uint64_t asked = 0;   // its AI's last ask of it
+    bool shows = false;        // it runs, the owner's motion waits
+    bool matched = false;      // its owner is in it too
+    bool yielded = false;      // another player's hit: the owner's reactions are shown again
+    // Our reactions its owner has not answered yet (never more than hits).
+    std::size_t Owed() const {
+        const std::size_t ours = starts < hits.size() ? starts : hits.size();
+        return ours > answers ? ours - answers : 0;
+    }
+};
+
 class Table {
 public:
     // Row 222: the frames a copy's own ask of the owner's move keeps the owner's repeats of that move out.
@@ -1808,22 +1827,7 @@ private:
         // life 0 (kAfterEventSteps); its place is its own then too (CopiesLeavingPlace).
         std::uint64_t own_until = 0;
         // P7: our hits on this copy whose reaction is its own (NoteOurHit). Steps are this table's.
-        struct HitWindow {
-            std::vector<std::uint64_t> hits{};  // when each was seen, the server's clock
-            std::uint64_t until = 0;
-            std::size_t starts = 0;    // reactions its AI started since
-            std::size_t answers = 0;   // of its owner's, left out
-            std::int32_t verb = 0;     // the reaction that runs
-            std::uint64_t asked = 0;   // its AI's last ask of it
-            bool shows = false;        // it runs, the owner's motion waits
-            bool matched = false;      // its owner is in it too
-            bool yielded = false;      // another player's hit: the owner's reactions are shown again
-            // Our reactions its owner has not answered yet (never more than hits).
-            std::size_t Owed() const {
-                const std::size_t ours = starts < hits.size() ? starts : hits.size();
-                return ours > answers ? ours - answers : 0;
-            }
-        };
+        using HitWindow = CopyHitWindow;
         std::optional<HitWindow> hit_window{};
         bool hit_unasked_said = false;  // (once: a hit of ours whose reaction its AI never asked)
         // fix-shield-nut-r3-0152: until when its own time is our Link's returned shot's (NoteOurReturn).
