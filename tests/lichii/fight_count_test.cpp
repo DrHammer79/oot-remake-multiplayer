@@ -120,6 +120,12 @@ TEST_CASE("fight count: the multiplayer switch is on until it is set off") {
     CoopFightCount::SetMultiplayer(true);
 }
 
+TEST_CASE("fight count: a race and a Trial of Courage keep the game's own moves") {
+    CHECK(CoopFightCount::GroupFights(false, false));
+    CHECK_FALSE(CoopFightCount::GroupFights(true, false));
+    CHECK_FALSE(CoopFightCount::GroupFights(false, true));
+}
+
 TEST_CASE("fight count: a fight keeps the host's option it began with, a change counts from the next") {
     CoopFightCount::FightOption o;
     CHECK(o.Keep(true, true, false));

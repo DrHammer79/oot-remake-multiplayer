@@ -1958,6 +1958,16 @@ std::optional<bool> Table::LockRead(std::uint64_t actor) const {
     return it == entries_.end() ? std::nullopt : it->second.lock_last;
 }
 
+std::optional<std::int32_t> Table::OwnValue(std::uint64_t actor, std::string_view key) const {
+    std::lock_guard lock(mutex_);
+    const auto it = entries_.find(actor);
+    if (it == entries_.end() || !it->second.mine) {
+        return std::nullopt;
+    }
+    const BrainValue* v = ValueOf(*it->second.mine, KeyId(key));
+    return v == nullptr ? std::nullopt : std::optional<std::int32_t>(v->value);
+}
+
 std::vector<std::uint64_t> Table::TakeChanged() {
     std::lock_guard lock(mutex_);
     return std::exchange(changed_, {});
