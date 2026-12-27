@@ -727,6 +727,7 @@ void TextScreen::Step(nui::Game& game, std::uint64_t screen, const std::optional
         if (pane_[i] == 0 || set_[i] == (*texts)[i]) continue;
         if (Set(game, i, (*texts)[i], now_ms)) set_[i] = (*texts)[i];
     }
+    for (const std::uint64_t back : back_) CoopPaneAlpha::Refresh(game, game.At(0), back);   // (A277; a hidden one: a read)
     if (opening) {
         if (!UpOrAsked(game, screen) && !CallSlot(game, screen, nui::addr::kSlotOpen, mode_)) {
             Say("open failed");
