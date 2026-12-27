@@ -811,7 +811,16 @@ public:
     // design-drop-owner-roll-0142 P1: a break from elsewhere (its mover's or owner's WORLD_BREAK) is being made here.
     bool BreakWritten(std::uint64_t address) const {
         const auto it = objects_.find(address);
-        return it != objects_.end() && it->second.life_written_us != 0;
+        return it != objects_.end() && (it->second.life_written_us != 0 || it->second.break_waits);
+    }
+    // design-sync-all-0152 S6: another player's break of this world object is known (or its owner's life 0 for it is
+    // here first) and is not shown yet: that life is not written into our copy, nor our copy deleted, before it. The
+    // break itself (MakeBreak) comes when `player`, who broke it, is drawn at the moment it broke. Never for what a
+    // break here would decide: a lock, a key or token, a seed's one-time holder.
+    bool HoldsBreak(std::uint64_t address, std::uint8_t player, std::uint64_t now_us);
+    bool BreakShownLater(std::uint64_t address) const {
+        const auto it = objects_.find(address);
+        return it != objects_.end() && it->second.break_waits;
     }
     // Issue 194: Poses moves this actor (a world object, or a moved block's base anchor):
     // no event's partner, so its pose goes on while our Link is in an event.
@@ -857,6 +866,14 @@ private:
         bool key = false;           // a lying key or token we took
         std::string count;          // its count, to give one back (may be empty)
         std::uint8_t player = 0;    // who broke it (another game's break; 0: ours or not known)
+        std::uint64_t time_us = 0;  // when it broke in their game (S6: shown at that time; 0: at once)
+    };
+    struct SignHit {  // another player's sword at a sign
+        coop::protocol::Vec3 at{};
+        coop::protocol::Vec3 from{};
+        std::uint8_t player = 0;
+        std::uint64_t time_us = 0;
+        std::uint64_t got_us = 0;
     };
     struct Sample {
         std::uint64_t time_us = 0;
@@ -907,6 +924,8 @@ private:
         std::uint64_t held_us = 0;  // since when our Link stands at it, opened elsewhere (0: not)
         // A break from elsewhere being made here.
         std::uint64_t life_written_us = 0;
+        bool break_waits = false;        // S6: known, not shown yet (HoldsBreak)
+        std::uint64_t life_told_us = 0;  // S6: its owner's life 0 first came, the break not here yet
         int faller_tries = 0;  // life 0 writes to a faller or a gold twin (kFallerTries)
         bool remove = false;
         // Moves.
@@ -983,6 +1002,7 @@ private:
     // Drops a held break when the mover's break or a new rest place came; sends it once the mover stopped.
     void HeldBreaks(std::uint64_t now_us, Out& out);
     std::map<std::uint64_t, Held> held_breaks_;  // by placement hash, this scene
+    bool BreakWaits(const Object& o, const Break& b, std::uint64_t now_us) const;  // S6
     void MakeBreak(Object& o, Break& b, std::uint64_t now_us, Out& out);
     void TwinBreak(Object& o, const Break& b, std::uint64_t now_us, Out& out);  // a gold twin: life 0 only
     // One small key back to our game for a lock opened twice (marks `b`),
@@ -1068,7 +1088,7 @@ private:
     // is never moved for a block's rest.
     std::map<std::uint64_t, std::uint64_t> anchor_of_;
     // Hits for signs, until our copy is there to take them (by hash).
-    std::map<std::uint64_t, std::vector<std::pair<coop::protocol::Vec3, coop::protocol::Vec3>>> hits_;
+    std::map<std::uint64_t, std::vector<SignHit>> hits_;
     // Another player's cut words for signs (SIGN_CUT), until our copy is there (by hash).
     std::map<std::uint64_t, std::vector<coop::protocol::SignWord>> cuts_;
     std::vector<std::pair<std::uint64_t, bool>> went_;  // (time, far) of everything that left lately
@@ -1150,6 +1170,10 @@ private:
     struct Waiting {
         std::string scene;
         Slot slot;
+        // design-sync-all-0152 S6: made when its player is drawn at its time.
+        std::uint8_t player = 0;
+        std::uint64_t time_us = 0;
+        std::uint64_t got_us = 0;
     };
 
     mutable std::mutex mutex_;

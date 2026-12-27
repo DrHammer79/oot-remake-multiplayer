@@ -1013,6 +1013,10 @@ struct Target {
     bool fight_held = false;
     // fix-native-player-far-fallback-0144: Remote::sample_age_ms (CoopNativeKeep::PutCounts); unset: not known.
     std::optional<std::uint64_t> sample_age_ms;
+    // design-sync-all2-0152 S9: the place their real Player is kept at in plain movement (Remote::newest, held to
+    // CoopNativeKeep::kNewestM past `position`) and how fast it moves. Unset: `position`, as before.
+    std::optional<Vec3> newest;
+    std::optional<Vec3> newest_velocity;
 };
 // THE rule for "is this target drawn" (design-form-damage D3 step 1 removed design-forms-pvp-hit P1's unseen hurt
 // body: a formed player's every body is hidden, their Foe is their hit body).
@@ -1152,6 +1156,7 @@ public:
     // The Link puppets' director runs the pose copy (coop_pose.h); others, such
     // as the fairies', do not.
     void SetPoseCopy(bool on) { pose_copy_ = on; }
+    void SetBodyBlend(bool on) { body_blend_ = on; }  // PlannerSettings::body_blend
     // Row 307: the AS variables probe (coop_as_vars.h, LICHII_COOP_AS_VARS_PROBE=1, reads only).
     void SetAsVarsProbe(bool on) { as_vars_probe_on_ = on; }
     // Row 319 (LICHII_COOP_DEBUG_VOICE, reads only): each puppet's and our Link's sound user name, what the
@@ -1765,6 +1770,8 @@ private:
         // design-native-keep-patience-0142: how long it has been past kNativeFarM (CoopNativeKeep::Keep::far_ms;
         // 0: not). Cleared with native_keep_ms, always.
         double native_far_ms = 0.0;
+        // S9: where the keep left it on the frame of native_keep_ms: what it moved since is its own (HoldSlowing).
+        std::optional<Vec3> native_keep_left;
         CoopNativeKeep::Meter native_keep_meter;  // row 405: its proof line
         // JUMP (CoopNativeKeep::InAir): it holds something and its player is in the air: put on their whole place
         // each frame (NativeKeep), gravity 0 (NativeGravity).
@@ -2390,6 +2397,8 @@ private:
     bool verbose_;
     bool anim_;
     bool pose_copy_ = false;
+    bool body_blend_ = true;
+    std::array<CoopSnap::BodyChange, std::size_t{coop::protocol::kMaxPlayers} + 1> body_change_{};  // S8, by player
     std::set<std::string> gear_unknown_;   // pieces this game has no ActorInfo row for (GameKnowsActor), the whole run
     std::set<std::string> twin_refused_;   // row 320: twins the game did not make (TwinCheck), for the whole run
     bool as_vars_probe_on_ = false;
@@ -2477,6 +2486,11 @@ private:
     void RetryNativeCharacters(bool all);
     // Row 405: a live real Player kept on its player's place each frame (coop_native_keep.h).
     void NativeKeep(Slot& slot, Guest& guest, const Vec3& at, const Target& t, std::uint64_t now_ms);
+    // design-sync-all2-0152 S8, once a frame for a player with both bodies, before either is moved: a change of the body
+    // shown is noted (where the last one is drawn, its facing, its bones) for the new one to start from.
+    void BodyFrame(Guest& guest, const Target& t, bool native_shown, std::uint64_t now_ms);
+    // S8: the real Player's frame while it eases from its stand-in's place, in place of NativeKeep. False: none runs.
+    bool EaseReal(Slot& slot, Guest& guest, const Vec3& at, std::uint64_t now_ms);
     std::vector<std::string> no_lift_actors_;      // SetNoLiftActors (sorted)
     std::set<std::string> lift_failed_;            // guarded by tunic_mutex_
     std::map<std::string, int> lift_drops_;        // by actor name: state-4 drops before it was ever taken
@@ -2681,6 +2695,12 @@ struct Remote {
     bool downed = false;
     // fix-native-player-far-fallback-0144: how old their newest place sample is (server now - its time); unset: none.
     std::optional<std::uint64_t> sample_age_ms;
+    // design-sync-all2-0152 S9: their place by the newest sample, at most CoopNativeKeep::kNewestUs past the time shown
+    // (CollectShown); unset: no newer sample than shown, or none for kNewestAgeUs. `newest_stands`: the newest
+    // animation is a standing one.
+    std::optional<Vec3> newest;
+    Vec3 newest_velocity{};
+    bool newest_stands = false;
 };
 
 struct PlannerSettings {
@@ -2709,6 +2729,12 @@ struct PlannerSettings {
     // design-boss-target-all-0151 T1: LICHII_COOP_FIGHT_KEEP (on unless 0/off): FightKeep. Off: today's park, for
     // comparison only.
     bool fight_keep = true;
+    // design-sync-all2-0152 S9: LICHII_COOP_KEEP_NEWEST (on unless 0/off): a walking real Player is kept at its
+    // player's newest place (Planner::KeepsNewest). Off: at the delayed place, as before.
+    bool keep_newest = true;
+    // design-sync-all2-0152 S8: LICHII_COOP_BODY_BLEND (on unless 0/off): a change between a player's real Player and
+    // their stand-in is eased (Director::BodyFrame). Off: in one frame, as before.
+    bool body_blend = true;
     // design-native-copies-uses-0144 U1: LICHII_COOP_LIVE_USES (on unless 0/off; CoopNativeInput::LiveUsesSwitch): a
     // use their own game confirmed (roll, guard, sword with its harmless twin) is played by their real Player itself
     // (Planner::LiveUse). Off: every use is their look donor's, as before. Removed in U5.
@@ -2969,6 +2995,9 @@ public:
     // fresh). Anything else is an action: their look donor shows their pose. Holders, the lift ring and our carrier
     // keep their own rules (Plan).
     static bool PlainMove(const Remote& r);
+    // S9: the real Player walks by a stick that is ahead of the place shown: plain movement, not standing (shown and
+    // newest animation both: on a lift that moves, the place shown is the one).
+    static bool KeepsNewest(const Remote& r);
     // Whether AS command `name` is one of the Player's own stand-and-move commands (kNativeMoveCommands; "" = none
     // playing counts as one). NativeMoves for the sender's command; Director::NativeSettle for the real Player's own.
     static bool IsNativeMoveCommand(std::string_view name);
@@ -3450,6 +3479,9 @@ std::vector<Remote> CollectFrom(coop::presence::Presence& presence, std::uint64_
 void TakeSounds(std::vector<Remote>& remotes);
 // The receive path (OnEvent; any thread): one received sound or effect for player `number` (1..kMaxPlayers).
 void QueueSound(std::uint8_t number, CoopLinkSound::Sound sound);
+// The same with the server time it happened at (design-sync-all-0152 S6): TakeSounds hands it out once that player is
+// drawn at that time (coop_shown_queue.h). A held effect is noted (CoopLinkSound::NoteEffect) at the same moment.
+void QueueSoundAt(std::uint8_t number, CoopLinkSound::Sound sound, std::uint64_t time_us);
 
 // The present thread: fills `input`'s camera, drawn_since_ms and settle_ms
 // from the renderer's camera (coop_camera.h), so a create waits until the

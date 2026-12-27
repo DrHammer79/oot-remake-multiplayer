@@ -139,6 +139,7 @@ add_executable(coop_tests
   lichii/native_input_test.cpp
   lichii/native_keep_test.cpp
   lichii/show_delay_test.cpp
+  lichii/shown_queue_test.cpp
   lichii/smooth_stats_test.cpp
   lichii/boss_smooth_test.cpp
   lichii/npc_anim_test.cpp
@@ -364,6 +365,7 @@ add_executable(coop_tests
   lichii/room_objects_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_room_objects.cpp
   lichii/switch_share_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_switch_share.cpp
   lichii/torch_flame_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_torch_flame.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_torch_look.cpp
   lichii/switch_look_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_switch_look.cpp
   lichii/arm_cut_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_arm_cut.cpp
   lichii/obstacle_end_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_obstacle_end.cpp
@@ -540,6 +542,7 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   hookshot/match_host_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_match_host.cpp
   hookshot/auto_rejoin_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_auto_rejoin.cpp
   hookshot/save_first_test.cpp
+  hookshot/save_hold_test.cpp
   hookshot/lan_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_lan.cpp
   hookshot/off_frame_test.cpp
   hookshot/clipboard_jobs_test.cpp

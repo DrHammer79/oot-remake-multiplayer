@@ -3231,9 +3231,10 @@ TEST_CASE("client: an order-free type goes unsequenced when it fits a datagram (
   CHECK(flags(proto::kChannelObjectSamples, proto::MessageType::object_sample) == kFree);
   CHECK(flags(proto::kChannelObjectSamples, proto::MessageType::platform_clock) == kFree);
   CHECK(flags(proto::kChannelVoice, proto::MessageType::voice_frame) == kFree);
+  CHECK(flags(proto::kChannelPlayerSamples, proto::MessageType::navi_sample) == kFree);  // sync-all S3
   // The others on the same channels stay sequenced.
-  for (const auto type : {proto::MessageType::navi_sample, proto::MessageType::lift_place,
-                          proto::MessageType::player_input, proto::MessageType::player_ride,
+  for (const auto type : {proto::MessageType::lift_place, proto::MessageType::player_input,
+                          proto::MessageType::player_ride,
                           proto::MessageType::mirror_body, proto::MessageType::form_moves,
                           proto::MessageType::local_sample}) {
     CAPTURE(static_cast<int>(type));
@@ -4088,6 +4089,10 @@ TEST_CASE("stamp_only: the streams told late by their stamp alone, never one wit
   proto::PlatformCounter counter;
   counter.server_time_us = 7;
   CHECK(proto::stamp_only(proto::Message{counter}) == 7u);
+  proto::NaviSample navi;
+  CHECK_FALSE(proto::stamp_only(proto::Message{navi}).has_value());
+  navi.time_us = 10;
+  CHECK(proto::stamp_only(proto::Message{navi}) == 10u);
   proto::PlayerPose pose;
   pose.time = {8, 0};  // a held piece, a copy's body
   CHECK(proto::stamp_only(proto::Message{pose}) == 8u);
