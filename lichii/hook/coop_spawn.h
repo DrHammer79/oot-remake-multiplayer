@@ -150,6 +150,10 @@ struct Copy {
     // director emits once on it with the game's own search and emit, where
     // it is.
     std::string effect;
+    // A cast field or a boss fight's ring: `effect` is all there is to see, and the game's emit answers nothing when it
+    // makes none. The director looks whether it runs (NoteFieldSeen), says so, and emits again while it does not
+    // (kFieldEmits times in all).
+    bool field = false;
     // Issue 166: not empty: a key of the actor's own SLink user, played
     // once on it the same way after `effect` (the landing sound).
     std::string sound;
@@ -752,6 +756,33 @@ std::set<std::string> StandInsIn(std::string_view manifest);
 std::string_view CastFieldKey(std::string_view actor);
 // The stand-in a received cast key is shown as (DinFire: CoopFx_DinFire), empty for any other key.
 std::string_view CastFieldStandIn(std::string_view key);
+// A boss fight's fire or ice ring (coop_boss_rings.h), shown by the same path under a number no player has: Twinrova's
+// burning or frozen floor field (its omen, its start, its end) on a stand-in of its effect and sound users only.
+inline constexpr std::uint8_t kBossRingPlayer = 0xff;
+inline constexpr std::string_view kFireRingActor = "CoopFx_FireRing";
+inline constexpr std::string_view kFireRingWarning = "FireField_Omen";
+inline constexpr std::string_view kFireRingBurning = "FireField_Start";
+inline constexpr std::string_view kFireRingEnd = "FireField_End";
+inline constexpr std::string_view kIceRingActor = "CoopFx_IceRing";
+inline constexpr std::string_view kIceRingWarning = "IceField_Omen";
+inline constexpr std::string_view kIceRingBurning = "IceField_Start";
+inline constexpr std::string_view kIceRingEnd = "IceField_End";
+// The stand-in a ring's key is played on, empty for any other key.
+std::string_view BossRingStandIn(std::string_view key);
+// The game makes one such field of 19 emits: one in the middle, 6 round it at 2 m, 12 at 4 m (read from its own fields'
+// events in a run, and from its field node, main+0x2879fd0 and +0x287a250). Where piece `i` is from the middle, x and z.
+inline constexpr int kRingPieces = 19;
+std::array<float, 2> RingPieceAt(int i);
+// Whether the installed pack has the fire ring's stand-in, and for a fight with `ice` that one too (read once; any thread).
+bool BossRingsHere(bool ice);
+// A field's effect, by its key, runs on its stand-in's effect user now (the director, each frame it does), and whether
+// it did within the last kFieldSeenUs (any thread). By the key, not the stand-in: a ring's warning runs on the same one.
+inline constexpr std::uint64_t kFieldSeenUs = 500'000;
+inline constexpr int kFieldEmits = 10;  // emits for one copy at most: were a running effect not found, they would pile up
+void NoteFieldSeen(const std::string& key, std::uint64_t now_us);
+bool FieldSeen(std::string_view key, std::uint64_t now_us);
+// The ring's burn is seen (its warning is not enough): a fire nobody sees must hurt nobody.
+bool RingBurnSeen(bool ice, std::uint64_t now_us);
 inline constexpr std::uint64_t kFieldLifeUs = 5'000'000;  // a lost end (DinFireParam: 20 + 20 + 30 frames)
 inline constexpr std::size_t kMaxFields = 4;
 inline constexpr float kFieldAtLinkM = 3.0f;  // ours when first seen this near our Link (made at its maker)
@@ -967,6 +998,15 @@ private:
         bool emitted = false;   // Copy::effect was played (or could not be) once
         bool sounded = false;   // Copy::sound was played (or could not be) once
         std::uint8_t looked = 0;  // Copy::look_keys emitted (or refused) once each
+        // Copy::field (WatchField)
+        std::uint64_t emit_ms = 0;       // the last emit asked for
+        std::uint64_t effect_ms = 0;     // its effect last ran (0: not since that emit)
+        int emit_asks = 0;               // emits asked for
+        int short_lives = 0;             // effects that ran and were gone at once
+        int effect_notes = 0;            // the later looks said: 0.5 s, 2 s
+        bool effect_ended = false;       // ran long enough and ended: never again
+        bool emits_spent = false;        // kFieldEmits asked for, none runs (said once)
+        int pieces = 0;                  // a boss ring's pieces placed in the last emit (PlaceRingPiece)
         std::string copy_of;  // the shared actor's name (Copy::actor)
         bool prop = false;    // Copy::prop: in the props' share
         bool reflected = false;  // row 177: our Link sent this shot copy back (said once)
@@ -999,6 +1039,14 @@ private:
     // Issue 166: the game's own xlink search, then (EmitCall) its emit, for a
     // live copy with a Copy::effect not played yet.
     std::optional<CoopPuppet::Call> NextEmit(CoopPuppet::Guest& guest);
+    // Copy::field: whether its effect runs, said a few times a copy; one that made nothing is asked for again.
+    void WatchField(CoopPuppet::Guest& guest, Slot& slot, const Copy& copy, std::uint64_t now_ms);
+    bool EffectRuns(CoopPuppet::Guest& guest, const Slot& slot, const std::string& key) const;
+    std::string FieldReport(CoopPuppet::Guest& guest, const Slot& slot) const;
+    // The event a filled emit handle names (id checked, as the game does), or 0.
+    std::uint64_t EmittedEvent(CoopPuppet::Guest& guest, std::uint64_t handle) const;
+    // A boss ring: gives the piece just emitted its size and place. True: emit the next one.
+    bool PlaceRingPiece(CoopPuppet::Guest& guest, Slot& slot);
     std::optional<CoopPuppet::Call> EmitCall(CoopPuppet::Guest& guest, std::size_t i);
     // Copy::launch: OneShotPhysicsRigidBodySetVelocityMps's own call for the live copy of slot `i`.
     std::optional<CoopPuppet::Call> LaunchCall(CoopPuppet::Guest& guest, std::size_t i, const Vec3& speed);
@@ -1080,6 +1128,8 @@ private:
     std::map<std::string, int> trail_fails_;   // TrailStandIn failures in a row, by shared actor
     std::set<std::string> no_trails_;          // ... kStandInTries times: the EffectStandIn again
     std::size_t emits_done_ = 0;
+    std::uint32_t emit_flags_ = 0;  // the effect user's flags before the emit under way
+    int ring_piece_ = 0;            // a boss ring: the piece whose emit is under way
     std::size_t emit_notes_ = 0;
     std::map<std::string, std::size_t> name_cells_;  // animation name to its cell
     std::set<std::string> stand_ins_;            // guarded: what the pack has
