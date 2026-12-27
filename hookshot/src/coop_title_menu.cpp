@@ -1355,6 +1355,10 @@ std::vector<std::string> PlainStatus(const HostView& v) {
     }
 }
 
+bool SessionRuns(int state, bool launcher) {
+    return launcher || state == HOS_COOP_HOSTING || state == HOS_COOP_CONNECTED || state == HOS_COOP_WAIT_HOST;
+}
+
 int ShownState(int state, bool host, bool in_session) {
     return !host && state == HOS_COOP_CONNECTED && !in_session ? HOS_COOP_JOINING : state;
 }

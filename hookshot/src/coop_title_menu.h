@@ -365,6 +365,9 @@ struct HostView {
     bool local_seat = false;   // a guest that is player 2-9 of a local co-op session on this PC (CoopLocalStart::LocalSeat)
 };
 std::vector<std::string> PlainStatus(const HostView& v);
+// Does a session run now, so the page may say "Co-op is on"? Not while one starts, and not after a refused or
+// failed Host (the menu still counts that as "hosting", to show why on the Host page).
+bool SessionRuns(int state, bool launcher);
 // A local co-op seat's join line (player 2-9 of this PC's session: the kit's coop.ini, local-coop.ps1
 // Write-KitLocalPlayer): "server:port password" as ReadJoin reads a typed line; nothing when its server line is unset.
 // Player 1's game hosts on 127.0.0.1 only (OOT_COOP_LOCAL_HOST), so a code or address from its Host page never reaches it.

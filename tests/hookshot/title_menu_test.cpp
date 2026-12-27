@@ -961,6 +961,16 @@ TEST_CASE("title menu: a join told to connect says joining until the session's w
     CHECK(ShownState(HOS_COOP_CONNECTED, false, false) == HOS_COOP_JOINING);
     CHECK(ShownState(HOS_COOP_CONNECTED, false, true) == HOS_COOP_CONNECTED);
     CHECK(ShownState(HOS_COOP_HOSTING, true, false) == HOS_COOP_HOSTING);
+    // "Co-op is on" only while a session runs: never for a refused or failed Host, or one still starting.
+    using CoopTitleMenu::SessionRuns;
+    CHECK_FALSE(SessionRuns(HOS_COOP_FAILED, false));
+    CHECK_FALSE(SessionRuns(HOS_COOP_IDLE, false));
+    CHECK_FALSE(SessionRuns(HOS_COOP_STARTING, false));
+    CHECK_FALSE(SessionRuns(HOS_COOP_JOINING, false));
+    CHECK(SessionRuns(HOS_COOP_HOSTING, false));
+    CHECK(SessionRuns(HOS_COOP_CONNECTED, false));
+    CHECK(SessionRuns(HOS_COOP_WAIT_HOST, false));
+    CHECK(SessionRuns(HOS_COOP_IDLE, true));   // (co-op that came with the game's start, in a session)
     CHECK(ShownState(HOS_COOP_JOINING, false, false) == HOS_COOP_JOINING);
     // Kit2 lanes (2026-12-11): a guest from the game's start (coop.ini) left the menu idle: its Your game page said
     // "Connecting..." while it was in. The session took it in: joined. Its host is joined too (fix-handover-host-page-0145:

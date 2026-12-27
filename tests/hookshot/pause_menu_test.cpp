@@ -290,6 +290,26 @@ TEST_CASE("pause tab: Host page: Friends with the code is the default, Anyone (p
     CHECK(m.view().help.find("next Host") != std::string::npos);
 }
 
+TEST_CASE("pause tab: after a refused Host no row says a session runs, and the page shows the refusal") {
+    Menu m;
+    CoopTitleMenu::Options o;
+    o.public_game = true;
+    m.Show(o);
+    m.Open(Page::kHost);
+    Session s;   // (as SessionNow after HostStart said no: still "hosting" to the menu, nothing runs)
+    s.hosting = true;
+    s.public_game = true;
+    s.state = State::kFailed;
+    s.lines = {"Not hosted: server_allow or server_bind is set.", "Host a private game, or remove those lines."};
+    m.SetSession(s);
+    CHECK(m.view().help.find("Not hosted") != std::string::npos);
+    SelectRow(m, "Who can join");
+    m.Press(Input::kLeft);
+    CHECK_FALSE(m.options().public_game);
+    CHECK(m.view().help.find("next Host") == std::string::npos);
+    CHECK(m.view().help.find("Not hosted") != std::string::npos);
+}
+
 TEST_CASE("pause tab: Join: a room name or an address, its port and the password, then Join (no friend's code)") {
     Menu m;
     CoopTitleMenu::Options o;

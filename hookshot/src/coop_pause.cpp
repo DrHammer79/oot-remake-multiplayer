@@ -1207,7 +1207,7 @@ bool Busy() {
     return g_coop_on || (st.state != HOS_COOP_IDLE && st.state != HOS_COOP_FAILED);
 }
 
-void Save();
+void Save(bool restarting = false);   // (restarting: Host ends this session next)
 
 // The room name the hosted game's made join password is kept with (CoopTitleMenu::PasswordRoom); "" none.
 std::string g_password_room;
@@ -1253,7 +1253,7 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
         EndLauncher("the player hosts while it is not in a game");
     }
     if (g_doing == "hosting" && !g_coop_on) {
-        Save();
+        Save(true);
         CoopHookshot::HostMenu().LeaveSoon();
         g_doing.clear();
     } else if (Busy()) {
@@ -1820,7 +1820,7 @@ void MicRows() {
 // Original game as this run had it (v4): off at the module's start (it stays off in Original game), then as saved.
 bool g_original_was_on = false;
 
-void Save() {
+void Save(bool restarting) {
     const Part part("settings files");
     // (the coop-options.ini the game reads at its start: the kit's, or the one beside longshot.exe in a game with no kit
     // of its own, Nucleus Co-op's instances: before, those saved nothing but coop.ini, a tester's "not saving")
@@ -1934,8 +1934,13 @@ void Save() {
         note.push_back("No co-op kit found with this game: only your name was saved (coop.ini).");
     }
     if (live && ok) {
-        note.push_back(renamed ? "Saved. Your new name counts now."
-                               : "Saved. Co-op is on: some settings count the next time you host or join.");
+        if (renamed) {
+            note.push_back("Saved. Your new name counts now.");
+        } else if (const int state = Status().state; !restarting && CoopTitleMenu::SessionRuns(state, LauncherLive())) {
+            note.push_back("Saved. Co-op is on: some settings count the next time you host or join.");
+        } else {
+            LOG_INFO(Core, "coop: multiplayer tab: saved with no session running (state {}): no co-op note", state);
+        }
     }
     if (!note.empty()) {
         g_menu.SetNote(note);
