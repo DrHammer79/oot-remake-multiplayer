@@ -1717,6 +1717,7 @@ std::string BuildFailureHint(std::string_view out) {
                "update and build the kit's game again (Build-Hookshot-Coop)";
     }
     if (out.find("Silver Rupee not found in the scenes") != std::string_view::npos) return kSilverRupeesLine;
+    if (out.find("paths of 260 characters or more") != std::string_view::npos) return kLongPathLine;
     return {};
 }
 
@@ -3502,6 +3503,10 @@ void Rando::Build(const Plan& plan, const Want& want) {
         return closed("build");
     }
     if (built == kStopped) {
+        if (making) {   // (nothing half made stays)
+            fs::remove(seed_file, ec);
+            fs::remove(spoiler, ec);
+        }
         if (!refresh) fs::remove_all(target, ec);  // (a refresh keeps the seed as it was; the stage went above)
         return closed(refresh ? "refresh" : "build");
     }
@@ -3527,6 +3532,7 @@ void Rando::Build(const Plan& plan, const Want& want) {
         const std::string head = "OOTRR could not build the seed (" + exit_text(built) + ")";
         if (hint.empty()) return ootrr_failed(head, head, output);
         return fail(head + ": " + hint, hint == kSilverRupeesLine ? "the host's Settings string has Silver Rupee shuffle on"
+                                         : hint == kLongPathLine ? "the folder of the mods has too long a path"
                                                                   : "game files not version 1.1.1");
     }
     WriteText(target / kPresetFile, (want.preset.empty() ? std::string("default") : want.preset) + "\n");

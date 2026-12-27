@@ -495,6 +495,8 @@ std::string OotrrMissingText(const std::filesystem::path& game_dir, const std::f
 
 // What to do about a failed `ootrr build`, from its output: game files of another version than 1.1.1 (OOTRR says
 // "the game folder has no ...") say so plainly; anything else is empty (the caller gives the exit code).
+inline constexpr const char* kLongPathLine =
+    "the folder Squadala keeps its mods in has too long a path for a seed: move it nearer the drive's root";
 std::string BuildFailureHint(std::string_view ootrr_output);
 // What a failed OOTRR run said, for the one logged line a problem report keeps: its first error line and its last
 // line, absolute paths cut to their file names, at most 200 bytes.

@@ -28,6 +28,12 @@
 //                                       every text that does not fit (exit 3; 4: Windows makes no window here, a session with no desktop); tests and pictures only. OOT_COOP_LAUNCHER_SCALE=100|150|200
 //                                       draws it at that scale; OOT_COOP_LAUNCHER_GAME=0|1 counts a game as not running / running;
 //                                       OOT_COOP_LAUNCHER_PLAIN=1 draws the high contrast layout (system colours).
+//   Squadala.exe --seed <show|make|on|off> [preset] [seed] [settings string]
+//                                       what the Randomizer page does, waits for its end and prints what the module said; tests only
+//   Squadala.exe --seed-page [seed]     the window on the Randomizer page, Generate seed pressed (--seed-page-cancel: then Cancel),
+//                                       what it says printed, closed; tests only
+//   Squadala.exe --seed-work <file>     the page's second, windowless Squadala.exe (class SeedDesk); never typed
+//                                       (tests: OOT_COOP_LAUNCHER_DESK names a program that stands for the module)
 //   Squadala.exe --rooms                asks for the public games as the Join page does and prints them; tests only
 //   OOT_COOP_LAUNCHER_UNSEEN=1 (tests): the window opens off screen and never takes the focus; everything else as always.
 //
@@ -1099,6 +1105,170 @@ namespace Squadala
             if (file == null) return;
             try { System.IO.File.Delete(file); } catch (Exception) { }
             try { System.IO.File.Delete(file + ".launcher-new"); } catch (Exception) { }
+        }
+    }
+
+    // A randomizer seed made while no game runs. This exe holds no rule of it: a second, windowless Squadala.exe
+    // ("--seed-work <request file>") loads the kit's hookshot_coop.dll, the module the game itself uses, and calls its
+    // hos_coop_rando_desk (hookshot/src/coop_rando_desk.h: the request's and the answer's lines). So the seed has the same
+    // OOTRR, folder, files, settings store and size tables as one made in the game.
+    internal sealed class SeedDesk
+    {
+        public const string Module = Kit.HomeName + "\\hookshot\\hookshot_coop.dll";
+        public const string NoModule = "The co-op module (hookshot_coop.dll) of this kit is missing or was blocked. An antivirus may have taken it: restore it there, or unzip the kit again.";
+        public const string GameRuns = "A game is running. Close it first: a seed is made while no game runs.";
+        public const string StartRuns = "The kit is busy: Squadala is starting, or another window makes a seed. Try again in a moment.";
+        // (tests: a program that stands for the module: it gets the request file and writes the answer)
+        private static readonly string stand = Environment.GetEnvironmentVariable("OOT_COOP_LAUNCHER_DESK");
+
+        public readonly Dictionary<string, string> Values = new Dictionary<string, string>();
+        public readonly List<KeyValuePair<string, string>> Presets = new List<KeyValuePair<string, string>>();
+        private readonly string dir = Path.Combine(Path.GetTempPath(), "squadala-seed-" + Guid.NewGuid().ToString("N").Substring(0, 12));
+        private Process worker;
+
+        private string RequestFile { get { return Path.Combine(dir, "request.txt"); } }
+        private string AnswerFile { get { return Path.Combine(dir, "answer.txt"); } }
+        private string StopFile { get { return Path.Combine(dir, "stop"); } }
+
+        public string Get(string key) { string v; return Values.TryGetValue(key, out v) ? v : ""; }
+
+        // One line of the request: nothing a player types can start another one.
+        private static string Line(string key, string value)
+        {
+            return key + " = " + (value ?? "").Replace('\r', ' ').Replace('\n', ' ').Trim() + "\n";
+        }
+
+        // action: "show" (reads only), "make" or "off". Returns why it did not start, else null.
+        public string Start(string top, string action, string seed, string preset, string settings)
+        {
+            try
+            {
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(RequestFile, Line("action", action) + Line("home", Settings.Home()) + Line("kit", Path.Combine(top, Kit.HomeName)) +
+                    Line("answer", AnswerFile) + Line("stop", StopFile) + Line("parent", Process.GetCurrentProcess().Id.ToString()) +
+                    Line("seed", seed) + Line("preset", preset) + Line("settings", settings), new UTF8Encoding(false));
+                ProcessStartInfo si = new ProcessStartInfo(Application.ExecutablePath, "--seed-work \"" + RequestFile + "\"");
+                si.UseShellExecute = false;
+                si.CreateNoWindow = true;
+                si.WorkingDirectory = top;
+                worker = Process.Start(si);
+                return null;
+            }
+            catch (Exception e) { Clean(); return "The seed could not be started: " + e.Message; }
+        }
+
+        // What the worker says now. True while it runs.
+        public bool Poll()
+        {
+            bool runs = worker != null && !worker.HasExited;
+            string text = "";
+            for (int i = 0; i < 10; i++)
+            {
+                try
+                {
+                    if (!File.Exists(AnswerFile)) break;
+                    using (FileStream f = new FileStream(AnswerFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    using (StreamReader r = new StreamReader(f, new UTF8Encoding(false))) text = r.ReadToEnd();
+                    break;
+                }
+                catch (IOException) { System.Threading.Thread.Sleep(20); }
+                catch (UnauthorizedAccessException) { System.Threading.Thread.Sleep(20); }
+            }
+            if (text.Length > 0) Take(text);
+            if (!runs)
+            {
+                if (Get("state").Length == 0 || Get("state") == "working") { Values["state"] = "failed"; Values["text"] = "The seed was not made: its program ended early. An antivirus may have stopped it."; }
+                Clean();
+            }
+            return runs;
+        }
+
+        public void Take(string text)
+        {
+            Values.Clear();
+            Presets.Clear();
+            foreach (string line in text.Split('\n'))
+            {
+                int eq = line.IndexOf(" = ", StringComparison.Ordinal);
+                if (eq < 0) continue;
+                string key = line.Substring(0, eq), value = line.Substring(eq + 3).TrimEnd('\r');
+                int tab = value.IndexOf('\t');
+                if (key == "choice" && tab > 0) Presets.Add(new KeyValuePair<string, string>(value.Substring(0, tab), value.Substring(tab + 1)));
+                else Values[key] = value;
+            }
+        }
+
+        // The worker ends what runs, puts the settings back and says "stopped". (This window may close meanwhile: the worker
+        // also ends when this process is gone.)
+        public void Stop()
+        {
+            try { File.WriteAllText(StopFile, ""); } catch (Exception) { }
+        }
+
+        private void Clean()
+        {
+            if (worker != null) { worker.Dispose(); worker = null; }
+            try { Directory.Delete(dir, true); } catch (Exception) { }
+        }
+
+        // ---- the worker's side ----
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr LoadLibraryExW(string file, IntPtr none, uint how);
+        [DllImport("kernel32.dll", CharSet = CharSet.Ansi, ExactSpelling = true, BestFitMapping = false)] private static extern IntPtr GetProcAddress(IntPtr module, string name);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int DeskCall(byte[] request);
+
+        private static int Refuse(string answer, string why)
+        {
+            try { File.WriteAllText(answer, "state = failed\nstep = check\ntext = " + why + "\nblocked = " + why + "\n", new UTF8Encoding(false)); } catch (Exception) { }
+            return 1;
+        }
+
+        public static int Work(string top, string request)
+        {
+            string action = "", answer = "", stop = "";
+            int parent = 0;
+            foreach (string line in File.ReadAllLines(request, Encoding.UTF8))
+            {
+                if (line.StartsWith("action = ")) action = line.Substring(9);
+                else if (line.StartsWith("answer = ")) answer = line.Substring(9);
+                else if (line.StartsWith("stop = ")) stop = line.Substring(7);
+                else if (line.StartsWith("parent = ")) Int32.TryParse(line.Substring(9), out parent);
+            }
+            System.Threading.Mutex mine = null;
+            System.Threading.Timer watch = null;
+            try
+            {
+                if (action != "show")
+                {
+                    if (Settings.GameRunning()) return Refuse(answer, GameRuns);
+                    // the start's own lock: no start and no second seed runs beside this one ("Start Squadala.bat" waits for it too)
+                    bool made;
+                    mine = new System.Threading.Mutex(true, Settings.KitLockName(Path.Combine(top, Kit.HomeName)), out made);
+                    if (!made) return Refuse(answer, StartRuns);
+                    // (a game opened some other way meanwhile: its mods are never written under it)
+                    watch = new System.Threading.Timer(delegate { if (Settings.GameRunning()) try { File.WriteAllText(stop, ""); } catch (Exception) { } }, null, 1000, 1000);
+                }
+                if (!String.IsNullOrEmpty(stand))
+                {
+                    ProcessStartInfo si = new ProcessStartInfo(stand, "\"" + request + "\"");
+                    si.UseShellExecute = false;
+                    si.CreateNoWindow = true;
+                    using (Process p = Process.Start(si)) { p.WaitForExit(); return p.ExitCode; }
+                }
+                string dll = Path.Combine(top, Module);
+                IntPtr lib = File.Exists(dll) ? LoadLibraryExW(dll, IntPtr.Zero, 0x8) : IntPtr.Zero;    // LOAD_WITH_ALTERED_SEARCH_PATH: its runtime is beside it
+                if (lib == IntPtr.Zero) return Refuse(answer, NoModule);
+                IntPtr call = GetProcAddress(lib, "hos_coop_rando_desk");
+                if (call == IntPtr.Zero) return Refuse(answer, "This kit's co-op module cannot make seeds here. Make the seed in the game: Mods tab, Randomizer.");
+                DeskCall desk = (DeskCall)Marshal.GetDelegateForFunctionPointer(call, typeof(DeskCall));
+                return desk(Encoding.UTF8.GetBytes(request + "\0"));
+            }
+            finally
+            {
+                if (watch != null) watch.Dispose();
+                if (mine != null) mine.Dispose();
+                // (the window that asked has closed: nobody else clears its folder)
+                if (parent > 0) { try { Process.GetProcessById(parent).Dispose(); } catch (ArgumentException) { try { Directory.Delete(Path.GetDirectoryName(request), true); } catch (Exception) { } } catch (Exception) { } }
+            }
         }
     }
 
@@ -2237,8 +2407,12 @@ namespace Squadala
     internal sealed class Chooser : Piece
     {
         public string[] Items = new string[0];
+        private string over2 = "";
         private int index, hover;
         public event EventHandler Changed;
+
+        // shown in place of the item (a value that is none of them) until the player turns it
+        public string Over { get { return over2; } set { if (over2 != value) { over2 = value; Invalidate(); } } }
 
         public Chooser(LauncherForm win) : base(win, true)
         {
@@ -2250,7 +2424,8 @@ namespace Squadala
         private void Turn(int by)
         {
             if (!Enabled || Items.Length == 0 || by == 0) return;
-            index = (index + by + Items.Length) % Items.Length;
+            if (over2.Length == 0) index = (index + by + Items.Length) % Items.Length;
+            over2 = "";
             Invalidate();
             if (Changed != null) Changed(this, EventArgs.Empty);
         }
@@ -2290,7 +2465,7 @@ namespace Squadala
                     g.DrawLines(p, new PointF[] { new PointF(cx - side * a / 2, cy - a), new PointF(cx + side * a / 2, cy), new PointF(cx - side * a / 2, cy + a) });
                 }
             }
-            if (Items.Length > 0) Draw.Text(g, Items[index], Win.F(9.75F, FontStyle.Bold), Rectangle.Round(r), Enabled ? Look.Ink : Look.Gone,
+            if (Items.Length > 0 || over2.Length > 0) Draw.Text(g, over2.Length > 0 ? over2 : Items[index], Win.F(9.75F, FontStyle.Bold), Rectangle.Round(r), Enabled ? Look.Ink : Look.Gone,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
         }
 
@@ -2604,6 +2779,41 @@ namespace Squadala
         }
     }
 
+    // Two lines on a dark plate: where the player is, and what to do next (it wraps; what is longer ends in "...").
+    internal sealed class Plate : Piece
+    {
+        private string one = "", two = "";
+
+        public Plate(LauncherForm win) : base(win, false) { AccessibleRole = AccessibleRole.StaticText; }
+
+        public void Set(string first, string second)
+        {
+            if (first == one && second == two) return;
+            one = first; two = second;
+            AccessibleName = first + ". " + second;
+            Invalidate();
+        }
+
+        protected override void Render(Graphics g)
+        {
+            RectangleF r = ClientRectangle;
+            bool plain = Look.Plain;
+            Draw.Fill(g, r, S(10), plain ? Look.Card : Look.Bar);
+            if (plain) Draw.Stroke(g, RectangleF.Inflate(r, -0.5F, -0.5F), S(10), Look.Ink, 1F);
+            Color c = plain ? Look.Ink : Color.FromArgb(0xFF, 0xE2, 0xA8);
+            Draw.Text(g, one, Win.F(12F, FontStyle.Bold), new Rectangle(S(14), S(10), Width - S(28), S(24)), c, TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            bool longer = two.Length > 44;
+            Draw.Text(g, two, Win.F(longer ? 8.25F : 11F, longer ? FontStyle.Regular : FontStyle.Bold), new Rectangle(S(14), S(36), Width - S(28), Height - S(40)), c, TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix);
+        }
+
+        public override void Cut(List<string> cut)
+        {
+            if (Draw.Measure(one, Win.F(12F, FontStyle.Bold), 0, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width > Width - S(28)) cut.Add(one);
+            bool longer = two.Length > 44;
+            if (Draw.Measure(two, Win.F(longer ? 8.25F : 11F, longer ? FontStyle.Regular : FontStyle.Bold), Width - S(28), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height > Height - S(40)) cut.Add(two);
+        }
+    }
+
     // "Something runs": a thin line across the window with a part that moves (still when Windows' animations are off).
     internal sealed class Meter : Piece
     {
@@ -2624,7 +2834,7 @@ namespace Squadala
     internal sealed class LauncherForm : Form
     {
         private const int WideAt100 = 960, HighAt100 = 600;
-        private const int Home = 0, HostPage = 1, JoinPage = 2, LocalPage = 3, PlayerPage = 4, KitPage = 5, Pages = 6;
+        private const int Home = 0, HostPage = 1, JoinPage = 2, LocalPage = 3, PlayerPage = 4, KitPage = 5, RandoPage = 6, SeedMorePage = 7, Pages = 8;
         private readonly string top;
         private readonly string extra;
         private readonly bool shot;
@@ -2639,7 +2849,7 @@ namespace Squadala
         private bool loading;
 
         // the header and the line under every page
-        private readonly Btn[] tabs = new Btn[3];
+        private readonly Btn[] tabs = new Btn[4];
         private readonly Btn playerCard;
         private readonly Txt status;
         private readonly Txt runNote;
@@ -2677,6 +2887,28 @@ namespace Squadala
         private readonly Txt nameNote, colourName, lockNote;
         private readonly Swatches swatches;
         private readonly Seg voiceSeg;
+        // Randomizer (design-rando-page-simple-0152): a draft (preset, settings, seed word), one button, and how it stands
+        private readonly Chooser presetChooser;
+        private readonly Txt presetWords, settingsText, seedNote, seedRowLabel, seedRowNote, shareLabel, friendsLabel, friendsText, makerText;
+        private readonly Btn changeButton, seedButton, seedPlay, copySeed, copySettings, seedMoreButton;
+        private readonly Field seedField;
+        private readonly Switch seedSwitch;
+        private readonly Plate seedPlate;
+        // ... its second page: a settings string, OOTRR's own page, the spoiler log
+        private readonly Field stringField;
+        private readonly Btn seedBack, stringPaste, stringUse, stringClear, siteButton, spoilButton;
+        private readonly Txt spoilNote, ootrrPath, gamePath;
+        private readonly List<KeyValuePair<string, string>> presets = new List<KeyValuePair<string, string>>();
+        private SeedDesk seed = new SeedDesk();     // how it stands, as last read
+        private SeedDesk looking;                   // the reading that runs
+        private SeedDesk making;                    // the make or the switch that runs (its action: makingWhat)
+        private string makingWhat = "";
+        private string draftString = "";            // the settings string in place of the preset
+        private bool drafted;                       // the player changed the draft: a reading leaves it
+        private string seedFailed = "";             // why the last one failed, until the next press
+        private string justMade = "";               // the seed made while this window is open
+        private Process site;                       // OOTRR's own page, ended with this window
+        private readonly Timer seedTimer = new Timer();
         // Kit and help
         private readonly List<Card> kitCards = new List<Card>();
         private Card reportCard;
@@ -2772,11 +3004,11 @@ namespace Squadala
             word.Dark = true; word.NoKeys = true;
             Txt verText = Say(-1, ver.Length > 0 ? ver : "test build", 79, 37, 140, 16, 8.25F, FontStyle.Regular, Look.OnBarSoft);
             verText.Dark = true; verText.NoKeys = true; verText.Wrap = false; verText.MayCut = true;
-            string[] names = new string[] { "Pl&ay", "Pla&yer", "&Kit and help" };
-            int[] goes = new int[] { Home, PlayerPage, KitPage };
-            int[] wide = new int[] { 70, 82, 122 };
+            string[] names = new string[] { "Pl&ay", "Pla&yer", "Randomi&zer", "&Kit and help" };
+            int[] goes = new int[] { Home, PlayerPage, RandoPage, KitPage };
+            int[] wide = new int[] { 70, 82, 116, 122 };
             int tx = 236;
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < tabs.Length; i++)
             {
                 Btn t = Put(new Btn(this, 2), -1, tx, 14, wide[i], 36, 5);
                 t.Text = names[i];
@@ -3033,6 +3265,114 @@ namespace Squadala
             Txt kitWhere = Say(KitPage, "This kit: " + Kit.Shown(top), 612, 382, 310, 20, 9F, FontStyle.Regular, Look.Soft);
             kitWhere.Wrap = false; kitWhere.MayCut = true; kitWhere.NoKeys = true;
 
+            // ---- Randomizer ----
+            panels[RandoPage].Add(Box(24, 80, 478, 448));
+            Say(RandoPage, "New seed", 44, 92, 0, 0, 14F, FontStyle.Bold, Look.Brown).NoKeys = true;
+            Say(RandoPage, "Pre&set", 44, 126, 0, 0, 9.75F, FontStyle.Bold, Color.Empty);
+            presetChooser = Put(new Chooser(this), RandoPage, 44, 148, 438, 34, 5);
+            presetChooser.AccessibleName = "Preset";
+            presetChooser.Changed += delegate { drafted = true; draftString = ""; ShowSeed(); };
+            presetWords = Say(RandoPage, "", 44, 188, 438, 36, 9F, FontStyle.Regular, Look.Soft);
+            presetWords.NoKeys = true;
+            Say(RandoPage, "Settings", 44, 232, 0, 0, 9.75F, FontStyle.Bold, Color.Empty).NoKeys = true;
+            settingsText = Say(RandoPage, "As the preset", 56, 260, 290, 20, 9.75F, FontStyle.Regular, Color.Empty);
+            settingsText.NoKeys = true;
+            changeButton = Put(new Btn(this, 0), RandoPage, 372, 253, 110, 34, 5);
+            changeButton.Text = "Chan&ge";
+            changeButton.AccessibleName = "Settings: change";
+            changeButton.Click += delegate { SelectPage(SeedMorePage, true); };
+            Say(RandoPage, "See&d", 44, 298, 0, 0, 9.75F, FontStyle.Bold, Color.Empty);
+            seedField = Put(new Field(this), RandoPage, 44, 320, 438, 34, 5);
+            seedField.Box.MaxLength = 64;
+            seedField.Box.AccessibleName = "Seed: leave empty for a random one";
+            seedField.Hint("Leave empty for a random seed");
+            seedField.Box.KeyDown += delegate(object s, KeyEventArgs e) { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; if (making == null && seedButton.Enabled) PressSeed(); } };
+            seedButton = Put(new Btn(this, 1), RandoPage, 44, 376, 172, 48, 6);
+            seedButton.Text = "Ge&nerate seed";
+            seedButton.Click += delegate { PressSeed(); };
+            seedNote = Say(RandoPage, "", 232, 372, 250, 108, 9F, FontStyle.Regular, Look.Soft);
+            seedNote.NoKeys = true;
+            makerText = Say(RandoPage, "", 44, 500, 438, 18, 8.25F, FontStyle.Regular, Look.Soft);
+            makerText.NoKeys = true;
+
+            panels[RandoPage].Add(Box(518, 80, 418, 448));
+            Say(RandoPage, "Your seed", 538, 92, 0, 0, 14F, FontStyle.Bold, Look.Brown).NoKeys = true;
+            seedPlate = Put(new Plate(this), RandoPage, 538, 124, 378, 96, 0);
+            seedPlay = Put(new Btn(this, 1), RandoPage, 538, 232, 150, 40, 6);
+            seedPlay.Text = "&Play";
+            seedPlay.AccessibleName = "Play with this seed";
+            seedPlay.Click += delegate { Press("play"); };
+            seedRowLabel = Say(RandoPage, "Rand&omizer", 538, 289, 0, 0, 9.75F, FontStyle.Bold, Color.Empty);
+            seedSwitch = Put(new Switch(this), RandoPage, 640, 282, 100, 32, 5);
+            seedSwitch.AccessibleName = "Randomizer";
+            seedSwitch.Changed += delegate { if (!loading) StartSeed(seedSwitch.On ? "on" : "off"); };
+            seedRowNote = Say(RandoPage, "", 538, 316, 378, 36, 9F, FontStyle.Regular, Look.Soft);
+            seedRowNote.NoKeys = true;
+            shareLabel = Say(RandoPage, "Share", 538, 356, 0, 0, 9.75F, FontStyle.Bold, Color.Empty);
+            shareLabel.NoKeys = true;
+            copySeed = Put(new Btn(this, 0), RandoPage, 538, 377, 120, 34, 5);
+            copySeed.Text = "Copy s&eed";
+            copySeed.Click += delegate { status.Text = Clip.Set(seed.Get("made_seed")) ? "The seed is on the clipboard." : "The clipboard is in use by another program. Try again."; };
+            copySettings = Put(new Btn(this, 0), RandoPage, 670, 377, 172, 34, 5);
+            copySettings.Text = "Copy settings str&ing";
+            copySettings.Click += delegate { status.Text = Clip.Set(seed.Get("made_settings")) ? "The settings string is on the clipboard." : "The clipboard is in use by another program. Try again."; };
+            friendsLabel = Say(RandoPage, "Playing with friends?", 538, 422, 0, 0, 9.75F, FontStyle.Bold, Color.Empty);
+            friendsLabel.NoKeys = true;
+            friendsText = Say(RandoPage, "Only the host makes a seed. If you join someone, their seed counts and you do nothing here.", 538, 441, 378, 36, 9F, FontStyle.Regular, Look.Soft);
+            friendsText.NoKeys = true;
+            seedMoreButton = Put(new Btn(this, 0), RandoPage, 538, 484, 120, 34, 5);
+            seedMoreButton.Text = "Ad&vanced";
+            seedMoreButton.Click += delegate { SelectPage(SeedMorePage, true); };
+
+            // ---- its second page: settings and advanced ----
+            seedBack = Put(new Btn(this, 4), SeedMorePage, 24, 76, 86, 32, 5);
+            seedBack.Text = "&Back";
+            seedBack.AccessibleName = "Back to Randomizer";
+            seedBack.Click += delegate { SelectPage(RandoPage, false); seedMoreButton.Focus(); };
+            Say(SeedMorePage, "Settings and advanced", 124, 76, 0, 0, 17F, FontStyle.Bold, Look.Brown).NoKeys = true;
+            panels[SeedMorePage].Add(Box(24, 120, 540, 408));
+            Say(SeedMorePage, "Settings strin&g", 44, 134, 0, 0, 12F, FontStyle.Bold, Look.Brown);
+            Say(SeedMorePage, "One line that holds every setting of a seed. A friend can send you theirs.", 44, 160, 500, 20, 9F, FontStyle.Regular, Look.Soft).NoKeys = true;
+            stringField = Put(new Field(this), SeedMorePage, 44, 186, 394, 34, 5);
+            stringField.Box.MaxLength = 4000;
+            stringField.Box.AccessibleName = "Settings string";
+            stringField.Hint("OOTRR1-...");
+            stringField.Box.KeyDown += delegate(object s, KeyEventArgs e) { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; UseString(); } };
+            stringPaste = Put(new Btn(this, 0), SeedMorePage, 450, 186, 94, 34, 5);
+            stringPaste.Text = "Pas&te";
+            stringPaste.AccessibleName = "Paste the settings string";
+            stringPaste.Click += delegate { stringField.Box.Text = Clip.Get().Trim(); stringField.Box.Focus(); };
+            stringUse = Put(new Btn(this, 1), SeedMorePage, 44, 232, 180, 40, 6);
+            stringUse.Text = "&Import";
+            stringUse.AccessibleName = "Import: use this settings string for the next seed";
+            stringUse.Click += delegate { UseString(); };
+            stringClear = Put(new Btn(this, 0), SeedMorePage, 236, 235, 150, 34, 5);
+            stringClear.Text = "As the pre&set";
+            stringClear.AccessibleName = "As the preset: use no settings string";
+            stringClear.Click += delegate { drafted = true; draftString = ""; stringField.Box.Text = ""; ShowSeed(); status.Text = "The next seed uses the preset."; };
+            Say(SeedMorePage, "All settings", 44, 296, 0, 0, 12F, FontStyle.Bold, Look.Brown).NoKeys = true;
+            Say(SeedMorePage, "OOTRR's own page has every setting. It opens in your browser and runs on this PC. Choose there, press Copy next to Settings string, then Import it here. Do not press Generate there: that seed is not for co-op.", 44, 322, 500, 56, 9F, FontStyle.Regular, Look.Soft).NoKeys = true;
+            siteButton = Put(new Btn(this, 0), SeedMorePage, 44, 386, 236, 34, 5);
+            siteButton.Text = "All settings on OOTRR's &page";
+            siteButton.Click += delegate { OpenSite(); };
+            Say(SeedMorePage, "The game's Mods tab has every setting too: Randomizer, Settings.", 44, 436, 500, 20, 9F, FontStyle.Regular, Look.Soft).NoKeys = true;
+            panels[SeedMorePage].Add(Box(580, 120, 356, 408));
+            Say(SeedMorePage, "Spoiler log", 600, 134, 0, 0, 12F, FontStyle.Bold, Look.Brown).NoKeys = true;
+            spoilNote = Say(SeedMorePage, "", 600, 160, 316, 36, 9F, FontStyle.Regular, Look.Soft);
+            spoilNote.NoKeys = true;
+            spoilButton = Put(new Btn(this, 0), SeedMorePage, 600, 202, 316, 34, 5);
+            spoilButton.Text = "Open the spoiler &log (it spoils the seed)";
+            spoilButton.Click += delegate { OpenSpoiler(); };
+            Say(SeedMorePage, "This PC", 600, 262, 0, 0, 12F, FontStyle.Bold, Look.Brown).NoKeys = true;
+            Say(SeedMorePage, "OOTRR program", 600, 290, 0, 0, 9.75F, FontStyle.Bold, Color.Empty).NoKeys = true;
+            ootrrPath = Say(SeedMorePage, "", 600, 311, 316, 20, 9F, FontStyle.Regular, Look.Soft);
+            Say(SeedMorePage, "Game folder", 600, 342, 0, 0, 9.75F, FontStyle.Bold, Color.Empty).NoKeys = true;
+            gamePath = Say(SeedMorePage, "", 600, 363, 316, 20, 9F, FontStyle.Regular, Look.Soft);
+            foreach (Txt t in new Txt[] { ootrrPath, gamePath }) { t.Wrap = false; t.MayCut = true; t.NoKeys = true; }
+            Say(SeedMorePage, "The game's Mods tab changes these: Randomizer, Advanced.", 600, 396, 316, 36, 9F, FontStyle.Regular, Look.Soft).NoKeys = true;
+            seedTimer.Interval = 250;
+            seedTimer.Tick += delegate { SeedStep(); };
+
             // ---- under every page: what happens now ----
             meter = Put(new Meter(this), -1, 0, 544, WideAt100, 4, 0);
             meter.Shown = false;
@@ -3057,10 +3397,11 @@ namespace Squadala
             timer.Tick += delegate { Watch(); };
             glide.Interval = 16;
             glide.Tick += delegate { GlideStep(); };
-            Activated += delegate { if (start == null && !waiting) LoadSettings(); };
-            FormClosed += delegate { Rooms.Stop(); };
+            Activated += delegate { if (start == null && !waiting) { LoadSettings(); if (page == RandoPage || page == SeedMorePage) LookAtSeed(); } };
+            FormClosed += delegate { Rooms.Stop(); EndSite(); };
             FormClosing += delegate
             {
+                if (making != null) making.Stop();      // (a seed half made: ended, and the one before it stays)
                 if (start != null && !HasEnded()) { ShowStart(); if (request != null && !taken && !GameNow()) Request.Drop(); }
                 else if (waiting) { if (!taken && !GameNow()) Request.Drop(); }
                 else if (!this.shot) { CommitName(); CommitRoom(); }
@@ -3076,6 +3417,7 @@ namespace Squadala
                 Shown += delegate
                 {
                     if (runNow == "host" || runNow == "trial" || runNow == "host-trial") { trialChosen = runNow != "host"; SelectPage(HostPage, false); PressHost(runNow == "host-trial" ? "host trial" : runNow); if (start == null) NothingStarted(); }
+                    else if (runNow == "seed" || runNow == "seed-cancel") { seedAsked = true; seedTest = runNow == "seed" ? 1 : 2; SelectPage(RandoPage, false); seedField.Box.Text = runArgs.Trim(); }
                     else if (runNow == "join") { SelectPage(JoinPage, false); JoinWith(Clip.Get()); if (start == null) NothingStarted(); }
                     else Begin(runNow, runArgs);
                 };
@@ -3359,19 +3701,23 @@ namespace Squadala
             foreach (Piece p in all) p.Visible = (p.Page == -1 || p.Page == which) && p.Shown;
             ResumeLayout(false);
             status.Idle = which == Home ? "Enter plays.  Ctrl+Tab goes to the next page.  Esc closes."
-                : which <= LocalPage ? "Ctrl+Tab goes to the next page.  Esc goes back." : "Ctrl+Tab goes to the next page.  Esc closes.";
+                : which <= LocalPage || which == SeedMorePage ? "Ctrl+Tab goes to the next page.  Esc goes back." : "Ctrl+Tab goes to the next page.  Esc closes.";
             tabs[0].Chosen = which <= LocalPage;
             tabs[1].Chosen = which == PlayerPage;
-            tabs[2].Chosen = which == KitPage;
+            tabs[2].Chosen = which == RandoPage || which == SeedMorePage;
+            tabs[3].Chosen = which == KitPage;
             // Enter is Play on the Play page only (and, as everywhere, the button that has the focus).
             AcceptButton = which == Home && start == null && !waiting ? playButton : null;
             Invalidate(true);
             if (which == JoinPage && !commanded) AskRooms(false);
+            if (which == RandoPage || which == SeedMorePage) LookAtSeed();
             if (!focus) return;
             if (which == Home) playButton.Focus();
             else if (which == HostPage) { foreach (Card c in modeCards) if (c.Chosen) c.Focus(); }
             else if (which == JoinPage) joinField.Box.Focus();
             else if (which == LocalPage) { foreach (Card c in countCards) if (c.Chosen) c.Focus(); }
+            else if (which == RandoPage) { if (presetChooser.Enabled) presetChooser.Focus(); else seedMoreButton.Focus(); }
+            else if (which == SeedMorePage) { if (stringField.Enabled) stringField.Box.Focus(); else seedBack.Focus(); }
             else if (which == PlayerPage) { if (nameField.Enabled) nameField.Box.Focus(); else swatches.Focus(); }
         }
 
@@ -3385,12 +3731,14 @@ namespace Squadala
         // Ctrl+Tab and Ctrl+Shift+Tab: the next and the last page. Esc: back to Play from one of its pages, else the window closes.
         protected override bool ProcessCmdKey(ref Message msg, Keys keys)
         {
-            int[] order = new int[] { Home, HostPage, JoinPage, LocalPage, PlayerPage, KitPage };
-            if (keys == (Keys.Control | Keys.Tab)) { SelectPage(order[(Array.IndexOf(order, page) + 1) % order.Length], true); return true; }
-            if (keys == (Keys.Control | Keys.Shift | Keys.Tab)) { SelectPage(order[(Array.IndexOf(order, page) + order.Length - 1) % order.Length], true); return true; }
+            int[] order = new int[] { Home, HostPage, JoinPage, LocalPage, PlayerPage, RandoPage, KitPage };
+            int at = Array.IndexOf(order, page == SeedMorePage ? RandoPage : page);
+            if (keys == (Keys.Control | Keys.Tab)) { SelectPage(order[(at + 1) % order.Length], true); return true; }
+            if (keys == (Keys.Control | Keys.Shift | Keys.Tab)) { SelectPage(order[(at + order.Length - 1) % order.Length], true); return true; }
             if (keys == Keys.Escape)
             {
                 if (page >= HostPage && page <= LocalPage) { int from = page; SelectPage(Home, false); (from == HostPage ? hostCard : from == JoinPage ? joinCard : localCard).Focus(); }
+                else if (page == SeedMorePage) { SelectPage(RandoPage, false); seedMoreButton.Focus(); }
                 else Close();
                 return true;
             }
@@ -3411,7 +3759,7 @@ namespace Squadala
             try
             {
                 string busy = Settings.Busy();
-                bool running = start != null || waiting;
+                bool running = start != null || waiting || making != null;     // (a seed is made while nothing else starts)
                 bool locked = running || busy != null;
                 bool hasName = Settings.CoopIni() != null;
                 string name = Settings.Name();
@@ -3526,6 +3874,7 @@ namespace Squadala
                 foreach (Card c in countCards) c.Enabled = !running;
                 foreach (Card c in kitCards) c.Enabled = !running && !(c == reportCard && report != null);
                 localSetup.Text = Settings.LocalSetup(top);
+                ShowSeed();
             }
             finally { loading = false; }
         }
@@ -3597,6 +3946,284 @@ namespace Squadala
             if (what == "play") args = extra;
             if (what == "local" && localCount > 0) args = " " + localCount;
             Begin(what, args);
+        }
+
+        // ---- Randomizer: nothing is made, stored or sent before "Generate seed" ----
+        private const string SeedBusy = "A seed is being made. Wait for it, or press Cancel on the Randomizer page.";
+        // What each preset is, in our own words (by its id; one not here has no line).
+        private static readonly string[][] PresetWords = new string[][]
+        {
+            new string[] { "default", "Chests, gifts and rewards are shuffled. Keys stay in their dungeon." },
+            new string[] { "races", "For racing: open start, songs anywhere, shops and scrubs shuffled." },
+            new string[] { "easy", "A good first seed: mostly open, no boss keys, short goals." },
+            new string[] { "keysanity", "Dungeon keys can be anywhere in the world. You start with maps and compasses." },
+            new string[] { "full_shuffle", "Everything is shuffled, keys in any dungeon. Long and hard." },
+            new string[] { "open_world", "Nothing blocks your way. Ganon's bridge is open." },
+            new string[] { "open", "Forest, Kakariko, Zora, fortress and Door of Time open. No boss keys or trials." },
+            new string[] { "open_fast", "As Open areas, but free one carpenter in the fortress." },
+            new string[] { "full_open", "Every kind of item spot is shuffled, and all areas are open." },
+            new string[] { "dungeons_hard", "Dungeon doors lead to other dungeons. Enemies are 1.25x stronger. Experimental." }
+        };
+
+        // How it stands, read by the kit's own module (nothing is written): the page opens, or the window comes to the front.
+        private void LookAtSeed()
+        {
+            if (shot || looking != null || making != null) return;
+            SeedDesk d = new SeedDesk();
+            if (d.Start(top, "show", "", "", "") != null) return;
+            looking = d;
+            seedTimer.Start();
+        }
+
+        private void PressSeed()
+        {
+            if (making != null) { making.Stop(); seedButton.Enabled = false; seedNote.Text = "Stopping..."; return; }
+            StartSeed("make");
+        }
+
+        private void StartSeed(string action)
+        {
+            if (making != null || start != null || waiting) return;
+            string busy = Settings.Busy();
+            SeedDesk d = new SeedDesk();
+            string preset = presetChooser.Index < presets.Count ? presets[presetChooser.Index].Key : "default";
+            string why = busy != null ? busy : d.Start(top, action, action == "make" ? seedField.Box.Text : "", preset, action == "make" ? draftString : "");
+            seedFailed = "";
+            if (why != null) { seedFailed = why; LoadSettings(); return; }
+            making = d;
+            makingWhat = action;
+            looking = null;
+            status.Text = action == "make" ? "Your seed is being made. You can look at the other pages meanwhile." : "";
+            seedTimer.Start();
+            LoadSettings();
+        }
+
+        // Every 250 ms while the module works.
+        private void SeedStep()
+        {
+            if (looking != null && !looking.Poll())
+            {
+                if (looking.Get("state") == "read") seed = looking;
+                else seed.Values["blocked"] = looking.Get("text");
+                looking = null;
+                LoadSettings();
+                if (seedTest > 0 && making == null) { seedTest--; if (seedButton.Enabled) PressSeed(); else SeedTold(); }
+            }
+            if (seedTest > 0 && making != null && making.Get("kind") == "making") { seedTest = 0; PressSeed(); PressSeed(); }     // (two clicks)
+            if (making != null)
+            {
+                bool runs = making.Poll();
+                if (runs) { ShowSeed(); return; }
+                SeedDesk d = making;
+                making = null;
+                string end = d.Get("state");
+                if (d.Presets.Count > 0) seed = d;      // (one that never read anything leaves what is shown)
+                if (end == "done" && makingWhat == "make")
+                {
+                    justMade = d.Get("made_seed");
+                    seedField.Box.Text = "";        // (the next press makes a new world)
+                    status.Text = "Seed " + Short(justMade) + " is ready. Press Play, then start a New Game.";
+                }
+                else if (end == "done") status.Text = makingWhat == "on" ? "The randomizer is on: the game plays your seed." : "The randomizer is off. Your seed stays here.";
+                else if (end == "stopped") status.Text = d.Get("text");
+                else { seedFailed = d.Get("text"); status.Text = ""; }
+                LoadSettings();
+                if (commanded && seedAsked) SeedTold();
+            }
+            if (looking != null || making != null) return;
+            if (!seedWaits || (page != RandoPage && page != SeedMorePage)) { seedTimer.Stop(); return; }
+            if (Environment.TickCount - seedLooked < 1000) return;      // (a game or a start: the page is back when it ended)
+            seedLooked = Environment.TickCount;
+            if (Settings.Busy() == null) { seedWaits = false; LoadSettings(); LookAtSeed(); }
+        }
+        private bool seedWaits;     // the page is grey because a game or a start runs
+        private int seedLooked;
+
+        // (--seed-page, tests: the page's press with no hand on it; what the player reads is printed and the window closes)
+        private bool seedAsked;
+        private int seedTest;       // presses to come: 1 Generate seed, 2 also Cancel
+        private void SeedTold()
+        {
+            if (unseen) Program.Say(seedPlate.AccessibleName + " | " + Strip(seedButton.Text) + (seedButton.Enabled ? "" : " (off)") + " | " + status.Text + " | play " + (playButton.Enabled ? "on" : "off"));
+            Close();
+        }
+
+        private static string Short(string word)
+        {
+            return word.Length <= 18 ? word : word.Substring(0, 8) + "..." + word.Substring(word.Length - 6);
+        }
+
+        private string PresetName(string id)
+        {
+            foreach (KeyValuePair<string, string> p in presets) if (p.Key == id) return p.Value;
+            return id.StartsWith("OOTRR") ? "Your own settings" : id;
+        }
+
+        // The page as the draft, the last reading and what runs have it.
+        private void ShowSeed()
+        {
+            bool was = loading;
+            loading = true;
+            try
+            {
+                if (seed.Presets.Count > 0 && !SamePresets())
+                {
+                    presets.Clear();
+                    presets.AddRange(seed.Presets);
+                    string[] items = new string[presets.Count];
+                    for (int i = 0; i < items.Length; i++) items[i] = presets[i].Value;
+                    presetChooser.Items = items;
+                    presetChooser.Index = 0;
+                }
+                if (!drafted && seed.Presets.Count > 0)
+                {
+                    draftString = seed.Get("settings");
+                    for (int i = 0; i < presets.Count; i++) if (presets[i].Key == seed.Get("preset")) presetChooser.Index = i;
+                }
+                bool make = making != null && makingWhat == "make";
+                bool game = Settings.GameRunning();
+                string busy = Settings.Busy();
+                bool idle = making == null && start == null && !waiting && busy == null;
+                seedWaits = busy != null && making == null && !shot;
+                if (seedWaits && (page == RandoPage || page == SeedMorePage)) seedTimer.Start();
+                bool own = draftString.Length > 0;
+                string id = presetChooser.Index < presets.Count ? presets[presetChooser.Index].Key : "";
+                presetChooser.Over = own ? "Custom" : "";
+                presetChooser.AccessibleDescription = own ? "Custom" : PresetName(id);
+                string words = "";
+                foreach (string[] p in PresetWords) if (p[0] == id) words = p[1];
+                presetWords.Text = own ? "Your own settings string. Pick a preset to go back to one." : words;
+                settingsText.Text = own ? "Your settings string" : "As the preset";
+                presetChooser.Enabled = seedField.Enabled = changeButton.Enabled = idle && presets.Count > 0;
+                stringField.Enabled = stringPaste.Enabled = stringUse.Enabled = idle;
+                stringClear.Enabled = idle && own;
+
+                string kind = seed.Get("kind"), blocked = seed.Get("blocked"), word = Short(seed.Get("now_seed"));
+                bool built = seed.Get("built") == "1", on = kind == "ready", have = presets.Count > 0 || blocked.Length > 0;
+                string one, two;
+                if (make)
+                {
+                    int step;
+                    if (!Int32.TryParse(making.Get("step"), out step)) step = 0;
+                    string s = making.Get("seconds");
+                    word = Short(making.Get("kind") == "making" ? making.Get("now_seed") : "");
+                    one = "Making " + (word.Length > 0 ? "seed " + word : "your seed");
+                    two = (step == 0 ? "Checking" : "Step " + step + " of 3") + (s.Length > 0 ? ", " + s + " s" : "");
+                }
+                else if (making != null) { one = makingWhat == "on" ? "Turning on..." : "Turning off..."; two = ""; }
+                else if (game) { one = "Close the game first"; two = "The seed is made here after."; }
+                else if (busy != null) { one = "The kit is busy"; two = "Squadala is starting, or another window makes a seed."; }
+                else if (seedFailed.Length > 0) { one = "Seed was not made"; two = seedFailed; }
+                else if (!have) { one = "Looking..."; two = ""; }
+                else if (on) { bool fresh = justMade.Length > 0 && justMade == seed.Get("now_seed"); one = "Seed " + word + (fresh ? " is ready" : " is on"); two = fresh ? "Press Play, then start a New Game" : "Press Play"; }
+                else if (kind == "off") { one = "Seed " + word + " is off"; two = "Turn on to play it"; }
+                else if (kind == "hand") { one = "Playing your own seed"; two = "The game's Mods tab turns it off"; }
+                else if (blocked.Length > 0) { one = "No seed yet"; two = blocked; }
+                else { one = "No seed yet"; two = "Pick a preset, then Generate seed"; }
+                seedPlate.Set(one, two);
+
+                seedButton.Text = make ? "&Cancel" : seedFailed.Length > 0 ? "Try agai&n" : "Ge&nerate seed";
+                seedButton.Enabled = make || (idle && have && blocked.Length == 0);
+                seedNote.Text = make ? "Cancel stops it. Nothing is changed then."
+                    : blocked.Length > 0 && built ? blocked
+                    : built ? "Makes a new seed, in about a minute. " + Short(seed.Get("made_seed")) + " stays until the new one is ready."
+                    : "About a minute. Nothing is made before you press this.";
+                makerText.Text = seed.Get("release").Length > 0 ? "Made with the kit's OOTRR " + seed.Get("release") : "";
+
+                // (no seed yet: what is left moves up)
+                At(seedRowLabel, built ? 289 : 238); At(seedRowNote, built ? 316 : 262);
+                At(friendsLabel, built ? 422 : 304); At(friendsText, built ? 441 : 326);
+                At(seedMoreButton, built ? 484 : 380);
+                Show(seedPlay, on);
+                seedPlay.Enabled = idle;
+                Show(seedSwitch, built);
+                seedSwitch.On = making != null && !make ? makingWhat == "on" : on;
+                if (!Motion) seedSwitch.Hot = seedSwitch.Want;
+                seedSwitch.Enabled = idle;
+                seedRowNote.Text = built ? PresetName(seed.Get("now_preset")) + ". An old save keeps its old chests: use a new one." : "Off. It turns on when your seed is ready.";
+                Show(shareLabel, built); Show(copySeed, built); Show(copySettings, built);
+                copySettings.Enabled = seed.Get("made_settings").StartsWith("OOTRR");
+
+                bool spoiler = built && seed.Get("spoiler").Length > 0, race = seed.Get("now_preset") == "races";
+                spoilButton.Enabled = spoiler && !race;
+                spoilNote.Text = race && built ? "A race seed: its spoiler log stays closed here." : spoiler ? "It says where every item of your seed is." : "Your seed has none here.";
+                ootrrPath.Text = seed.Get("ootrr").Length > 0 ? Kit.Shown(seed.Get("ootrr")) : "Not there yet";
+                gamePath.Text = seed.Get("game").Length > 0 ? Kit.Shown(seed.Get("game")) : "Not there yet";
+                siteButton.Enabled = idle && seed.Get("ootrr").Length > 0;
+            }
+            finally { loading = was; }
+        }
+
+        private bool SamePresets()
+        {
+            if (presets.Count != seed.Presets.Count) return false;
+            for (int i = 0; i < presets.Count; i++) if (presets[i].Key != seed.Presets[i].Key || presets[i].Value != seed.Presets[i].Value) return false;
+            return true;
+        }
+
+        // The string goes into the draft only. (The module looks at it again before anything is made.)
+        private void UseString()
+        {
+            string s = stringField.Box.Text.Trim();
+            bool ok = s.StartsWith("OOTRR") && s.IndexOf('-') > 0;
+            foreach (char c in s) if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) ok = false;
+            if (!ok) { status.Text = "That is not a settings string: it starts with OOTRR1- and has letters, digits and - only."; return; }
+            drafted = true;
+            draftString = s;
+            ShowSeed();
+            SelectPage(RandoPage, false);
+            seedButton.Focus();
+            status.Text = "The next seed uses these settings. Press Generate seed.";
+        }
+
+        // OOTRR's own page, served on this PC only by the kit's OOTRR, until this window closes or a game starts.
+        private void OpenSite()
+        {
+            try
+            {
+                EndSite();
+                ProcessStartInfo si = new ProcessStartInfo(seed.Get("ootrr"), "serve --no-update-check");
+                si.UseShellExecute = false;
+                si.CreateNoWindow = true;
+                site = Process.Start(si);
+                status.Text = "OOTRR's page opens in your browser. It ends when this window closes.";
+            }
+            catch (Exception e) { status.Text = "OOTRR's page did not open: " + e.Message; }
+        }
+
+        // (--shot, --order: what the module would say)
+        private void SampleSeed(string which)
+        {
+            string presetLines = "choice = default\tDefault\nchoice = races\tRaces (pre-release ruleset)\nchoice = easy\tEasy\nchoice = open_world\tOpen world\nchoice = keysanity\tKeysanity\nchoice = full_shuffle\tFull shuffle\nchoice = open\tOpen areas\nchoice = open_fast\tOpen areas, fast fortress\nchoice = full_open\tFull shuffle (all open)\nchoice = dungeons_hard\tShuffled dungeons (hard)\n";
+            string head = "state = read\npreset = keysanity\nrelease = v0.9.1\nootrr = C:\\Users\\Link\\AppData\\Local\\Squadala\\tools\\ootrr\\ootrr.exe\ngame = C:\\Users\\Link\\AppData\\Local\\Squadala\\profile\\game\\game.nup\n" + presetLines;
+            string made = "built = 1\nseed = KOKIRI\nnow_seed = KOKIRI\nnow_preset = keysanity\nmade_seed = KOKIRI\nmade_settings = OOTRR1-AMAQABABAADACAQHAEBA\nspoiler = C:\\spoiler.txt\n";
+            seed = new SeedDesk();
+            if (which == "randoready") { seed.Take(head + made + "on = 1\nkind = ready\n"); justMade = "KOKIRI"; }
+            else if (which == "randooff") seed.Take(head + made + "kind = off\n");
+            else if (which == "randoblocked") seed.Take(head + "kind = none\nblocked = This kit brings a newer randomizer (OOTRR v0.9.2). Press Play once so the kit puts it in, then make your seed: one made now would be another world.\n");
+            else seed.Take(head + "kind = none\n");
+            if (which == "randofailed") seedFailed = "OOTRR could not build the seed (exit 1): the game files are not version 1.1.1. Use a 1.1.1 game file, then press Try again.";
+            if (which == "randomaking")
+            {
+                making = new SeedDesk();
+                makingWhat = "make";
+                making.Take("state = working\nkind = making\nnow_seed = KOKIRI\nstep = 2\nseconds = 40\n");
+            }
+            LoadSettings();
+        }
+
+        private void EndSite()
+        {
+            if (site == null) return;
+            try { if (!site.HasExited) site.Kill(); } catch (Exception) { }
+            site.Dispose();
+            site = null;
+        }
+
+        private void OpenSpoiler()
+        {
+            try { Process.Start("notepad.exe", "\"" + seed.Get("spoiler") + "\""); status.Text = ""; }
+            catch (Exception e) { status.Text = "The spoiler log did not open: " + e.Message; }
         }
 
         // ---- Host and Join: the settings are saved already (the game's own lines); the request asks the game to do it ----
@@ -3879,8 +4506,9 @@ namespace Squadala
         {
             string zip = Kit.ZipProblem(top);
             if (zip != null) { MessageBox.Show(this, zip, "Squadala", MessageBoxButtons.OK, MessageBoxIcon.Warning); return false; }
+            if (making != null) { status.Text = SeedBusy; return false; }
             if (page == PlayerPage) CommitName();
-            if (Kit.Watched(what)) Rooms.Stop();
+            if (Kit.Watched(what)) { Rooms.Stop(); EndSite(); }
             bool watched = Kit.Watched(what);
             Process p;
             try
@@ -3936,8 +4564,9 @@ namespace Squadala
         public List<string> TabOrder()
         {
             List<string> lines = new List<string>();
-            string[] names = new string[] { "play", "host", "join", "local", "player", "kit" };
+            string[] names = new string[] { "play", "host", "join", "local", "player", "kit", "randomizer", "seedmore" };
             SampleRooms("join");
+            SampleSeed("randoready");
             for (int p = 0; p < Pages; p++)
             {
                 SelectPage(p, false);
@@ -3967,6 +4596,8 @@ namespace Squadala
                 case "local": SelectPage(LocalPage, false); break;
                 case "player": SelectPage(PlayerPage, false); break;
                 case "kit": SelectPage(KitPage, false); break;
+                case "rando": case "randomaking": case "randoready": case "randofailed": case "randooff": case "randoblocked": SampleSeed(which); SelectPage(RandoPage, false); break;
+                case "seedmore": SampleSeed("randoready"); SelectPage(SeedMorePage, false); break;
                 default: SelectPage(Home, false); break;
             }
             if (which == "join" || which == "joinwild" || which == "joinstarting") SampleRooms(which);
@@ -4010,7 +4641,7 @@ namespace Squadala
                 status.Text = "Your game is hosting. The code is on the clipboard: paste it to your friends.";
             }
             if (which == "focus") { playButton.ShowRing = true; tabs[1].ShowRing = true; hostCard.ShowRing = true; playerCard.ShowRing = true; }
-            if (which == "hover") { playButton.Hot = 1F; joinCard.Hot = 1F; tabs[2].Hot = 1F; }
+            if (which == "hover") { playButton.Hot = 1F; joinCard.Hot = 1F; tabs[3].Hot = 1F; }
             if (which == "join") { joinField.Box.Text = "KOKIRI-4821"; }
             // (Windows Forms has cut a window bigger than the screen; this sets its whole size: no move, no order, no focus)
             if (ClientSize.Width != S(WideAt100) || ClientSize.Height != S(HighAt100))
@@ -4045,6 +4676,7 @@ namespace Squadala
             List<string> args = new List<string>(argv);
             string top = Kit.Top();
             string first = args.Count > 0 ? args[0].ToLowerInvariant() : "";
+            if (first == "--seed-work") return args.Count > 1 ? SeedDesk.Work(top, args[1]) : 2;     // (class SeedDesk: the second Squadala.exe)
             string zip = Kit.ZipProblem(top);
             if (first == "--print")
             {
@@ -4056,7 +4688,7 @@ namespace Squadala
                 return 0;
             }
             // Tests and pictures (nothing is started, no launcher-ok.txt): the Player page's values read and saved, a page drawn.
-            if (first == "--get" || first == "--set" || first == "--shot" || first == "--order" || first == "--rooms")
+            if (first == "--get" || first == "--set" || first == "--shot" || first == "--order" || first == "--rooms" || first == "--seed")
             {
                 if (zip != null) { Out(zip); return 1; }
                 try { Console.OutputEncoding = new UTF8Encoding(false); } catch (Exception) { }
@@ -4083,6 +4715,16 @@ namespace Squadala
                     Out("shrines=" + (Settings.TrialShrines(top) ? "on" : "off"));
                     Out("request=" + (ask == null ? "" : ask));
                     return 0;
+                }
+                if (first == "--seed")      // (as the Randomizer page: show, make, on or off; waits for its end)
+                {
+                    SeedDesk d = new SeedDesk();
+                    string why = d.Start(top, args.Count > 1 ? args[1].ToLowerInvariant() : "show", args.Count > 3 ? args[3] : "", args.Count > 2 ? args[2] : "", args.Count > 4 ? args[4] : "");
+                    if (why != null) { Out(why); return 1; }
+                    while (d.Poll()) System.Threading.Thread.Sleep(100);
+                    foreach (KeyValuePair<string, string> v in d.Values) Out(v.Key + "=" + v.Value);
+                    foreach (KeyValuePair<string, string> p in d.Presets) Out("choice=" + p.Key + "|" + p.Value);
+                    return d.Get("state") == "done" || d.Get("state") == "read" ? 0 : 1;
                 }
                 if (first == "--rooms")     // (what the Join page would list, asked the same way)
                 {
@@ -4127,7 +4769,7 @@ namespace Squadala
                     Out(problem == null ? "saved" : problem);
                     return problem == null ? 0 : 1;
                 }
-                if (value.Length == 0 || Array.IndexOf(new string[] { "play", "host", "hostpublic", "hosthv", "hosttrial", "hostcode", "hoststarting", "join", "joinasking", "joinnone", "joinsilent", "joinold", "joinwild", "joinstarting", "local", "player", "kit", "starting", "focus", "hover" }, what) < 0) { Out("usage: --shot <play|host|hostpublic|hosthv|hosttrial|hostcode|hoststarting|join|joinasking|joinnone|joinsilent|joinold|joinwild|joinstarting|local|player|kit|starting|focus|hover> <file.png>"); return 2; }
+                if (value.Length == 0 || Array.IndexOf(new string[] { "play", "host", "hostpublic", "hosthv", "hosttrial", "hostcode", "hoststarting", "join", "joinasking", "joinnone", "joinsilent", "joinold", "joinwild", "joinstarting", "local", "player", "kit", "rando", "randomaking", "randoready", "randofailed", "randooff", "randoblocked", "seedmore", "starting", "focus", "hover" }, what) < 0) { Out("usage: --shot <play|host|hostpublic|hosthv|hosttrial|hostcode|hoststarting|join|joinasking|joinnone|joinsilent|joinold|joinwild|joinstarting|local|player|kit|rando|randomaking|randoready|randofailed|randooff|randoblocked|seedmore|starting|focus|hover> <file.png>"); return 2; }
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);   // (never a message box a test waits for)
@@ -4152,7 +4794,7 @@ namespace Squadala
                 return cut.Count == 0 ? 0 : 3;
             }
             if (zip != null) { MessageBox.Show(zip, "Squadala", MessageBoxButtons.OK, MessageBoxIcon.Warning); return 1; }
-            Kit.MarkStarted(top);
+            if (!first.StartsWith("--seed-page")) Kit.MarkStarted(top);
             if (first == "--desktop-shortcut")
             {
                 try { Out(Kit.DesktopShortcut(top)); return 0; }
@@ -4168,6 +4810,11 @@ namespace Squadala
                 LauncherForm asked = new LauncherForm(top, Kit.Join(args, 1), first.Substring(2), "", false);
                 Application.Run(asked);
                 return asked.Refused == null ? 0 : 1;
+            }
+            if (first == "--seed-page" || first == "--seed-page-cancel")
+            {
+                Application.Run(new LauncherForm(top, "", first == "--seed-page" ? "seed" : "seed-cancel", args.Count > 1 ? args[1] : "", false));
+                return 0;
             }
             if (first == "--play" || first == "--local")
             {

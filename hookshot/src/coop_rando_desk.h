@@ -11,7 +11,7 @@
 //   answer = the file the desk writes (whole, a new one moved over it)   stop = a file: once it is there the desk stops
 //   parent = the launcher's process id: gone = stop                      seed, preset, settings = as the Mods tab's rows
 // The answer file, the same lines: state (what the desk does: working | done | failed | stopped | read), CoopRando::State as
-// kind (KindWord), now_seed, now_preset, step (0 to 3), seconds and reason, then text, on, seed, preset, settings (the saved rows), folder, built, playing, made_seed, made_settings, spoiler, release,
+// kind (KindWord), now_seed, now_preset, step (0 to 3), seconds and reason, then text, on, seed, preset, settings (the saved rows), folder, built, playing, made_seed, made_settings, spoiler, release, ootrr, game,
 // blocked (why no seed can be made now; empty: it can) and one "choice = <preset><TAB><name>" per offered preset.
 //
 // New settings count only once their seed is made: a stop, a failure or a closed launcher puts the settings store and the
@@ -56,6 +56,7 @@ struct Answer {
     bool built = false;     // the saved rows' seed is made
     bool playing = false;   // ... and on for the next start
     std::string made_seed = {}, made_settings = {}, spoiler = {}, release = {}, blocked = {};
+    std::string ootrr = {}, game = {};   // where the kit's OOTRR and the game's files are
     std::vector<std::pair<std::string, std::string>> choices = {};
 };
 std::string AnswerText(const Answer& a);

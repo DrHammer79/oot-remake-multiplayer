@@ -2353,7 +2353,7 @@ try {
     $lhome = Join-Path $sk 'launcher-home'
     $lcoop = "$lhome\profile\squadala\coop.ini"
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $lcoop), "$lhome\longshot-9\squadala", "$sk\launcher-shots" | Out-Null
-    $lenvHad = @{}; foreach ($n in 'SQUADALA_HOME', 'OOT_COOP_LAUNCHER_GAME', 'OOT_COOP_LAUNCHER_SCALE', 'OOT_COOP_LAUNCHER_UNSEEN', 'OOT_COOP_LAUNCHER_STAMP_MS', 'OOT_COOP_LAUNCHER_CLIP_FILE', 'OOT_COOP_LAUNCHER_GAME_AFTER', 'STUB_SECONDS', 'STUB_EXIT') { $lenvHad[$n] = [Environment]::GetEnvironmentVariable($n) }
+    $lenvHad = @{}; foreach ($n in 'SQUADALA_HOME', 'OOT_COOP_LAUNCHER_GAME', 'OOT_COOP_LAUNCHER_SCALE', 'OOT_COOP_LAUNCHER_UNSEEN', 'OOT_COOP_LAUNCHER_STAMP_MS', 'OOT_COOP_LAUNCHER_CLIP_FILE', 'OOT_COOP_LAUNCHER_GAME_AFTER', 'OOT_COOP_LAUNCHER_DESK', 'STUB_SEED', 'STUB_SECONDS', 'STUB_EXIT') { $lenvHad[$n] = [Environment]::GetEnvironmentVariable($n) }
     try {
         $env:SQUADALA_HOME = $lhome; $env:OOT_COOP_LAUNCHER_GAME = '0'
         [System.IO.File]::WriteAllText($lopt, "# top comment`r`n# color = blue`r`npvp = on`r`n# LICHII_COOP_VOICE=open`r`nlocal_players = 3`r`nlocal_layout = monitors`r`n")
@@ -2432,7 +2432,7 @@ try {
         $lshots = @(); $lnodesk = ''
         foreach ($scale in 100, 125, 150, 175, 200) {
             $env:OOT_COOP_LAUNCHER_SCALE = "$scale"
-            foreach ($pg in 'play', 'host', 'hostpublic', 'hosthv', 'hosttrial', 'hostcode', 'hoststarting', 'join', 'joinasking', 'joinnone', 'joinsilent', 'joinold', 'joinwild', 'joinstarting', 'local', 'player', 'kit', 'starting', 'focus', 'hover') {
+            foreach ($pg in 'play', 'host', 'hostpublic', 'hosthv', 'hosttrial', 'hostcode', 'hoststarting', 'join', 'joinasking', 'joinnone', 'joinsilent', 'joinold', 'joinwild', 'joinstarting', 'local', 'player', 'kit', 'rando', 'randomaking', 'randoready', 'randofailed', 'randooff', 'randoblocked', 'seedmore', 'starting', 'focus', 'hover') {
                 $png = "$sk\launcher-shots\$pg-$scale.png"
                 $lr = Invoke-Launcher $lexe "--shot $pg ""$png"""
                 if ($lr[0] -eq 4) { $lnodesk = $lr[1]; continue }
@@ -2479,11 +2479,75 @@ try {
         $lord = @{}; foreach ($line in ($lr[1] -split "\r?\n")) { $i = $line.IndexOf(': '); if ($i -gt 0) { $lord[$line.Substring(0, $i)] = $line.Substring($i + 2) } }
         if ($lr[0] -eq 4) { Write-Host "SKIP launcher Tab order: $($lr[1])" }
         else {
-            Check ($lr[0] -eq 0 -and $lord['play'] -match '^\[Play\] \[Player\] \[Kit and help\] \[You: .*\] \[Play\] \[Host a game\..*\] \[Join a game\..*\] \[Local co-op\..*\]$' -and
+            Check ($lr[0] -eq 0 -and $lord['play'] -match '^\[Play\] \[Player\] \[Randomizer\] \[Kit and help\] \[You: .*\] \[Play\] \[Host a game\..*\] \[Join a game\..*\] \[Local co-op\..*\]$' -and
                 $lord['host'] -match '\[Back to Play\] \[Game mode: Normal\..*\] \[Who can join\] \[Players: .*\] \[Approve joins\] \[Host: start the game and host\]$' -and
                 $lord['join'] -match '\[Back to Play\] \[Code, room or address\] \[Paste from the clipboard\] \[Password\] \[Join: start the game and join\] \[Refresh the public games\] \[Public games, 1 of 6: Squadala.*\. Enter joins\]$' -and
-                $lord['local'] -match '\[Back to Play\] \[Number of players: .*\] \[Start local co-op\]$' -and $lord['player'] -match '\[Name\] \[Tunic colour\] \[Voice chat\]$' -and $lord['kit'] -match '\[Update now\..*\[Desktop shortcut\.') "launcher window: Tab goes through each page in reading order and ends on its main button [$($lr[1] -replace '\r?\n', ' | ')]"
+                $lord['local'] -match '\[Back to Play\] \[Number of players: .*\] \[Start local co-op\]$' -and $lord['player'] -match '\[Name\] \[Tunic colour\] \[Voice chat\]$' -and $lord['kit'] -match '\[Update now\..*\[Desktop shortcut\.' -and
+                $lord['randomizer'] -match '\[Preset\] \[Settings: change\] \[Seed: .*\] \[Generate seed\] \[Play with this seed\] \[Randomizer\] \[Copy seed\] \[Copy settings string\] \[Advanced\]$' -and
+                $lord['seedmore'] -match '\[Back to Randomizer\] \[Settings string\] .*\[Open the spoiler log \(it spoils the seed\)\]$') "launcher window: Tab goes through each page in reading order and ends on its main button [$($lr[1] -replace '\r?\n', ' | ')]"
         }
+        # The Randomizer page: a second Squadala.exe has the kit's module make the seed (hos_coop_rando_desk, tested in
+        # tests/hookshot/rando_desk_test.cpp); a stub stands for the module here. It keeps each request (STUB_SEED's folder), and
+        # a make waits for Cancel (mode "wait") or ends. --seed runs the page's own code, --seed-page presses the page's button.
+        $lseed = @(); $lseedAt = Get-Date; $lsd = Join-Path $sk 'seed-stub'; New-Item -ItemType Directory -Force -Path $lsd | Out-Null
+        try {
+            $lr = Invoke-Launcher $lexe '--seed show'
+            if ($lr[0] -ne 1 -or $lr[1] -notmatch '(?m)^text=The co-op module \(hookshot_coop\.dll\) of this kit is missing') { $lseed += "no module: $($lr[1])" }
+            $env:OOT_COOP_LAUNCHER_DESK = Join-Path $lsd 'desk.exe'; $env:STUB_SEED = $lsd
+            Add-Type -OutputType ConsoleApplication -OutputAssembly $env:OOT_COOP_LAUNCHER_DESK -TypeDefinition @'
+using System; using System.IO; using System.Collections.Generic; using System.Threading;
+public static class SeedStub {
+    public static int Main(string[] a) {
+        string dir = Environment.GetEnvironmentVariable("STUB_SEED"), mode = File.Exists(dir + "\\mode.txt") ? File.ReadAllText(dir + "\\mode.txt") : "";
+        var r = new Dictionary<string, string>();
+        foreach (string l in File.ReadAllLines(a[0])) { int i = l.IndexOf(" = "); r[l.Substring(0, i)] = l.Substring(i + 3); }
+        string act = r["action"], choices = "choice = default\tDefault\nchoice = easy\tEasy\n", none = "kind = none\npreset = easy\n";
+        if (act == "show") { File.WriteAllText(r["answer"], "state = read\n" + none + (mode == "blocked" ? "blocked = Press Play once.\n" : "") + choices); return 0; }
+        File.AppendAllText(dir + "\\asked.txt", act + "|" + r["seed"] + "|" + r["preset"] + "|" + r["settings"] + "\r\n");
+        File.WriteAllText(r["answer"], "state = working\nkind = making\nnow_seed = AB\nstep = 1\nseconds = 1\n" + choices);
+        for (int i = 0; mode == "wait" && i < 300; i++) { if (File.Exists(r["stop"])) { File.WriteAllText(r["answer"], "state = stopped\ntext = Stopped. Nothing was changed.\n" + none + choices); return 1; } Thread.Sleep(100); }
+        if (mode == "die") return 9;
+        if (mode == "fail") { File.WriteAllText(r["answer"], "state = failed\ntext = The drive is full.\n" + none + choices); return 1; }
+        File.WriteAllText(r["answer"], "state = done\nkind = ready\nbuilt = 1\non = 1\nnow_seed = AB\nmade_seed = AB\npreset = easy\n" + choices);
+        return 0;
+    }
+}
+'@
+            function Set-SeedMode([string]$Mode) { [System.IO.File]::WriteAllText("$lsd\mode.txt", $Mode); Remove-Item -LiteralPath "$lsd\asked.txt" -Force -ErrorAction SilentlyContinue }
+            Set-SeedMode ''
+            $lr = Invoke-Launcher $lexe '--seed show'
+            if ($lr[0] -ne 0 -or $lr[1] -notmatch '(?m)^choice=easy\|Easy' -or (Test-Path "$lsd\asked.txt")) { $lseed += "show makes nothing: $($lr[1])" }
+            $lr = Invoke-Launcher $lexe '--seed make easy "KO KIRI" OOTRR1-AB'
+            if ($lr[0] -ne 0 -or (Read-File "$lsd\asked.txt") -cne "make|KO KIRI|easy|OOTRR1-AB`r`n") { $lseed += "make: $(Read-File "$lsd\asked.txt") $($lr[1])" }
+            Set-SeedMode 'die'; $lr = Invoke-Launcher $lexe '--seed make easy'
+            if ($lr[0] -ne 1 -or $lr[1] -notmatch '(?m)^text=The seed was not made: its program ended early') { $lseed += "a module that dies: $($lr[1])" }
+            Set-SeedMode ''; $env:OOT_COOP_LAUNCHER_GAME = '1'; $lr = Invoke-Launcher $lexe '--seed make easy'; $env:OOT_COOP_LAUNCHER_GAME = '0'
+            if ($lr[0] -ne 1 -or $lr[1] -notmatch '(?m)^text=A game is running' -or (Test-Path "$lsd\asked.txt")) { $lseed += "a game runs: $($lr[1])" }
+            $lsha = [System.Security.Cryptography.SHA256]::Create()
+            $lhash = $lsha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes([System.IO.Path]::GetFullPath($k).TrimEnd('\').ToLowerInvariant())); $lsha.Dispose()
+            $llockName = 'Local\OoT-Coop-Start-' + [BitConverter]::ToString($lhash, 0, 8).Replace('-', '').ToLowerInvariant()
+            $llock = New-Object System.Threading.Mutex $false, $llockName
+            try { $lr = Invoke-Launcher $lexe '--seed make easy' } finally { $llock.Dispose() }
+            if ($lr[0] -ne 1 -or $lr[1] -notmatch '(?m)^text=The kit is busy' -or (Test-Path "$lsd\asked.txt")) { $lseed += "a start runs: $($lr[1])" }
+            if (-not $lnodesk) {
+                $env:OOT_COOP_LAUNCHER_UNSEEN = '1'
+                foreach ($c in @(@('', '--seed-page AB', 'make|AB|easy|', '^Seed AB is ready\. Press Play, then start a New Game \| Generate seed \| Seed AB is ready\..* \| play on$'),
+                                 @('wait', '--seed-page-cancel', 'make||easy|', '^No seed yet\. .* \| Generate seed \| Stopped\. Nothing was changed\. \| play on$'),
+                                 @('fail', '--seed-page', 'make||easy|', '^Seed was not made\. The drive is full\. \| Try again \|  \| play on$'),
+                                 @('blocked', '--seed-page', '<none>', '^No seed yet\. Press Play once\. \| Generate seed \(off\) \|  \| play on$'))) {
+                    Set-SeedMode $c[0]; $lr = Invoke-Launcher $lexe $c[1]
+                    if ((Read-File "$lsd\asked.txt").Trim() -cne $c[2] -or $lr[1] -cnotmatch $c[3]) { $lseed += "page '$($c[0])': [$((Read-File "$lsd\asked.txt").Trim())] $($lr[1])" }
+                }
+            }
+            if (-not $lnodesk) {
+                # (a start holds the kit: the page says so, the button waits, and is back when the start is done)
+                Set-SeedMode ''; $llock = New-Object System.Threading.Mutex $false, $llockName
+                try { $lr = Invoke-Launcher $lexe '--seed-page' } finally { $llock.Dispose() }
+                if ($lr[1] -cnotmatch '^The kit is busy\. .* \| Generate seed \(off\)' -or (Test-Path "$lsd\asked.txt")) { $lseed += "page while a start runs: $($lr[1])" }
+            }
+            if (@(Get-ChildItem -LiteralPath ([System.IO.Path]::GetTempPath()) -Filter 'squadala-seed-*' -ErrorAction SilentlyContinue | Where-Object { $_.CreationTime -gt $lseedAt }).Count -ne 0) { $lseed += 'a request folder is left in TEMP' }
+        } finally { foreach ($n in 'OOT_COOP_LAUNCHER_DESK', 'STUB_SEED', 'OOT_COOP_LAUNCHER_UNSEEN') { [Environment]::SetEnvironmentVariable($n, $lenvHad[$n]) } }
+        Check ($lseed.Count -eq 0) "launcher Randomizer page: nothing is asked for before Generate seed; made, cancelled, failed, no module, a game or a start running are said, and nothing is left behind [$($lseed -join '; ')]"
         # design-launcher-session-ui phase 3: the public games come from the kit's own server program ("coop_server --list-rooms
         # <relay>", asked hidden; --rooms runs the page's own code). A stub stands for it here (no relay is asked): it writes down its
         # arguments, prints STUB_ROOMS_FILE and ends with STUB_ROOMS_EXIT. Names are strangers' text: cleaned, never trusted.

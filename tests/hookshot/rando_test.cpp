@@ -1223,6 +1223,8 @@ TEST_CASE("rando: game files of another version than 1.1.1 say what to do") {
     CHECK(BuildFailureHint("error: the game folder has no Pack/Actor/X.pack.zs").find("not version 1.1.1") !=
           std::string::npos);
     CHECK(BuildFailureHint("something else").empty());
+    CHECK(BuildFailureHint("error: The mod was not written: 1 of its files would have paths of 260 characters or more, and") ==
+          kLongPathLine);
     CHECK(OotrrSaid("") == "it printed nothing");
     CHECK(OotrrSaid("Loading\r\nTraceback (most recent call last):\n  File \"/tmp/x/a.py\", line 1\nKeyError: 'x'\n\n") ==
           "Traceback (most recent call last): ... KeyError: 'x'");

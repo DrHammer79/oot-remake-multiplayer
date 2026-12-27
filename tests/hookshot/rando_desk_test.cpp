@@ -201,6 +201,7 @@ TEST_CASE("rando desk: a failed or stopped make leaves the seed before it as it 
         CHECK_FALSE(fs::exists(CoopProfileMods::SwitchFile(d.profile)));
         CHECK_FALSE(fs::exists(d.mods / "randomizer-NEW2"));
         CHECK_FALSE(fs::exists(d.control / "_seed-build"));
+        if (how != "fail") CHECK_FALSE(fs::exists(d.control / "randomizer-NEW2.ootrr"));
         const Answer a = Read(d.r);
         CHECK(a.seed == "OLD1");
         CHECK(a.playing);
