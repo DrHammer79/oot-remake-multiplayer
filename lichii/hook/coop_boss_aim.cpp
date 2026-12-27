@@ -1049,4 +1049,39 @@ Board& TheBoard() {
     return board;
 }
 
+ShotsEach ShotsForEach(std::string_view ours, const std::optional<coop::protocol::Vec3>& boss,
+                       const std::vector<ShotPlayer>& others) {
+    ShotsEach out;
+    bool any = false;
+    std::string key, why;
+    for (const ShotPlayer& p : others) {
+        const float metres = p.place && boss ? Distance(*p.place, *boss) : 0.0f;
+        const std::string reason = p.villain            ? "a villain"
+                                   : p.downed           ? "downed"
+                                   : p.away             ? "away (an event, a menu, a load)"
+                                   : !p.place           ? "no place in our scene"
+                                   : !boss              ? "her place is not read"
+                                   : metres > kAreaM    ? "far"
+                                                        : "counts";
+        any = any || reason == "counts";
+        const std::string who = "P" + std::to_string(p.number) + " " + reason;
+        key += "; " + who;
+        why += "; " + who;
+        if (p.place && boss) {
+            why += ", " + std::to_string(static_cast<int>(metres)) + " m from her";
+        }
+        if (!p.body.empty()) {
+            why += ", body not aimable: " + p.body;
+        }
+    }
+    if (others.empty()) {
+        key = why = "; nobody else here";
+    }
+    out.on = ours.empty() && any;
+    const std::string head = (out.on ? "yes: we are " : "no: we are ") + std::string(ours.empty() ? "up" : ours);
+    out.key = head + key;
+    out.why = head + why;
+    return out;
+}
+
 }  // namespace CoopBossAim

@@ -2066,13 +2066,43 @@ TEST_CASE("hookshot: the shooter wraps (patch 0045, row 286's probe) are three r
     // The table uses it only for a copy that has the owner's list (after the owner's and the not-started returns),
     // only in its own prepare (the prepare params' asked record and place: twinrova-286) and its own shoot (the
     // shoot params' key, record and place: the owner's shot record; design-ganon-copy-shots-0144: its other plain
-    // words, when the node's class is the owner's).
+    // words, when the node's class is the owner's). One exception, for a shoot of the owner's and of a copy without a list
+    // too: AimShot's turned way of the fused Twinrova's shot (feat/twinrova-phase2-shots), checked first.
     const std::string table = ReadFile(kRepo / "lichii" / "hook" / "coop_boss_shooter_table.cpp");
     std::vector<std::size_t> writes;
     for (auto at = table.find("write("); at != std::string::npos; at = table.find("write(", at + 1)) {
         writes.push_back(at);
     }
-    REQUIRE(writes.size() == 7);
+    REQUIRE(writes.size() == 8);
+    CHECK(starts(table, writes[0], "write(at, a.after.data(), sizeof a.after)"));
+    const std::size_t aim_shot = table.find("\nAim AimShot(");
+    REQUIRE(aim_shot != std::string::npos);
+    CHECK(aim_shot < writes[0]);
+    CHECK(writes[0] < table.find("\nvoid Table::SetAims("));
+    // `at` is her value's place in the list or 0 (refused), and only a shot to be turned is written.
+    CHECK(table.find("const std::uint64_t at = WayAt(read, params);\n    if (at == 0 || ", aim_shot) < writes[0]);
+    CHECK(table.find("if (aim != Aim::turned) {\n        a.after = a.before;\n    } else if (!write(", aim_shot) < writes[0]);
+    // Its one caller is AimAtOurs, which does nothing for a part SetAim was never asked for; coop_objects.cpp asks for
+    // her alone.
+    const std::size_t caller = table.find("= AimShot(");
+    REQUIRE(caller != std::string::npos);
+    CHECK(table.find("AimShot(read", caller + 3) == std::string::npos);
+    const std::size_t ours = table.find("\nvoid Table::AimAtOurs(");
+    REQUIRE(ours != std::string::npos);
+    CHECK(ours < caller);
+    CHECK(table.find("if (e.aim_link == 0 || !write) {\n        return;", ours) < caller);
+    const std::string objects = ReadFile(kRepo / "lichii" / "hook" / "coop_objects.cpp");
+    const std::size_t asks = objects.find(".SetAim(");
+    REQUIRE(asks != std::string::npos);
+    CHECK(objects.find(".SetAim(", asks + 1) == std::string::npos);
+    const std::size_t her_name = objects.rfind("if (b.name == \"Enemy_DungeonBoss_Twinrova\") {", asks);
+    REQUIRE(her_name != std::string::npos);
+    CHECK(asks - her_name < 120);
+    // Turned only while another living player is up near her: alone, never.
+    CHECK(starts(objects, asks, ".SetAim(b.actor, TheLinkActor().load(),\n"
+                 "                                       ShotsForEach(b.position, "
+                 "sync_.OtherPlacesHere(share_now_us_)));"));
+    writes.erase(writes.begin());
     CHECK(starts(table, writes[0], "write(x1 + addr::kPrepareIndex, &f.shot.asked, 4)"));
     CHECK(starts(table, writes[1], "write(x1 + addr::kPrepareTail, f.shot.tail.data(), kPrepareTailSize)"));
     CHECK(starts(table, writes[2], "write(x1 + addr::kShootKey, &f.shot.key, 4)"));
@@ -2080,10 +2110,10 @@ TEST_CASE("hookshot: the shooter wraps (patch 0045, row 286's probe) are three r
     CHECK(starts(table, writes[4], "write(x1 + addr::kShootTail, f.shot.tail.data(), kShootTailSize)"));
     CHECK(starts(table, writes[5], "write(x1 + addr::kShootPlain, b->plain.data(), kHead)"));
     CHECK(starts(table, writes[6], "write(x1 + addr::kShootPlain + kRest, b->plain.data() + kRest, b->plain.size() - kRest)"));
-    const std::size_t owner_return = table.find("if (e.member.role == Role::owner) {\n        s.valid = true;");
+    const std::size_t owner_return = table.find("if (e.member.role == Role::owner) {\n        if (kind == Kind::shoot) {\n            AimAtOurs(");
     const std::size_t not_started = table.find("if (!e.started) {\n        ++counts_.copy_own_ran;", owner_return);
     const std::size_t own_prepare = table.find("if (kind == Kind::prepare) {", not_started);
-    const std::size_t own_shoot = table.find("if (kind == Kind::shoot) {", not_started);
+    const std::size_t own_shoot = table.find("if (kind == Kind::shoot) {", own_prepare);
     REQUIRE(owner_return != std::string::npos);
     REQUIRE(not_started != std::string::npos);
     REQUIRE(own_prepare != std::string::npos);
