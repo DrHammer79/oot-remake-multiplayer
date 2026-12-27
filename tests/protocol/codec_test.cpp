@@ -6006,8 +6006,8 @@ TEST_CASE("object samples carry who has returned a ball in a boss's final volley
   CHECK_FALSE(std::get<ObjectSample>(back).state.rally_done);
 }
 
-TEST_CASE("who has hit a boss at this opening rides component 48") {
-  CHECK(static_cast<int>(ObjectComponent::boss_group) == 48);
+TEST_CASE("who has hit a boss at this opening rides component 52") {
+  CHECK(static_cast<int>(ObjectComponent::boss_group) == 52);
   ObjectSample s{0, test::kPlacedId, 3, {}};
   s.state.time = {100, 1};
   const Bytes plain = must_encode(s);

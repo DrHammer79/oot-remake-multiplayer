@@ -3676,7 +3676,7 @@ proto::ObjectState Sync::StateOf(Object& o, std::uint64_t now_us) {
         state.rally_done = o.rally_done;  // the final rally volley (component 44)
     }
     if (o.boss_group) {
-        state.boss_group = o.boss_group;  // who has hit him at this opening (component 48)
+        state.boss_group = o.boss_group;  // who has hit him at this opening (component 52)
     }
     if (o.no_hit) {
         // design-boss-owner-model-0144 P2: closed and open both (a copy opens with its owner; an older build skips it)

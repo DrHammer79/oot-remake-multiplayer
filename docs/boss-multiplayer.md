@@ -206,7 +206,7 @@ off: the game's own fight. Not proven in game yet.
   opening. The banner says "King Dodongo: 1/2".
 - **Who is waited for:** players who are up in the room when the down begins. Down, gone or kicked: not waited for, so
   no boss can become unkillable that way. There is no idle rule: the host kicks. **Known limit:** nobody can kick an
-  idle host. The owner sends the count in component 48, so a new owner goes on with it.
+  idle host. The owner sends the count in component 52, so a new owner goes on with it.
 - **Koume and Kotake** (`coop_boss_sisters_hold.h`): no sister falls before half of the players up (rounded up) have
   each sent a beam back; until then she keeps 1 life and goes on attacking, and the server hands her on after each
   attack to a player who has not done it (`group_wait`). After the first falls the count starts again for the other.

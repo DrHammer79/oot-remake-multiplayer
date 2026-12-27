@@ -194,7 +194,7 @@ struct Seen {
     // The final rally volley (CoopBossRally::Rally::DoneMask): for a boss of ours, who has sent a ball back (component
     // 43). nullopt: nobody.
     std::optional<std::uint16_t> rally_done{};
-    // boss-group-hits: who has hit a boss of ours at this opening (component 48; CoopBossGroup::Counter::Out).
+    // boss-group-hits: who has hit a boss of ours at this opening (component 52; CoopBossGroup::Counter::Out).
     std::optional<coop::protocol::BossGroup> boss_group{};
     // Where a boss copy's own new hit landed (its game's hit record, +0x27c; IsBoss only, never one we replayed,
     // checked near the boss): sent with our DAMAGE so the owner's replay lands there (boss-intro).
@@ -2732,7 +2732,7 @@ private:
         // with no new hit record of ours are the condition's own ticks, not hits (StatusTicks).
         bool status_worn = false;
         std::optional<std::uint16_t> rally_done;     // component 44: ours, as last read
-        std::optional<coop::protocol::BossGroup> boss_group;    // component 48: ours, as last read
+        std::optional<coop::protocol::BossGroup> boss_group;    // component 52: ours, as last read
         std::optional<std::uint16_t> rally_done_in;  // component 44: a copy's, the owner's newest (none yet: nullopt)
         std::optional<coop::protocol::BossShooterCalls> shooter_in;  // rows 222, 286: a copy's, the owner's latest
         std::optional<coop::protocol::KeyedValues> brain;       // row 149: ours, as last read

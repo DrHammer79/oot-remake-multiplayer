@@ -5,7 +5,7 @@
 //
 // This file only counts. What his life does is decided in one place, CoopBossDown::Budget: while Enough is false the
 // next down keeps the last one's floor, and the last down does not finish him.
-// The owner counts (its own Link's hits, and the others' by their DAMAGE) and says it in component 48. Every other game
+// The owner counts (its own Link's hits, and the others' by their DAMAGE) and says it in component 52. Every other game
 // keeps the owner's newest count, so a new owner goes on with it and every screen shows the same "2/4".
 // Players here are numbers from 1; a set of them is a mask, bit n - 1: player n.
 #ifndef COOP_BOSS_GROUP_H
@@ -72,7 +72,7 @@ public:
     // Enough players have hit at this opening. Always true for a boss without a rule, alone, or with the option off.
     bool Enough(std::string_view boss, std::uint64_t now_ms) const;
 
-    // Component 48. nullopt: nothing to say (no opening yet, alone, off).
+    // Component 52. nullopt: nothing to say (no opening yet, alone, off).
     std::optional<coop::protocol::BossGroup> Out(std::string_view boss) const;
     void In(std::string_view boss, const coop::protocol::BossGroup& in);  // the owner's newest, for our copy
 
