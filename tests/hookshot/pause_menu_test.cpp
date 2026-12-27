@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "coop/protocol/join_password.hpp"
+#include "coop/net/client.hpp"
 #include "coop/protocol/difficulty.hpp"
 #include "coop_colors.h"
 #include "coop_difficulty.h"
@@ -8275,4 +8276,35 @@ TEST_CASE("pause tab: Your game: the row of who asks to join says what it does, 
     const View v = m.view();
     CHECK(v.help.find("asks to join your game.") != std::string::npos);
     CHECK(v.rows[0].name_tail == " asks to join");
+}
+
+// (NEXT2-384: "Turned away: the host did not let you in (they said no, ...)" ran over the help box's page)
+TEST_CASE("pause tab: a refused join's reason and next step each fit one page of the help box, in every language") {
+    using coop::protocol::RefuseReason;
+    for (int raw = 1; raw <= 32; ++raw) {
+        const auto reason = static_cast<RefuseReason>(raw);
+        if (coop::net::refuse_reason_text(reason) == "unknown reason" || reason == RefuseReason::host_ended) continue;
+        for (int kind = 0; kind < 3; ++kind) {
+            if (kind != 0 && reason != RefuseReason::bad_password) continue;
+            coop::net::Event e;
+            e.kind = coop::net::EventKind::refused;
+            e.refuse_reason = reason;
+            e.from_menu = true;
+            e.reconnecting = kind == 1;
+            e.same_network_key = kind == 2;
+            const std::string line = CoopTitleMenu::TurnedAwayLine(coop::net::refuse_text(e, false));
+            const std::string next = coop::net::refuse_next_step(e, false);
+            for (const char* code : {static_cast<const char*>(nullptr), "zh-Hans", "zh-Hant"}) {
+                CoopI18n::ForceLanguage(code);
+                for (const std::string& said : {line, next}) {
+                    const std::string shown = CoopI18n::Tr(said) + (&said != &line ? "" : code == nullptr ? "." : "\xE3\x80\x82");
+                    CAPTURE(raw);
+                    CAPTURE(kind);
+                    CAPTURE(shown);
+                    CHECK(CoopModsTab::HelpPages(shown).size() == 1);
+                }
+            }
+        }
+    }
+    CoopI18n::ForceLanguage(nullptr);
 }

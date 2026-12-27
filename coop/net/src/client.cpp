@@ -284,7 +284,16 @@ std::string refuse_text(const Event& event, bool on_linux) {
            (event.from_menu ? ": ask the host for it, type it in the Password row and press Join again"
                             : ": ask the host for it, then join again in the Multiplayer tab");
   }
-  return std::string(refuse_reason_text(event.refuse_reason));
+  // These reasons' wire words run past a page of the menu's help box: shorter ones here (NEXT2-384).
+  switch (event.refuse_reason) {
+    case proto::RefuseReason::not_let_in: return "the host did not let you in: ask them, or try again later";
+    case proto::RefuseReason::wrong_world:
+      return "the host plays another randomizer seed: only games on the host's seed join";
+    case proto::RefuseReason::no_player_key:
+      return "public games need this game's player key, and it sent none: start the game again so it makes one, "
+             "then join again";
+    default: return std::string(refuse_reason_text(event.refuse_reason));
+  }
 }
 
 std::string refuse_line(const Event& event, bool on_linux) {
