@@ -15,6 +15,7 @@ target_sources(core PRIVATE
     "${_coop_hook}/coop_boss_shooter_table.cpp"
     "${_coop_hook}/coop_boss_down.cpp"
     "${_coop_hook}/coop_boss_fights.cpp"
+    "${_coop_hook}/coop_shield_shots.cpp"
     "${_coop_hook}/coop_boss_group.cpp"
     "${_coop_hook}/coop_boss_sisters_hold.cpp"
     "${_coop_hook}/coop_boss_rally.cpp"

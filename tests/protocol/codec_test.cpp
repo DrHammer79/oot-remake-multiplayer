@@ -144,6 +144,39 @@ TEST_CASE("fix-twinrova-0140: an older peer skips component 11 and keeps the res
   CHECK(back == Message{test::full_sample()});
 }
 
+TEST_CASE("twinrova-beam-both: a sample carries what the Mirror Shield shot, components 14 and 15 (no bump)") {
+  PlayerSample s = test::full_sample();
+  ShieldShots& shots = s.shield_shots.emplace();
+  shots.calls.seq = 2;
+  shots.calls.recent.resize(2);
+  shots.calls.recent[0].seq = 1;
+  shots.calls.recent[0].index = 3;
+  shots.calls.recent[1].seq = 2;
+  shots.calls.recent[1].kind = BossShooterKind::shoot;
+  shots.calls.recent[1].asked = 3;
+  shots.aim = std::array<float, 3>{1.0f, 2.0f, 3.0f};
+  BossShooterBody& body = s.shield_shot_bodies.emplace().recent.emplace_back();
+  body.seq = 1;
+  body.name = "Skl_Root";
+  Message back;
+  REQUIRE(decode(encoded_sample(s), back) == Error::none);
+  CHECK(back == Message{s});
+  s.shield_shots->aim.reset();
+  REQUIRE(decode(encoded_sample(s), back) == Error::none);
+  CHECK(back == Message{s});
+  // Cut short, or a call past the newest: refused.
+  Bytes b = encoded_sample(test::full_sample());
+  put_u16(b, 14);
+  put_u16(b, 2);
+  b.push_back(1);
+  b.push_back(2);
+  fix_length(b);
+  CHECK(decode(b, back) != Error::none);
+  s.shield_shots->calls.seq = 1;
+  Bytes none;
+  CHECK(encode(Message{s}, none) == Error::bad_value);
+}
+
 TEST_CASE("build-pvp-shield-block-p1: a sample carries the Link's guard, component 12 (no bump)") {
   PlayerSample s = test::full_sample();
   s.guard_state = kGuardStateGuarding | kGuardStateLockOn;
