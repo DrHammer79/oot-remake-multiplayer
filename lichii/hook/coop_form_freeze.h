@@ -136,7 +136,8 @@ private:
         if (until_ms_ != 0 && now_ms >= until_ms_) End(until_ms_, "its time");
     }
     void End(std::uint64_t at_ms, const char* why) {
-        ended_after_ms_ = at_ms - start_ms_;
+        // (Run's clock may be read just before a Hit on the other thread: never less than 0)
+        ended_after_ms_ = at_ms > start_ms_ ? at_ms - start_ms_ : 0;
         ended_ = why;
         until_ms_ = 0;
         free_ms_ = at_ms + kNoFreezeMs;

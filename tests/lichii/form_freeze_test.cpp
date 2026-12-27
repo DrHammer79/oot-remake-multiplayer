@@ -190,6 +190,17 @@ TEST_CASE("form freeze: the form's end, its death and the mode going off end it"
     CHECK(m.Get<std::uint32_t>(kCond + CoopStatus::kHealRequest) == 0);
 }
 
+TEST_CASE("form freeze: ended by a frame whose clock was read just before the hit, the log says 0 ms") {
+    Memory m;
+    Body(m, true, true);
+    FormFreeze f;
+    REQUIRE(f.Hit(true, kForm, 1010) == HitResult::started);
+    const auto out = f.Run(m, Formed(40, kForm, false), kAlive, 1000);
+    CHECK_FALSE(f.Held(1010));
+    REQUIRE(out.lines.size() == 1);
+    CHECK(out.lines[0] == "form freeze: over after 0 ms (the mode is off)");
+}
+
 TEST_CASE("form freeze: an enemy that takes no Frozen gets the game's stun, one that takes neither is held and flinches") {
     Memory m;
     Body(m, false, true);
