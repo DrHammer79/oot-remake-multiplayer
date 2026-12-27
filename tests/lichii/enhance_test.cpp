@@ -70,3 +70,27 @@ TEST_CASE("multiplayer fights: a lost connection keeps a fight's values and asks
     f.Answer({Kind::boss_room, 3, proto::EnhanceState::start, false, 1});   // (on never goes back to off)
     CHECK(f.Ask(boss, 1, true) == Fight{true, 4});
 }
+
+TEST_CASE("multiplayer fights: a load ends a hurt fight, so a retry in the same scene asks anew") {
+    Fights fights;
+    const Key key{Kind::enemy, 7};
+    fights.Scene(std::string("Temple"));
+    fights.Ask(key, 1, true);
+    fights.Hurt(key);
+    fights.Scene(std::string("Temple"));
+    CHECK(fights.size() == 1);
+    fights.TakeOut();
+
+    fights.Scene(std::nullopt);   // Try Again: no scene while it loads
+    fights.Scene(std::nullopt);
+    const auto ended = fights.TakeOut();
+    REQUIRE(ended.size() == 1);
+    CHECK(ended[0].state == coop::protocol::EnhanceState::over);
+
+    fights.Scene(std::string("Temple"));
+    CHECK_FALSE(fights.Ask(key, 2, true).on);
+    const auto again = fights.TakeOut();
+    REQUIRE(again.size() == 1);
+    CHECK(again[0].state == coop::protocol::EnhanceState::start);
+    CHECK(again[0].players == 2);
+}
