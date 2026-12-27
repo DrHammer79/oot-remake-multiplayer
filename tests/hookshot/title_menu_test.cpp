@@ -9,6 +9,8 @@
 #include <vector>
 #include <variant>
 
+#include "coop_match_host.h"
+#include "coop_start_env.h"
 #include "coop_steam_link.h"
 #include "coop_title_menu.h"
 #include "hos_coop_host.h"
@@ -269,6 +271,9 @@ TEST_CASE("title menu: Host and Join in plain words, nothing about ports or pass
     CHECK(PlainStatus(h).empty());
     h.invite_done = true;   // (none could be made: said, the row says "None")
     CHECK(PlainStatus(h)[0] == "No code could be made: your internet connection blocks it.");
+    h.code_shown = true;   // (A293: the Code row shows the relay's room or code: friends join with that one)
+    CHECK(PlainStatus(h).empty());
+    h.code_shown = false;
     h.invite_done = false;
     h.problem = HOS_COOP_PROBLEM_UPNP_REFUSED;   // (what no row says stays)
     CHECK(PlainStatus(h) == std::vector<std::string>{
@@ -378,6 +383,18 @@ void Run(SaveWait& a, std::uint64_t from, std::uint64_t to, const SaveWait::Inpu
     for (std::uint64_t ms = from; ms < to; ms += 100) a.Step(ms, in);
 }
 }  // namespace
+
+TEST_CASE("title menu: a guest back on the title waits for the host's save with its co-op rows open (A303)") {
+    SaveWait a;
+    a.Start(1000, "Saria", false);
+    CHECK(a.waiting());
+    CHECK_FALSE(a.active());   // (Leave stays in reach)
+    CHECK(a.Line() == "Getting Saria's save: don't load a save yet...");
+    a.Step(3000, Look(true, true));
+    CHECK(a.Line() == "Saria's save is in: load any save.");
+    a.Start(4000, "Saria");   // (a Join: the rows wait again)
+    CHECK(a.active());
+}
 
 TEST_CASE("title menu: after Join the title says what the host's save does, and presses nothing") {
     // Tick has nothing that presses: only rearm (the host's save offered again).
@@ -565,20 +582,64 @@ TEST_CASE("title menu: the host drops while the save is awaited: it stops waitin
     CHECK_FALSE(a.watching());
     CHECK(a.Line() == "Saria's game ended before the save came: Continue plays your own save, New Game starts a "
                       "new one.");
+    // our own Leave (A303): stopped before the session goes, so nobody's game "ended"
+    SaveWait left;
+    left.Start(0, "Saria", false);
+    Run(left, 100, 3000, Look(false, true));
+    left.Stop();
+    left.Step(3100, off);
+    CHECK_FALSE(left.watching());
+    CHECK(left.Line().empty());
     // late: the same
     SaveWait late;
     late.Start(0, "Saria");
     Run(late, 100, SaveWait::kWaitSaveMs + 2000, Look(false, true));
     late.Step(SaveWait::kWaitSaveMs + 3000, off);
     CHECK_FALSE(late.watching());
-    // once the save is in, a drop does not take the line away (the folder is already the host's)
+    // that line ends too once Link is in the game (it came back on every later title)
+    CHECK(a.told());
+    a.Step(5000, off);
+    CHECK_FALSE(a.Line().empty());
+    a.Step(6000, Look(false, false, false, true));
+    CHECK(a.Line().empty());
+    // once the save is in, the session's end takes the line away: the title is back on this game's own saves
     SaveWait in;
     in.Start(0, "Saria");
     in.Step(100, Look(true, true));
+    CHECK(in.Line() == "Saria's save is in: load any save.");
     SaveWait::Input gone = Look(true, true);
     gone.session_live = false;
     in.Step(200, gone);
-    CHECK(in.Line() == "Saria's save is in: load any save.");
+    CHECK(in.Line().empty());
+}
+
+TEST_CASE("title menu: no line about the host's save outlives the session or a change of host") {
+    SaveWait::Input off = Look(false, true);
+    off.session_live = false;
+    SaveWait none;   // the host has no save yet, then the session ends
+    none.Start(0, "Saria");
+    none.Step(100, Look(false, true));
+    none.NoSave();
+    none.Step(200, Look(false, true));
+    CHECK(none.Line() == "Saria has no save yet: New Game starts one, Continue plays your own.");
+    none.Step(300, off);
+    CHECK(none.Line().empty());
+    // the host left and this game hosts now: nothing comes from Saria any more, in any state
+    SaveWait::Input host = Look(false, true);
+    host.hosting = true;
+    SaveWait wait;
+    wait.Start(0, "Saria", false);
+    Run(wait, 100, 1000, Look(false, true));
+    wait.Step(1000, host);
+    CHECK_FALSE(wait.waiting());
+    CHECK(wait.Line().empty());
+    SaveWait gone;
+    gone.Start(0, "Saria", false);
+    gone.Step(100, Look(false, true));
+    gone.Step(200, off);
+    REQUIRE(gone.told());
+    gone.Step(300, host);
+    CHECK(gone.Line().empty());
 }
 
 TEST_CASE("Same network or VPN: the addresses a friend can use, and the line Join takes") {
@@ -802,6 +863,12 @@ TEST_CASE("title menu: aim with the left stick (design-n64-aim-stick-0152): off 
         }
     }
     CHECK(seen == 1);
+    CHECK_FALSE(IniGet(opt, "LICHII_COOP_DPAD").has_value());   // (the D-pad page: the same way)
+    REQUIRE(o.dpad.Set(CoopDpadSlots::kAdult, CoopDpadSlots::kWithL, CoopDpadSlots::kUp, CoopDpadSlots::Item("Bow")));
+    o.Write(c, opt);
+    CHECK(IniGet(opt, "LICHII_COOP_DPAD") == "adult.l+up:Bow");
+    CHECK(Options::Read("", opt).dpad == o.dpad);
+    CHECK(PlayerKey("LICHII_COOP_DPAD"));
     CHECK(Options::Read("", "LICHII_COOP_AIM_STICK=on\r\n").aim_stick[0] == Mode::kOn);
     // Several games sharing one kit: it goes with the controller, each game's own, never another game's.
     CHECK(PlayerKey("LICHII_COOP_AIM_STICK"));
@@ -1340,6 +1407,24 @@ TEST_CASE("title menu: damage_taken is 100 unless coop-options.ini says one of t
     o.damage_taken = 100;
     o.Write(coop, options);
     CHECK(Options::Read(coop, options).damage_taken == 100);   // (the line is commented out)
+}
+
+TEST_CASE("title menu: match_host_mods is on unless coop-options.ini turns it off, and the page's row writes it") {
+    CHECK(Options::Read("", "").match_host_mods);
+    CHECK_FALSE(Options::Read("", "match_host_mods = off\r\n").match_host_mods);
+    const Options base = Options::Read("", "");
+    Options o = base;
+    std::string coop, options = "color = red\r\n";
+    o.match_host_mods = false;
+    o.WriteChanges(base, coop, options);
+    CHECK(options.find("match_host_mods = off") != std::string::npos);
+    CHECK_FALSE(CoopMatchHost::OnIn(options));   // (as the match reads it)
+    const Options off = Options::Read(coop, options);
+    o = off;
+    o.match_host_mods = true;
+    o.WriteChanges(off, coop, options);
+    CHECK_FALSE(IniGet(options, "match_host_mods").has_value());   // (on, the default: no line)
+    CHECK(CoopMatchHost::OnIn(options));
 }
 
 TEST_CASE("title menu: auto_rejoin is off unless coop-options.ini turns it on, and the page's row writes it") {
@@ -2056,4 +2141,97 @@ TEST_CASE("title menu: Use Steam (steam-opt-in-0151): no line is not asked, the 
         CHECK(Options::Read(coop, options).steam == answer);
         CHECK(options.find("relay_room = forest") != std::string::npos);
     }
+}
+
+TEST_CASE("title menu: a launched switch the player changes and saves stops being the launcher's") {
+    const std::map<std::string, std::string> env{{"LICHII_COOP_VOICE", "off"}, {"LICHII_COOP_HUD", "0"}};
+    CoopStartEnv::Own own;
+    const auto launched = [&](const std::string& key) {
+        return own.Launched(key, [&](const std::string& name) -> CoopStartEnv::Value {
+            const auto it = env.find(name);
+            return it == env.end() ? CoopStartEnv::Value{} : CoopStartEnv::Value{it->second};
+        });
+    };
+    std::string coop, options;
+    const auto read = [&] {
+        return CoopTitleMenu::Options::Read(coop, CoopTitleMenu::WithLaunchSwitches(options, launched), false);
+    };
+    const auto shown = read();
+    CHECK_FALSE(shown.voice);
+    auto now = shown;
+    now.voice = true;
+    now.WriteChanges(shown, coop, options);
+    for (const auto& key : CoopTitleMenu::ChangedSwitches(shown, now)) own.Take(key);
+    CHECK(read().voice);
+    CHECK_FALSE(read().hud);   // untouched: the launcher's value still wins
+}
+
+TEST_CASE("title menu: a colour picked over a launcher's counts, also when it is the file's own or none") {
+    using CoopTitleMenu::ColourTaken;
+    CHECK(ColourTaken("blue", "blue", "red"));                         // the file's colour picked again
+    CHECK(ColourTaken(std::nullopt, std::nullopt, "red"));             // "by player number"
+    CHECK(ColourTaken("blue", "green", std::nullopt));                 // a change, no launcher
+    CHECK_FALSE(ColourTaken("red", "red", "red"));                     // another part of the look saved
+    CHECK_FALSE(ColourTaken("blue", "blue", std::nullopt));
+    CHECK_FALSE(ColourTaken(std::nullopt, std::nullopt, std::nullopt));
+}
+
+TEST_CASE("title menu: a launcher's switch at its default stays over the file's after a host, a second one and a restart") {
+    std::map<std::string, std::string> env{{"LICHII_COOP_CHEATS", "0"}, {"LICHII_COOP_NAME_TAGS", "1"}};
+    const auto get = [&](const std::string& name) -> CoopStartEnv::Value {
+        const auto it = env.find(name);
+        return it == env.end() ? CoopStartEnv::Value{} : CoopStartEnv::Value{it->second};
+    };
+    const auto set = [&](const std::string& name, const CoopStartEnv::Value& v) {
+        if (v && !v->empty()) env[name] = *v; else env.erase(name);
+    };
+    CoopStartEnv::Own own;
+    const std::string options = "LICHII_COOP_CHEATS=1\nLICHII_COOP_NAME_TAGS=0\nLICHII_COOP_HUD=0\n";
+    const auto read = [&](const std::string& file) {
+        return Options::Read("", CoopTitleMenu::WithLaunchSwitches(
+                                     file, [&](const std::string& key) { return own.Launched(key, get); }));
+    };
+    const auto host = [&](const Options& o) {   // (CoopFiles::SetCoopEnvironment)
+        for (const auto& [key, value] : o.Environment()) {
+            own.Note(key, env.count(key) != 0);
+            set(key, CoopStartEnv::Value{value});
+        }
+    };
+    for (int hosted = 0; hosted < 2; ++hosted) {
+        const Options o = read(options);
+        CHECK_FALSE(o.cheats);
+        CHECK(o.name_tags);
+        CHECK_FALSE(o.hud);   // (the file's own)
+        host(o);
+        CHECK(env.count("LICHII_COOP_CHEATS") == 0);   // (off is no variable: what lost it)
+    }
+    const auto before = env;
+    const auto handed = own.Without(get, set, [&] { return env; });
+    CHECK(handed == std::map<std::string, std::string>{{"LICHII_COOP_CHEATS", "0"}, {"LICHII_COOP_NAME_TAGS", "1"}});
+    CHECK(env == before);
+    own.Take("LICHII_COOP_NAME_TAGS");   // the player turned the tags off and saved: the file's 0 counts, also there
+    CHECK_FALSE(read(options).name_tags);
+    CHECK(own.Without(get, set, [&] { return env; }) == std::map<std::string, std::string>{{"LICHII_COOP_CHEATS", "0"}});
+    // No options file: the player's change counts for this run, on and back.
+    own.Keep("LICHII_COOP_CHEATS", "1");
+    CHECK(read("").cheats);
+    own.Keep("LICHII_COOP_CHEATS", "");
+    CHECK_FALSE(read("").cheats);
+}
+
+TEST_CASE("title menu: a switch set before the game started is what hosting from the menu keeps") {
+    const auto launched = [](const std::string& key) -> std::optional<std::string> {
+        if (key == "LICHII_COOP_CHEATS") return "1";
+        return std::nullopt;
+    };
+    const auto file = CoopTitleMenu::WithLaunchSwitches("LICHII_COOP_HUD=0\n", launched);
+    const auto o = CoopTitleMenu::Options::Read("", file, false);
+    CHECK(o.cheats);
+    CHECK_FALSE(o.hud);
+    bool cheats = false;
+    for (const auto& [key, value] : o.Environment()) {
+        if (key == "LICHII_COOP_CHEATS") cheats = value == "1";
+    }
+    CHECK(cheats);
+    CHECK_FALSE(CoopTitleMenu::Options::Read("", "", false).cheats);
 }

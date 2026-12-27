@@ -111,10 +111,10 @@ them on needs no new pack. Solo and in a session alike (nothing needs Host or Jo
 - **The forms button held in**: the forms menu (above). An armed press is kept from the game until let go. In a menu
   or an event the press is only the game's. The D-pad is never ours while the menu is closed, and in a form all four
   D-pad buttons do nothing (Navi, the ocarina, masks and boots would change or end what the hidden Link does).
-- **Beside a downed teammate** (down but not out): the revive button is **B**. Held in a form, the ring fills and the
+- **Beside a downed teammate** (down but not out): the revive button is **B**. Held in a form, the percent in the line of text goes up and the
   form stands still (no move, no attack; the camera, ZL and the pause buttons stay), as a nut's stun holds it; the log
   says `held still: reviving` once a hold. While the revive hold counts the forms button is not watched. With the
-  forms menu open there, B closes the menu and does not start the ring.
+  forms menu open there, B closes the menu and does not start the revive.
 - **The form** is made by the copy director (`SetForms`, key bit 59) as the game's own actor of the pack's
   `CoopForm_<Enemy>`, at Link's place; the director deletes it when the player is back to Link. From one form straight
   to another, Link stays hidden between the two.
@@ -178,6 +178,8 @@ them on needs no new pack. Solo and in a session alike (nothing needs Host or Jo
 
 ### Hearts
 
+- (A Heroes vs Villains possession carries none of this: its life is the enemy's,
+  [heroes-villains.md](heroes-villains.md).)
 - The form carries **the player's own hearts**: on its first frames it takes Link's life and max into its own Life
   (since 0.14.0). The game's hits, flinches and death run on the form. If Link's life cannot be read, the form keeps the
   enemy's own life.
@@ -203,6 +205,7 @@ Nothing waits for ground: from there the game's own judgment takes him, the same
 | A steep slope | He slides |
 
 - The forms menu (Link), or the hold itself where there is no menu to show.
+- Leaving the session does not end a form the player's own save has unlocked. One that was open only by the host's "All open" ends once the own save is read; a Heroes vs Villains form ends with the mode.
 - **A** at a door, a ladder or ivy, a crawlspace, a talk or an opening (a prompt alone never ends the form).
 - An event or a cutscene; a loading zone or any other scene change.
 - Link's life at 0, or Link downed; the form's own life running out.
@@ -479,7 +482,7 @@ run with the forms on, whether the gate is on or not.
   ours: that game sends KILL_CREDIT (forms-sync-342) and `CoopEnemyFormsUnlock::Credit` writes it here through the
   Int's queued set. With the count gate (Hookshot patch 0070, `coop_kill_gate.h`) each credit adds 1, and neither a
   copy's death here nor the owner game's own count of a kill credited away counts, so a credit is the only count of
-  that death; a boss or mini-boss the game keeps dead, and Dead Hand (`kSharedKills`, fought like one), is credited to
+  that death; a dungeon boss, a mini-boss the game keeps dead, and Dead Hand (`kSharedKills`, fought like one), is credited to
   every player in the scene, and no kill counts in the Boss Rush hall. Without the gate (the Lichii emulator, an older Hookshot) a credit writes 1 only while the counter is 0. That is the only save change of
   ours. Credits still waiting when the save leaves (title, load) are dropped.
   A credit lost with a link is not lost for good (fix-kill-credit-sent-once-0153, `coop_kill_owed.h`): the enemy's
@@ -488,7 +491,9 @@ run with the forms on, whether the gate is on or not.
   kept while that game runs and stays in the same session (a kill that can be made again: about 6 minutes with that
   player there and no answer, as for a split-screen player). With the forms off no kill is owed. Who gets a kill is as before: a player whose link was
   already gone (no place heard for 5 s) when a shared boss died was not in the scene and gets none.
-- With the forms off (Mods > Enemy forms, or `LICHII_COOP_ENEMY_FORMS=0`) nothing is read or written.
+- With the forms off (Mods > Enemy forms, or `LICHII_COOP_ENEMY_FORMS=0`) nothing is read or written, but for a shared
+  kill (`SharedKill`: every dungeon boss, a mini-boss the game keeps dead) another player's hit made: a counter still at 0 becomes 1, so the boss
+  is beaten in every save of the room (fix-seed-tracker-marks-0153). It goes once (no `KILL_OWED`) and unlocks nothing.
 - Owner kits, every form unlocked in the save itself: `tools/autotest/forms_unlock_saves.py ROOT [ROOT ...]` (games
   closed) raises each kind's counter in every `slot_NN/progress.sav` under ROOT to its kind's number (never lowers
   one; a second run changes nothing) after a copy to `ROOT/forms-unlock-backup/<time>/`. ROOT is a Longshot 4 kit

@@ -157,6 +157,13 @@ Bodies FitBodies(const std::vector<Body>& bodies);
 bool PatchPrepare(std::vector<std::uint8_t>& block, const Shot& shot);
 bool PatchShoot(std::vector<std::uint8_t>& block, const Shot& shot, std::int32_t local_index);
 
+// fix-rally-ball-origin-0152: a prepare's place (the tail's first 3 f32). The game wakes a bullet asleep at that place
+// when the prepare names no bone or socket (main+0x2eb50a8: the params' place for "", else the maker's), and takes no
+// place at all for a bullet that is awake (main+0x2eb5100: only actor states 6 and 3 get the wake request). So a node
+// that prepares a ball in flight (a boss's parry of a returned rally ball) leaves it 0 0 0: unset.
+bool PlaceUnset(const Shot& shot);
+void SetPlace(Shot& shot, const std::array<float, 3>& place);
+
 // A copy's record for each of the owner's: (key, the owner's index) -> ours, from the prepares we ran.
 class IndexMap {
 public:
@@ -168,6 +175,9 @@ public:
     // The other way: the owner's index of our record `local_index` of `key` (nothing: not the owner's).
     std::optional<std::int32_t> Owner(std::uint32_t key, std::int32_t local_index) const;
     void Clear();
+    void Add(const IndexMap& other);  // `other`'s records too, the newer ones
+    // A record prepared anew, by the owner's index or ours: what we knew of either is over.
+    void Forget(std::uint32_t key, std::int32_t owner_index, std::int32_t local_index);
     std::size_t Size() const { return map_.size(); }
 
 private:

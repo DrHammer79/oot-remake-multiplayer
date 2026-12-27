@@ -368,6 +368,14 @@ public:
         }
     }
 
+    // A friend's hit frees our Link of a ReDead's scream (coop_friend_frees.h): Wait at the next Frame, no round needed.
+    void Wake() {
+        if (!on_) {
+            wait_due_ = true;
+            end_verb_ = kWait;
+        }
+    }
+
     // The round's end, once (for the log line).
     std::optional<Ended> TakeEnded() { return std::exchange(ended_, std::nullopt); }
     // The first button verb skipped this round (for one log line).

@@ -21,7 +21,7 @@ namespace {
 
 constexpr std::uint64_t kMain = 0x80020000;
 constexpr std::uint64_t kBlock = 0x90000000, kManager = 0x91000000, kScreens = 0x92000000, kSwap = 0x93000000,
-                        kLayout = 0x94000000, kPart = 0x96000000, kTable = 0x97000000,
+                        kLayout = 0x94000000, kPick = 0x93800000, kPickLayout = 0x94800000, kPart = 0x96000000, kTable = 0x97000000,
                         kOpenFn = 0x804d6100, kCloseFn = 0x802f6990;
 
 std::uint64_t At(std::uint64_t off) { return kMain + off; }
@@ -45,7 +45,7 @@ struct FakeGame final : nui::Game {
         std::string text;   // the path or name string at x[0] / x[1] when the call reads one
     };
     std::vector<Made> calls;
-    bool has_list = true;   // the screen's layout has Pa_SlideListB_00 (the pack made CoopFormSwap_00)
+    bool has_own = true;   // kSwap's layout has our Pa_FormSlot_00 (the pack made CoopFormSwap_00)
     bool icon_fail = false;   // the picture object's ctor makes no texture holder
     std::uint64_t next_obj = 0x9a000000;
     std::string last_path;
@@ -79,13 +79,10 @@ struct FakeGame final : nui::Game {
         if (f == At(nui::addr::kMalloc)) {
             r = kBlock;
         } else if (f == At(fs::addr::kFindPane)) {
-            if (x[1] == At(fs::addr::kNamePa_SlideListB_00)) {
-                m.text = "Pa_SlideListB_00";
-                r = has_list ? PaneOf(m.text) : 0;
-            } else {
-                m.text = Text(x[1]);
-                r = PaneOf(m.text);
-            }
+            m.text = Text(x[1]);
+            // (the pick page: the same list part, none of our slots)
+            const bool own = m.text.rfind("Pa_FormSlot_", 0) == 0;
+            r = own && (x[0] == kPickLayout || !has_own) ? 0 : PaneOf(m.text);
         } else if (f == At(fs::addr::kPathFind)) {
             m.text = last_path = Text(x[0]);
             Put<std::uint64_t>(x[2], kPart);
@@ -95,6 +92,9 @@ struct FakeGame final : nui::Game {
         } else if (f == At(fs::addr::kTablePane)) {
             r = PaneOf(last_path);
             m.text = last_path;
+        } else if (f == At(CoopNativeIcon::addr::kAnimFind)) {
+            m.text = Text(x[1]);
+            r = PaneOf(m.text);
         } else if (f == At(CoopNativeIcon::addr::kNew)) {
             r = next_obj;
             next_obj += 0x100;
@@ -105,9 +105,9 @@ struct FakeGame final : nui::Game {
             Read(x[1], &p, sizeof p);
             m.text = Text(p);
         } else if (f == kOpenFn) {
-            Put<std::uint8_t>(kSwap + nui::addr::kScreenState, nui::addr::kStateOpen);
+            Put<std::uint8_t>(x[0] + nui::addr::kScreenState, nui::addr::kStateOpen);
         } else if (f == kCloseFn) {
-            Put<std::uint8_t>(kSwap + nui::addr::kScreenState, 0);
+            Put<std::uint8_t>(x[0] + nui::addr::kScreenState, 0);
         }
         calls.push_back(m);
         return r;
@@ -128,6 +128,16 @@ struct FakeGame final : nui::Game {
         return 0;
     }
     std::vector<std::array<std::uint64_t, 8>> wide;
+    std::map<std::uint64_t, float> alpha;   // each pane's own alpha as last set
+    std::optional<std::uint64_t> CallFloat(std::uint64_t f, std::uint64_t x0, float s0) override {
+        if (f == At(CoopNativeIcon::addr::kAnimStopAt)) {
+            stops[x0] = s0;
+            return 0;
+        }
+        CHECK(f == At(fs::addr::kPaneAlpha));
+        alpha[x0] = s0;
+        return 0;
+    }
     // fault 9: the UI screens' parent heap (coop_ui_heap.h), a frame heap with 'largest' bytes free
     static constexpr std::uint64_t kUiHeap = 0x70300000;
     std::uint64_t ui_manager = 0;   // (the slot is the screens' manager's GOT slot: an existing chain is followed)
@@ -152,6 +162,7 @@ struct FakeGame final : nui::Game {
     void NoUiHeap() {
         for (std::uint64_t i = 0; i < 8; ++i) mem.erase(ui_manager + CoopUiHeap::kMakerOffset + i);
     }
+    std::map<std::uint64_t, float> stops;   // animation -> the frame it was stopped at last
     std::uint64_t Main() const override { return kMain; }
     std::vector<std::string> Sets() const {
         std::vector<std::string> out;
@@ -188,6 +199,29 @@ struct FakeGame final : nui::Game {
         Put<std::uint32_t>(PaneOf(fs::kNamePath) + fs::addr::kPaneFlags, 2u << 22);   // (a text pane)
         PutUiHeap(8ull << 20);
         Put<std::uint64_t>(PaneOf(fs::kNamePath) + fs::addr::kPaneMsgAttrs, 0x1234);
+    }
+    // The Trial's pick page made (CoopRoguePick_00: the banner's class, the same game layout), before ours in the table.
+    void MakePick() {
+        Put<std::uint32_t>(kManager + nui::addr::kUiCount, 2);
+        Put<std::uint64_t>(kScreens, kPick);
+        Put<std::uint64_t>(kScreens + 8, kSwap);
+        Put<std::uint64_t>(kPick, At(nui::addr::kInfoVtable));
+        Put<std::uint64_t>(kPick + nui::addr::kScreenLayout, kPickLayout);
+        Put<std::uint8_t>(kPick + nui::addr::kScreenState, 0);
+        Put<std::int8_t>(kPick + nui::addr::kScreenRequest, 0);
+    }
+    void UnloadPick() {
+        Put<std::uint32_t>(kManager + nui::addr::kUiCount, 1);
+        Put<std::uint64_t>(kScreens, kSwap);
+    }
+    // Every open and close went to our screen, and nothing was looked up in the pick page but our own pane's name.
+    bool PickUntouched() const {
+        for (const auto& c : calls) {
+            if ((c.function == kOpenFn || c.function == kCloseFn) && c.x[0] != kSwap) return false;
+            if (c.function == At(fs::addr::kPathFind) && c.x[1] == kPickLayout) return false;
+            if (c.function == At(fs::addr::kFindPane) && c.x[0] == kPickLayout && c.text != fs::kOwnPane) return false;
+        }
+        return true;
     }
     std::string LastName() {
         const auto sets = To(At(fs::addr::kPaneSetMsg));
@@ -263,7 +297,7 @@ TEST_CASE("P-MENU swap screen: opens on the strip, its slots, name and arrows se
 TEST_CASE("P-MENU swap screen: a pack without CoopFormSwap_00 opens nothing and writes no pane") {
     FakeGame g;
     g.Setup();
-    g.has_list = false;   // (only the banner and the chat window: no layout with Pa_SlideListB_00)
+    g.has_own = false;   // (no layout with Pa_FormSlot_00)
     fs::Screen s;
     s.Step(g, View(0, {"Link", "Stalchild"}));
     CHECK(g.To(kOpenFn).empty());
@@ -278,6 +312,55 @@ TEST_CASE("P-MENU swap screen: a pack without CoopFormSwap_00 opens nothing and 
     const auto lines = s.TakeLines();
     REQUIRE(lines.size() == 1);
     CHECK(lines[0].find("not found") != std::string::npos);
+}
+
+TEST_CASE("fix-trial-swap-opens-picks-0152: the strip opens its own screen, never the Trial's pick page") {
+    FakeGame g;
+    g.Setup();
+    g.MakePick();   // (a run: the page is made and shut, no pick open)
+    fs::Screen s;
+    s.Publish(g, 0);
+    CHECK(s.can_show());
+    s.Step(g, View(1, {"Link", "Stalchild"}));
+    REQUIRE(g.To(kOpenFn).size() == 1);
+    CHECK(g.To(kOpenFn)[0].x[0] == kSwap);
+    CHECK(g.LastName() == "Stalchild");
+    s.Step(g, std::nullopt);
+    REQUIRE(g.To(kCloseFn).size() == 1);
+    CHECK(g.To(kCloseFn)[0].x[0] == kSwap);
+    CHECK(g.PickUntouched());
+}
+
+TEST_CASE("fix-trial-swap-opens-picks-0152: the page made or gone under an open strip changes nothing for it") {
+    FakeGame g;
+    g.Setup();
+    fs::Screen s;
+    s.Step(g, View(0, {"Link", "Stalchild"}));   // (outside a run)
+    g.MakePick();                                // (the run's page comes)
+    s.Step(g, View(1, {"Link", "Stalchild"}));
+    CHECK(g.LastName() == "Stalchild");
+    s.Step(g, std::nullopt);
+    s.Step(g, View(1, {"Link", "Stalchild"}));   // (again in the run)
+    g.UnloadPick();                              // (the run ends)
+    s.Step(g, std::nullopt);
+    s.Step(g, View(0, {"Link", "Stalchild"}));   // (after the run)
+    CHECK(g.LastName() == "Link");
+    CHECK(g.To(kOpenFn).size() == 3);
+    CHECK(g.To(kCloseFn).size() == 2);
+    CHECK(g.PickUntouched());
+}
+
+TEST_CASE("fix-trial-swap-opens-picks-0152: a pack with the pick page and no swap screen opens nothing") {
+    FakeGame g;
+    g.Setup();
+    g.MakePick();
+    g.has_own = false;
+    fs::Screen s;
+    s.Publish(g, 0);
+    CHECK_FALSE(s.can_show());   // (the strip's line stays on the banner)
+    s.Step(g, View(0, {"Link", "Stalchild"}));
+    CHECK(g.To(kOpenFn).empty());
+    CHECK(g.To(At(fs::addr::kPaneSetMsg)).empty());
 }
 
 TEST_CASE("P-MENU swap screen: what a view shows") {
@@ -303,6 +386,11 @@ TEST_CASE("fix-form-swap-screen-0144: each enemy slot shows its picture, set thr
     // one object per slot, made on the slot's picture part as the game's part make makes it
     REQUIRE(g.wide.size() == eui::kSwapSlots);
     for (const auto& c : g.To(At(CoopNativeIcon::addr::kCtor))) CHECK(c.text == "P_ReplaceIcon_00");
+    int hidden = 0;   // (fix-trial-images-0152: each slot's pictureless shadow pane, a black box, hidden)
+    for (const auto& c : g.To(At(fs::addr::kSetVisible))) {
+        if (c.x[0] == PaneOf("P_ReplaceIconSh_00")) hidden += c.x[1] == 0 ? 1 : 1000;
+    }
+    CHECK(hidden == static_cast<int>(eui::kSwapSlots));
     CHECK(g.wide[0][1] == kPart);
     CHECK(g.wide[0][3] == FakeGame::kUiHeap);   // (fault 9c: the name buffer and holder from the UI heap, never 0)
     CHECK(g.wide[0][5] == 0x40);
@@ -355,6 +443,34 @@ TEST_CASE("fix-form-swap-screen-0144: each enemy slot shows its picture, set thr
     CHECK(g.To(At(CoopNativeIcon::addr::kCtor)).size() == eui::kSwapSlots);
 }
 
+TEST_CASE("forms-solo-0153: a kind not unlocked is dimmed, Select is offered on a kind to take only, no picture shadow") {
+    FakeGame g;
+    g.Setup();
+    fs::Screen s;
+    eui::SwapView v = Forms(1);   // (slots 2 Link, 3 Stalchild, 4 Moblin)
+    v.locked = {false, false, true};
+    s.Step(g, v, 100);
+    const auto alpha = [&](std::size_t i) { return g.alpha[PaneOf(fs::SlotPanePath(i, fs::kSlotPicture))]; };
+    CHECK(alpha(2) == 1.0f);
+    CHECK(alpha(3) == 1.0f);
+    CHECK(alpha(4) == fs::kLockedAlpha);
+    CHECK(g.Visible(fs::kSelectGuide) == true);
+    // The picture's shadow pane is wider than a slot and gets no texture from us: a dark box over its neighbours.
+    for (std::size_t i = 0; i < eui::kSwapSlots; ++i) {
+        CHECK(g.Visible(fs::SlotPanePath(i, fs::kSlotPictureShadow)) == false);
+    }
+    v = Forms(2);   // (slots 1 Link, 2 Stalchild, 3 Moblin)
+    v.locked = {false, false, true};
+    s.Step(g, v, 200);
+    CHECK(alpha(3) == fs::kLockedAlpha);
+    CHECK(alpha(4) == 1.0f);
+    CHECK(g.Visible(fs::kSelectGuide) == false);
+    v.locked.clear();   // (none said: every kind can be taken)
+    s.Step(g, v, 300);
+    CHECK(alpha(3) == 1.0f);
+    CHECK(g.Visible(fs::kSelectGuide) == true);
+}
+
 TEST_CASE("build-forms-link-slot-picture-0145: Link's slot shows his tunic's icon, counted in the pictures line") {
     FakeGame g;
     g.Setup();
@@ -367,6 +483,16 @@ TEST_CASE("build-forms-link-slot-picture-0145: Link's slot shows his tunic's ico
     CHECK(g.Visible(fs::SlotPanePath(4, fs::kSlotPicture)) == true);
     CHECK(g.Visible(fs::SlotPanePath(5, fs::kSlotPicture)) == true);
     CHECK(Has(s.TakeLines(), "pictures: 3 set, first Obj_Armor_Child_Normal"));
+    // (fix-trial-images-0152: each picture sized to its box; a move sizes the slots that changed)
+    const auto at = [&](std::size_t i) { return g.stops[PaneOf(fs::SlotPath(i) + "/ItemPattern")]; };
+    CHECK(at(3) == 4.0f);
+    CHECK(at(4) == 28.0f);
+    CHECK(at(5) == 28.0f);
+    eui::SwapView moved = Forms(1);
+    moved.actors[0] = "Obj_Armor_Child_Normal";
+    s.Step(g, moved, 600);
+    CHECK(at(2) == 4.0f);
+    CHECK(at(3) == 28.0f);
     const auto shown = fs::ShownFor(v);
     CHECK(shown.pictures[3] == "Obj_Armor_Child_Normal");
     CHECK(shown.pictures[4] == "CoopForm_Stalchild");
@@ -425,4 +551,23 @@ TEST_CASE("fix-form-swap-screen-0144: CanShow (the banner's strip line off) whil
     s.Step(g, Forms(0));
     s.Publish(g, 20);
     CHECK(s.can_show());
+}
+
+TEST_CASE("chat-row-stuck: the strip gone during a load, the swap screen is shut after it") {
+    for (const bool seen_down : {false, true}) {   // (the strip goes in the load's first step, or later in it)
+        CAPTURE(seen_down);
+        FakeGame g;
+        g.Setup();
+        fs::Screen s;
+        s.Step(g, Forms(0));
+        nui::SetSceneLoading(true);
+        if (seen_down) s.Step(g, Forms(0));
+        s.Step(g, std::nullopt);
+        nui::SetSceneLoading(false);
+        nui::SetRunningScreens(std::vector<std::uint64_t>{}, true);
+        s.Step(g, std::nullopt);
+        std::uint8_t state = 9;
+        g.Read(kSwap + nui::addr::kScreenState, &state, 1);
+        CHECK(state == 0);
+    }
 }

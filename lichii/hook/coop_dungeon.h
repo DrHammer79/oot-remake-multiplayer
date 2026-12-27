@@ -77,11 +77,11 @@ struct LockDoorFlag {
     bool boss;           // a boss door (its lock wants the boss key, spends no small key)
 };
 
-// Shared as the named flags are (Merge).
+// Shared as the named flags are (Merge), but for Ganondorf's (IsOwnLock).
 std::span<const LockDoorFlag> LockDoorFlags();
 
 // A Song of Time sign's saved Bool (sot-blocks, sync-coverage "Song of Time blocks"): one per
-// Obj_SongOfTimeSign_A_01 placement with isSaveGameData, named
+// Obj_SongOfTimeSign_A_01 placement, named
 // "IsSongOfTimeSymbolChangeState.<the sign placement's Hash, decimal>", a member of the GameDataList struct
 // IsSongOfTimeSymbolChangeState (13 members, one per sign in the game). The sign's AI
 // (AI/Obj_SongOfTimeSign_A_01.root) reads it for its state and, when Link plays the Song of Time at it, writes
@@ -142,6 +142,10 @@ std::span<const LockDoor> LockDoors();
 // The lock placement's entry, or nullptr when `lock` is no dungeon lock.
 const LockDoor* LockDoorOf(std::uint64_t lock);
 
+// Ganondorf's chain lock: each player opens their own (kNotShared in the .cpp says why). Its Bool, its break and its
+// animations are not shared; the boss key is.
+bool IsOwnLock(std::uint64_t lock);
+
 // The locks of the door whose Bool is `flag` (empty when it is none).
 std::span<const LockDoor> LocksOfDoorFlag(std::uint32_t flag);
 
@@ -152,7 +156,8 @@ std::span<const LockDoor> LocksOfDoorFlag(std::uint32_t flag);
 // flags are held while our Link is in that dungeon and written when we are
 // out of it or loading (the room then loads with them). Meanwhile our own
 // switch still plays the event. Also the Forest Temple corridor's state
-// flags (its twist must never turn under a player). Returns the dungeon
+// flags (its twist must never turn under a player; its turn flags wait less:
+// coop_hallway.h TurnWaits, asked first in coop_hook.cpp). Returns the dungeon
 // scene the flag belongs to ("" for a gimmick event of no one dungeon: held
 // in any dungeon), or nothing for a flag that is not held.
 std::optional<std::string_view> HeldIn(std::uint32_t hash);

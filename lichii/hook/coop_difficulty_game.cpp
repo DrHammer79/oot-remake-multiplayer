@@ -20,6 +20,7 @@
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "coop_every.h"
+#include "coop_hv_side.h"
 #include "coop_hv_side_game.h"
 #include "coop_ngplus.h"
 #include "coop_rogue_run.h"
@@ -247,9 +248,9 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     g.state.set_by = m->set_by;
     g.now.store(PackValues(m->values));
     g.told.store(true);
-    const std::size_t players = CoopHvSideGame::Heroes(client.players().size());  // (this client included)
+    const std::size_t players = CoopHvSideGame::Heroes(CoopHvSide::Numbers(client.players()));  // (this client included)
     if (changed) {
-        g.Line("Difficulty: " + Describe(g.state.choice, m->values, players));
+        for (auto& notice : Notices(g.state.choice, m->values, players)) g.Line(std::move(notice));
     }
     LOG_INFO(Core, "coop: difficulty: {} (set by {})", Describe(g.state.choice, m->values, players), m->set_by);
 }
@@ -353,6 +354,7 @@ bool OnChat(std::string_view text, coop::host::Session& session) {
     }
     std::string line;
     std::optional<Choice> change;
+    std::vector<std::string> shown;
     session.with_client([&](coop::net::Client& client) {
         if (client.state() != coop::net::State::connected) {
             line = "difficulty: not connected";
@@ -365,8 +367,8 @@ bool OnChat(std::string_view text, coop::host::Session& session) {
         }
         switch (command->kind) {
         case Command::Kind::show:
-            // (the same line as a change's, so the chat's languages have it: coop_i18n.cpp's shapes)
-            line = "Difficulty: " + Describe(now.choice, now.values, CoopHvSideGame::Heroes(client.players().size()));
+            // (the same lines as a change's, so the chat's languages have them: coop_i18n.cpp's shapes)
+            shown = Notices(now.choice, now.values, CoopHvSideGame::Heroes(CoopHvSide::Numbers(client.players())));
             return;
         case Command::Kind::bad:
             line = "difficulty: /difficulty auto, easy, normal or hard, /difficulty scale on or off, or /difficulty "
@@ -385,10 +387,11 @@ bool OnChat(std::string_view text, coop::host::Session& session) {
         line = "difficulty: only the host can change it";
     }
     // (a change: the server's answer, DIFFICULTY to everyone, puts its line in the chat: OnEvent)
-    if (!line.empty()) {
+    if (!line.empty()) shown.push_back(std::move(line));
+    if (!shown.empty()) {
         Glue& g = TheGlue();
         std::lock_guard lock(g.mutex);
-        g.Line(std::move(line));
+        for (auto& notice : shown) g.Line(std::move(notice));
     }
     return true;
 }

@@ -72,6 +72,12 @@ struct SpotRules {
     float centre_x = 0.0f;
     float centre_z = 0.0f;
     float r_m = 0.0f;
+    // fix-trial-spawns-powers-0152. each_player: one game makes the whole wave for a party in one room: a spot is the
+    // standing player's it is nearest to, and the player with the fewest enemies nearest to them gets the next one (the
+    // cone rule alone kept every spot in front of the maker's Link, a teammate's whole side of the room, for last).
+    // buried: the kind waits under the ground (KindRow::buried): the nearest spot of each rung, no cone (nothing shows).
+    bool each_player = false;
+    bool buried = false;
 };
 // Why the last rung tried took no candidate (each counted once, by its first refusal); 'holders' the indices into
 // "apart" that held a candidate.
@@ -103,9 +109,13 @@ struct RogueFieldExit {
 std::vector<RogueFieldExit> FieldExits();
 
 // P0 step 2: where our Link stood on the floor in this scene (fed the game's grounded place, coop_objects.cpp), one
-// point each kLearnEveryM from the newest, the newest kLearnedMost kept; another scene forgets them.
+// point each kLearnEveryM (a place learned before is only the newest again), the newest kLearnedMost kept; another scene forgets them.
 class Spots {
 public:
+    // Each walk, before the points are read: another scene's are forgotten, also while nothing is learned yet.
+    void Scene(std::string_view scene);
+    // (Learn, Watch: only while our Link stands in 'scene', CoopTeleport::LinkHome: a load names the new scene while
+    // the old one still stands.)
     void Learn(std::string_view scene, const Point& grounded);
     // The arena table's markers (none in P0) then the learned points.
     std::vector<Marker> Candidates(std::span<const Marker> table = {}) const;
@@ -128,7 +138,6 @@ private:
         std::uint64_t steady_ms = 0;  // its height held since
         std::uint64_t seen_ms = 0;
     };
-    void Scene(std::string_view scene);
     std::string scene_;
     std::deque<Point> learned_;
     std::map<std::uint64_t, Track> tracks_;

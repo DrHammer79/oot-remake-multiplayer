@@ -169,7 +169,7 @@ class RealPage(unittest.TestCase):
         names) and fragments of a note. A new one is a page change to look at: it is listed here, then added or fixed."""
         names = sorted({g for _, g in sr.unprefixed(self.rows)})
         sys.stderr.write("\nunprefixed tokens in sync-coverage.md: %s\n" % ", ".join(names))
-        self.assertEqual(names, ["*ElevatorLift*", "*InteractiveSpiderWebParts*", "FallingFloor_A_03",
+        self.assertEqual(names, ["*ElevatorLift*", "*InteractiveSpiderWebParts*", "CoopFx_FireRing", "CoopFx_IceRing", "FallingFloor_A_03",
                                  "FallingLadder_A_01", "HammerDropFloor", "HammerDropPillar", "HammerStair",
                                  "Land_kokiri_Plant_*", "WallCrack", "WaterTemple_Room00_WaterLevel", "_Cleared"])
 

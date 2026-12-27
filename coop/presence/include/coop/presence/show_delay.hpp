@@ -42,6 +42,14 @@
 
 namespace coop::presence {
 
+// design-sync-all-0152 S1 (one delay per player): what the other things of a player that are drawn now need, on top of
+// what its own samples say. The game tells Presence each frame (Presence::need); all 0: nothing of theirs is drawn.
+struct DelayNeed {
+  std::uint64_t want_us = 0;   // its enemies' copies, as measured (0: not known, they need what its body needs)
+  std::uint64_t extra_us = 0;  // on top of that: the copies were drawn past their newest sample too often
+  std::uint64_t step_us = 0;   // the widest send step of a slower stream of its (things it moves)
+};
+
 class ShowDelay {
  public:
   static constexpr std::size_t kAges = 32;           // about 1.5 s of samples at 20 a second
@@ -50,6 +58,11 @@ class ShowDelay {
   static constexpr std::uint64_t kMaxUs = 600'000;
   static constexpr double kRise = 0.5;
   static constexpr double kFall = 0.05;
+  // S1: everything of the player moves with it, so near its aim it shrinks 5 ms a second; far over it (a stall or a
+  // spike is over) a quarter of the rest a second, at most kFall, or one bad second would keep the player late for 40.
+  static constexpr double kFallOne = 0.005;
+  static constexpr double kFallShare = 0.25;
+  static constexpr std::uint64_t kClockStepUs = 250'000;  // S1: further back than this the clock was set anew
   static constexpr std::uint64_t kPoseMarginUs = 20'000;  // a frame at 50+ fps; the gap is measured
   static constexpr std::uint64_t kMaxPoseGapUs = 250'000;  // a longer gap is a pause, not the stream's rate
   // Only a bone that really moves sets the gap: a step over these a second (CoopPose's kRampRad, kRampUnit). A slower
@@ -89,8 +102,16 @@ class ShowDelay {
     pose_seen_us_ = now_us;
   }
 
-  // The delay to draw with at `now_us` (server time), at least `floor_us`.
-  std::uint64_t step(std::uint64_t now_us, std::uint64_t floor_us) {
+  // S1: see DelayNeed; kept until told again.
+  void need(const DelayNeed& need) { need_ = need; }
+
+  // The delay to draw with at `now_us` (server time), at least `floor_us`. `one` (S1): everything of the player is
+  // drawn with it, so it shrinks slower (kFallOne, kFallShare), and a caller a moment behind the last one only reads it (stepping from
+  // that caller's time again would count the time between the two twice).
+  std::uint64_t step(std::uint64_t now_us, std::uint64_t floor_us, bool one = false) {
+    if (one && current_us_ != 0 && now_us < last_us_ && last_us_ - now_us <= kClockStepUs) {
+      return current_us_ = (std::max)(current_us_, floor_us);
+    }
     const std::uint64_t aim = target(floor_us);
     if (current_us_ == 0 || last_us_ == 0 || now_us < last_us_) {
       current_us_ = (std::max)(current_us_, floor_us);
@@ -99,7 +120,9 @@ class ShowDelay {
       if (aim > current_us_) {
         current_us_ += (std::min)(aim - current_us_, static_cast<std::uint64_t>(dt * kRise));
       } else {
-        current_us_ -= (std::min)(current_us_ - aim, static_cast<std::uint64_t>(dt * kFall));
+        const std::uint64_t over = current_us_ - aim;
+        const double fall = one ? std::clamp(static_cast<double>(over) / 1e6 * kFallShare, kFallOne, kFall) : kFall;
+        current_us_ -= (std::min)(over, static_cast<std::uint64_t>(dt * fall));
       }
     }
     current_us_ = (std::max)(current_us_, floor_us);
@@ -109,11 +132,19 @@ class ShowDelay {
 
   // Where step() is heading: the samples' 90th percentile age plus kMarginUs, or the poses'
   // 90th percentile age plus their 90th percentile gap plus kPoseMarginUs when that is later.
+  // S1: or what the player's other things need (DelayNeed), when that is later still.
   std::uint64_t target(std::uint64_t floor_us) const {
     std::uint64_t aim = 0;
     if (count_ >= kFewest) aim = Nth(ages_, count_, 9, 10) + kMarginUs;
     if (pose_count_ >= kFewest && gap_count_ >= kFewest) {
       aim = (std::max)(aim, Nth(pose_ages_, pose_count_, 9, 10) + Nth(pose_gaps_, gap_count_, 9, 10) + kPoseMarginUs);
+    }
+    if (need_.step_us != 0 && count_ >= kFewest) {
+      aim = (std::max)(aim, Nth(ages_, count_, 9, 10) + need_.step_us + kPoseMarginUs);
+    }
+    if (need_.want_us != 0 || need_.extra_us != 0) {
+      const std::uint64_t base = need_.want_us != 0 ? need_.want_us : (std::max)(aim, floor_us);
+      aim = (std::max)(aim, base + need_.extra_us);
     }
     if (aim == 0) return floor_us;
     return std::clamp(aim, floor_us, (std::max)(floor_us, kMaxUs));
@@ -144,6 +175,7 @@ class ShowDelay {
   std::uint64_t pose_seen_us_ = 0;  // when the last pose came
   std::uint64_t current_us_ = 0;
   std::uint64_t last_us_ = 0;
+  DelayNeed need_{};
 };
 
 // interactions-smooth P6 (design 6, Phase 6): the floor under every

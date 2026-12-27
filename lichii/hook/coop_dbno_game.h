@@ -32,9 +32,11 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client);
 // "/dbno ..." typed in the chat: answered here (true), else false.
 bool OnChat(std::string_view text, coop::host::Session& session);
 
-// Once a frame, after the objects walk (our Link's life) and the puppets.
+// Once a frame, after the objects walk (our Link's life) and the puppets. `session_over`: Input::session_over.
 void Frame(const std::optional<std::string>& scene, const std::optional<coop::host::PlayerReading>& reading,
-           coop::host::Session* session, std::uint64_t server_now_us);
+           coop::host::Session* session, std::uint64_t server_now_us, bool session_over = false);
+// Nothing of the rules is left on our Link (CoopDbno::Settled above, no event shield either). The frame's thread.
+bool SettledNow();
 
 // Chat notices since the last call.
 std::vector<std::string> TakeLines();
@@ -75,7 +77,8 @@ std::optional<std::int32_t> TakeLifeWrite();
 // The game's input thread, each poll: what the game gets from the pad. fix-menu-while-down-0144: `menu` (a game menu
 // is up, CoopPauseTab::GameMenuUp): downed or spectating, the read goes to the game whole (DownOrWatchPad) and the rules
 // take no A / B / stick from it (MenuPress). fix-revive-b-in-menu-0153: up beside a downed teammate, B under it is the
-// menu's too, no revive (UpPad, MenuPress).
+// menu's too, no revive (UpPad, MenuPress). fix-down-menu-held-press-0152: downed or spectating, an A or B held from
+// before the menu or page came up reaches it only once let go and pressed again (UpPad::StepDown).
 // owner-trial-pick-while-downed-0152: `page` (a run's pick or result card is open): downed or spectating as a game menu;
 // up, a B pressed under it is the page's, no revive (PagePress).
 Pad OnPad(const Pad& in, bool menu = false, bool page = false);
@@ -84,15 +87,15 @@ Pad OnPad(const Pad& in, bool menu = false, bool page = false);
 
 struct View {
     enum class Kind : std::uint8_t {
-        downed,    // we are down: the bleed-out clock, the ring while revived
-        reviving,  // we stand beside a downed teammate: hold A, the ring
+        downed,    // we are down: the bleed-out clock, the percent while revived
+        reviving,  // we stand beside a downed teammate: hold B, the percent
         spectating,  // not revived in time: we watch `name` (A: the next one)
     };
     Kind kind = Kind::downed;
     std::string name;          // downed: who revives us ("" nobody); reviving, spectating: whom
     std::uint64_t left_us = 0; // the bleed-out time left (theirs, when reviving)
-    float progress = 0.0f;     // 0 to 1; the ring
-    bool holding = false;      // reviving: A is held
+    float progress = 0.0f;     // 0 to 1; the percent in the line
+    bool holding = false;      // reviving: B is held
     bool elsewhere = false;    // spectating: the one watched is where our camera cannot follow (another scene or room)
     bool can_give_up = false;  // downed (row 330): a teammate is up and nobody revives us: holding A gives up
     float give_up = 0.0f;      // downed: how far that hold is, 0 to 1
@@ -112,6 +115,9 @@ State OurState();
 // Any thread: the same with no session too: our Link's own state in a run solo or with split-screen seats (no player
 // number there, so OurState says up).
 State OurLinkState();
+// Any thread: our Link's life now is not his own hearts: he is down, or a raise (a revive, a turn to Villain) is asked
+// and has not landed. The state is up a frame or more before the life is.
+bool OurLifeOwed();
 
 // --- Spectating ---
 
@@ -160,7 +166,7 @@ struct SeatsFrameIn {
     std::span<const Fallen> remote_fallen;   // design S3 (3): the session's downed players a seat may revive
     bool tell_again = false;             // design S3: a newcomer: each Seat tells its state again
 };
-// design S2: one seat as player 1's screen names it and shows its down (the reviving ring).
+// design S2: one seat as player 1's screen names it and shows its down (the revive's percent).
 struct SeatShown {
     std::uint8_t number = 0;     // its RosterNumber
     std::string name;            // "Player <n>" unless the menu named it

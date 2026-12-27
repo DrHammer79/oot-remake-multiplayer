@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <array>
 
+#include "coop/protocol/messages/objects.hpp"
+
 namespace coop::protocol::spawn_guard {
 
 namespace {
@@ -107,9 +109,10 @@ Kind KindOf(std::string_view actor, bool by_slot) {
   return Kind::enemy;
 }
 
-bool ReachJudged(Kind kind, std::string_view actor) {
+bool ReachJudged(Kind kind, std::string_view actor, std::uint8_t flags) {
   if (kind == Kind::trial_boss) return true;
   if (kind != Kind::shot) return false;  // (an enemy: where its spawner or maker is; refused: refused anyway)
+  if (actor == "FaroreWindWarpPoint" && (flags & (object_spawn::settled | object_spawn::arrived)) != 0) return false;
   return In(kPlayerShots, actor) || actor.starts_with("Obj_BombFlower_A_0") || actor.starts_with("Obj_BombFlower_Fruit");
 }
 
@@ -120,7 +123,12 @@ Limits LimitsFor(Kind kind, bool trial) {
     case Kind::enemy:
       // Normal play: a roller's night horde (CoopDifficulty::Horde::kMostAlive 18) and a scene's run-time spawns.
       // A Trial run: its waves (field arena caps, two /rogue make lines of 24).
-      return trial ? Limits{64, 32, 125'000} : Limits{24, 16, 500'000};
+      // fix-stalchild-spawn-rate-0152: one rate for both. Hyrule Field's own night spawner makes Stalchildren around a
+      // Link on the move and takes them away again (half within 1.5 s), each a new made enemy: up to 19 in 1 s, 53 in
+      // 5 s, 91 in 10 s, 174 in 30 s and 261 in 60 s from one game (player logs from before the guard). 16 at once then
+      // two a second refused a third of them, and a refused one is never sent again (unseen by the others). What a
+      // lying game can make in another game stays bounded by the live cap.
+      return {trial ? std::size_t{64} : std::size_t{24}, 32, 125'000};
     case Kind::trial_boss:
       // design-rogue-bosses B0: only in a Trial run, two alive at once per maker (a pair), then one each 30 s.
       return trial ? Limits{2, 2, 30'000'000} : Limits{};

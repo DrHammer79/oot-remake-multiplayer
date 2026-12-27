@@ -237,6 +237,31 @@ TEST_CASE("live events: the requester makes the node's calls in order, with the 
     CHECK(call->function == kMain + addr::kArgBuild);
 }
 
+TEST_CASE("A402: our own ask of a story scene that the game does not take is not left allowed for a spirit") {
+    auto& spirit = CoopLiveEvents::TheSpiritStory();
+    const std::string scene = "Dm_Kokiri_0150";
+    spirit.Set(false);
+    spirit.Set(true);
+    Mem m;
+    m.Put64(kMain + addr::kManagerPtr, kHolder);
+    m.Put64(kHolder, kManager);
+    CoopLiveEvents::Requester r;
+    r.Want(scene);
+    bool asked = false;
+    for (auto call = r.Step(m, false, 0, kMain); call;) {
+        std::uint64_t result = Run(m, *call);
+        if (call->function == kMain + addr::kRequest) {
+            asked = true;
+            CHECK_FALSE(spirit.Refuses(scene));  // ours passes
+            result = 0;                          // and the game does not take it
+        }
+        call = r.Step(m, true, result, kMain);
+    }
+    CHECK(asked);
+    CHECK(spirit.Refuses(scene));  // so the next ask is the spirit's own
+    spirit.Set(false);
+}
+
 TEST_CASE("live events: no manager or no malloc asks nothing and frees what was built") {
     Mem m;  // no event manager in memory
     CoopLiveEvents::Requester r;
@@ -894,6 +919,48 @@ struct ActorList {
 };
 } // namespace
 
+TEST_CASE("carried-warp-269: a room asker's refused event is asked again through its own performer, or not at all") {
+    for (const char* const kind : {"EventRequestActor", "EventProxyRequestActor"}) {
+        Mem m;
+        m.Put64(kMain + addr::kManagerPtr, kHolder);
+        m.Put64(kHolder, kManager);
+        ActorList list(m);
+        constexpr std::uint64_t kAsker = 0x9800000000, kParts = 0x9840000000, kPerformer = 0x9850000000;
+        list.Add(kAsker, kind, {1.5f, 95.5f, -73.5f});
+        PutStarter(m, kAsker);
+        m.Put64(kAsker + CoopPuppet::addr::kActorParts, kParts);
+        m.Put64(kParts + addr::kPerformerSlot, kPerformer);
+        m.Put64(kPerformer + addr::kPerformerActor, kAsker);
+        m.Put32(kPerformer + addr::kPerformerState, 3);   // busy
+        CoopLiveEvents::Requester r;
+        std::vector<std::uint64_t> order;
+        std::uint64_t performer = 0;
+        const auto run = [&] {
+            order.clear();
+            auto call = r.Step(m, false, 0, kMain);
+            while (call) {
+                order.push_back(call->function - kMain);
+                if (call->function == kMain + addr::kPerformerRequest) performer = call->x[0];
+                call = r.Step(m, true, RunWithArgs(m, *call, 8), kMain);
+            }
+        };
+        r.WantWith("Gimmick_Story", {}, kAsker, true);
+        run();
+        CHECK(order == std::vector<std::uint64_t>{addr::kMalloc});
+        CHECK(r.Waiting() == 1);
+        m.Put32(kPerformer + addr::kPerformerState, 0);
+        run();
+        CHECK(order == std::vector<std::uint64_t>{addr::kPerformerRequest});
+        CHECK(performer == kPerformer);
+        // Gone while the ask waited: not asked by name alone.
+        r.WantWith("Gimmick_Story", {}, kAsker, true);
+        m.Put64(kAsker + 0x10000 + 0x40, 0x9600000000);
+        run();
+        CHECK(order.empty());
+        CHECK(r.Waiting() == 0);
+    }
+}
+
 TEST_CASE("live events: a room gimmick event is started by our room's asker, so the room's graph moves") {
     Mem m;
     m.Put64(kMain + addr::kManagerPtr, kHolder);
@@ -1501,4 +1568,17 @@ TEST_CASE("design-ruto-meeting-under-way-0153: the way back asks through the sce
     r.WantByAsker(kRuto, kJabu, 0, 3'000'000, kPlace);
     r.Expire(kJabu, 3'000'000, [](const std::string&) { return false; });
     CHECK(r.Waiting() == 0);
+}
+
+TEST_CASE("guest-black-0153: a body ask that waited too long is given back, one dropped by leaving is not") {
+    CoopLiveEvents::Requester r;
+    const auto none = [](const std::string&) { return false; };
+    r.WantByBody("SageOfSpirit_BossEnd", "SpiritTemple", 1'000'000, 3'000'000, "Enemy_DungeonBoss_Twinrova");
+    r.Expire("SpiritTemple", 2'000'000, none);
+    CHECK(r.TakeLost().empty());
+    r.Expire("SpiritTemple", 4'000'000, none);
+    CHECK(r.TakeLost() == std::vector<std::string>{"SageOfSpirit_BossEnd"});
+    r.WantByBody("SageOfSpirit_BossEnd", "SpiritTemple", 1'000'000, 3'000'000, "Enemy_DungeonBoss_Twinrova");
+    r.Expire("HyruleField", 9'000'000, none);
+    CHECK(r.TakeLost().empty());
 }

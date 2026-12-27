@@ -54,6 +54,10 @@ namespace CoopBoss {
 struct Room;
 }
 
+namespace CoopQuests {
+struct FightBox;
+}
+
 namespace CoopTeleport {
 
 struct Vec {
@@ -218,14 +222,24 @@ private:
 // start point nearest us (CoopBoss::MoveLink: the move loads Link's room), not a map change: no load, no arrival
 // event, nothing that can stay black (respawn-289; the map change it was before stayed black in boss stages, row
 // 289). The map change event is kept only as the fallback when the move cannot be asked.
+//
+// fix-respawn-no-escape: never out of our own fight. The game arms its NoEscape box there: a move to the entrance had
+// it ask OutOfNoEscapeArea ("Cannot exit right now.") and warp Link back into the room. So up inside it: at the boss
+// fight's arrival spot (as Unstuck), or where we lay when the fight has no room of ours (a mini-boss, the ship).
 struct EntranceRespawn {
+    enum class Kind : std::uint8_t { entrance, fight_arrival, in_place };
+    Kind kind = Kind::entrance;
     std::string scene;
-    std::string start;
+    std::string start;  // empty when not at the entrance: no map change as the fallback either
     std::optional<Vec> place;  // the start point's position: the place move
 };
 // Nothing when our scene, place or a start point of the scene is not known.
 struct Local;
-std::optional<EntranceRespawn> PlanEntranceRespawn(const Local& local);
+// fight_room: a fight's room in our scene (Director::FightRoomIn; null: none). self: our player number.
+// boss_made: our game has made that room's boss, dead since or not (nothing: not read).
+std::optional<EntranceRespawn> PlanEntranceRespawn(const Local& local, const CoopBoss::Room* fight_room = nullptr,
+                                                   std::uint8_t self = 0,
+                                                   std::optional<bool> boss_made = std::nullopt);
 
 // A chat line that is a command, not chat. "/teleport" alone lists players.
 struct Command {
@@ -264,6 +278,8 @@ struct Local {
     std::optional<coop::protocol::Age> age;
     bool event = false;     // an event (cutscene, talk) has control
     bool fighting = false;  // our boss fight runs (CoopBoss)
+    // The fight's NoEscape box that holds us (CoopQuests::BoxAround), or null: read for a respawn only.
+    const CoopQuests::FightBox* fight_box = nullptr;
     // The game's Sequence_ReservedNextBanc this frame (nothing: not read) and
     // Sequence_IsLoadingBanc (BeforeChangeBanc sets it while a scene loads).
     std::optional<std::string> reserved_banc;
@@ -283,6 +299,201 @@ struct Local {
     // fix-trial-age-pick-black-screen-0152: the Trial of Courage party's pause holds the world (CoopRogue::PartyHeld):
     // the game takes an event asked now, fades out and stands still there, black, for as long as the pause lasts.
     bool world_held = false;
+    // A314: a load of this game is not over yet: its arrival event is still to come, or runs (Landing). The first free
+    // frames after a load are no free play: a map change event asked there meets the arrival's own.
+    bool landing = false;
+    // A322: our Link's life ran out and the game's Game Over is still to come, or runs (Dying): the frames before its
+    // event look like free play, and a map change event asked there runs beside it.
+    bool dying = false;
+    // Heroes vs Villains is off: a trip keeps neither kEventGapUs nor kEventWaitUs (the glue leaves `landing` and
+    // `dying` false too), so a map change in plain co-op or in the Trial of Courage goes as before.
+    bool plain = false;
+    // fix-trial-first-shrine-elsewhere-0152 (LinkHome): `position` is not our Link's place in `scene`: a load named the
+    // new scene and the Link of the scene before still stands (or only the place he left is there to read).
+    bool not_here = false;
+    // warp-held-softlock: our Link is in another player's hands or thrown by them, holds another player, or was so
+    // a moment ago (HandsGate). A map change event that begins in the hands never ends: the event waits for
+    // our Link, whom the carrier copy's Lifter holds, and no let-go may be called in our own event (row 448).
+    bool in_hands = false;
+};
+
+// A314 (lane NEXT2-233): followed each frame, from a load's begin (its flag, another scene, or no scene for kBlankUs)
+// until the event after its first free frame is over (the arrival's; Try Again's own Delayed_GameOver came there 0.3 s
+// after "free play"), or kNoEventUs of free play with none. A map change event of ours asked in between ran beside it,
+// never reserved its scene and stood for 57 s; the next one's load began inside an event: black for good.
+class Landing {
+public:
+    static constexpr std::uint64_t kNoEventUs = 4'000'000;
+    static constexpr std::uint64_t kBlankUs = 250'000;
+    bool Tick(const Local& local, bool load_runs, std::uint64_t now_us);
+
+private:
+    enum class At : std::uint8_t { none, loading, landed, event };
+    At at_ = At::none;
+    std::string scene_;
+    std::uint64_t blank_us_ = 0;
+    std::uint64_t landed_us_ = 0;
+};
+
+// A322: followed each frame, from life 0 until the event after it (Game Over's, or a fairy's) is over, or kNoEventUs with
+// life again and no event. The life alone does not do: a Villain spirit's hearts are put back a frame later, and the
+// Game Over comes all the same. `owed`: down but not out has our Link (CoopDbno::OurLifeOwed): no Game Over comes, and
+// its respawn moves him before it gives him life.
+class Dying {
+public:
+    static constexpr std::uint64_t kNoEventUs = 10'000'000;   // (a fairy's whole revive took 6 s)
+    bool Tick(std::optional<std::int32_t> life, bool owed, bool event, std::uint64_t now_us);
+
+private:
+    bool on_ = false;
+    bool event_ = false;           // an event ran since
+    std::uint64_t zero_us_ = 0;    // the last frame at life 0
+};
+
+// fix-trial-first-shrine-elsewhere-0152: which scene our Link stands in. A load may name the new scene up to 2 s before
+// it takes the old Link away, no event on: he stands still at his old place under the new scene's name.
+// fix-teleport-always-busy-0152: every load takes our Link off the actor list and puts one back, but not always a new one:
+// the same actor may come back with the same address and the same id (Forest Temple to Gerudo Training Ground, one
+// age). So a Link belongs to the scene he was first seen in since he last came: a new id, or gone and back.
+class LinkHome {
+public:
+    // Gone: this many looks in a row without him over this long (one failed read is no load), or no look at all for
+    // kUnaskedUs (no session: what happened since is not known).
+    static constexpr std::uint64_t kGoneLooks = 2;
+    static constexpr std::uint64_t kGoneUs = 300'000;
+    // (Long: a slow PC may freeze for seconds in a load, the old Link there before and after it.)
+    static constexpr std::uint64_t kUnaskedUs = 10'000'000;
+    // Seen all this time under one other name: it is his scene, however he came (the old Link stands 2 s at most).
+    static constexpr std::uint64_t kStandsUs = 10'000'000;
+    // The most one look adds to the two times above: a freeze is no time he was seen, or gone.
+    static constexpr std::uint64_t kLookMostUs = 500'000;
+
+    // One look at the game's Links begins (a walk of the actor list, a frame), Links there or not, the scene named or not.
+    void Look(std::uint64_t now_us);
+    // In that look: our Link's actor and its id (either 0: none, or not read) and the scene read with it ("": no name).
+    // True: he stands in it.
+    bool Here(std::string_view scene, std::uint64_t address, std::uint32_t id);
+
+private:
+    struct Seen {
+        std::uint64_t address = 0;
+        std::uint32_t id = 0;
+        std::string scene;
+        std::uint64_t look = 0;      // the last look with him, and when
+        std::uint64_t at_us = 0;
+        std::string other;           // the other name he is seen under, since when
+        std::uint64_t other_us = 0;
+    };
+    std::uint64_t look_ = 0;
+    std::uint64_t now_us_ = 0;    // our own clock: the looks' time, each at most kLookMostUs
+    std::uint64_t asked_us_ = 0;  // the last look's real time
+    bool unasked_ = false;        // no look for kUnaskedUs before this one
+    std::vector<Seen> seen_;  // the newest last: ours, and split screen's other Links, which a walk lists by the same names
+};
+
+// The game's own hold as last read on its main thread: whether a Lifter there holds (a player's copy our Link, or our
+// Link's own a copy), and how many steps have read it (0: nothing reads it).
+struct GameHold {
+    bool holds = false;
+    std::uint64_t steps = 0;
+};
+
+// Local::in_hands: from the lift (`lift`: ours by our own state) until the game itself no longer holds (GameHold: the
+// drop is made by later game steps, and may fail), kStandSteps more steps have read so, and kStandUs has passed (the
+// landing). A main thread that stands still takes no step: still in the hands. MapAsk::kHoldUs is the way out of a
+// Lifter that never lets go. `game` nothing (no session): kStandUs only.
+class HandsGate {
+public:
+    static constexpr std::uint64_t kStandUs = 1'000'000;
+    static constexpr std::uint64_t kStandSteps = 10;
+    bool Tick(bool lift, const std::optional<GameHold>& game, std::uint64_t now_us) {
+        const bool read = game && game->steps != 0;
+        if (lift || (read && game->holds)) {
+            seen_ = true;
+            last_us_ = now_us;
+            steps_ = read ? game->steps : 0;
+        } else if (seen_ && now_us - last_us_ >= kStandUs && (!read || game->steps - steps_ >= kStandSteps)) {
+            seen_ = false;
+        }
+        return seen_;
+    }
+
+private:
+    bool seen_ = false;
+    std::uint64_t last_us_ = 0;
+    std::uint64_t steps_ = 0;
+};
+
+// Whether a map change of ours (a MapAsk still held, a Trip on its way) waits only for the hands to let go: the lift
+// is ended now (CoopLiftPlayerGame::LetGo). Not under a menu, an event, a load or a held world: nothing is asked then.
+bool LetGoWanted(const Local& local, bool map_held, bool travelling);
+
+// carried-warp-269: an event the GAME asks for (its own teleport, a loading zone, a story scene) while another player
+// holds our Link. The gates above hold only our own asks; the game's went through, waited for ever for a Link the
+// carrier copy's Lifter keeps, and the picture stayed black. Asked for at the event request (main+0xd7a820): refused
+// there (the manager's own "not taken"), the lift let go, then asked again by us, as an area trigger asks once.
+// Only our Link HELD by another: a carrier's own events are the game's (row 448).
+enum class HeldNow : std::uint8_t {
+    free,
+    landing,  // out of the hands (thrown, let go) and not standing yet: only a map change waits
+    hands,    // in the hands: every event waits
+};
+inline constexpr std::string_view kMapChangeEvent = "Dm_SY_BancChangeGo";
+// Whether the game's request of `name` is refused now. A void-out (or any other scene) of a thrown Link goes through:
+// no Lifter holds it any more.
+bool HeldRefuses(HeldNow held, std::string_view name);
+// An event its own asker asks for every frame while its reason lasts (the void-out, the edge of the map): refused in
+// the hands, never asked again by us, as its reason may be over once our Link stands.
+bool AskerRepeats(std::string_view name);
+
+// One such request, copied before it is refused.
+struct HeldAsk {
+    struct Arg {
+        std::string name;
+        std::optional<std::string> text;  // a string; none: a bool
+        bool flag = false;
+    };
+    std::string name;
+    std::vector<Arg> args;
+    std::uint64_t starter = 0;  // the actor linked as its starter, 0 none
+    bool whole = true;          // false: something in it could not be copied: not asked again by us
+    const Arg* Find(std::string_view arg) const;
+};
+
+// The held requests that are not map changes (those go to MapAsk), asked one by one once our Link stands.
+class HeldAsks {
+public:
+    static constexpr std::uint64_t kMostUs = 20'000'000;   // of waiting, not counted under a held world or a menu
+    static constexpr std::size_t kMost = 4;
+    // False: already kept, or no room.
+    bool Keep(HeldAsk ask, std::string scene, std::uint64_t now_us);
+    // The game took this event after all (its asker asked again): not asked by us. True: one was kept.
+    bool Taken(std::string_view name);
+    bool empty() const { return kept_.empty(); }
+    bool Has(std::string_view name) const {
+        return std::any_of(kept_.begin(), kept_.end(), [&](const Kept& k) { return k.ask.name == name; });
+    }
+    // A request was refused while our Link was held, kept or not (HeldRefuses): the lift is let go for it.
+    // Wanted until our Link is out of the hands (Tick).
+    void Refused() { let_go_ = true; }
+    bool LetGo() const { return let_go_ || !kept_.empty(); }
+    struct Act {
+        std::optional<HeldAsk> ask;                                   // to ask the game for now
+        std::vector<std::pair<std::string, const char*>> dropped;     // name, why (for the log)
+    };
+    // One frame. `map_change`: a map change waits or runs: it goes first. `now_us`: the clock Keep gets (GameClock);
+    // a Keep on the game's thread may be later than the frame's own reading of it.
+    Act Tick(const Local& local, bool map_change, std::uint64_t now_us);
+
+private:
+    struct Kept {
+        HeldAsk ask;
+        std::string scene;
+        std::uint64_t last_us = 0;
+        std::uint64_t waited_us = 0;
+    };
+    std::vector<Kept> kept_;
+    bool let_go_ = false;
 };
 
 // Row 329: the game has reserved a scene load that has not begun yet
@@ -339,6 +550,7 @@ struct Answer {
     bool accept = false;
     coop::protocol::JoinRefuseReason reason = coop::protocol::JoinRefuseReason::busy;
     coop::protocol::JoinTarget target;  // accept
+    const char* why = "";  // refused: which condition, for the log
 };
 Answer AnswerFor(const Local& local, const Grounded& grounded);
 
@@ -401,15 +613,25 @@ public:
     // event, whose arrival event hands Link back.
     static constexpr std::uint64_t kEventAgainUs = 3'000'000;
     static constexpr int kMaxEventAsks = 3;
+    // A314: the first map change event waits this long after any event's end: the load of the scene that event reserved
+    // comes a moment after it (row 329), also one of a trip given up meanwhile.
+    static constexpr std::uint64_t kEventGapUs = 1'000'000;
     // teleport-load-0130 follow-up (gamebreak-sweep-0130): a game menu in front holds the give-up clock (Local::menu),
     // but at most this long in one stretch: a menu reading that stuck at true would otherwise keep the trip (and
     // Underway(), which refuses the other players' events) for ever. Past it the clock runs again: kGiveUpUs later
     // the trip is given up as any other, and the player can /teleport again.
     static constexpr std::uint64_t kMenuWaitUs = 300'000'000;
+    // A322: an event that runs once our map change event was asked holds the give-up clock the same way: it may be ours,
+    // and given up under it, its load came when nobody waited for it any more, into the next trip's event.
+    static constexpr std::uint64_t kEventWaitUs = kMenuWaitUs;
 
     // map_event false: no event of ours, the request waits for the player's
     // own talk or sign (LICHII_COOP_TELEPORT_EVENT=0).
-    explicit Trip(bool map_event = false) : map_event_(map_event) {}
+    // place_name: a scene's name as the notices say it (the game glue gives CoopHud::PlaceName, the game's own names);
+    // none: the scene's name made readable. A notice never says the game's inner map name.
+    using PlaceNamer = std::string (*)(std::string_view scene);
+    explicit Trip(bool map_event = false, PlaceNamer place_name = nullptr)
+        : map_event_(map_event), place_name_(place_name) {}
     bool map_event() const { return map_event_; }
 
     struct Actions {
@@ -421,6 +643,7 @@ public:
         bool cancel_scene = false;           // clear our scene change request and its switch (settled, given up)
         bool release = false;                // the game took it: drop only the free-play switch
         bool game_cleared = false;           // the game emptied our request itself (after its arrival): log only
+        bool gave_up = false;                // the scene change was given up: the game did not take it in time
         bool menu_wait_over = false;         // the menu wait passed kMenuWaitUs: the give-up clock runs again (log only)
         bool start_event = false;            // map_event: ask the map change event to scene/start (no event runs)
         bool no_starter = false;             // with start_event: ArrivalWatch's retry: the arrival starter emptied, kept count
@@ -470,12 +693,17 @@ private:
     Vec at_{};                    // travelling: the first answer's place, the fallback
     std::uint64_t since_us_ = 0;  // travelling: since the first ask
     std::uint64_t asked_us_ = 0;  // travelling: the last ask
+    std::string Place(std::string_view scene) const;
     bool map_event_ = false;      // the game's map change event carries the trip (else a talk or sign)
+    PlaceNamer place_name_;
     bool same_only_ = false;      // this trip: an answer from another scene ends it (Start's same_scene_only)
     std::uint64_t event_us_ = 0;  // travelling: the last map change event asked
+    std::uint64_t any_event_us_ = 0;  // the last frame an event ran, trip or none (0: none seen)
     int event_asks_ = 0;          // travelling: map change events asked in this trip
     bool menu_up_ = false;        // travelling: a game menu was in front at the last tick
     std::uint64_t menu_us_ = 0;   // travelling, menu_up_: since the menu came up
+    bool event_up_ = false;       // travelling, an ask made: an event ran at the last tick
+    std::uint64_t event_up_us_ = 0;  // event_up_: since when
     bool menu_over_ = false;      // travelling: this stretch's menu wait already passed kMenuWaitUs (said once)
     std::uint64_t settle_us_ = 0; // settling: since the scene was in
     bool taken_ = false;          // travelling: the game took the request
@@ -532,22 +760,30 @@ const char* AskFormText(AskForm form);
 // rca-trial-start-warp-0144: one map change asked through MapChange (the play-test warp, the Trial of Courage's arena,
 // Heroes vs Villains' place, the arrival watch's retry), as Trip's map_event does for /teleport.
 // - fix-trial-age-pick-black-screen-0152: the party's pause holds the world (Local::world_held): held, nothing used up.
-// - held: not asked while it cannot be: no game, no Link actor or a load runs (these frames use nothing up, kHoldUs in
-//   all), or an event, a game menu or a reserved load (kBusyFrames of those). Past either cap: failed.
+// - held: not asked while it cannot be: no game, no Link actor, a load runs or our Link is in another player's hands or
+//   holds one (Local::in_hands; these frames use nothing up, kHoldUs in all), or an event or a reserved load (kBusyFrames
+//   of those). Past either cap: failed. Nor before the last load's arrival is over (Local::landing; its event's frames
+//   use up only kHoldUs), the arrival watch's retry apart: that one is for an arrival that never came.
+// - a game menu in front (A357): held or asked, nothing used up until it shuts, as Trip: at most Trip::kMenuWaitUs in
+//   one stretch (a reading stuck at true), past that its frames count as busy ones.
 // - asked: taken once a load runs, Link is gone or the game has reserved our scene. Not taken kAgainUs after the ask or
 //   the last frame of an event: held again, kMaxAsks asks in all, then failed.
 // Drop: nothing more is asked (a run ended or left while its arena ask waits: never fired in the story save).
 class MapAsk {
 public:
-    static constexpr int kBusyFrames = 300;                     // about 5 s of event, menu or reserved-load frames
+    static constexpr int kBusyFrames = 300;                     // about 5 s of event or reserved-load frames
     static constexpr std::uint64_t kHoldUs = 60'000'000;        // no Link or a load: at most this long held
     static constexpr std::uint64_t kAgainUs = Trip::kEventAgainUs;
     static constexpr int kMaxAsks = Trip::kMaxEventAsks;
     enum class Phase : std::uint8_t { none, held, asked, taken, failed };
-    enum class Act : std::uint8_t { none, ask, again, failed };
+    // overtaken: a relayed ask is dropped, the game changes the map itself (why()).
+    enum class Act : std::uint8_t { none, ask, again, failed, overtaken };
 
     // A new ask (replaces any other).
     void Want(std::string scene, std::string start, bool retry, std::uint64_t now_us);
+    // carried-warp-269: the game's own map change, refused while our Link was held in the scene `from`. Dropped when the
+    // game makes a map change before our first ask (its asker asked again): never a second one after its load.
+    void WantRelayed(std::string scene, std::string start, std::string from, std::uint64_t now_us);
     void Drop();
     // One frame (game: the game's main is known). ask: ask the map change event now, then Asked. again: the last
     // ask was not taken, held again (log only). failed: given up (why()).
@@ -577,10 +813,12 @@ private:
     int busy_left_ = 0;
     std::uint64_t since_us_ = 0;   // held since
     std::uint64_t last_us_ = 0;    // asked, or the last frame of an event after it
+    std::uint64_t menu_us_ = 0;    // a game menu in front since (0: none)
     AskForm form_ = AskForm::map_change;
     std::string pending_;
     bool pending_asked_ = false;   // the one uncounted pending_event ask was made
     bool event_since_ = false;     // an event ran after the last ask: what its refusal showed is out of date
+    std::optional<std::string> relayed_from_;  // WantRelayed: the scene it was asked in
     void Fail(std::string why);
 };
 
@@ -593,8 +831,11 @@ enum class Asker : std::uint8_t { dbno, hv_spirit, unstuck };
 class MoveResult {
 public:
     // A move asked: what was known of the one before is dropped.
-    void Ask(Asker asker) { asker_ = asker, result_.reset(); }
+    void Ask(Asker asker) { asker_ = asker, result_.reset(), gave_up_ = false; }
     void Done(bool moved) { result_ = moved; }
+    // A322: done is said when the scene change is asked; this, when the game never took it after all.
+    void GaveUp() { gave_up_ = true; }
+    bool TakeGaveUp(Asker asker) { return asker == asker_ && std::exchange(gave_up_, false); }
     // The result, once known and only for the one who asked; taken once.
     std::optional<bool> Take(Asker asker) {
         if (asker != asker_) return std::nullopt;
@@ -604,6 +845,7 @@ public:
 private:
     Asker asker_ = Asker::dbno;
     std::optional<bool> result_;
+    bool gave_up_ = false;
 };
 
 // design-unstuck-row-0143 phase 1: Multiplayer > Your game > Unstuck and "/unstuck". Our Link is put at the nearest
@@ -643,7 +885,7 @@ struct UnstuckIn {
     std::uint64_t now_us = 0;
     std::uint64_t last_move_us = 0;  // the last Unstuck move carried out (0: none)
     const CoopBoss::Room* fight_room = nullptr;  // a fight (intro or fight phase) in our scene (Director::FightRoomIn)
-    std::optional<bool> boss_made;   // our game has made that room's boss (CoopObjects::LastBossAlive of AppearBodies)
+    std::optional<bool> boss_made;   // our game has made that room's boss (CoopObjects::LastBossMade or LastBossAway)
     // phase 3: since when main_verb is what it is (0: not known), and the switch (LICHII_COOP_UNSTUCK_SWIM=0: off,
     // case 7 as phase 1 had it: the design's fallback if a place move is not taken while Link swims or falls).
     std::uint64_t verb_since_us = 0;
@@ -667,8 +909,10 @@ struct UnstuckPlan {
 // ground, 8 the target (a: the fight's arrival spot, b: the nearest start outside the room, c: refused, d: the nearest
 // start point; Spirit Temple and Ice Cavern only their front door).
 std::variant<UnstuckPlan, UnstuckNo> PlanUnstuck(const UnstuckIn& in);
-// The chat line of a refusal ("unstuck: ..."); the input gives the cooldown's seconds left.
+// The line a player sees of a refusal; the input gives the cooldown's seconds left.
 std::string UnstuckLine(UnstuckNo no, const UnstuckIn& in);
+// The same for the log ("unstuck: ..."): the problem report's filters read these words, keep them.
+std::string UnstuckLogText(UnstuckNo no, const UnstuckIn& in);
 // The chat line of a plan carried out.
 std::string UnstuckDoneLine(const UnstuckPlan& plan);
 

@@ -130,6 +130,23 @@ bool PatchPrepare(std::vector<std::uint8_t>& block, const Shot& shot) {
     return true;
 }
 
+bool PlaceUnset(const Shot& shot) {
+    std::array<float, 3> place{};
+    std::memcpy(place.data(), shot.tail.data(), sizeof place);
+    return shot.kind == Kind::prepare && place[0] == 0.0f && place[1] == 0.0f && place[2] == 0.0f;
+}
+
+void SetPlace(Shot& shot, const std::array<float, 3>& place) {
+    std::memcpy(shot.tail.data(), place.data(), sizeof place);
+    // Its 3x3 (after the place) left all 0 with it: the plain one, so the bullet is not made flat.
+    std::array<float, 9> turn{};
+    std::memcpy(turn.data(), shot.tail.data() + sizeof place, sizeof turn);
+    if (std::all_of(turn.begin(), turn.end(), [](float v) { return v == 0.0f; })) {
+        turn[0] = turn[4] = turn[8] = 1.0f;
+        std::memcpy(shot.tail.data() + sizeof place, turn.data(), sizeof turn);
+    }
+}
+
 bool PatchShoot(std::vector<std::uint8_t>& block, const Shot& shot, std::int32_t local_index) {
     if (shot.kind != Kind::shoot || block.size() < addr::kShootTail + kShootTailSize) {
         return false;
@@ -321,5 +338,17 @@ std::optional<std::int32_t> IndexMap::Owner(std::uint32_t key, std::int32_t loca
 void IndexMap::Slept(std::uint32_t key, std::int32_t owner_index) { map_.erase({key, owner_index}); }
 
 void IndexMap::Clear() { map_.clear(); }
+
+void IndexMap::Add(const IndexMap& other) {
+    for (const auto& [record, local] : other.map_) {
+        Took(record.first, record.second, local);
+    }
+}
+
+void IndexMap::Forget(std::uint32_t key, std::int32_t owner_index, std::int32_t local_index) {
+    std::erase_if(map_, [&](const auto& kv) {
+        return kv.first.first == key && (kv.first.second == owner_index || kv.second == local_index);
+    });
+}
 
 }  // namespace CoopBossShooter

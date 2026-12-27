@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "coop_rogue_arsenal.h"
+#include "coop_rogue_items.h"
 
 namespace CoopPuppet {
 class Guest;
@@ -31,7 +32,10 @@ namespace CoopRogueItemsGame {
 
 // Any thread.
 bool Armed();   // an item row is owned
-bool Busy();    // a dev cond or a condition's proof lines are still to come
+bool Busy();    // a dev cond or a condition's proof lines are still to come, or Goron's Might reads IsOurs
+// fix-trial-powers-0152: a hit record's attacker is one of our own things: a shot, bomb or cast of ours, or a piece our
+// Link holds. Those name their own actor, not our Link (Goron's Might and Ice Arrows raise "your hits").
+bool IsOurs(std::uint64_t attacker);
 // A pick (the Runner's ArmRow, dev false) or the dev command (dev true: trial rows too). The chat's line.
 std::string Arm(std::string_view id, int level, bool dev);
 void Disarm();
@@ -105,10 +109,12 @@ void Clear();
 // design-trial-cool-abilities-0152 P1 (the calc thread: the Runner's fire): the AREA carrier's condition 'type' started
 // on 'actors' (the enemies of the fire's area, nearest first) for 'row', as an item row's cond (CondFor, the Gate,
 // CoopStatus' start request, its proof lines); in a session an enemy another player owns is asked of its owner's game
-// (CoopObjects::AskAreaCond). Returns the starts in our game.
+// (CoopObjects::AskAreaCond). Returns the starts in our game and the asks.
 std::size_t AreaCond(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t link,
                      std::span<const std::uint64_t> actors, int type, std::string_view row, std::size_t players,
                      std::uint64_t now_ms);
+// design-element-fx-0152 phase 3 (any thread): what our sword held as 'weapon' throws (CoopRogueItems::WaveOf).
+std::optional<CoopRogueItems::SwordWave> WaveOf(std::uint32_t weapon);
 // design-cool-abilities-owner-request-0152 3 (any thread): our owned effect rows' scale for weapon row 'of' in percent
 // (CoopRogueItems::OfPct; 100: none), for the power of an area that makes nothing.
 std::uint32_t OfPct(std::string_view of);

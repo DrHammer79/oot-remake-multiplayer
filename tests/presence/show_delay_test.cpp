@@ -318,3 +318,46 @@ TEST_CASE("show delay: Presence takes the gap of the bone the budget sends least
   CHECK(each == 100'000 + 66'000 + ShowDelay::kPoseMarginUs);
   CHECK(third == 100'000 + 198'000 + ShowDelay::kPoseMarginUs);
 }
+
+// design-sync-all-0152 S1.
+TEST_CASE("show delay: one delay shrinks slowly, grows at half speed, and a caller a moment behind only reads it") {
+  ShowDelay d;
+  std::uint64_t now = kStart;
+  CHECK(d.step(now, 60'000, true) == 60'000);
+  d.need({200'000, 20'000, 0});
+  now += 100'000;
+  CHECK(d.step(now, 60'000, true) == 110'000);
+  CHECK(d.step(now - 5'000, 60'000, true) == 110'000);
+  CHECK(d.step(now + 10'000, 60'000, true) == 115'000);  // 10 ms on from the newest caller, not 15
+  now += 1'010'000;
+  CHECK(d.step(now, 60'000, true) == 220'000);
+  d.need({});
+  now += 1'000'000;
+  CHECK(d.step(now, 60'000, true) == 180'000);  // 160 ms over: a quarter of that in a second
+  d.need({590'000, 150'000, 0});
+  CHECK(d.target(60'000) == ShowDelay::kMaxUs);
+}
+
+TEST_CASE("show delay: one delay is back soon after a stall, and near its aim it shrinks 5 ms a second") {
+  ShowDelay d;
+  std::uint64_t now = kStart;
+  d.step(now, 60'000, true);
+  d.need({300'000, 0, 0});
+  now += 1'000'000;
+  REQUIRE(d.step(now, 60'000, true) == 300'000);
+  d.need({});
+  std::uint64_t last = 300'000;
+  std::uint64_t most = 0;
+  int frames = 0;
+  while (last > 60'000 && frames < 60 * 60) {
+    now += 16'000;
+    const std::uint64_t delay = d.step(now, 60'000, true);
+    REQUIRE(delay <= last);
+    most = (std::max)(most, last - delay);
+    if (last <= 80'000 && delay > 60'000) CHECK(last - delay == 80);  // 16 ms of 5 ms a second
+    last = delay;
+    ++frames;
+  }
+  CHECK(most <= 800);           // never faster than the body's own 5 %
+  CHECK(frames * 16 < 15'000);  // (at 5 ms a second all the way: 48 s)
+}

@@ -324,6 +324,7 @@ TEST_CASE("client: handshake, ping, clock offset and messages") {
   Client client(config_for(server));
   Events events;
   CHECK(client.state() == State::idle);
+  CHECK(client.welcome_server_time_us() == 0);
   REQUIRE(client.start());
 
   const std::size_t from = server.received.size();
@@ -342,6 +343,7 @@ TEST_CASE("client: handshake, ping, clock offset and messages") {
   CHECK(welcomed.welcome == sent);
   CHECK(client.state() == State::connected);
   CHECK(client.player_number() == 2);
+  CHECK(client.welcome_server_time_us() == sent.server_time_us);
   // The WELCOME alone already gives a rough offset.
   REQUIRE(client.clock_offset_us().has_value());
 
@@ -434,6 +436,27 @@ TEST_CASE("client: handshake, ping, clock offset and messages") {
   REQUIRE(pump(client, server, [&] { return server.disconnects == 1; }));
 }
 
+TEST_CASE("client: an event's time more than 5 s from the server's now is read as 0 (design-sync-all-0152 SW)") {
+  FakeServer server;
+  Client client(config_for(server));
+  Events events;
+  REQUIRE(client.start());
+  welcome_client(client, server, 1'000'000'000);
+  REQUIRE(wait_event(client, server, events, EventKind::welcomed));
+  const std::uint64_t now = client.server_now_us();
+  for (const std::uint64_t t : {now - 100'000, now - 60'000'000, now + 60'000'000, std::uint64_t{0}}) {
+    server.send(proto::LinkSound{1, "Ocarina_D", 0, t}, proto::kChannelSession);
+  }
+  pump(client, server, [] { return false; }, 100);
+  events.drain(client);
+  std::vector<std::uint64_t> got;
+  for (const Event& e : events.all) {
+    if (e.kind != EventKind::message) continue;
+    if (const auto* sound = std::get_if<proto::LinkSound>(&e.message)) got.push_back(sound->time_us);
+  }
+  CHECK(got == std::vector<std::uint64_t>{now - 100'000, 0, 0, 0});
+}
+
 TEST_CASE("client: refusal is reported and not retried") {
   FakeServer server;
   Client client(config_for(server));
@@ -511,8 +534,9 @@ TEST_CASE("client: name taken is asked again, then welcomed (a crashed build's o
   CHECK(client.name_taken_retries() == 1);
 
   // This time the server lets it in.
-  welcome_client(client, server, 0, from);
+  const proto::Welcome back = welcome_client(client, server, 5'000'000, from);
   REQUIRE(wait_event(client, server, events, EventKind::reconnected));
+  CHECK(client.welcome_server_time_us() == back.server_time_us);  // the newest WELCOME's
   CHECK(client.state() == State::connected);
   CHECK(events.count(EventKind::refused) == 0);
 }
@@ -1905,6 +1929,8 @@ proto::FlagEntry count_change(std::uint32_t hash, std::int32_t change) {
   return {hash, 0, proto::FlagKind::count_delta, static_cast<std::uint32_t>(change)};
 }
 
+proto::FlagEntry back_of(std::uint32_t hash) { return {hash, 0, proto::FlagKind::count_back, 1}; }
+
 struct CountsClient {
   static constexpr std::uint32_t kRoom = 77;
   FakeServer server;
@@ -1988,6 +2014,33 @@ TEST_CASE("client counts: a change is owed until its ack, one of a count at a ti
   CHECK(t.stated() == std::vector{s32_flag(8, 1)});
   CHECK(t.client.counts_owed() == 0);
   CHECK(t.client.find_flag(7) == s32_flag(7, 8));
+}
+
+TEST_CASE("client counts: a give-back goes on its own after its spend and is in no total our game gets before the host's") {
+  CountsClient t;
+  REQUIRE(t.client.start());
+  t.welcome(2, 1);
+  const proto::FlagEntry back{7, 0, proto::FlagKind::count_back, 1};
+  CHECK(t.client.set_flag(count_change(7, -1)));
+  CHECK(t.client.set_flag(back));
+  CHECK(t.client.set_flag(count_change(7, 1)));  // a key found: not summed with the give-back
+  const proto::FlagDelta spend = t.next();
+  CHECK(spend.entry == count_change(7, -1));
+  CHECK(t.client.count_owed({7u, 0}) == 0);  // the use and the find; the give-back is the host's to judge
+  t.ack(spend, 0);
+  CHECK(t.stated() == std::vector{s32_flag(7, 1)});
+  const proto::FlagDelta given = t.next();
+  CHECK(given.entry == back);
+  t.ack(given, 0);
+  CHECK(t.stated() == std::vector{s32_flag(7, 1)});
+  CHECK(t.next().entry == count_change(7, 1));
+  // A spend still waiting behind another change is taken off by its give-back.
+  CHECK(t.client.set_flag(count_change(9, 1)));
+  const proto::FlagDelta first = t.next();
+  CHECK(t.client.set_flag(count_change(9, -1)));
+  CHECK(t.client.set_flag(back_of(9)));
+  t.ack(first, 1);
+  CHECK(t.none());
 }
 
 TEST_CASE("client counts: a change with no answer is sent again after 2 s with the same numbers") {
@@ -2089,6 +2142,48 @@ TEST_CASE("client counts: what we owe when we become host goes to the server at 
   settle(t.client, t.server, t.events, 150);
   CHECK_FALSE(t.events.find(EventKind::flag_state, events).has_value());
   CHECK(t.client.counts_owed() == 0);
+}
+
+TEST_CASE("client counts: a give-back behind its use when we become host is handed to our game at its ack, once") {
+  CountsClient t;
+  REQUIRE(t.client.start());
+  t.welcome(2, 1);
+  CHECK(t.client.set_flag(count_change(7, -1)));
+  const proto::FlagDelta use = t.next();
+  CHECK(t.client.set_flag(back_of(7)));
+  t.server.send(proto::Host{2}, proto::kChannelProgress);
+  REQUIRE(wait_event(t.client, t.server, t.events, EventKind::host_changed));
+  CHECK(t.next() == use);
+  const auto handed = [&] {
+    std::vector<proto::FlagEntry> all;
+    for (const auto& e : t.events.all) {
+      const auto* delta = e.kind == EventKind::message ? std::get_if<proto::FlagDelta>(&e.message) : nullptr;
+      if (delta == nullptr) continue;
+      CHECK(delta->player_number == proto::kPlayerSelf);
+      all.push_back(delta->entry);
+    }
+    return all;
+  };
+  t.ack(use, 1);
+  const proto::FlagDelta back = t.next();
+  CHECK(back.entry == back_of(7));
+  settle(t.client, t.server, t.events, 100);
+  CHECK(handed().empty());  // the use is in our game already, the give-back is not settled
+  t.ack(back, 2);
+  t.ack(back, 2);
+  CHECK(t.none());
+  CHECK(handed() == std::vector{back_of(7)});
+  CHECK(t.client.counts_owed() == 0);
+  // One of our game's own as host is in it already.
+  CHECK(t.client.set_flag(back_of(7)));
+  t.ack(t.next(), 3);
+  settle(t.client, t.server, t.events, 100);
+  CHECK(handed().size() == 1);
+  // One our game made as a player, on its way to the client as HOST came in, is not.
+  CHECK(t.client.set_flags(std::vector{back_of(7)}, false));
+  t.ack(t.next(), 4);
+  settle(t.client, t.server, t.events, 100);
+  CHECK(handed().size() == 2);
 }
 
 TEST_CASE("client counts, host: the server renews the room as we name our game: what we owe since goes on in it") {
@@ -3207,9 +3302,10 @@ TEST_CASE("client: an order-free type goes unsequenced when it fits a datagram (
   CHECK(flags(proto::kChannelObjectSamples, proto::MessageType::object_sample) == kFree);
   CHECK(flags(proto::kChannelObjectSamples, proto::MessageType::platform_clock) == kFree);
   CHECK(flags(proto::kChannelVoice, proto::MessageType::voice_frame) == kFree);
+  CHECK(flags(proto::kChannelPlayerSamples, proto::MessageType::navi_sample) == kFree);  // sync-all S3
   // The others on the same channels stay sequenced.
-  for (const auto type : {proto::MessageType::navi_sample, proto::MessageType::lift_place,
-                          proto::MessageType::player_input, proto::MessageType::player_ride,
+  for (const auto type : {proto::MessageType::lift_place, proto::MessageType::player_input,
+                          proto::MessageType::player_ride,
                           proto::MessageType::mirror_body, proto::MessageType::form_moves,
                           proto::MessageType::local_sample}) {
     CAPTURE(static_cast<int>(type));
@@ -4064,6 +4160,10 @@ TEST_CASE("stamp_only: the streams told late by their stamp alone, never one wit
   proto::PlatformCounter counter;
   counter.server_time_us = 7;
   CHECK(proto::stamp_only(proto::Message{counter}) == 7u);
+  proto::NaviSample navi;
+  CHECK_FALSE(proto::stamp_only(proto::Message{navi}).has_value());
+  navi.time_us = 10;
+  CHECK(proto::stamp_only(proto::Message{navi}) == 10u);
   proto::PlayerPose pose;
   pose.time = {8, 0};  // a held piece, a copy's body
   CHECK(proto::stamp_only(proto::Message{pose}) == 8u);
