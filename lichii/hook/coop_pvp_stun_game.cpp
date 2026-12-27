@@ -15,6 +15,7 @@
 #include "coop_dbno_body.h"
 #include "coop_objects.h"
 #include "coop_pvp_stun.h"
+#include "coop_status.h"
 
 namespace CoopPvpStunGame {
 namespace {
@@ -357,6 +358,16 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
                                                         &runs, sizeof(runs)) ||
                                             runs != CoopPvpStun::kSleepParalysis)) {
             return std::nullopt;  // (a hit or the time ended the freeze since: his action is not cut off)
+        }
+        if (wake) {
+            // The freeze is the game's own condition of his (SleepParalysis, 210 frames), which goes on when only his
+            // action is changed: his scheduler would stay in that reaction, with no control. The game's own heal ends it.
+            const int sleep = CoopStatus::TypeOf(CoopStatus::Kind::sleep_paralysis).value_or(-1);
+            const auto link = CoopObjects::OurLiveLinkActor(guest);
+            const auto state = link && sleep >= 0 ? CoopStatus::Read(guest, *link) : std::nullopt;
+            if (state && (state->active >> sleep & 1u) != 0) {
+                CoopStatus::RequestBit(guest, *link, CoopStatus::kHealRequest, sleep);
+            }
         }
         s.want = *want;
         if (s.block == 0) {
