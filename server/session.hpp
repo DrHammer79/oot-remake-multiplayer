@@ -1768,6 +1768,11 @@ class Session {
   std::string lobby_id(const std::string& nickname, const std::optional<protocol::PlayerKey>& key,
                        std::optional<ConnectionId> parent, std::uint8_t seat) const;
   std::string lobby_id(const Connection& c) const;
+  // Heroes vs Villains: what proves this player on a rejoin, as the rejoin itself does: its player key and `token` (its
+  // connection's rejoin token when it leaves, the one it claims when it joins). Nothing for an extra local player.
+  static HvWho hv_who(const std::optional<protocol::PlayerKey>& key,
+                      const std::optional<protocol::RejoinTokenBytes>& token,
+                      const std::optional<protocol::RejoinTokenBytes>& shown = {});
   // Whether this player may use the host's powers over the session (SessionConfig::dedicated: nobody may).
   bool hosts_rules(ConnectionId id) const { return !config_.dedicated && host_ && *host_ == id; }
   // fix-public-automod-0144: whether the server moderates by itself (auto-kick, /votekick): a public or dedicated game.
@@ -1857,7 +1862,10 @@ class Session {
   void on_raise_ask(Connection& c, const protocol::RaiseAsk& m, std::uint64_t now_us);
   // Its own game's BOSS_ROOM says it is in a boss room of its scene now.
   static bool in_boss_room(const Connection& c, std::uint64_t now_us);
-  void hv_send(const HvResult& r);
+  // Then the difficulty, when the number of Villains changed (hv_tell_count). `count` false: the caller tells it after
+  // the stage, since each game counts the Heroes by the stage it knows.
+  void hv_send(const HvResult& r, bool count = true);
+  void hv_tell_count();
   // Heroes vs Villains setup (design-hv-setup-menu-0144): the preflight from what the server holds, sent to all on a
   // change while staged or started (at most once a second); the stage to all when it changed; the host's HV_SETUP.
   protocol::HvPreflight hv_check() const;
