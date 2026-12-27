@@ -117,6 +117,10 @@ std::vector<Session> Sessions() {
     s.host_now = true, out.push_back(s);
     s.host_now = false, s.leave_to_title = true, s.title_row = true, out.push_back(s);
     s = {}, s.state = State::kJoined, s.no_host = true, s.rules = true, s.players = 2, out.push_back(s);
+    // Join a game while the player's own file is loaded (the rows say the game is saved first)
+    s = {}, s.save_first = true, out.push_back(s);
+    s.saving = true, out.push_back(s);
+    s.saving = false, s.unsaved = true, out.push_back(s);
     return out;
 }
 
@@ -181,6 +185,70 @@ TEST_CASE("coop i18n walk: the pause menu has no English left in Chinese") {
                             walk.Look(where, at);
                         }
                     }
+                }
+            }
+        }
+        CoopI18n::ForceLanguage(nullptr);
+        std::string all;
+        for (const auto& [shown, where] : walk.bad) all += "\n" + shown + "  <=  " + where;
+        CHECK_MESSAGE(walk.bad.empty(), code << " " << walk.bad.size() << " lines:" << all);
+    }
+}
+
+// Start's help on the Heroes vs Villains page is the server's first failing check, alone for the host and after "Only
+// the host starts it." for a guest: every line of the check, the player's own and another's.
+TEST_CASE("coop i18n walk: every reason Heroes vs Villains cannot start is in Chinese") {
+    namespace proto = coop::protocol;
+    for (const char* code : {"zh-Hans", "zh-Hant"}) {
+        Walk walk{code, CoopI18n::ForCode(code), {}};
+        std::vector<proto::HvPreflight> checks;
+        for (std::uint16_t bit = 1; bit <= proto::kHvCheckAll; bit = static_cast<std::uint16_t>(bit << 1)) {
+            for (const std::uint8_t who : {std::uint8_t{1}, std::uint8_t{2}}) {
+                proto::HvPreflight p;
+                p.players.push_back({who, bit});
+                checks.push_back(p);
+            }
+        }
+        for (const std::uint8_t bit : {proto::kHvSessionRace, proto::kHvSessionSides, proto::kHvSessionAlone,
+                                       proto::kHvSessionPlace}) {
+            proto::HvPreflight p;
+            p.session = bit;
+            checks.push_back(p);
+        }
+        checks.push_back({});   // (every check passed: the Place's own two reasons, with no save and not yet entered)
+        checks.push_back({});
+        // (Join a game's save-first helps sit behind a typed room, a last game or a public list: checked as they are;
+        // the Rules row's presets)
+        std::vector<const char*> plain{kJoinSavesHelp, kPasteSavesHelp, kRejoinSavesHelp};
+        for (const auto& name : proto::kHvPresetNames) plain.push_back(name);
+        for (const char* en : plain) {
+            walk.Check("as is", en, CoopI18n::Tr(walk.lang, en));
+        }
+        for (std::size_t c = 0; c < checks.size(); ++c) {
+            const proto::HvPreflight& p = checks[c];
+            for (const bool host : {false, true}) {
+                Session s;
+                s.state = host ? Session::State::kHosting : Session::State::kJoined;
+                s.hosting = host, s.rules = true, s.players = 2, s.self_number = 1;
+                s.hv.on = true;
+                s.hv_stage = proto::HvStage::staged;
+                s.hv_preflight = p;
+                Menu m;
+                CoopI18n::ForceLanguage("en");
+                Feed(m, s, false, 0);
+                if (host) {   // (the host's page reads its own settings: the mode on, or there is no Start)
+                    CoopTitleMenu::Options o;
+                    o.name = "Saria", o.hv.on = true;
+                    if (p.players.empty() && p.session == 0) o.hv.place = "ForestTemple";
+                    if (c + 1 == checks.size()) s.hv_entered = 0;
+                    m.Show(o);
+                    m.SetSession(s);
+                }
+                m.Open(Page::kHvSetup);
+                for (std::size_t i = 0; i < m.view().rows.size(); ++i) {
+                    Menu at = m;
+                    at.Select(i);
+                    walk.Look(host ? "hv setup, host" : "hv setup, guest", at);
                 }
             }
         }

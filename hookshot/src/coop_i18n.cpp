@@ -654,6 +654,41 @@ constexpr Entry kzh_Hans[] = {
     {"{}: only the host can do that", "{}：只有房主能做"},
     {"Only the host can start Heroes vs Villains.", "只有房主能开始英雄对反派。"},
     {"Only the host can stop Heroes vs Villains.", "只有房主能停止英雄对反派。"},
+    {"Only the host starts it.", "只有房主能开始。"},
+    {"Only the host starts it. {}", "只有房主能开始。{}"},
+    {"Hunt", "猎杀"},
+    {"Test alone", "单人测试"},
+    {"Starts it with nobody else, to try it (the chat says \"hv setup: test alone\").", "没有别人也开始，用来试玩（聊天栏会提示）。"},
+    {"Match", "比赛"},
+    {"Needs at least one Hero and one Villain", "至少需要一名英雄和一名反派"},
+    {"Nobody to play against", "没有对手"},
+    {"Race mode is on: turn it off first", "竞速模式开着：请先关掉"},
+    {"The place is not one this kit knows", "这个版本不认识这个地点"},
+    {"Your co-op release differs: run Update", "你的联机版本不同：请运行更新"},
+    {"Your game is still checking its pack", "你的游戏还在检查角色包"},
+    {"Your game is still reading its mods", "你的游戏还在读取模组"},
+    {"Your mods differ: open the Mods tab", "你的模组不同：请打开模组页"},
+    {"Your puppet pack is older: run Update", "你的角色包较旧：请运行更新"},
+    {"Your randomizer seed is not the host's", "你的随机种子和房主的不一样"},
+    {"{}: another co-op release", "{}：联机版本不同"},
+    {"{}: checking...", "{}：检查中…"},
+    {"{}: mods differ from yours (Mods tab says which)", "{}：模组和你的不同（模组页会列出）"},
+    {"{}: mods not read yet", "{}：模组还没读完"},
+    {"{}: plays another randomizer seed", "{}：用的是另一个随机种子"},
+    {"{}: puppet pack is older (enemies missing)", "{}：角色包较旧（缺少敌人）"},
+    {"{}: puppet pack is older (no spirit)", "{}：角色包较旧（没有幽魂）"},
+    {"Cancel join", "取消加入"},
+    {"Stays in your game: nothing is joined.", "留在自己的游戏里，不加入任何房间。"},
+    {"Join without saving", "不存档直接加入"},
+    {"Joins now. What you did since your last save is lost.", "现在就加入。上次存档之后的进度会丢失。"},
+    {"Pastes the code, saves your game, joins, then loads your friend's save at the title.", "粘贴邀请码并存档，加入后在标题画面载入朋友的存档。"},
+    {"Saves your game, joins, then loads your friend's save from the title screen.", "先存档再加入，然后从标题画面载入朋友的存档。"},
+    {"Saves your game, joins your last co-op game, then loads your friend's save at the title.", "先存档，加入上次的联机房间，再在标题画面载入朋友的存档。"},
+    {"Every value: lives, respawns, rounds, ambush protection, Malice, names.", "全部数值：命数、重生、回合、防伏击保护、恶意值、名字。"},
+    {"Load your save first: the Place is checked against it.", "请先载入存档：要按它来检查地点。"},
+    {"{} is not yet entered on this save: pick another Place.", "这个存档还没进过{}：请另选地点。"},
+    {"Sets the values at once. Casual: the usual. Hunt: tougher Villains. Match: rounds.", "一次设好所有数值。休闲：常规。猎杀：反派更强。比赛：分回合。"},
+    {"Whole world: everyone plays where they are. A dungeon: on Start everyone goes to its entrance, any age. Only dungeons this save has entered.", "整个世界：各人在原地游玩。地牢：开始时所有人到它的入口，年龄不限。只列出这个存档进过的地牢。"},
     {"{}: could not be sent", "{}：没能发出去"},
     {"refused: {}", "被拒绝：{}"},
     {"Mods: yours differ from the host's ({}): see the Mods tab", "模组：你的和房主不一样（{}）：看「模组」页"},
@@ -2323,6 +2358,41 @@ constexpr Entry kzh_Hant[] = {
     {"{}: only the host can do that", "{}：只有房主能做"},
     {"Only the host can start Heroes vs Villains.", "只有房主能開始英雄對反派。"},
     {"Only the host can stop Heroes vs Villains.", "只有房主能停止英雄對反派。"},
+    {"Only the host starts it.", "只有房主能開始。"},
+    {"Only the host starts it. {}", "只有房主能開始。{}"},
+    {"Hunt", "獵殺"},
+    {"Test alone", "單人測試"},
+    {"Starts it with nobody else, to try it (the chat says \"hv setup: test alone\").", "沒有別人也開始，用來試玩（聊天欄會提示）。"},
+    {"Match", "比賽"},
+    {"Needs at least one Hero and one Villain", "至少需要一名英雄和一名反派"},
+    {"Nobody to play against", "沒有對手"},
+    {"Race mode is on: turn it off first", "競速模式開著：請先關掉"},
+    {"The place is not one this kit knows", "這個版本不認識這個地點"},
+    {"Your co-op release differs: run Update", "你的聯機版本不同：請執行更新"},
+    {"Your game is still checking its pack", "你的遊戲還在檢查角色包"},
+    {"Your game is still reading its mods", "你的遊戲還在讀取模組"},
+    {"Your mods differ: open the Mods tab", "你的模組不同：請打開模組頁"},
+    {"Your puppet pack is older: run Update", "你的角色包較舊：請執行更新"},
+    {"Your randomizer seed is not the host's", "你的隨機種子和房主的不一樣"},
+    {"{}: another co-op release", "{}：聯機版本不同"},
+    {"{}: checking...", "{}：檢查中…"},
+    {"{}: mods differ from yours (Mods tab says which)", "{}：模組和你的不同（模組頁會列出）"},
+    {"{}: mods not read yet", "{}：模組還沒讀完"},
+    {"{}: plays another randomizer seed", "{}：用的是另一個隨機種子"},
+    {"{}: puppet pack is older (enemies missing)", "{}：角色包較舊（缺少敵人）"},
+    {"{}: puppet pack is older (no spirit)", "{}：角色包較舊（沒有幽魂）"},
+    {"Cancel join", "取消加入"},
+    {"Stays in your game: nothing is joined.", "留在自己的遊戲裡，不加入任何房間。"},
+    {"Join without saving", "不存檔直接加入"},
+    {"Joins now. What you did since your last save is lost.", "現在就加入。上次存檔之後的進度會遺失。"},
+    {"Pastes the code, saves your game, joins, then loads your friend's save at the title.", "貼上邀請碼並存檔，加入後在標題畫面載入朋友的存檔。"},
+    {"Saves your game, joins, then loads your friend's save from the title screen.", "先存檔再加入，然後從標題畫面載入朋友的存檔。"},
+    {"Saves your game, joins your last co-op game, then loads your friend's save at the title.", "先存檔，加入上次的聯機房間，再在標題畫面載入朋友的存檔。"},
+    {"Every value: lives, respawns, rounds, ambush protection, Malice, names.", "全部數值：命數、重生、回合、防伏擊保護、惡意值、名字。"},
+    {"Load your save first: the Place is checked against it.", "請先載入存檔：要按它來檢查地點。"},
+    {"{} is not yet entered on this save: pick another Place.", "這個存檔還沒進過{}：請另選地點。"},
+    {"Sets the values at once. Casual: the usual. Hunt: tougher Villains. Match: rounds.", "一次設好所有數值。休閒：常規。獵殺：反派更強。比賽：分回合。"},
+    {"Whole world: everyone plays where they are. A dungeon: on Start everyone goes to its entrance, any age. Only dungeons this save has entered.", "整個世界：各人在原地遊玩。地牢：開始時所有人到它的入口，年齡不限。只列出這個存檔進過的地牢。"},
     {"{}: could not be sent", "{}：沒能發出去"},
     {"refused: {}", "被拒絕：{}"},
     {"Mods: yours differ from the host's ({}): see the Mods tab", "模組：你的和房主不一樣（{}）：看「模組」頁"},
@@ -4384,6 +4454,8 @@ std::string FillAll(const char* text, const std::string_view* parts, int count) 
 constexpr SplitShape kSplitShapes[] = {
     // another player's new name (coop_hook.cpp)
     {{"", " is now called ", ""}, 0, 3, "{} is now called {}", 0},
+    // a Heroes vs Villains Place (a scene of the game) this save has not entered
+    {{"", " is not yet entered on this save: pick another Place."}, 0, 2, "{} is not yet entered on this save: pick another Place.", 1},
     // the host's difficulty notice (coop_difficulty.cpp Describe): numbers, plus the preset or the player count
     {{"Difficulty: ", " (", " players): life ", "%, damage ", "%, enemies ", "%; bosses: life ", "%, damage ", "%"}, 1, 8, "Difficulty: {} ({} players): life {}%, damage {}%, enemies {}%; bosses: life {}%, damage {}%", 0},
     {{"Difficulty: ", " (", " player): life ", "%, damage ", "%, enemies ", "%; bosses: life ", "%, damage ", "%"}, 1, 8, "Difficulty: {} ({} player): life {}%, damage {}%, enemies {}%; bosses: life {}%, damage {}%", 0},
@@ -4499,6 +4571,24 @@ std::string Tr(const Lang* lang, std::string_view en) {
     // "refused: <reason>", made by this same Tr), so it is translated again and
     // put after the table's "server". The result of that recursion is a line Tr
     // made, not a key: it is not looked up a third time.
+    // The server's check of another player for that Start (coop/protocol heroes_villains.cpp): "<name>: <what>".
+    for (const char* key : {"{}: another co-op release", "{}: checking...", "{}: mods differ from yours (Mods tab says which)",
+                            "{}: mods not read yet", "{}: plays another randomizer seed",
+                            "{}: puppet pack is older (enemies missing)", "{}: puppet pack is older (no spirit)"}) {
+        const std::string_view end = std::string_view(key).substr(2);
+        if (en.size() > end.size() && en.substr(en.size() - end.size()) == end) {
+            if (const Entry* e = Find(*lang, key)) {
+                return Fill(e->text, Who(lang, en.substr(0, en.size() - end.size())));
+            }
+        }
+    }
+    // A guest's Start on the Heroes vs Villains page: the refusal joined to the server's first failing check, which is
+    // a line of its own (a player's name in it): translated by itself.
+    if (constexpr std::string_view host = "Only the host starts it. "; en.substr(0, host.size()) == host) {
+        if (const Entry* e = Find(*lang, "Only the host starts it. {}")) {
+            return Fill(e->text, Tr(lang, en.substr(host.size())));
+        }
+    }
     if (en.size() > 7 && en.substr(0, 7) == "server ") {
         const std::string note = Tr(lang, en.substr(7));
         if (const Entry* e = Find(*lang, "server {}")) {
