@@ -131,7 +131,7 @@ std::uint64_t Stats::dropped() const {
 }
 
 Session::Session(SessionConfig config)
-    : config_(std::move(config)), pvp_(config_.pvp), party_wait_(config_.party_wait), dbno_(config_.dbno) {
+    : config_(std::move(config)), pvp_(config_.pvp), party_wait_(config_.party_wait), enhance_(config_.enhance), dbno_(config_.dbno) {
   dbno_.set_by = 0;
   // design-reset-fence-seq-0144: FLAG_LOAD's room, so a game's ack from another session (a server started again)
   // is never taken for this one's.
@@ -726,7 +726,9 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   Welcome welcome;
   welcome.player_number = free_number(preferred);
   end_seat_hold(welcome.player_number, now_us, "the game is full and a joiner needs it");
-  if (seat != 0 && seat != welcome.player_number) hv_send(hv_.leave(seat, now_us));  // (fewer places now)
+  // (what it shows now, before the token is spent and a shared key dropped)
+  const HvWho hv_who_joins = hv_who(player_key, c.rejoin_claim);
+  if (seat != 0 && seat != welcome.player_number) hv_send(hv_.leave(seat, now_us, hv_who_joins));  // (fewer places now)
   welcome.server_time_us = now_us;
   welcome.tick_rate = config_.tick_rate;
   for (const auto& entry : connections_) {
@@ -812,11 +814,13 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   if (pvp_) send(id, kChannelSession, PvpMode{pvp_set_by_, pvp_});
   // Wait for the party on: the same (docs/party-wait.md); off is every game's start.
   if (party_wait_) send(id, kChannelSession, PartyWaitMode{party_wait_set_by_, party_wait_});
+  // The fights' multiplayer changes: the same (docs/protocol.md, "Multiplayer fights").
+  if (enhance_) send(id, kChannelSession, EnhanceMode{enhance_set_by_, enhance_});
   // Down but not out: told at join, on or off (a game starts with it off).
   send(id, kChannelSession, dbno_);
-  // Heroes vs Villains: a Hero; the sides and the round, with the mode on.
+  // Heroes vs Villains: a Hero, or the Villain it was when it left this match; the sides and the round, with the mode on.
   // Back in its kept seat: the side and lives it had.
-  hv_send(seat == c.number ? hv_.back(c.number, now_us) : hv_.join(c.number, now_us));
+  hv_send(seat == c.number ? hv_.back(c.number, now_us, hv_who_joins) : hv_.join(c.number, now_us, hv_who_joins));
   // The setup (design-hv-setup-menu-0144): a started one's stage, and the check with this player in.
   if (hv_.stage() == HvStage::started) {
     send(id, kChannelSession, hv_setup_message());
@@ -1221,6 +1225,14 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     on_pvp_mode(id, c, *mode);
     return;
   }
+  if (const auto* mode = std::get_if<EnhanceMode>(&message)) {
+    on_enhance_mode(id, c, *mode);
+    return;
+  }
+  if (const auto* fight = std::get_if<EnhanceFight>(&message)) {
+    on_enhance_fight(id, c, *fight);
+    return;
+  }
   if (const auto* mode = std::get_if<PartyWaitMode>(&message)) {
     on_party_wait_mode(id, c, *mode);
     return;
@@ -1238,6 +1250,7 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     if (room->state != BossState::left) {
       c.boss_room = room->room;
       c.boss_room_of = room->scene;
+      judge_enhance_asks(id, c);
     } else if (c.boss_room == room->room) {
       c.boss_room.reset();
     }
@@ -1774,6 +1787,133 @@ void Session::on_party_wait_mode(ConnectionId id, Connection& c, const PartyWait
       std::to_string(c.number));
 }
 
+// The host turns the fights' multiplayer changes on or off for everyone: as wait for the party above. A fight that is
+// on keeps the values it started with.
+void Session::on_enhance_mode(ConnectionId id, Connection& c, const EnhanceMode& m) {
+  const bool may = hosts_rules(id);
+  if (!may) ++stats_.enhance_mode_refused;
+  if (!may || m.on == enhance_) {
+    send(id, kChannelSession, EnhanceMode{enhance_set_by_, enhance_});
+    return;
+  }
+  enhance_ = m.on;
+  enhance_set_by_ = c.number;
+  const EnhanceMode now{enhance_set_by_, enhance_};
+  send(id, kChannelSession, now);
+  send_to_others(id, kChannelSession, now);
+  log(std::string("Multiplayer fights turned ") + (enhance_ ? "on" : "off") + " by player " +
+      std::to_string(c.number));
+}
+
+// A game's copy of a fight started or ended. The first start fixes the fight's values for every game in it: who joins
+// or leaves later, or a change of the setting, changes nothing in it.
+void Session::on_enhance_fight(ConnectionId id, Connection& c, const EnhanceFight& m) {
+  const EnhanceKey key{m.kind == EnhanceKind::boss_room ? std::string() : c.scene, m.kind, m.id};
+  const std::pair which{m.kind, m.id};
+  if (m.state == EnhanceState::over) {
+    c.enhance_asks.erase(which);
+    if (const auto fight = enhance_fights_.find(key); fight != enhance_fights_.end()) {
+      fight->second.games.erase(id);
+      if (fight->second.games.empty()) enhance_fights_.erase(fight);
+    }
+    return;
+  }
+  if (m.state == EnhanceState::hurt) {
+    if (const auto ask = c.enhance_asks.find(which); ask != c.enhance_asks.end()) ask->second.hurt = true;
+    if (const auto fight = enhance_fights_.find(key); fight != enhance_fights_.end() && fight->second.games.contains(id)) {
+      fight->second.open = false;
+    }
+    return;
+  }
+  if (c.enhance_asks.size() < kMaxEnhanceAsks || c.enhance_asks.contains(which)) {
+    c.enhance_asks.insert_or_assign(which, Connection::EnhanceAsk{m, false});
+  }
+  judge_enhance_fight(id, c, m, false);
+}
+
+// The place a start was sent from can reach the server after it: after a join, a reconnect or a server restart (no
+// place yet), and at a scene change (still the old one). So a start is looked at again when the place changes.
+void Session::judge_enhance_asks(ConnectionId id, const Connection& c) {
+  if (c.enhance_asks.empty()) return;
+  prune_enhance_fights();
+  for (const auto& [which, ask] : c.enhance_asks) {
+    const bool boss = which.first == EnhanceKind::boss_room;
+    const auto fight = enhance_fights_.find(EnhanceKey{boss ? std::string() : c.scene, which.first, which.second});
+    if (fight != enhance_fights_.end() && fight->second.games.contains(id)) continue;
+    judge_enhance_fight(id, c, ask.start, ask.hurt);
+  }
+}
+
+// No answer while the player is not known to be in the place: "off" would be final for its game.
+void Session::judge_enhance_fight(ConnectionId id, const Connection& c, const EnhanceFight& m, bool hurt) {
+  const bool boss = m.kind == EnhanceKind::boss_room;
+  const std::uint8_t room = boss ? static_cast<std::uint8_t>(m.id) : std::uint8_t{0};
+  if (boss ? !in_boss_room(c, room) : c.scene.empty()) return;
+  prune_enhance_fights();
+  const EnhanceKey key{boss ? std::string() : c.scene, m.kind, m.id};
+  EnhanceFight answer{m.kind, m.id, EnhanceState::start, false, 1};
+  auto fight = enhance_fights_.find(key);
+  const bool wanted = enhance_ && !race_;
+  // Its game had the changes on in this fight before it lost the connection: they stay on, for as many players, also
+  // when the server restarted and this one is the first back.
+  const bool had = wanted && m.on;
+  // Everyone in the place, the downed too; a Villain fights on the other side. For an enemy the asking game says how
+  // many are at it (its room), never more than the scene has.
+  const auto count = [&] {
+    const auto there = std::count_if(connections_.begin(), connections_.end(), [&](const auto& entry) {
+      const Connection& o = entry.second;
+      return o.state == State::joined && (boss ? in_boss_room(o, room) : o.scene == c.scene) &&
+             hv_.side(o.number) != protocol::HvSide::villain;
+    });
+    const std::size_t most = std::clamp<std::size_t>(static_cast<std::size_t>(there), 1, kMaxPlayers);
+    return static_cast<std::uint8_t>(boss ? most : std::clamp<std::size_t>(m.players, 1, most));
+  };
+  const auto say = [&](const EnhanceValues& v) {
+    log("fight " + std::string(boss ? "in boss room " : "with enemy ") + std::to_string(m.id) + ": " +
+        std::to_string(v.players) + " player(s), multiplayer changes " + (v.on ? "on" : "off"));
+  };
+  if (fight == enhance_fights_.end() && enhance_fights_.size() < kMaxEnhanceFights) {
+    const std::uint8_t players = had ? std::max(count(), m.players) : count();
+    const bool on = had || (wanted && players >= 2);
+    fight = enhance_fights_.emplace(key, EnhanceValues{on, players, wanted && !on, {}}).first;
+    say(fight->second);
+  } else if (fight != enhance_fights_.end() && !fight->second.on && (fight->second.open || had) &&
+             !fight->second.games.contains(id)) {
+    // One player was ahead of the group: the next one in, before the first damage, makes it a group's fight.
+    if (const std::uint8_t players = had ? std::max(count(), m.players) : count(); had || players >= 2) {
+      EnhanceValues& v = fight->second;
+      v.on = true;
+      v.players = players;
+      v.open = false;
+      say(v);
+      for (const ConnectionId game : v.games) {
+        send(game, kChannelSession, EnhanceFight{m.kind, m.id, EnhanceState::start, true, players});
+      }
+    }
+  }
+  if (fight != enhance_fights_.end()) {
+    fight->second.games.insert(id);
+    if (hurt) fight->second.open = false;
+    answer.on = fight->second.on;
+    answer.players = fight->second.players;
+  }
+  send(id, kChannelSession, answer);
+}
+
+// A game that left the place or the session is in the fight no more; a fight with no game left is over.
+void Session::prune_enhance_fights() {
+  for (auto fight = enhance_fights_.begin(); fight != enhance_fights_.end();) {
+    const EnhanceKey& key = fight->first;
+    std::erase_if(fight->second.games, [&](ConnectionId id) {
+      const auto c = connections_.find(id);
+      if (c == connections_.end() || c->second.state != State::joined) return true;
+      return key.kind == EnhanceKind::boss_room ? !in_boss_room(c->second, static_cast<std::uint8_t>(key.id))
+                                                : c->second.scene != key.scene;
+    });
+    fight = fight->second.games.empty() ? enhance_fights_.erase(fight) : std::next(fight);
+  }
+}
+
 Difficulty Session::difficulty() const {
   Difficulty d;
   d.set_by = difficulty_set_by_;
@@ -1908,6 +2048,7 @@ void Session::on_boss_hit(const Connection& c) {
 // A fight with nobody left in its room is over. Each game whose answer changed
 // is told: its fight's values, or none.
 void Session::tell_boss_difficulty() {
+  prune_enhance_fights();  // (called whenever a player enters or leaves a place)
   std::erase_if(boss_fights_, [&](const auto& fight) {
     return std::none_of(connections_.begin(), connections_.end(),
                         [&](const auto& entry) { return in_boss_room(entry.second, fight.first); });
@@ -2028,8 +2169,9 @@ void Session::on_mods(ConnectionId id, Connection& c, Message& message, std::uin
   if (const auto* settings = std::get_if<ModSettings>(&message)) {
     HvSettings hv = hv_settings_of(settings->settings);
     if (race_) hv.on = false;  // a race keeps no objects, so nothing could be taken
-    hv_send(hv_.set_settings(hv, now_us));
+    hv_send(hv_.set_settings(hv, now_us), false);
     hv_tell_stage();
+    hv_tell_count();
   }
   hv_recheck(now_us);
   // Seed gate: the host's list (or settings) came: the joiners who wait for its seed check are let in or refused now.
@@ -3189,6 +3331,7 @@ bool Session::set_scene(ConnectionId id, Connection& c, const std::string& scene
   // reliable channel before the first PLAYER_SAMPLE of the new scene: a room in the scene entered is kept, else
   // that player was not counted for the fight (issue 402).
   if (c.boss_room_of != scene) c.boss_room.reset();
+  judge_enhance_asks(id, c);
   tell_boss_difficulty();
   c.replay_due = true;
   c.owners_told_at = now_us;
@@ -7369,6 +7512,15 @@ void Session::refuse(ConnectionId id, Connection& c, RefuseReason reason,
       (why.empty() ? std::string() : ": " + why));
 }
 
+HvWho Session::hv_who(const std::optional<PlayerKey>& key, const std::optional<RejoinTokenBytes>& token,
+                      const std::optional<RejoinTokenBytes>& shown) {
+  HvWho who;
+  if (key) who.push_back("k" + std::string(key->begin(), key->end()));
+  if (token) who.push_back("t" + std::string(token->begin(), token->end()));
+  if (shown) who.push_back("t" + std::string(shown->begin(), shown->end()));
+  return who;
+}
+
 void Session::refuse_version(ConnectionId id, Connection& c, RefuseReason reason, std::uint64_t now_us,
                              const std::string& why, const Hello& hello) {
   const std::string name = hello.nickname.empty() || blank_name(hello.nickname) || hidden_characters(hello.nickname)
@@ -7515,8 +7667,10 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
   // A local player's own game knows it left (it asked, or it left itself).
   send_to_others(game, kChannelSession, PlayerLeft{c.number, reason});
   // Heroes vs Villains: its possession released (the owner lock goes before its objects are handed on).
-  hv_send(seat_kept ? hv_.away(c.number, now_us) : hv_.leave(c.number, now_us));
-  hv_recheck(now_us);
+  // One the host put out keeps no side for later, nor does an extra local player.
+  const bool hv_kept = !c.parent && reason != LeaveReason::kicked;
+  hv_send(seat_kept ? hv_.away(c.number, now_us)
+                    : hv_.leave(c.number, now_us, hv_kept ? hv_who(c.player_key, c.rejoin_token, c.shown_token) : HvWho{}));
   // After PLAYER_LEFT, so the others learn the owner left before the new
   // owner is announced; the leaver is out of connections_ by now.
   drop_all_objects(id, c.number, c.present, now_us);
@@ -7550,6 +7704,9 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     pvp_set_by_ = 0;
     party_wait_ = config_.party_wait;
     party_wait_set_by_ = 0;
+    enhance_ = config_.enhance;
+    enhance_set_by_ = 0;
+    enhance_fights_.clear();
     dbno_ = config_.dbno;
     dbno_.set_by = 0;
     difficulty_ = lobby_difficulty();
@@ -7620,6 +7777,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
   }
   if (player_count() > 0) {
     if (was_host) log_ngplus();   // (the next host's own level counts from here)
+    hv_recheck(now_us);           // (after the next host is set: the players are checked against it, never against none)
     tell_difficulty_change(id);
     tell_boss_difficulty();
   }
@@ -8088,11 +8246,14 @@ std::uint8_t Session::take_seat(const Connection& c, const std::string& nickname
 
 void Session::end_seat_hold(std::uint8_t number, std::uint64_t now_us, const char* why) {
   if (!seat_held(number)) return;
+  HvWho who;   // (it may still come back later: a Villain again)
   for (Departed& d : departed_) {
-    if (d.number == number) d.number = 0;
+    if (d.number != number) continue;
+    d.number = 0;
+    who = hv_who(d.player_key, d.token, d.shown_token);
   }
   log("player " + std::to_string(number) + "'s seat is free again: " + why);
-  hv_send(hv_.leave(number, now_us));
+  hv_send(hv_.leave(number, now_us, who));
 }
 
 void Session::end_seat_holds(std::uint64_t now_us) {
@@ -8268,7 +8429,7 @@ void Session::on_hv_setup(ConnectionId id, const HvSetup& m, std::uint64_t now_u
       send(id, kChannelSession, check);
       return;
     }
-    hv_send(hv_.start(m.flags, now_us));
+    hv_send(hv_.start(m.flags, now_us), false);
     log("hv setup: #" + std::to_string(hv_.setup_number()) + " started by player " +
         std::to_string(connections_.at(id).number) + " (" + std::to_string(player_count()) + " players, place " +
         (hv_.place().empty() ? std::string("world") : hv_.place()) +
@@ -8278,17 +8439,18 @@ void Session::on_hv_setup(ConnectionId id, const HvSetup& m, std::uint64_t now_u
       ++stats_.hv_dropped;
       return;
     }
-    hv_send(hv_.stop(now_us));
+    hv_send(hv_.stop(now_us), false);
     log("hv setup: #" + std::to_string(hv_.setup_number()) + " stopped");
   } else {
     ++stats_.hv_dropped;
     return;
   }
   hv_tell_stage();
+  hv_tell_count();
   hv_recheck(now_us);
 }
 
-void Session::hv_send(const HvResult& r) {
+void Session::hv_send(const HvResult& r, bool count) {
   for (const ObjectId& oid : r.unlock) {
     if (auto it = objects_.find(oid); it != objects_.end()) it->second.possessed_by.reset();
   }
@@ -8301,7 +8463,11 @@ void Session::hv_send(const HvResult& r) {
       if (c.state == State::joined) send(id, kChannelSession, o.message);
     }
   }
-  // A side changed: the automatic difficulty counts the Heroes (R7).
+  if (count) hv_tell_count();
+}
+
+// A side changed: the automatic difficulty counts the Heroes (R7).
+void Session::hv_tell_count() {
   const auto villains = static_cast<std::size_t>(std::count_if(connections_.begin(), connections_.end(), [this](const auto& e) {
     return e.second.state == State::joined && hv_.side(e.second.number) == protocol::HvSide::villain;
   }));

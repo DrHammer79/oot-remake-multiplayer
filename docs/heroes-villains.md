@@ -7,7 +7,7 @@ covered by unit tests only and has not been proven in a game. It is off unless t
 **Turning it on (0.15.0):** the title's Host a game > Heroes vs Villains, or Game rules > Game modes > Heroes vs Villains
 in a session. One page, three parts turned by its Page row:
 
-- **The setup:** the mode (Off / Ready to start / Running), Place (the whole world, or a dungeon this save has entered:
+- **The setup:** the mode (Off / On before hosting / Not ready / Ready to start, only when Start would go / Running), Place (the whole world, or a dungeon this save has entered:
   on Start everyone goes to its entrance), the level, Rules (Casual, Hunt, Match or Custom; More rules holds every value)
   and **Start**. Turning the mode on only gets it ready: nothing changes in the game until the host presses Start. Start
   stays grey, with the first reason as its help, until every check passes; then it puts the mode in force for everyone at
@@ -17,11 +17,13 @@ in a session. One page, three parts turned by its Page row:
 - **The checklist:** what the server checks for each player: the puppet pack (the spirit and every kind it can take),
   the mods (the same as the host's), the randomizer seed and the co-op release, and for the game Race mode off and at
   least one Hero and one Villain. Your own lines come first and say what to change ("Your mods differ: open the Mods
-  tab", "Your puppet pack is older: run Update"); the chat says each once too. A red line never removes anyone.
+  tab", "Your puppet pack is older: run Update"); the chat says each once too, only
+  while this page is open or after your Start. A red line never removes anyone.
   **Copy setup** (last row) puts the `hv setup:` line on the clipboard: paste it with a report, so the setup can be
   played again the same way.
 
-It cannot be on together with Race mode. A guest sees the same page with the host's values, fixed. Solo play never
+It cannot be on together with Race mode. A guest sees the same page with the host's values, fixed. A guest can
+read "Ready" while the host's place still holds Start: guests are not told about the place. Solo play never
 needs the page. The host can also type `/hv start`, `/hv start alone` or `/hv stop`; a start the
 check refuses says the first reason, and a guest who types one reads that only the host can.
 
@@ -411,8 +413,15 @@ setting:
   none left may still be revived before that); with Hero respawns 0, the downing itself. Villains win when no Hero is
   left; the Heroes win by the round goal as above. The infected take no place from the Villains number, spend the
   Villain lives like any Villain, and are Heroes again when the round ends (one who had asked to be a Villain next
-  round stays one). A player who joins mid-round is a Hero. A round does not start with every player a Villain. The
+  round stays one). A player who joins mid-round is a Hero;
+  a Villain who left comes back a Villain ("Leaving and coming back"). A round does not start with every player a Villain. The
   taken out player's own game gets them up at once (`coop_dbno.h`: a Villain is never down).
+- **Leaving and coming back**: a Villain who leaves while the mode runs (quits, or is not back within the 30 s of a drop) and
+  joins again is a Villain again, with the lives, cooldown and Malice they left with. The server knows them by their
+  player key or their rejoin token, never by name; a new player is a Hero. They come back a Hero if the host kicked
+  them, stopped or restarted the mode, or if their place went to someone else in free play (a round that starts then too); so do the infected and a
+  Villain who had asked out, once that round has ended. The last Villain leaving still ends the round, no winner. An
+  extra local player comes back a Hero.
 - **Down but not out with Villains**: Villains are never counted as "up" (a spirit revives nobody and is no one to
   come up beside). When every Hero is down at once, DBNO's out (state 2, every game's Game Over) is kept in free play
   only if no Hero has a respawn left; in a round, the round ends with Villains winning instead of the Game Over, and

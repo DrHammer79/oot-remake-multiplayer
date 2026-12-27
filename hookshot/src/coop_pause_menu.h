@@ -278,6 +278,7 @@ struct Session {
     bool rules = false;
     bool pvp = false;
     bool party_wait = false;   // wait for the party in this session (CoopPartyWait::On)
+    bool enhance = false;      // the fights' multiplayer changes in this session (CoopEnhance::On)
     bool gold_own = false;   // Gold Skulltulas not shared in this session (CoopGoldMode::InForce)
     bool race = false;       // race mode in this session (CoopRaceMode::InForce)
     bool floor_switches = true;   // shared floor switches in this session (CoopSwitchStandMode::InForce)
@@ -688,7 +689,7 @@ private:
         kOpenCustomize, kNgPlus, kSaveSet,
         kOpenFind, kFindList, kFindSearch, kFindGame, kFindFilter, kFindSort, kFindRefresh, kFindPage,
         kShowPassword, kNewPassword, kLetIn, kRefuse, kListRoom, kAutoRejoin, kMatchMods, kComeBack, kDamageTaken, kEnemyHearts, kPartyHealth, kOriginal,
-        kApproveJoins, kAskNewPlayers, kGoldSkulltulas, kRace, kFloorSwitches, kPickups, kPauseWorld, kPvp, kPartyWait, kDbno, kDbnoTime, kDbnoHold, kDbnoHearts, kDbnoBoss,
+        kApproveJoins, kAskNewPlayers, kGoldSkulltulas, kRace, kFloorSwitches, kPickups, kPauseWorld, kPvp, kPartyWait, kEnhance, kDbno, kDbnoTime, kDbnoHold, kDbnoHearts, kDbnoBoss,
         kDifficulty, kDifficultyScale, kDifficultyLife, kDifficultyDamage, kDifficultyCount,
         kDifficultyBossLife, kDifficultyBossDamage, kDifficultyNow, kOpenCustomDifficulty,
         kCharAges, kCharChild, kCharAdult,
@@ -745,6 +746,10 @@ private:
     int HvSetupPages() const;    // the setup page's pages: the setup, the players (5 a page), the checklist
     std::string HvNameOf(std::uint8_t number) const;
     std::string HvFirstFail(bool test_alone) const;   // Start's grey reason, "" none
+    // Why Start would refuse now, "" it goes: the server's check, then the host's place (a guest's save decides nothing).
+    std::string HvStartHeld(bool guest) const;
+    // The mode's own row, on every page that shows it (A356): Off, On (not in a session), Not ready, `ready` or Running.
+    const char* HvModeValue(bool guest, const char* ready = "Ready") const;
     void HvSetupLines(std::vector<Line>& out, bool guest) const;
     // Phase 2: a place's name ("" the whole world), and why the host's Start waits for the place ("" it does not).
     std::string HvPlaceName(const std::string& scene) const;
