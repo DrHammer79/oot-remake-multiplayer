@@ -194,6 +194,8 @@ struct Seen {
     // The final rally volley (CoopBossRally::Rally::DoneMask): for a boss of ours, who has sent a ball back (component
     // 43). nullopt: nobody.
     std::optional<std::uint16_t> rally_done{};
+    // boss-group-hits: who has hit a boss of ours at this opening (component 52; CoopBossGroup::Counter::Out).
+    std::optional<coop::protocol::BossGroup> boss_group{};
     // Where a boss copy's own new hit landed (its game's hit record, +0x27c; IsBoss only, never one we replayed,
     // checked near the boss): sent with our DAMAGE so the owner's replay lands there (boss-intro).
     std::optional<coop::protocol::Vec3> hit_at{};
@@ -221,6 +223,7 @@ struct Seen {
     // are for plain enemies). N4 reads it: our no-life hit on a boss copy (King Dodongo's bomb in his mouth, a seed in
     // Gohma's eye) goes to its owner as a DAMAGE 0 with its hit record, which the owner's game replays (ReplayStuns).
     std::optional<bool> boss_hit_ours{};
+    bool own_shot_end = false;  // boss-group-hits: a shot or bomb of ours ended at this boss just now
     // Its Life component (0: none read); a copy boss's is held at life 1 by its own Life step
     // (CoopBossNative::Table::HeldLifeStep) until its owner's dies.
     std::uint64_t life_component = 0;
@@ -1396,6 +1399,7 @@ public:
     // stun (a nut, the boomerang, the hookshot). Said to the owner as a DAMAGE of 0 with its hit record once no fall
     // came for it this long (a fall read a walk after its hit id is a hit that took life: summed as usual).
     static constexpr std::uint64_t kZeroHitWaitUs = 100'000;
+    static constexpr std::uint64_t kUnreadHitUs = 1'000'000;  // a hit and our bomb's end this near in time are one
     // design-enemy-sync phase 4 (step 3): the owner that got a DAMAGE 0 (a stun on another game's copy) and still
     // owns the enemy this long after, with no hand-over asked of it, replays the hit itself (cooldown, far, busy).
     static constexpr std::uint64_t kStunReplayUs = 300'000;
@@ -2729,6 +2733,7 @@ private:
         // with no new hit record of ours are the condition's own ticks, not hits (StatusTicks).
         bool status_worn = false;
         std::optional<std::uint16_t> rally_done;     // component 44: ours, as last read
+        std::optional<coop::protocol::BossGroup> boss_group;    // component 52: ours, as last read
         std::optional<std::uint16_t> rally_done_in;  // component 44: a copy's, the owner's newest (none yet: nullopt)
         std::optional<coop::protocol::BossShooterCalls> shooter_in;  // rows 222, 286: a copy's, the owner's latest
         std::optional<coop::protocol::KeyedValues> brain;       // row 149: ours, as last read
@@ -2884,6 +2889,11 @@ private:
         // (kind 3) what he played as the ball reached him, until he plays another: the last leg's parry is no answer.
         std::string stun_watch_was{};
         std::uint64_t not_ours_said_at = 0;
+        // boss-group-hits: our copy of a boss was hit and the hit names nobody of ours; and our last shot's end at him.
+        std::uint64_t unread_hit_at = 0;
+        std::optional<coop::protocol::HitRecord> unread_hit_record;
+        std::optional<coop::protocol::Vec3> unread_hit_place;
+        std::uint64_t own_shot_end_at = 0;
         std::uint64_t off_since = 0;
         std::uint64_t off_said_at = 0;
         std::deque<Received> received;  // the owner's samples, oldest first
