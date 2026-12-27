@@ -175,7 +175,7 @@ TEST_CASE("rogue combos P3: avalanche, thunderclap, blazing_stride: partners, th
     CHECK(stride.count[0] == 5);
     CHECK(stride.radius_dm[0] == 35);
     CHECK(stride.moving_only);
-    CHECK(stride.look_gap_ms == 4000);
+    CHECK(stride.look_gap_ms == 1000);
 }
 
 TEST_CASE("rogue combos P3: the condition first, then the blasts on the nearest enemies, cut to the room") {
@@ -290,6 +290,18 @@ TEST_CASE("rogue combos: mountain_roar is a tremor then six blasts round the rin
     REQUIRE(cut.size() == 3);
     CHECK(cut[0].order.at == foes[0]);
     CHECK(cut[2].order.delay_ms == 300);
+}
+
+TEST_CASE("rogue combos: a pot's Deku flash makes its nuts 1 m over the enemies in reach, so they fall and land") {
+    const ra::Row& flash = *ra::Find("power_flash");
+    const std::vector<re::Vec3> foes{{0.0f, 2.0f, 3.0f}, {20.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 40.0f}};
+    const auto nuts = rc::Orders(flash, {0.0f, 0.0f, 0.0f}, 0.0f, foes, 9);
+    REQUIRE(nuts.size() == 2);   // (the third is out of reach)
+    for (const auto& n : nuts) {
+        CHECK(n.thing == "Item_DekuNut");
+        CHECK_FALSE(n.set_off);
+        CHECK(n.order.at[1] == doctest::Approx(foes[static_cast<std::size_t>(n.order.target)][1] + 1.0f));
+    }
 }
 
 TEST_CASE("rogue combos: sunburst's dome follows its flash, forest_ambush's blasts land on the nuts' spots") {

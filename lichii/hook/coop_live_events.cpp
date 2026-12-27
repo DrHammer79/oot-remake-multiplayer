@@ -390,7 +390,7 @@ std::uint64_t Requester::FindAsker(CoopPuppet::Guest& guest, std::uint64_t main,
     return 0;
 }
 
-void Requester::WantWith(std::string name, std::vector<Arg> args, std::uint64_t starter) {
+void Requester::WantWith(std::string name, std::vector<Arg> args, std::uint64_t starter, bool again) {
     const std::size_t before = wanted_.size();
     Want(name);
     if (wanted_.size() == before) {
@@ -399,6 +399,7 @@ void Requester::WantWith(std::string name, std::vector<Arg> args, std::uint64_t 
             if (w.name == name) {
                 w.args = std::move(args);
                 w.starter = starter;
+                w.again = again;
                 return;
             }
         }
@@ -406,6 +407,7 @@ void Requester::WantWith(std::string name, std::vector<Arg> args, std::uint64_t 
     }
     wanted_.back().args = std::move(args);
     wanted_.back().starter = starter;
+    wanted_.back().again = again;
 }
 
 void Requester::WantOwn(std::string name, std::string scene, std::uint64_t at_us, std::uint64_t max_age_us,
@@ -504,6 +506,7 @@ std::optional<CoopPuppet::Call> Requester::Ask(CoopPuppet::Guest& guest, std::ui
         notes_.push_back("live event " + current_ + ": no event manager; not asked");
         return FreeFirst(guest, main);  // still free what the build made
     }
+    TheSpiritStory().Ours(current_);
     CoopPuppet::Call c;
     c.function = main + addr::kRequest;
     c.x[0] = manager;
@@ -608,6 +611,7 @@ std::optional<CoopPuppet::Call> Requester::Step(CoopPuppet::Guest& guest, bool a
         case Next::link:
             return Ask(guest, main);
         case Next::own_request:
+            TheSpiritStory().Answered(current_);
             if (!current_body_.empty()) {  // fix-ganon-p2-starter-0144 P1
                 notes_.push_back("live event " + current_ + " asked by its starter " + current_body_ +
                                  " itself (result " + std::to_string(result & 0xff) + ")");
@@ -625,6 +629,7 @@ std::optional<CoopPuppet::Call> Requester::Step(CoopPuppet::Guest& guest, bool a
             current_room_asker_ = false;
             return std::nullopt;  // its own call built and freed its arg; one event a frame
         case Next::request: {
+            TheSpiritStory().Answered(current_);
             notes_.push_back("live event " + current_ + " asked of the game (result " + std::to_string(result & 0xff) +
                              ")");
             if ((result & 0xff) != 0 && on_taken_) {
@@ -676,11 +681,28 @@ std::optional<CoopPuppet::Call> Requester::Step(CoopPuppet::Guest& guest, bool a
     if (EventRunning(guest, main)) {
         return std::nullopt;  // an event began since it was asked: wait, it stays queued
     }
+    if (current_.empty() && pick->again && pick->starter != 0) {
+        // carried-warp-269: the starter it was asked with, read again now that it is asked.
+        if (!CoopActorLive::LiveIn(guest, pick->starter)) {
+            notes_.push_back("live event " + pick->name + ": its starter is gone: not asked again (by name alone its "
+                             "flow may wait for it for ever)");
+            wanted_.erase(pick);
+            return std::nullopt;
+        }
+        pick->body.clear();
+        if (pick->args.empty()) {   // (the performer's own request takes none)
+            for (const std::string_view asker : kAskerNames) {
+                if (CoopFairy::ActorNamed(guest, pick->starter, asker)) pick->body = asker;
+            }
+        }
+    }
     if (current_.empty() && !pick->body.empty()) {
         // fix-ganon-p2-starter-0144 P1: through our own body's performer, or not at all (WantByBody).
         const std::string body = pick->body;
         std::uint64_t actor = 0;
-        if (pick->asker_at) {  // WantByAsker: a room has many of that name, only the one placed there is the scene's
+        if (pick->again) {
+            actor = pick->starter;
+        } else if (pick->asker_at) {  // WantByAsker: a room has many of that name, only the one placed there is the scene's
             const std::string_view names[] = {body};
             actor = NearestActor(guest, main, names, *pick->asker_at, kAskerNearM);
         } else {
@@ -698,6 +720,7 @@ std::optional<CoopPuppet::Call> Requester::Step(CoopPuppet::Guest& guest, bool a
                              (actor == 0 ? " is not here (gone, or not made in our game)"
                                          : " has no event performer we know") +
                              ": not asked (by name alone its flow waits for the starter's anchor: black)");
+            if (!pick->asker_at) lost_.push_back(pick->name);
             wanted_.erase(pick);
             return std::nullopt;
         }
@@ -717,6 +740,7 @@ std::optional<CoopPuppet::Call> Requester::Step(CoopPuppet::Guest& guest, bool a
         const std::uint64_t text_at = at + 8;
         if (!guest.Write(at, &text_at, 8) || !guest.Write(text_at, text.data(), text.size())) {
             notes_.push_back("live event " + pick->name + ": its name was not written for " + body + ": not asked");
+            if (!pick->asker_at) lost_.push_back(pick->name);
             wanted_.erase(pick);
             return std::nullopt;
         }
@@ -726,6 +750,7 @@ std::optional<CoopPuppet::Call> Requester::Step(CoopPuppet::Guest& guest, bool a
         c.function = main + addr::kPerformerRequest;
         c.x[0] = performer;
         c.x[1] = at;
+        TheSpiritStory().Ours(current_);
         next_ = Next::own_request;
         return c;
     }
@@ -773,6 +798,7 @@ std::optional<CoopPuppet::Call> Requester::Step(CoopPuppet::Guest& guest, bool a
                     c.function = main + addr::kPerformerRequest;
                     c.x[0] = performer;
                     c.x[1] = at;
+                    TheSpiritStory().Ours(current_);
                     next_ = Next::own_request;
                     return c;
                 }

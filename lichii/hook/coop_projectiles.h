@@ -53,7 +53,9 @@ struct Info {
 };
 
 const Info* Find(std::string_view actor);
-Element ElementOf(std::string_view equip_arrow);  // "Item_Arrow_Fire" and so on
+// The game's own arrow type (its ELink property ShootableArrow_ArrowType, component 49). Others (11: a plain arrow lit
+// at a torch) count as plain.
+Element ElementOf(std::uint8_t arrow_type);
 coop::protocol::DamageCause CauseOf(Kind kind, Element element = Element::none);
 const char* NameOf(Kind kind);
 const char* NameOf(Element element);
@@ -105,6 +107,11 @@ public:
     static constexpr std::uint64_t kStopAfterUs = 33'000;
     void Stop(const Vec3& at);
     bool Stopped() const { return stopped_; }
+    // design-boss-weak-points-0153: how fast it flew at its newest point, over its samples since `since_us` (at most the
+    // last kSpeedOverUs; one sample's own velocity swings between 0 and twice the speed). nullopt: too few of them.
+    static constexpr std::uint64_t kSpeedOverUs = 150'000;
+    static constexpr std::uint64_t kSpeedMinUs = 40'000;
+    std::optional<Vec3> EndSpeed(std::uint64_t since_us) const;
 
 private:
     std::optional<Point> last_;
@@ -211,7 +218,8 @@ std::vector<std::string_view> ImpactActors(Kind kind);
 // Issue 166, the native way: the key of the shootable's own ELink user that
 // its code emits where it hits (the spark), played on the copy through the
 // game's own emit where the copy lands (CoopSpawn::Director). Empty: none.
-std::string_view HitEffect(Kind kind);
+// An elemental arrow (issue 85): the pack's key with the game's burst of that element.
+std::string_view HitEffect(Kind kind, Element element = Element::none);
 // Issue 166: the key of the landing sound a copy of `kind` plays on its own
 // SLink user where it lands (the director, after HitEffect): the shared
 // ReactionHit user's wall-hit sounds for the seed and the arrow (their

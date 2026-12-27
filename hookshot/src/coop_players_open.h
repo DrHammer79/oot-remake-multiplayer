@@ -51,10 +51,18 @@ inline constexpr std::uint64_t kTapMs = 100;
 inline constexpr int kMostTaps = 8;
 inline constexpr std::uint64_t kMostMs = 8000;
 
+// The - menu just opened (`opened`) with a player asking to join the host's game (`asking`): what shows the Lobby's Let
+// in page. kWant: the page is asked for now (one of our tabs shows, or our taps cannot run now: it comes with the next
+// L or R to a tab of ours). kRun: the menu opened on a game's tab, a run taps R to ours first. kNone: nothing to do, or
+// a run of F6 or F1 is on, which goes where the player asked.
+enum class Knock { kNone, kWant, kRun };
+Knock KnockOnOpen(bool opened, bool asking, int our_tab, bool run_on, bool blocked);
+
 class Run {
 public:
     // F6 pressed: start. `menu_up`: a game menu is in front already (the - menu included): then only the hop, no press.
-    void Start(std::uint64_t now_ms, bool menu_up);
+    // `settle_ms`: the menu opened just now, no tap before this long.
+    void Start(std::uint64_t now_ms, bool menu_up, std::uint64_t settle_ms = 0);
     bool On() const { return on_; }
     void Stop() { on_ = false; }
     Step Next(const Seen& seen, std::uint64_t now_ms);

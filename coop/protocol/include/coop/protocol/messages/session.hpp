@@ -88,7 +88,13 @@ namespace coop::protocol {
 // 31 (0.15.2, on top of 30; docs/protocol.md "Protocol 31"): HELLO and REFUSED wrong_world carry the enemy files a game
 // plays with (EnemyFiles, design-enhanced-enemies-squadala-side-0153). A 30 reader would take the block for a key share
 // or trailing bytes, so mixed versions are refused at HELLO.
-inline constexpr std::uint16_t kProtocolVersion = 31;
+// 32 (0.15.2, on top of 31; docs/protocol.md "Protocol 32"): OBJECT_POSE 30, a boss's bones from its owner's game
+// (design-boss-copies-0152 P5). A 31 server drops it as unknown and a 31 game would show the boss by its animation only
+// while its owner spends the bandwidth: refused at HELLO instead.
+// 33 (0.15.2, on top of 32; docs/protocol.md "Protocol 33"): nine one-off messages say when they happened (time_us) and
+// OBJECT_OWNER may carry the object's state (design-sync-all-0152 SW). A 32 reader refuses the longer messages as
+// trailing bytes: refused at HELLO instead.
+inline constexpr std::uint16_t kProtocolVersion = 33;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
 // on top of kProtocolVersion; the relay repeats the version as given. A listing without it is a private game
 // (or an older kit's): the joiner asks for the host's password and never tries the public one on it.
@@ -353,6 +359,14 @@ struct Whisper {
   std::uint8_t target = 1;                   // 1 to 16, never the sender
   std::string text;                          // 1 to 200 characters
   bool operator==(const Whisper&) const = default;
+};
+
+// REPORT_OFFER (675, protocol 31, design-ingame-bug-report-0153 phase 2A): the sender's own problem report went to the
+// team; the others may add theirs to it. Its random id only: nothing of what the report says.
+struct ReportOffer {
+  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
+  std::array<std::uint8_t, 16> id{};         // the report's id, never all zero
+  bool operator==(const ReportOffer&) const = default;
 };
 
 // EVENT_RING (660, protocol 27, build-sync-net-lanes-0144 P1): how many messages of each ring lane (ring_lane_of) a

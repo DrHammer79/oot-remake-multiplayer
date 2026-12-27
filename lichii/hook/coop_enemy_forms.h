@@ -71,8 +71,14 @@ constexpr bool SwitchOn(const char* env_value, bool tab_on, bool built = kBuilt)
 // Heroes vs Villains (docs/heroes-villains.md "Steps (B)", fix-hv-forms): the mode owns its forms. A possession's
 // form (CoopEnemyFormsGame::StartFor, asked by the Villain's take) runs from the ask to its end whatever the switch
 // says; only the player's own forms (the left stick press, the strip) go by it. Without kBuilt: no form at all.
-constexpr bool FormRuns(bool switch_on, bool possession, bool built = kBuilt) {
-    return built && (switch_on || possession);
+// `session_over`: the session just ended: whatever form is on ends (CoopEnemyFormsGame::SessionOver).
+constexpr bool FormRuns(bool switch_on, bool possession, bool built = kBuilt, bool session_over = false) {
+    return built && !session_over && (switch_on || possession);
+}
+// Leaving a session (docs/enemy-forms.md "Leaving a form"): the player's own form stays on. A possession ends, and so
+// does a form whose kind the player's own save has not unlocked (it was open by the host's "All open").
+constexpr bool EndsWithSession(bool possession, bool unlocked) {
+    return possession || !unlocked;
 }
 // The Mods tab's value as the module last read it (start, a change, the host's value coming or going): any thread.
 // False until the module sets it (the emulator's own runs, a test: off unless the variable says "1").
@@ -1211,6 +1217,12 @@ struct StartWorld {
     // then Leave::not_made): no swap starts, and the chat says why (CoopEnemyFormsGame::TakeHeldRefusal).
     bool pack_held = false;
 };
+// Heroes vs Villains: a Villain has no life of his own (docs/heroes-villains.md "A Villain has no hearts"), so our
+// Link's hearts neither refuse a possession nor end it.
+inline void PossessionWorld(StartWorld& w) {
+    w.link_life = 1;
+    w.downed = false;
+}
 enum class NoStart : std::uint8_t {
     none, switch_off, not_in_pack, not_killed, event, menu, in_air, adult, dead, carrying, carried, held, stunned,
     downed, pack_held, swimming, climbing, crawling, riding, busy

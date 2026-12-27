@@ -40,6 +40,32 @@ TEST_CASE("heroes villains setup: /hv start, /hv start alone, /hv stop") {
     CHECK(ParseCommand("/hv start alone now") == Command::bad);
 }
 
+TEST_CASE("heroes villains setup: a guest's /hv start or stop says who can") {
+    using CoopHvSetup::Command;
+    CHECK(CoopHvSetup::NotHostLine(Command::start) == "Only the host can start Heroes vs Villains.");
+    CHECK(CoopHvSetup::NotHostLine(Command::start_alone) == "Only the host can start Heroes vs Villains.");
+    CHECK(CoopHvSetup::NotHostLine(Command::stop) == "Only the host can stop Heroes vs Villains.");
+    CHECK(CoopHvSetup::NotHostLine(Command::bad).empty());
+}
+
+TEST_CASE("heroes villains setup: a refused start has a reason, one that may go has none") {
+    const auto name = [](std::uint8_t n) { return n == 2 ? std::string("Zelda") : std::string("Link"); };
+    const auto why = [&](const proto::HvPreflight& p, std::uint8_t flags) {
+        const std::string line = CoopHvSetup::FirstFail(p, flags, 1, name);
+        CHECK(line.empty() == proto::hv_start_ok(p, flags));
+        return line;
+    };
+    CHECK(why({0, {{1, 0}, {2, 0}}}, 0).empty());
+    CHECK(why({proto::kHvSessionSides, {{1, 0}, {2, 0}}}, 0) == "Needs at least one Hero and one Villain");
+    CHECK(why({proto::kHvSessionAlone, {{1, 0}}}, 0) == "Nobody to play against");
+    CHECK(why({proto::kHvSessionAlone, {{1, 0}}}, proto::kHvSetupTestAlone).empty());
+    CHECK(why({0, {{1, 0}, {2, proto::kHvCheckNoReady}}}, 0) == "Zelda: checking...");
+    // Ours first, then the session's, then another player's.
+    CHECK(why({proto::kHvSessionRace, {{2, proto::kHvCheckSeed}, {1, proto::kHvCheckModsPending}}}, 0) ==
+          "Your game is still reading its mods");
+    CHECK(why({proto::kHvSessionRace, {{1, 0}, {2, proto::kHvCheckSeed}}}, 0) == "Race mode is on: turn it off first");
+}
+
 TEST_CASE("heroes villains setup: the hv setup line and the preflight lines") {
     CoopHvSetup::SetupFacts f;
     f.number = 3;
@@ -52,7 +78,6 @@ TEST_CASE("heroes villains setup: the hv setup line and the preflight lines") {
                                            "difficulty life 100% damage 100% seed none mods 2");
     f.flags = proto::kHvSetupTestAlone;
     f.rules.rounds = true;
-    f.rules.villain_lives = 5;
     f.seed = "N2BTEYKM";
     const std::string line = CoopHvSetup::SetupLine(f);
     CHECK(line.find("#3 test alone kit") != std::string::npos);
@@ -73,6 +98,35 @@ TEST_CASE("heroes villains setup: the hv setup line and the preflight lines") {
     CHECK(CoopHvSetup::NewFails(&first, next, name).empty());  // only what turned red
     CHECK(CoopHvSetup::OwnLines(next, 2) == std::vector<std::string>{"Your mods differ: open the Mods tab"});
     CHECK(CoopHvSetup::OwnLines(next, 1).empty());
+    // The banner: nothing in the middle of the game; on the setup page or for a Start each line once until it passes.
+    std::vector<std::string> told;
+    CHECK(CoopHvSetup::LinesToTell(next, 2, false, told).empty());
+    CHECK(told.empty());
+    CHECK(CoopHvSetup::LinesToTell(next, 2, true, told) ==
+          std::vector<std::string>{"Your game is not ready for Heroes vs Villains.", "Your mods differ: open the Mods tab"});
+    CHECK(CoopHvSetup::LinesToTell(next, 2, true, told).empty());
+    CHECK(CoopHvSetup::LinesToTell(proto::HvPreflight{0, {{1, 0}, {2, 0}}}, 2, false, told).empty());
+    CHECK(told.empty());   // (passed: said again when it fails again)
     // Spirit and kinds missing are one line for the player: run Update.
     CHECK(CoopHvSetup::OwnLines(proto::HvPreflight{0, {{2, proto::kHvCheckNoSpirit | proto::kHvCheckKinds}}}, 2).size() == 1);
+}
+
+// The hv setup line is the log's: on the banner it was several pages.
+TEST_CASE("heroes villains setup: the players are told one short line, and only of a change") {
+    using CoopHvSetup::PlayerLine;
+    using Stage = proto::HvStage;
+    const auto setup = [](Stage stage, std::uint32_t number) {
+        proto::HvSetup s;
+        s.stage = stage;
+        s.number = number;
+        return s;
+    };
+    CHECK(PlayerLine(Stage::off, 0, setup(Stage::staged, 1)) == "Heroes vs Villains is ready for the host to start.");
+    CHECK(PlayerLine(Stage::staged, 1, setup(Stage::staged, 2)).empty());   // a changed value
+    CHECK(PlayerLine(Stage::staged, 2, setup(Stage::started, 2)) == "Heroes vs Villains has started.");
+    CHECK(PlayerLine(Stage::started, 2, setup(Stage::started, 2)).empty());
+    CHECK(PlayerLine(Stage::started, 2, setup(Stage::started, 3)) == "Heroes vs Villains has started.");
+    CHECK(PlayerLine(Stage::started, 3, setup(Stage::staged, 3)) == "Heroes vs Villains has stopped.");
+    CHECK(PlayerLine(Stage::staged, 3, setup(Stage::off, 3)) == "Heroes vs Villains is off.");
+    CHECK(PlayerLine(Stage::off, 0, setup(Stage::off, 0)).empty());
 }

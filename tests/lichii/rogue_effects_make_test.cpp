@@ -6,6 +6,7 @@
 #include <optional>
 #include <vector>
 
+#include "coop_pvp_native.h"  // kBlastReachM
 #include "coop_rogue_arsenal.h"
 #include "coop_rogue_combos.h"
 #include "coop_rogue_effects.h"
@@ -43,8 +44,8 @@ TEST_CASE("rogue make: the live effect copies, held and dropped") {
     CHECK_FALSE(c.Holds(0x9000));
 }
 
-TEST_CASE("rogue make: a make row's look is a key on our Link (tremor: the hammer's ground wave, ember: the cast)") {
-    CHECK(CoopRogueArsenal::Find("megaton_tremor")->look == "ShockWave_Ground");
+TEST_CASE("rogue make: a make row's look is a key on our Link (tremor: the pack's quake, ember: the cast)") {
+    CHECK(CoopRogueArsenal::Find("megaton_tremor")->look == "Coop_Power_Quake");
     CHECK(CoopRogueArsenal::Find("dins_ember")->look == "DinTrigger");
     CHECK(CoopRogueArsenal::Find("bomb_bloom")->look.empty());  // (its blast is the spawn sync's)
     for (const auto& r : CoopRogueArsenal::kRows) {
@@ -129,6 +130,24 @@ TEST_CASE("rogue make P1: at LiveCap a condition row still fires (count 0), any 
     REQUIRE(b.Arm("bomb_bloom", 1) == re::Runner::Armed::ok);
     CHECK_FALSE(b.Step(0, {}, 12, 12));
     CHECK(b.Step(1, {}, 11, 12));   // (its timer was kept ready)
+}
+
+TEST_CASE("rogue make: a fire that would reach nobody waits for an enemy (fix-trial-powers-0152)") {
+    const ra::Row& nova = *ra::Find("frost_nova");
+    CHECK(re::Waits(nova, 0, 0));
+    CHECK_FALSE(re::Waits(nova, 0, 1));
+    CHECK(re::Waits(*ra::Find("megaton_tremor"), 0, 0));
+    CHECK_FALSE(re::Waits(*ra::Find("bomb_bloom"), 1, 0));       // (ahead of Link with no enemy near)
+    CHECK_FALSE(re::Waits(*ra::Find("fire_trail"), 0, 0));       // (its look is the trail)
+    CHECK_FALSE(re::Waits(*ra::Find("ward_breaker"), 0, 0));     // (its hit is now)
+    CHECK_FALSE(re::Waits(*ra::Find("boomerang_orbit"), 0, 0));  // (its circle is whole)
+    re::Runner r;
+    REQUIRE(r.Arm("frost_nova", 1) == re::Runner::Armed::ok);
+    REQUIRE(r.Step(100000, {}, 0, 12));
+    r.Retry("frost_nova", 100000);
+    CHECK_FALSE(r.Step(100000 + re::Runner::kRetryMs - 1, {}, 0, 12));
+    REQUIRE(r.Step(100000 + re::Runner::kRetryMs, {}, 0, 12));   // (not 10 s later)
+    CHECK_FALSE(r.Step(100000 + 2 * re::Runner::kRetryMs, {}, 0, 12));   // (spent this time)
 }
 
 // ---- design-trial-cool-abilities-0152 P2 ----
@@ -339,4 +358,20 @@ TEST_CASE("rogue make owner-request: a stagger at the foes is rings, one bomb on
     CHECK(areas[0].most == 3);   // (the rings' own enemies)
     // no stagger: one bomb on each enemy, as before (mountain_roar's wave part, ward_breaker)
     CHECK(rc::Orders(*ra::Find("ward_breaker"), link, std::nullopt, five, 1, 1).size() == 3);
+}
+
+TEST_CASE("fix-trial-spawns-powers-0152: the blast shield is ours always, a teammate's bomb's only with PvP off, in reach only") {
+    CHECK(CoopRogueMake::kBlastReachM == CoopPvpNative::kBlastReachM);
+    CHECK(CoopRogueMake::InBlastReach({0, 0, 0}, {2, 0, 2}));
+    CHECK_FALSE(CoopRogueMake::InBlastReach({0, 0, 0}, {3, 0, 1}));
+    CoopRogueMake::BlastShield s;
+    CHECK_FALSE(s.On(false));
+    s.SetOthers(true);
+    CHECK(s.On(false));
+    CHECK_FALSE(s.On(true));
+    s.SetOwn(true);
+    CHECK(s.On(true));
+    s.SetOwn(false);
+    s.SetOthers(false);
+    CHECK_FALSE(s.On(false));
 }

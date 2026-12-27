@@ -49,6 +49,8 @@ struct PlayerReading {
   // U13 round 2: that `ocarina` kind is the free play by the game's Dm_SY_Ocarina request (EventOwnerTracker::
   // FreePlayByRequest), not by our Link's animation. The hook's tracker sets it with event_whose.
   bool free_play = false;
+  // carry-through-doors: the running event is a door or passage of this map (EventOwnerTracker::Passage).
+  bool event_passage = false;
   std::optional<protocol::Animation> animation;  // AS command in the main slot
   // Row 307: the AS variables the 'Move' blend reads (coop/host/as_vars.hpp). Read only by a reader given an
   // AsVarsMemo (the sampler's); nothing otherwise or when a read failed.
@@ -63,6 +65,9 @@ struct PlayerReading {
   // design-enemy-status-looks P2: our shown body's bad condition (our Link, or our form's actor), PLAYER_SAMPLE
   // component 13. The reader cannot map the game's condition types: the hook sets it (CoopStatus::TheOurStatus).
   std::optional<protocol::StatusLook> status;
+  // twinrova-beam-both: what our Link's Mirror Shield shot (CoopShieldShots), PLAYER_SAMPLE components 14 and 15.
+  std::optional<protocol::ShieldShots> shield_shots;
+  std::optional<protocol::BossShooterBodies> shield_shot_bodies;
   std::optional<protocol::Equipment> equipment;  // what the player wears
   // PLAYER_STATUS's away bits (docs/protocol.md), which the reader cannot see in one frame of memory: the hook sets
   // them from the game's own state (docs/puppet.md, "Away"). Nothing: not known in this build (kept as 0, never sent).
@@ -79,6 +84,9 @@ struct PlayerReading {
   // The player actor's own Life component at 0 (read_life): Game Over. Down but not out keeps a downed Link at a
   // quarter heart, so not then. Nothing: not read (the last value sent is kept).
   std::optional<bool> dead;
+  // The game's Game Over screen is up (opening, open or closing): dead for the others whatever Life reads, so nobody's
+  // enemies stay with this player (A253). The hook sets it; false: not up, or not known in this build.
+  bool game_over = false;
   // Issue #341: the player actor was found this frame (find_player_actor). False when the position is only the GameUI
   // copy's, which stays readable after the game destroyed Link (the title reached by Quit Game): no live Link. A
   // reading built by hand (tests, a carried pose) is live.

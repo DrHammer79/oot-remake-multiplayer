@@ -90,6 +90,13 @@ CoopDraw::Look GameLook() {
 
 }  // namespace
 
+TEST_CASE("hookshot map page: Game Over is UIGameOverScreen opening, open or closing (A253)") {
+    using CoopMapPage::GameOverShows;
+    CHECK_FALSE(GameOverShows(CoopMapPage::kGameOverVtable, 0));
+    for (const int state : {1, 2, 3}) CHECK(GameOverShows(CoopMapPage::kGameOverVtable, state));
+    CHECK_FALSE(GameOverShows(CoopMapPage::kShortCutVtable, 2));
+}
+
 TEST_CASE("hookshot map page: the quick-switch item menu is UIShortCutScreen opening or open (row 164 follow-up)") {
     using CoopMapPage::ShortCutShows;
     CHECK(CoopMapPage::kShortCutVtable == 0x84c0d430ull - 0x80020000ull);  // docs/game-ui.md, main at 0x80020000
@@ -101,6 +108,41 @@ TEST_CASE("hookshot map page: the quick-switch item menu is UIShortCutScreen ope
     CHECK_FALSE(ShortCutShows(0x4be8300, 2));  // the HUD (UIMapMenuScreen): runs every frame in play
     CoopMapPage::Menu older;  // an exe whose patch 0018 does not say the running screens: not known
     CHECK_FALSE(older.screens_known);
+}
+
+TEST_CASE("hookshot map page: a screen the game has just freed is dropped, though it ran in the last 100 ms (issue 340)") {
+    constexpr std::uint64_t main = 0x80020000ull, global = 0x5000, manager = 0x6000, list = 0x7000;
+    constexpr std::uint64_t hud = 0x100, panel = 0x200, status = 0x300, freed = 0x400;
+    std::map<std::uint64_t, std::uint64_t> memory{
+        {main + CoopNativeTags::addr::kUiManagerGot, global}, {global, manager},
+        {manager + CoopNativeTags::addr::kUiCount, 0xabcd00000004ull},   // (a u32: what is after it does not count)
+        {manager + CoopNativeTags::addr::kUiScreens, list},
+        {list, hud}, {list + 8, 0}, {list + 16, status}, {list + 24, panel}};
+    const auto read = [&](std::uint64_t a) { return memory.count(a) ? memory[a] : 0; };
+    CoopMapPage::Menu play;
+    play.hud_screen = hud, play.panel_screen = panel;
+    play.screens_known = true, play.screen_count = 4, play.screens = {freed, hud, status, panel};
+
+    CoopMapPage::Menu now = play;
+    CoopMapPage::KeepListed(now, main, read);
+    CHECK(now.hud_screen == hud);
+    CHECK(now.panel_screen == panel);
+    CHECK(now.screen_count == 3);
+    CHECK(now.Runs(status));
+    CHECK_FALSE(now.Runs(freed));
+
+    memory[list + 24] = 0;   // the panel is freed too
+    now = play;
+    CoopMapPage::KeepListed(now, main, read);
+    CHECK(now.panel_screen == 0);
+    CHECK_FALSE(now.Runs(panel));
+    CHECK(now.hud_screen == hud);
+
+    memory[global] = 0;   // no list to read: nothing is looked in
+    now = play;
+    CoopMapPage::KeepListed(now, main, read);
+    CHECK(now.hud_screen == 0);
+    CHECK(now.screen_count == 0);
 }
 
 TEST_CASE("hookshot map page: no pane lookup on a screen the game has dropped (issue 340: quit to the title, Continue)") {
@@ -911,7 +953,7 @@ TEST_CASE("dbno banner hold: why we watch and what brings us back first, then wh
     for (const char* lang : {"en", "zh-Hans", "zh-Hant"}) {
         CoopI18n::ForceLanguage(lang);
         for (const Why why : {Why::gave_up, Why::bled_out, Why::boss}) {
-            for (const Back back : {Back::quiet, Back::boss, Back::wave}) {
+            for (const Back back : {Back::quiet, Back::boss, Back::wave, Back::spent}) {
                 View v = watch;
                 v.why = why;
                 v.back = back;
@@ -928,6 +970,9 @@ TEST_CASE("dbno banner hold: why we watch and what brings us back first, then wh
     CHECK(CoopDbnoDraw::Caption(watch) == "You gave up");
     watch.back = Back::wave;
     CHECK(CoopDbnoDraw::Caption(watch) == "You gave up: back at the next wave");
+    // Heroes vs Villains, past the respawns: said also with nobody near to watch.
+    watch.back = Back::spent;
+    CHECK(CoopDbnoDraw::Caption(watch) == "You gave up: no respawns left");
 }
 
 TEST_CASE("dbno banner pace: the reviver's ring steps the banner's text ten times a second, a new caption at once") {

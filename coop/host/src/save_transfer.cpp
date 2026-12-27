@@ -661,10 +661,54 @@ std::vector<OwnValue> read_extra_values(std::span<const std::uint8_t> progress, 
 
 namespace {
 
+// The slot folder `dir` holds a progress.sav, or it cannot be told (a file or folder that refuses to be looked at): only
+// one that is surely not there counts as gone, so a slot that is whole is never removed for its older .old.
+bool has_progress(const fs::path& dir) {
+  std::error_code ec;
+  return fs::status(dir / std::string(kSlotFiles[0]), ec).type() != fs::file_type::not_found;
+}
+
+// slot_NN put back from slot_NN.old when a write ended between its two renames (the game died, or the old slot could
+// not be put back at once): the .old is then the only copy of that save. A slot_NN without its progress.sav is no
+// slot. With slot_NN whole nothing is touched. True when it was put back.
+bool restore_cut_slot(const fs::path& dir) {
+  fs::path old = dir;
+  old += ".old";
+  if (!has_progress(old) || has_progress(dir)) return false;
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  if (ec) return false;
+  fs::rename(old, dir, ec);
+  return !ec;
+}
+
+// slot_NN.old still holds the only copy of that save: restore_cut_slot could not put it back (a file held open).
+bool cut_slot_left(const fs::path& dir) {
+  fs::path old = dir;
+  old += ".old";
+  return has_progress(old) && !has_progress(dir);
+}
+
+// The slots of `dir` with a slot_NN.old beside them (or alone).
+std::vector<fs::path> slots_with_old(const fs::path& dir) {
+  std::vector<fs::path> slots;
+  std::error_code ec;
+  for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+    std::string name = it->path().filename().string();
+    if (!name.ends_with(".old")) continue;
+    name.resize(name.size() - 4);
+    if (slot_name(name)) slots.push_back(dir / name);
+  }
+  return slots;
+}
+
 // One slot folder written whole: into <dir>.part, then in place. slot_NN is the old slot or the new one, never half of
 // one. The old one is moved to slot_NN.old first and put back if the new one cannot go in (a file the game holds open
-// on Windows). False when it could not be written (the old slot is then still there).
+// on Windows). False when it could not be written (the old slot is then still there, or in slot_NN.old, which
+// restore_cut_slots puts back). The .old goes only once the new slot is in place with all its bytes.
 bool write_slot_whole(const fs::path& dir, const SaveSlot& slot) {
+  restore_cut_slot(dir);   // (before the .old below is taken for a leftover)
+  if (cut_slot_left(dir)) return false;   // (the only copy, not put back: never removed for the new one)
   fs::path part = dir;
   part += ".part";
   std::error_code dec;
@@ -679,6 +723,12 @@ bool write_slot_whole(const fs::path& dir, const SaveSlot& slot) {
   fs::path old = dir;
   old += ".old";
   const bool had_old = ok && fs::exists(dir, dec);
+  const auto in_place = [&] {
+    return std::all_of(slot.files.begin(), slot.files.end(), [&](const auto& f) {
+      std::error_code sec;
+      return fs::file_size(dir / f.name, sec) == f.bytes.size() && !sec;
+    });
+  };
   if (ok && had_old) {
     fs::remove_all(old, dec);
     dec.clear();
@@ -687,11 +737,11 @@ bool write_slot_whole(const fs::path& dir, const SaveSlot& slot) {
   }
   if (ok) {
     fs::rename(part, dir, dec);
-    ok = !dec;
-    if (!ok && had_old) {
-      std::error_code bec;
-      fs::rename(old, dir, bec);
-    }
+    const bool moved = !dec;
+    ok = moved && in_place();
+    std::error_code bec;
+    if (!ok && moved) fs::remove_all(dir, bec);
+    if (!ok && had_old) fs::rename(old, dir, bec);
   }
   std::error_code rec;
   fs::remove_all(part, rec);
@@ -774,6 +824,13 @@ WriteResult write_slots(const fs::path& coop_dir, const SaveSlot& slot, const fs
 
 }  // namespace
 
+int restore_cut_slots(const fs::path& dir) {
+  if (!is_coop_dir(dir) && !is_trial_dir(dir)) return 0;
+  int n = 0;
+  for (const auto& slot : slots_with_old(dir)) n += restore_cut_slot(slot) ? 1 : 0;
+  return n;
+}
+
 WriteResult write_coop_save(const fs::path& coop_dir, const SaveSlot& host_slot, const fs::path& own_dir,
                             const OwnSource& source, OwnApplied* applied,
                             const std::function<void(std::vector<std::uint8_t>&)>& fix) {
@@ -836,13 +893,22 @@ int clear_coop_slots(const fs::path& coop_dir) {
   if (!is_coop_dir(coop_dir)) return -1;
   std::error_code ec;
   if (!fs::is_directory(coop_dir, ec)) return 0;
+  restore_cut_slots(coop_dir);   // (its values are looked at below, and no .old may bring an older host's save back)
   // (row 249: an older version's values outlive its slots until they are adopted once as a game's record,
   // design-join-host-items-0143; after that the record is kept by the live game and the slots are never read for it)
   if (!fs::exists(coop_dir / std::string(kOwnValuesAdopted), ec)) keep_own_values(coop_dir);
   ec.clear();
-  std::vector<fs::path> gone;
+  std::vector<fs::path> gone, left;   // (left: a cut write's .part and .old)
   for (fs::directory_iterator it(coop_dir, ec), end; !ec && it != end; it.increment(ec)) {
-    if (slot_name(it->path().filename().string()) && it->is_directory(ec)) gone.push_back(it->path());
+    const std::string name = it->path().filename().string();
+    if (slot_name(name) && it->is_directory(ec)) gone.push_back(it->path());
+    if ((name.ends_with(".old") || name.ends_with(".part")) && slot_name(name.substr(0, name.rfind('.')))) {
+      left.push_back(it->path());
+    }
+  }
+  for (const auto& d : left) {
+    std::error_code rec;
+    fs::remove_all(d, rec);
   }
   int n = 0;
   for (const auto& d : gone) {
@@ -860,6 +926,10 @@ PendingStep pending_step(bool slot_in, bool title_up, bool in_game) {
 
 bool old_coop_first(bool pending, bool title_up, bool in_game, bool on_pending_dir) {
   return pending && title_up && !in_game && on_pending_dir;
+}
+
+bool host_save_awaited(const AwaitedSave& a) {
+  return a.pending && !a.suspended && a.live && !a.in_game && !a.save_in && !a.no_save;
 }
 
 bool decide_again(bool decided, bool over, bool in_game) {
@@ -1747,7 +1817,18 @@ KeepResult keep_group_save(const fs::path& coop_dir, const fs::path& store, bool
   using What = KeepResult::What;
   KeepResult r;
   if (!is_coop_dir(coop_dir) || store.empty()) return r;
+  restore_cut_slots(coop_dir);
   auto tag = load_group_tag(coop_dir);
+  if (tag) {   // (a slot still only in its .old may be our newer save: nothing is taken out or written over)
+    const auto cut = slots_with_old(coop_dir);
+    if (std::any_of(cut.begin(), cut.end(), cut_slot_left)) {
+      r.what = What::failed;
+      r.why = "a slot of a write cut off before could not be put back";
+      r.held = true;
+      r.in_use = true;
+      return r;
+    }
+  }
   const auto newest = tag ? newest_slot(coop_dir) : std::nullopt;
   if (!newest) return r;
   const auto at = write_time_ms(*newest / std::string(kSlotFiles[0]));
@@ -1788,6 +1869,18 @@ KeepResult keep_group_save(const fs::path& coop_dir, const fs::path& store, bool
 
 std::string kept_save_line(const KeepResult& kept) {
   return "Your save of this game, saved " + span_words(kept.after) + " after the host's, is kept on this PC.";
+}
+
+std::string not_kept_line(bool in_use, bool joining) {
+  if (in_use) {
+    return joining ? "A file of your newer save of this game is in use, so the host's save was not written over it. Close "
+                     "other programs that use it or restart the PC, then join again."
+                   : "A file of your newer save of this game is in use, so it could not be kept. Close other programs that "
+                     "use it or restart the PC before you play on.";
+  }
+  return joining ? "There is no room to keep your newer save of this game, so the host's save was not written over it. "
+                   "Free some disk space, then join again."
+                 : "There is no room to keep your newer save of this game. Free some disk space before you play on.";
 }
 
 // ---- design-rehost-newer-save-0153 phase 2: a kept copy taken as a save of our own ----

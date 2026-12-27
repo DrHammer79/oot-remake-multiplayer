@@ -29,6 +29,7 @@ inline constexpr const char* kOffPicture = "off the picture";
 inline constexpr const char* kBehind = "behind the camera";
 inline constexpr const char* kMenu = "menu";
 inline constexpr const char* kEvent = "event";
+inline constexpr const char* kGameOver = "game over";
 inline constexpr const char* kNoCamera = "no camera";
 inline constexpr const char* kTitleOrLoad = "title or load";
 inline constexpr const char* kOverCap = "over the cap";
@@ -64,11 +65,14 @@ using State = std::string;
 struct Plan {
     std::vector<CoopNativeTags::Spot> spots;   // for Balloons::Step, nearest first
     std::vector<std::size_t> label_of;         // spots[i] is labels[label_of[i]]
+    std::vector<std::size_t> apart;  // spots kept clear of other balloons (the pings)
     std::vector<State> state;                  // one per label: "" = handed to the step (its fate decides)
 };
 // `hide`: a reason that hides every label this step (in the order title or load, menu, event, no camera), else
 // nullptr. `placed`: one per label, {x, y, depth} in the picture's pixels or nothing (behind the camera). Ties in
 // depth keep the labels' order (load order, then slot).
+// A label's `mod` for a balloon of co-op's own (the "Look there" ping): kept clear of other balloons.
+inline constexpr std::size_t kOwnBalloon = static_cast<std::size_t>(-1);
 Plan PlanLabels(const std::vector<CoopModPlugins::Label>& labels,
                 const std::vector<std::optional<std::array<float, 3>>>& placed, const char* hide);
 // What the step did with the spots (Balloons::label_fates, one per spot; empty: no balloon screen, "title or load").

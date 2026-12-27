@@ -23,6 +23,7 @@
 #include "coop_rogue_effects_link_game.h"
 #include "coop_rogue_prop_game.h"
 #include "coop_rogue_shrine.h"
+#include "coop_rogue_spawn.h"
 #include "coop_rogue_waves.h"
 #include "coop_title.h"
 #include "coop_title_menu.h"
@@ -75,6 +76,24 @@ std::string At(const Point& p) {
     char text[64];
     std::snprintf(text, sizeof text, "%.1f %.1f %.1f", p[0], p[1], p[2]);
     return text;
+}
+
+// Where a shrine was placed, for the log: the scene, and how far from the arena's own floor and from our Link.
+std::string InArena(const Point& p) {
+    const CoopRoguePropGame::Look look = CoopRoguePropGame::TheProps().LastLook();
+    std::optional<float> floor;
+    for (const CoopRogueSpawn::Marker& m : CoopRogueSpawn::ArenaSpots(look.scene)) {
+        const float d = CoopRogueProp::Flat(m.at, p);
+        if (!floor || d < *floor) floor = d;
+    }
+    const auto metres = [](const std::optional<float>& d) {
+        char text[32];
+        std::snprintf(text, sizeof text, "%.1f m", d.value_or(0.0f));
+        return d ? std::string(text) : std::string("?");
+    };
+    return " in " + (look.scene.empty() ? std::string("?") : look.scene) + ", " + metres(floor) +
+           " from the arena's floor table, " +
+           metres(look.link ? std::optional<float>(CoopRogueProp::Flat(look.link->at, p)) : std::nullopt) + " from our Link";
 }
 
 const sh::BoonRow& RowOf(sh::Boon boon) { return sh::kRows[static_cast<std::size_t>(boon)]; }
@@ -152,7 +171,8 @@ void Gained(const Now& n, const std::vector<sh::Done>& done) {
         const sh::BoonRow& row = RowOf(d.shrine.boon);
         Log("shrine done by " + std::to_string(d.players) + " players -> " + row.name + " " + std::to_string(d.level));
         if (!n.in_arena) continue;
-        CoopRogueEffectsLinkGame::Look(CoopRogueEffectsLink::kGiftKey);
+        CoopRogueEffectsLinkGame::Look(CoopRogueEffectsLink::kMagicFullKey);
+        CoopRogueEffectsLinkGame::Sound(CoopRogueEffectsLink::kMagicFullSound);
         CoopHook::LocalNotice(CoopI18n::Tr(row.title) + ": " + CoopI18n::Tr(row.gain) + ", " +
                               CoopI18n::Tr("for everyone") + " (" + std::to_string(d.level) + " / " +
                               std::to_string(row.cap) + ")");
@@ -167,7 +187,7 @@ void Torches(const Now& n, const std::optional<Point>& link, std::uint64_t wall)
     for (const sh::Shrine& s : up) {
         const auto [it, fresh] = g.torches.try_emplace(s.serial);
         Torch& t = it->second;
-        if (fresh) Log("shrine up " + std::to_string(s.serial) + " " + RowOf(s.boon).name + " at " + At(s.at));
+        if (fresh) Log("shrine up " + std::to_string(s.serial) + " " + RowOf(s.boon).name + " at " + At(s.at) + InArena(s.at));
         t.out_ms.reset();
         if (t.key != 0 && !props.Find(t.key)) {
             Log("shrine " + std::to_string(s.serial) + ": its torch is not there: made again");
@@ -243,7 +263,7 @@ void OnValue(const Now& n, std::uint8_t, std::span<const std::uint8_t> body) {
 void OnStep(const Now& n) {
     const std::uint64_t wall = WallMs();
     if (!std::exchange(g.begun, true) && n.owner) {
-        g.on = Option();
+        g.on = Option() || (n.run.flags & CoopRogue::kFlagWeekly) != 0;   // (This week's Trial: the same for all)
         Log(std::string("shrines ") + (g.on ? "on" : "off") + " in this run");
     }
     if (!g.on) return;
@@ -295,7 +315,7 @@ void OnRunEnd(const Now&) {
 void OnTakeOver(const Now& n) {
     // What we heard is ours to go on with. Nothing heard before the first shrine wave: our own choice; after it, the
     // run had none. (On already: a run that was ours before stays as it was.)
-    g.on = g.on || g.shrines.Heard() || (n.run.wave < sh::kEveryWaves && Option());
+    g.on = g.on || g.shrines.Heard() || (n.run.wave < sh::kEveryWaves && (Option() || (n.run.flags & CoopRogue::kFlagWeekly) != 0));
     Log(std::string("shrines: the run is ours now: ") + (g.on ? "on, " : "off, ") +
         std::to_string(g.shrines.Standing().size()) + " standing, " + std::to_string(g.shrines.Total()) + " blessings");
 }

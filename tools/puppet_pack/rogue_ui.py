@@ -29,7 +29,8 @@ Every file already in the Common archive stays byte for byte (we add files, edit
 Phase P2 adds two more screens the same way (each all or nothing: one that cannot be made is left out and logged, the
 others are still made; the module then finds none of it and says so):
   CoopRogueHud_00: the mini-game timer's layout MiniGameTimer_00 (frame W_Base_01 and the time T_NumLoop_00 in the
-      game's Number font) with HUD_LINES copies of its own "New Record!" text pane T_Good_00 (font NormalBgWhite) under
+      game's Number font) with HUD_LINES copies of its own "New Record!" text pane T_Good_00, in the game's light text,
+      stored blank, each with a dark back (the race clock's), under
       the frame, one under the other (wave, level, my picks); the record badge N_IsNewRecords_00 and the frame's flash
       and effect pictures (P_Flash_00, P_Eff_00, drawn only by its animations) stored hidden. The layout has no part to
       copy a line part from, so the lines are copies of the layout's own text pane (snail_uiedit's clone, the one
@@ -41,8 +42,8 @@ others are still made; the module then finds none of it and says so):
       T_Text_00 in the room the two buttons leave between the title and T_Text_00 (RESULT_ORDER); both buttons, the
       screenshot capture behind (C_CaptureBG_00 / P_CaptureBG_00) and the blur layers stored hidden. Row: SortKey from
       the game's UIGameOverScreen row. LayoutMsg/CoopRogueResult_00.msbt = GameOver_00.msbt as it is.
-  P5 (the party level bar): CoopRogueHud_00 also gets HUD_BAR, a part of the game's magic gauge PaMpGauge_00, under
-      the lines, its gauge body (HUD_BAR_BODY, drawn right of the part's origin) centred on the frame, of the HUD's own
+  P5 (the party level bar): CoopRogueHud_00 also gets HUD_BAR, a part of the game's magic gauge PaMpGauge_00, at
+      the second line's place (bar_place: between the first line and the icon row), its gauge body (HUD_BAR_BODY, drawn right of the part's origin) centred on the frame, of the HUD's own
       magic gauge's size; its pane record is PlayerStatus_00's
       Pa_MpGauge_00 (a part with no override or property lists) under our name, STORED HIDDEN: the module shows it only
       once it found the gauge's fill animation FunctionalAnimGaugeRatio in it (coop_rogue_hud.h Bar), so without that
@@ -51,16 +52,16 @@ others are still made; the module then finds none of it and says so):
   design-trial-hud-icons-0152 Phase 1 (my picks as the game's HUD item buttons): CoopRogueHud_00 also gets up to
       HUD_ICON_MAX copies of PlayerStatus_00's Pa_SelectItem_00 (the game's HUD item button, a PaItemBtn_00 part with
       its picture Pa_ReplaceIcon_00 and count digits T_ItemNum_00) under our names HUD_ICON, STORED HIDDEN (the module
-      shows the used ones, coop_rogue_hud.h Icons), in one row left-aligned in the picks line's box, at the record's
-      own scale (0.85 in 1.1.1) or, when fewer than HUD_ICON_MIN_SLOTS would fit, the scale that fits that many
-      (icon_row; the pack log says "hud icons: N slots of WxH"); the picks line T_RogueHud_02 moves to the row's right
-      end (HUD_MORE_WIDTH wide) and shows only "+k"; a row taller than the line takes its own height and the bar goes
-      under it. All or nothing for the buttons: any trouble and the HUD is made as before (the names line), logged.
+      shows the used ones, coop_rogue_hud.h Icons), in one row as wide as the level bar, each no
+      higher than the timer's frame (icon_row; the pack log says "hud icons: N slots of WxH"); the picks line T_RogueHud_02 moves
+      to the row's right end (HUD_MORE_WIDTH wide) and shows only "+k". All or nothing for
+      the buttons: any trouble and the HUD is made as before (the names line), logged.
       The manifest's "hud_icons" says how many (0: none).
   Both rows have the pick row's keys: Common, UISimpleInfoScreen, Name = BodyLayoutFile, NO LifetimeGroup (made by the
   module for a run, coop_rogue_screens.h).
 """
 import copy
+import math
 import struct
 
 from . import form_swap_ui as fs
@@ -92,30 +93,45 @@ HUD_LINE = "T_RogueHud_%02d"           # coop_rogue_hud.h LinePath
 HUD_LINES = 3                          # CoopRogueHud::kLines
 HUD_LINE_SIZE = (1600.0, 60.0)         # each line's box at the source's own font size (44)
 HUD_LINE_GAP = 4.0
+# The lines' colour: the game's light text (most of its text panes; with this same font style on PaActorInfo_00's
+# T_Exclusive_00). T_Good_00's own is near black, made for the white plate behind "New Record!", which is hidden here:
+# dark letters on the scene (fix-trial-images-0152).
+HUD_LINE_LIGHT = (1.0, 0.99, 0.78, 1.0)
 HUD_HIDE = ("N_IsNewRecords_00", "P_Flash_00", "P_Eff_00")
+# Each line has its own copy of the time's dark frame, stored hidden: the race clock shows it while the line has text
+# (the Trial's HUD never does).
+HUD_BACK = "P_RogueHudBack_%02d"       # coop_rogue_hud.h Backs
+# The race clock's third line (its medallion split), where the third line is without the buttons: with them that one is
+# the small "+k" box. Stored blank: the Trial never writes it.
+HUD_RACE_LINE = HUD_LINE % HUD_LINES   # coop_rogue_hud.h RacePanes
 HUD_BAR = "Pa_RogueBar_00"             # P5: the level bar (coop_rogue_hud.h kBarPane)
 HUD_BAR_LAYOUT = "PaMpGauge_00"        # the game's magic gauge part
 HUD_BAR_HOST = "PlayerStatus_00"       # the HUD layout whose Pa_MpGauge_00 is the bar's pane record
 HUD_BAR_TEMPLATE = "Pa_MpGauge_00"
-HUD_BAR_GAP = 8.0                      # between the last line and the bar
+HUD_LINE_FONT = 44.0                   # T_Good_00's own font size: the height of a line's letters
 HUD_BAR_BODY = "W_GaugeSh_00"          # PaMpGauge_00's frame: the gauge's widest body piece (centred on the HUD)
+HUD_BAR_SEEN = "P_GaugeBase_00"        # ... its bar as seen (768 wide in 1.1.1, the same middle): the icon row's width
 HUD_ICON = "Pa_RogueIcon_%02d"          # Phase 1 icons (coop_rogue_hud.h IconPath)
 HUD_ICON_TEMPLATE = "Pa_SelectItem_00"  # PlayerStatus_00's HUD item button: the record the copies are made from
 HUD_ICON_LAYOUT = "PaItemBtn_00"        # the game's item button part
 HUD_ICON_MAX = 10                       # CoopRogueHud::kMaxIcons
-HUD_ICON_MIN_SLOTS = 6                  # fewer at the record's scale: scaled down to fit this many
 HUD_ICON_GAP = 8.0
-HUD_MORE_WIDTH = 240.0                  # the "+k" line's box at the row's right end
+HUD_ICON_TILE = 298.0                   # the button's tile as seen, of its 380 (the picture: 1.1.1's textures)
+# How far the row's top stands over the picks line's box: the tiles then lie between the level line's letters (down to
+# y 720) and the dark strip of the game's banner (SimpleInfo_00's P_Capture_00, from y 615), which comes on every wave
+# and covered the row's lower edge with the level digits.
+HUD_ICON_RISE = 18.0
+HUD_MORE_WIDTH = 120.0                  # the "+k" line's box at the row's right end
 HUD_ICONS_LEFT = "hud icons"            # make()'s left key for the buttons
 PART_TYPE = 6                          # a part pane's kind (snail_uiedit.TYPE_DICT: its records in dict 0xC0)
 RESULT = "CoopRogueResult_00"          # hookshot/src/coop_rogue_result.h kScreen
 RESULT_SOURCE = "GameOver_00"
 RESULT_ROW_CLASS = "UIGameOverScreen"
-RESULT_TEXT = "T_Text_00"              # the run's numbers (coop_rogue_result.h kTextPath)
+RESULT_TEXT = "T_Text_00"              # the lowest line: what the buttons do (coop_rogue_result.h kTextPane)
 RESULT_TITLE = "P_Capture_00"          # where the title shows (its lower edge: the lines' top)
 RESULT_LINE = "T_RogueResult_%02d"     # coop_rogue_result.h LinePath
 RESULT_LINES = 6                       # CoopRogueResult::kLines
-RESULT_ORDER = (0, 1, 2, 3, 5, 4)      # from the top (CoopRogueResult::Panes): 4 players, the feats' line, the buttons' line
+RESULT_ORDER = (0, 1, 2, 3, 5, 4)      # from the top, T_Text_00 below them (CoopRogueResult::Panes): the run, 4 players, the feats' line
 RESULT_TEXT_WIDTH = 2600.0
 RESULT_HIDE = ("Pa_Button_00", "Pa_Button_01", "C_CaptureBG_00", "P_CaptureBG_00", "C_CaptureBlur_00",
                "C_CaptureBlur_01", "N_TextBack_00", "P_CaptureBlur_01", "P_CaptureBlur_Effect_01")
@@ -250,62 +266,92 @@ def hud_places(timer):
     return [(fx, top - h / 2 - i * (h + HUD_LINE_GAP)) for i in range(HUD_LINES)]
 
 
-def bar_body_x(gauge):
-    """x of the middle of PaMpGauge_00's body (HUD_BAR_BODY) from the part's origin, at the gauge's full length.
-    The magic gauge is drawn RIGHT of its part's origin (its pieces sit on N_Gauge_01 at x 194 and grow rightwards
-    from their left edge; 1.1.1: frame -218 .. 614, middle +198), so a part placed at the frame's x shows the gauge
-    that far right of centre. Its stored records are GaugeMax's last frame (the full length the module stops it at)."""
+def _bar_piece(gauge, name):
+    """(left, bottom, right, top) of PaMpGauge_00's pane 'name' from the part's origin, at the gauge's full length."""
     from . import snail_layout, snail_uiedit
     try:
         rects = snail_uiedit.pane_rects(snail_layout.Layout(bytes(gauge)), hidden=True)
     except _EDITOR_ERRORS as e:
         raise RogueUiError("%s: a layout the pane editor cannot read (%s: %s)" %
                            (HUD_BAR_LAYOUT, type(e).__name__, e)) from e
-    if HUD_BAR_BODY not in rects:
-        raise RogueUiError("%s has no %s" % (HUD_BAR_LAYOUT, HUD_BAR_BODY))
-    x0, _, x1, _ = rects[HUD_BAR_BODY][:4]
+    if name not in rects:
+        raise RogueUiError("%s has no %s" % (HUD_BAR_LAYOUT, name))
+    x0, y0, x1, y1 = rects[name][:4]
     if not x1 > x0:
-        raise RogueUiError("%s's %s has no width" % (HUD_BAR_LAYOUT, HUD_BAR_BODY))
+        raise RogueUiError("%s's %s has no width" % (HUD_BAR_LAYOUT, name))
+    return x0, y0, x1, y1
+
+
+def bar_body_x(gauge):
+    """x of the middle of PaMpGauge_00's body (HUD_BAR_BODY) from the part's origin, at the gauge's full length.
+    The magic gauge is drawn RIGHT of its part's origin (its pieces sit on N_Gauge_01 at x 194 and grow rightwards
+    from their left edge; 1.1.1: frame -218 .. 614, middle +198), so a part placed at the frame's x shows the gauge
+    that far right of centre. Its stored records are GaugeMax's last frame (the full length the module stops it at)."""
+    x0, _, x1, _ = _bar_piece(gauge, HUD_BAR_BODY)
     return (x0 + x1) / 2
 
 
-def bar_place(timer, bar_size, body_x=0.0, bottom=None):
+def bar_seen(gauge):
+    """(width, middle over the part's origin) of the level bar as seen (HUD_BAR_SEEN), (None, 0) when there is no bar
+    to line up with."""
+    try:
+        x0, y0, x1, y1 = _bar_piece(gauge, HUD_BAR_SEEN)
+    except RogueUiError:
+        return None, 0.0
+    return x1 - x0, (y0 + y1) / 2
+
+
+def bar_place(timer, body_x=0.0, seen_mid=0.0, below=None):
     """(x, y) of the level bar part: the gauge's body (body_x right of the part's origin, bar_body_x) centred on the
-    frame, under the last HUD line (or under bottom, the icon row's lower edge, when given)."""
-    x, y = hud_places(timer)[-1]
-    _, h = HUD_LINE_SIZE
-    if bottom is None:
-        bottom = y - h / 2
-    return x - body_x, bottom - HUD_BAR_GAP - bar_size[1] / 2
+    frame, the bar as seen (its middle seen_mid over the part's origin, bar_seen) halfway between the first line's
+    letters and what is under it: below, the icon row's tiles (row_top), or None: the picks line's letters.
+    That is the second line's place, free while the bar shows: the module writes the level on the first line then
+    (coop_rogue_hud.cpp TextsFor). Before (fix-trial-level-bar-0152) the bar stood at y 333, a third of the picture
+    down, to be clear of the pick screen's heading and the game's banner; here it is over both."""
+    places = hud_places(timer)
+    top = places[0][1] - HUD_LINE_FONT / 2
+    if below is None:
+        below = places[-1][1] + HUD_LINE_FONT / 2
+    return places[-1][0] - body_x, (top + below) / 2 - seen_mid
 
 
-def icon_row(timer, size, scale):
+def row_top(panes):
+    """The upper edge of the icon row's tiles as seen (icon_panes' panes)."""
+    v = panes[0].view
+    return v.pos[1] + HUD_ICON_TILE * v.scale[1] / 2
+
+
+def icon_row(timer, size, scale, width=None):
     """Phase 1: (n, scale, [(x, y)] of the n buttons, (x, y, width) of the "+k" line, the row's lower edge) for buttons
-    of pane size 'size' at the record's 'scale': left-aligned in the picks line's box with HUD_MORE_WIDTH left for
-    "+k", HUD_ICON_GAP apart; under HUD_ICON_MIN_SLOTS at that scale: the scale that fits that many; at most
-    HUD_ICON_MAX. The row's middle on the line's when it is not taller, else its top on the line's top."""
+    of pane size 'size' (as wide as the button is; the height past that is its key prompt's, hidden here) at the
+    record's 'scale': the row fills 'width' (the level bar's, bar_seen; None: the timer's frame) centred under
+    the frame, HUD_ICON_GAP apart, with as few buttons as keep each no higher than the timer's frame HUD_FRAME and no
+    larger than the game's own (at most HUD_ICON_MAX), its top HUD_ICON_RISE over the picks line's top; "+k" right after it.
+    (fix-trial-images-0152: they were sized to fill the 1600 wide picks line instead, 218 wide with a 294 wide picture
+    each: far too large.)"""
     w, h = size
     if not (w > 0 and h > 0 and scale > 0):
         raise RogueUiError("%s's %s has no size or scale" % (HUD_BAR_HOST, HUD_ICON_TEMPLATE))
     lx, ly = hud_places(timer)[-1]
-    lw, lh = HUD_LINE_SIZE
-    room = lw - HUD_MORE_WIDTH
-    n = int(room // (w * scale + HUD_ICON_GAP))
-    if n < HUD_ICON_MIN_SLOTS:
-        scale = (room / HUD_ICON_MIN_SLOTS - HUD_ICON_GAP) / w
-        n = HUD_ICON_MIN_SLOTS
-    n = min(HUD_ICON_MAX, n)
-    sw, sh = w * scale, h * scale
-    mid = ly if sh <= lh else ly + lh / 2 - sh / 2
-    left = lx - lw / 2
-    places = [(left + i * (sw + HUD_ICON_GAP) + sw / 2, mid) for i in range(n)]
-    more_left = left + n * (sw + HUD_ICON_GAP)
-    right = lx + lw / 2
-    more = ((more_left + right) / 2, mid, right - more_left)
-    return n, scale, places, more, min(ly - lh / 2, mid - sh / 2)
+    try:
+        _, _, fw, fh = fs.pane(timer, HUD_FRAME, HUD_SOURCE)
+    except fs.FormSwapError as e:
+        raise _err(e) from e
+    if width is None:
+        width = fw
+    most = min(fh, w * scale)
+    n = min(HUD_ICON_MAX, max(1, math.ceil((width + HUD_ICON_GAP) / (most + HUD_ICON_GAP) - 1e-6)))
+    side = min(most, (width + HUD_ICON_GAP) / n - HUD_ICON_GAP)
+    if not side > 0:
+        raise RogueUiError("%s's %s has no room under it" % (HUD_SOURCE, HUD_FRAME))
+    step = side + HUD_ICON_GAP
+    mid = ly + HUD_LINE_SIZE[1] / 2 + HUD_ICON_RISE - side / 2
+    left = lx - width / 2
+    places = [(left + i * step + side / 2, mid) for i in range(n)]
+    return n, side / w, places, (left + n * step + HUD_MORE_WIDTH / 2, mid, HUD_MORE_WIDTH), mid - side / 2
 
 
-def icon_panes(status, timer):
+def icon_panes(status, timer, width=None):
     """Phase 1: ([the button panes (snail_uiedit.NewPane)], (x, y, width) of the "+k" line, the row's lower edge,
     ((w, h), scale)): PlayerStatus_00's Pa_SelectItem_00 part under our names HUD_ICON, showing PaItemBtn_00, at
     icon_row's places, stored hidden (the module shows the used ones)."""
@@ -323,7 +369,7 @@ def icon_panes(status, timer):
             raise RogueUiError("%s's %s has a material or an extension (not a plain part)" %
                                (HUD_BAR_HOST, HUD_ICON_TEMPLATE))
         size = tuple(v.size)
-        _, scale, places, more, bottom = icon_row(timer, size, float(v.scale[0]))
+        _, scale, places, more, bottom = icon_row(timer, size, float(v.scale[0]), width)
         panes = []
         for i, place in enumerate(places):
             new = host.new_part(HUD_ICON_TEMPLATE, HUD_ICON % i, HUD_ICON_LAYOUT, size=size)
@@ -335,9 +381,9 @@ def icon_panes(status, timer):
         raise RogueUiError("%s: %s: %s" % (HUD_BAR_HOST, type(e).__name__, e)) from e
 
 
-def bar_pane(status, timer, gauge, bottom=None):
+def bar_pane(status, timer, gauge, below=None):
     """P5: the level bar's pane (a snail_uiedit.NewPane): PlayerStatus_00's Pa_MpGauge_00 part under our name, showing
-    PaMpGauge_00 (gauge: its bytes), at bar_place with its body centred, its own size, scale 1, stored hidden (the
+    PaMpGauge_00 (gauge: its bytes), at bar_place (below: its) with its body centred, its own size, scale 1, stored hidden (the
     module shows it; see the notes)."""
     _need(status, (HUD_BAR_TEMPLATE,), HUD_BAR_HOST)
     body_x = bar_body_x(gauge)
@@ -358,33 +404,55 @@ def bar_pane(status, timer, gauge, bottom=None):
                                (HUD_BAR_HOST, HUD_BAR_TEMPLATE))
         new = host.new_part(HUD_BAR_TEMPLATE, HUD_BAR, HUD_BAR_LAYOUT, size=size)
         nv = new.view
-        nv.pos, nv.scale, nv.visible = bar_place(timer, size, body_x, bottom), (1.0, 1.0), False
+        nv.pos, nv.scale, nv.visible = bar_place(timer, body_x, bar_seen(gauge)[1], below), (1.0, 1.0), False
         return new
     except _EDITOR_ERRORS as e:
         raise RogueUiError("%s: %s: %s" % (HUD_BAR_HOST, type(e).__name__, e)) from e
 
 
+def _backs(ed, boxes):
+    """A copy of HUD_FRAME behind each line's (x, y, width): at most the frame's width, one line step high (they join),
+    stored hidden."""
+    width = ed.pane(HUD_FRAME).size[0]
+    block = []
+    for i, (x, y, w) in enumerate(boxes):
+        new = ed.clone(HUD_FRAME, HUD_BACK % i)
+        v = new.view
+        v.pos, v.size, v.scale, v.visible = (x, y), (min(w, width), HUD_LINE_SIZE[1] + HUD_LINE_GAP), (1.0, 1.0), False
+        block.append(new)
+    ed.insert("RootPane", block)
+
+
 def make_hud_layout(timer, status=None, gauge=None, icons=False):
     """CoopRogueHud_00.buil from the mini-game timer's layout (see the notes); with status (PlayerStatus_00's bytes)
     and gauge (PaMpGauge_00's) the P5 level bar too; with status and icons the Phase 1 buttons too."""
+    from . import snail_uiedit
     _need(timer, (HUD_TIME, HUD_FRAME, HUD_LINE_SOURCE) + HUD_HIDE, HUD_SOURCE)
     places = hud_places(timer)
-    row = icon_panes(status, timer) if icons and status is not None else None
-    bar = bar_pane(status, timer, gauge, row[2] if row else None) if status is not None and gauge is not None else None
+    width = bar_seen(gauge)[0] if gauge is not None else None
+    row = icon_panes(status, timer, width) if icons and status is not None else None
+    below = row_top(row[0]) if row else None
+    bar = bar_pane(status, timer, gauge, below) if status is not None and gauge is not None else None
     ed = _editor(timer, HUD_SOURCE)
     try:
-        names = [HUD_LINE % i for i in range(HUD_LINES)]
-        _text_copies(ed, HUD_LINE_SOURCE, names, places, HUD_LINE_SIZE, HUD_SOURCE)
+        names = [HUD_LINE % i for i in range(HUD_LINES)] + [HUD_RACE_LINE]
+        boxes = [(x, y, HUD_LINE_SIZE[0]) for x, y in places + places[-1:]]
         if row:   # (the picks line: "+k" at the row's right end)
-            x, y, w = row[1]
-            v = ed.pane(names[-1])
-            v.pos, v.size = (x, y), (w, HUD_LINE_SIZE[1])
+            boxes[HUD_LINES - 1] = row[1]
+        _backs(ed, boxes)   # (first: drawn under the lines)
+        _text_copies(ed, HUD_LINE_SOURCE, names, [b[:2] for b in boxes], HUD_LINE_SIZE, HUD_SOURCE)
+        light = snail_uiedit.add_palette(ed.lay, HUD_LINE_LIGHT)
+        for name, material, _ in ed.dict_items(0x40):   # (each named as its pane)
+            if name.text in names:
+                material.set("<I", 0x28, light)
+        for name, (_, _, w) in zip(names, boxes):
+            ed.pane(name).size = (w, HUD_LINE_SIZE[1])
         for n in HUD_HIDE:
             ed.pane(n).visible = False
+        if bar is not None:   # (before the row: the gauge's soft shadow lies under the buttons)
+            ed.insert("RootPane", [bar])
         if row:
             ed.insert("RootPane", row[0])
-        if bar is not None:
-            ed.insert("RootPane", [bar])
     except _EDITOR_ERRORS as e:
         raise RogueUiError("%s: %s: %s" % (HUD_SOURCE, type(e).__name__, e)) from e
     return _built(ed, HUD, HUD_SOURCE)
@@ -480,15 +548,15 @@ def make_result_layout(card):
 
 
 def hud_messages(data):
-    """Our copy of MiniGameTimer_00.msbt: a label per HUD line with the language's own T_Good_00 text."""
+    """Our copy of MiniGameTimer_00.msbt: a blank label per HUD line. The panes are copies of the "New Record!" text,
+    and a line nothing writes (the Trial's third in a race) must show nothing."""
     from . import msbt as _msbt
     try:
-        parts = _msbt.read(data).text(HUD_LINE_SOURCE)
-    except Exception as e:   # (msbt's own errors, a missing label)
+        _msbt.read(data)
+    except Exception as e:   # (msbt's own errors)
         raise RogueUiError("%s: %s" % (fs.MSG % HUD_SOURCE, e)) from e
-    text = "".join(p for p in parts if isinstance(p, str)) if parts else ""
     try:
-        return ui_pack.add_labels(data, {HUD_LINE % i: text or " " for i in range(HUD_LINES)})
+        return ui_pack.add_labels(data, dict({HUD_LINE % i: " " for i in range(HUD_LINES)}, **{HUD_RACE_LINE: " "}))
     except ui_pack.UiPackError as e:
         raise _err(e) from e
 

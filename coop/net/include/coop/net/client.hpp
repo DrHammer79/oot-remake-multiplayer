@@ -559,7 +559,9 @@ class Client {
   // keeps its last value. False when not connected, for none, or for a value
   // the protocol refuses (a bool not 0 or 1, a non-finite float, a bad kind);
   // then nothing is sent.
-  bool set_flags(std::span<const protocol::FlagEntry> flags);
+  // `as_host`: whether our game made them as host (not given: whether we host now). A count_back it made as a player
+  // is not in our game: as host by the time it is settled, our game gets it as a FLAG_DELTA of player 0.
+  bool set_flags(std::span<const protocol::FlagEntry> flags, std::optional<bool> as_host = std::nullopt);
   bool set_flag(const protocol::FlagEntry& flag) { return set_flags({&flag, 1}); }
   // The host's whole table to the server, as FLAG_SNAPSHOT parts, when it
   // starts a session or takes over. flags() is not changed. False when not
@@ -638,6 +640,8 @@ class Client {
   State state() const { return state_; }
   // The player number from the last WELCOME, 0 before.
   std::uint8_t player_number() const { return player_number_; }
+  // The server's time in that same WELCOME, 0 before: made object ids count on from it (docs/objects.md).
+  std::uint64_t welcome_server_time_us() const { return welcome_server_us_; }
   // From the PINGs since the last WELCOME; nothing before the first sample.
   std::optional<std::uint64_t> round_trip_us() const { return clock_.round_trip_us(); }
   std::optional<std::int64_t> clock_offset_us() const { return clock_.offset_us(); }
@@ -761,6 +765,7 @@ class Client {
   protocol::Error last_check_error_ = protocol::Error::none;
   bool ever_welcomed_ = false;
   std::uint8_t player_number_ = 0;
+  std::uint64_t welcome_server_us_ = 0;  // set with player_number_
 
   bool address_known_ = false;
   std::uint32_t address_host_ = 0;  // ENet's form, network byte order
@@ -871,13 +876,18 @@ class Client {
     std::uint32_t seq = 0;
     std::uint32_t load = 0;
     std::uint32_t change = 0;  // as FlagEntry::value
+    bool back = false;         // a count_back
+    bool in_game = true;       // our game has it already: not a count_back made as a player (the host's total brings it;
+                               // as host by then, on_count_ack)
     bool sent = false;         // on this connection
     std::uint64_t sent_us = 0;
     struct Later {
       std::uint32_t load = 0;
       std::uint32_t change = 0;
+      bool back = false;
+      bool in_game = true;
     };
-    std::deque<Later> later{};  // made since; one for each save load of the host they were made after
+    std::deque<Later> later{};  // made since; one for each save load of the host they were made after, a count_back apart
   };
   std::map<FlagKey, OwedCount> owed_;
   std::set<FlagKey> max_counts_{};  // set_max_count
@@ -886,8 +896,8 @@ class Client {
   std::uint32_t count_room_ = 0;  // the room (FLAG_LOAD) what is owed belongs to
   bool room_in_ = false;          // this connection's FLAG_LOAD is in: it is that room
   std::uint32_t made_load_ = 0;   // the last host save load our game has (its own FLAG_LOAD)
-  void owe_count(const protocol::FlagEntry& delta);
-  void next_count(OwedCount& owed, std::uint32_t load, std::uint32_t change);
+  void owe_count(const protocol::FlagEntry& delta, bool as_host);
+  void next_count(OwedCount& owed, const OwedCount::Later& next);
   void send_counts(bool again);  // the ones not sent yet, and the ones due (again: all)
   // As host: a count total our game states, without what we owe that has not been sent on this connection.
   void take_unsent(protocol::FlagEntry& flag) const;

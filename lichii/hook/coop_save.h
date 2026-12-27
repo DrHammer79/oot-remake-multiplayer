@@ -137,6 +137,13 @@ bool HostSaveReady();
 // written and switched to. (A title waiting for it counts no wait time then.)
 bool HostSaveComing();
 
+// A303: a guest's host's save was asked for (whichever way) and is not in yet: until it is, the title offers this
+// player's own saves (save::host_save_awaited).
+bool HostSaveAwaited();
+
+// The save folder the title lists now is the co-op one with the host's save, and no switch waits: Continue loads it.
+bool TitleListsHostSave();
+
 // The host said it has no save yet (a new game): nothing to wait for.
 bool HostHasNoSave();
 
@@ -153,6 +160,9 @@ bool PlaysCoopSave();
 // Hookshot: a session has chosen its save folder and is still connected (false before that, and once it ended:
 // the host dropped, the link went, Leave). A title waiting for the host's save stops when it goes off.
 bool SessionLive();
+
+// That session is on and this game is its host (also one that took over when the host left).
+bool HostsSession();
 // Emulator thread, each frame with no session (solo, after the menu's Leave; also with a code mod): the session that
 // chose the save folder is over. A guest on the co-op folder (the host's save) goes back to its own saves on the
 // title's menu, never under a file being played (remount-leave; OnFrame does the same for a session that ended with
@@ -218,6 +228,9 @@ GameSaveLoads TakeGameSaveLoads();
 std::optional<bool> LoadedSlotSamePlay();
 // True once after each save load (the solo map keeper drops its baseline; with or without a session).
 bool TakeKeeperSaveLoad();
+// Once after each save load: whether it was Game Over's Try Again (rows 1949, A256: the save's quest steps put right,
+// coop_saved_fights.h; with or without a session). Nothing: no load since.
+std::optional<bool> TakeMendSaveLoad();
 
 // (Navi) Solo or multiplayer saves: the Multiplayer tab's Settings page, "Saves". The multiplayer saves are their own
 // folder beside the solo ones (<account>-mp; a guest's copy of the host's save is then <account>-mp-coop), first made
@@ -269,8 +282,9 @@ std::string SaveDirectory(const std::string& path, bool account_save);
 // redirected one on a guest). Any thread.
 void NoteSaveDir(const std::string& real_path);
 
-// Network thread, under the session's lock: SAVE_ASK (host) and SAVE_PART
-// (guest), PLAYER_LEFT (a waiting ask goes), and a new connection (a guest asks).
+// Network thread, under the session's lock: SAVE_ASK (host), SAVE_PART, SAVE_OFFER (host) and its answer (guest),
+// PLAYER_LEFT (a waiting ask or offer goes), and the session's or the host's end. Only kept here, for the next OnFrame:
+// never g_mutex, whose holders do file work (fix-slow-handler-event5-0152).
 void OnEvent(const coop::net::Event& event, coop::net::Client& client);
 
 // Emulator thread, each frame, with the client under the session's lock:

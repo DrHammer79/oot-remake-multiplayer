@@ -127,6 +127,29 @@ TEST_CASE("rogue spawn: learned points every 2.5 m, the newest 64, this scene on
     CHECK(spots.Learned() == 0);
 }
 
+TEST_CASE("rogue spawn: another scene's points are gone at its name, before anything is learned there") {
+    rs::Spots spots;
+    spots.Learn("KokiriForest_Child", {-46.1f, 118.4f, 15.3f});
+    spots.Scene("KokiriForest_Child");
+    CHECK(spots.Learned() == 1);
+    spots.Scene("BarinadeStage");
+    CHECK(spots.Learned() == 0);
+    CHECK(spots.Candidates().empty());
+}
+
+TEST_CASE("rogue spawn: a place that is no number of this world is no floor (fix-trial-powers-0152)") {
+    CoopRogueSpawn::Spots spots;
+    const Point wild{-0.6f, 2.47276541e20f, 0.0f};   // (the owner's shrine: "at -0.6 247276541096497250304.0 0.0")
+    spots.Learn("BarinadeStage", wild);
+    CHECK_FALSE(spots.Watch("BarinadeStage", 1, wild, 1000));
+    CHECK_FALSE(spots.Watch("BarinadeStage", 1, wild, 9000));
+    CHECK_FALSE(spots.Watch("BarinadeStage", 2, Point{std::nanf(""), 0.0f, 1.0f}, 1000));
+    CHECK_FALSE(spots.Watch("BarinadeStage", 2, Point{std::nanf(""), 0.0f, 1.0f}, 9000));
+    CHECK(spots.Learned() == 0);
+    spots.Learn("BarinadeStage", Point{42.4f, 102.0f, -98.1f});
+    CHECK(spots.Learned() == 1);
+}
+
 TEST_CASE("rogue spawn: a body that stands at 0 0 0 is not placed yet, and no floor is learned there") {
     rs::Spots spots;
     spots.Learn("BarinadeStage", {0, 0, 0});  // our Link while the arena loads
@@ -552,6 +575,7 @@ TEST_CASE("rogue spawn: rca-trial-no-enemies: every arena has floor markers, Bar
     for (const Marker& m : rs::ArenaSpots("BarinadeStage")) {
         CHECK(m.at[2] < -92.7f);  // the fight room's side of its door: never the corridor
     }
+    CHECK(rs::ArenaSpots("BarinadeStage").size() >= 16);  // fix-trial-torch-burns-shield-0153: its walk mesh's too
     // Standing still where the run puts him: a marker in the room, with no learned point at all.
     Player link;
     link.at = {42.41f, 102.01f, -98.14f};
@@ -976,4 +1000,63 @@ TEST_CASE("review-0144-gq: a circle arena's run never picks past its edge, on an
     const auto spot = rs::PickSpot(cands, players, {}, 2.0f, rules);
     REQUIRE(spot);
     CHECK((*spot)[0] == doctest::Approx(130.7f));
+}
+
+// ---- fix-trial-spawns-powers-0152 (rc4, BarinadeStage, two players) ----
+
+TEST_CASE("fix-trial-spawns-powers-0152: a still Link is learned once, not again after each point of a teammate") {
+    rs::Spots spots;
+    const Point ours{49.8f, 101.8f, -105.2f};
+    for (int i = 0; i < 40; ++i) {
+        spots.Learn("BarinadeStage", ours);
+        const Point mate{10.0f, 101.8f, -200.0f + 3.0f * static_cast<float>(i)};
+        spots.Watch("BarinadeStage", 2, mate, static_cast<std::uint64_t>(i) * 1000);
+        spots.Watch("BarinadeStage", 2, mate, static_cast<std::uint64_t>(i) * 1000 + rs::kSteadyMs);
+    }
+    CHECK(spots.Learned() == 41);  // (before: 64, 32 of them our Link's one place)
+    spots.Learn("BarinadeStage", ours);
+    CHECK(spots.Points().back() == ours);  // the newest again (the pull-back's target)
+}
+
+TEST_CASE("fix-trial-spawns-powers-0152: a wave made for the party goes round every player, not round the maker") {
+    // The maker's Link looks at the teammate's side of the room: every spot there is in his cone.
+    const std::vector<Player> players{At(0, 0, 1, 0), At(12, 0)};
+    std::vector<Marker> room;
+    for (int i = 0; i < 8; ++i) {
+        room.emplace_back(-12.0f, 0.0f, -7.7f + 2.2f * static_cast<float>(i));  // behind the maker
+        room.emplace_back(22.0f, 0.0f, -7.7f + 2.2f * static_cast<float>(i));   // beyond the teammate
+    }
+    rs::SpotRules rules{true, false, room.size()};
+    const auto shares = [&](const rs::SpotRules& r) {
+        std::vector<Point> taken;
+        std::pair<int, int> n{0, 0};
+        for (int i = 0; i < 8; ++i) {
+            const auto spot = rs::PickSpot(room, players, taken, 2.0f, r);
+            REQUIRE(spot);
+            taken.push_back(*spot);
+            ++((*spot)[0] < 0 ? n.first : n.second);
+        }
+        return n;
+    };
+    CHECK(shares(rules).second == 0);  // (before)
+    rules.each_player = true;
+    CHECK(shares(rules) == std::pair<int, int>{4, 4});
+    // A player with no spot of theirs left: the others' are taken, the wave never waits for it.
+    const std::vector<Marker> one_side{Marker(-12, 0, 0), Marker(-12, 0, 4)};
+    CHECK(rs::PickSpot(one_side, players, {Point{-12, 0, 0}}, 2.0f, rules).has_value());
+}
+
+TEST_CASE("fix-trial-spawns-powers-0152: a kind that waits under the ground gets the nearest allowed spot") {
+    CHECK(rw::FindKind("Enemy_BabyDodongo")->buried);
+    const std::vector<Player> players{At(0, 0, 1, 0)};
+    const std::vector<Marker> c{Marker(-15, 0, 0), Marker(9, 0, 0), Marker(5, 0, 0)};
+    rs::SpotRules rules{true, false, c.size()};
+    CHECK((*rs::PickSpot(c, players, {}, 2.0f, rules))[0] == doctest::Approx(-15));
+    rules.buried = true;
+    CHECK((*rs::PickSpot(c, players, {}, 2.0f, rules))[0] == doctest::Approx(9));  // (never under 8 m while there is one)
+    // The Spawner sets it from the ask's own kind.
+    rs::Spawner s;
+    s.Add("Field", *rw::FindKind("Enemy_BabyDodongo"), 1, 0, std::nullopt);
+    REQUIRE(s.Pulse(1000, c, players, {}, rs::SpotRules{true, false, c.size()}) == 1);
+    CHECK(s.All()[0].position[0] == doctest::Approx(9));
 }

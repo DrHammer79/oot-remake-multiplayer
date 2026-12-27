@@ -159,6 +159,7 @@ struct MapView {
     // rca-trial-start-warp-0144: our Link's actor exists (PlayerReading::link_actor). The place and scene come from the
     // GameUI copy, which outlives Link (issue #341): after a load they are read 80-100 frames before Link stands.
     bool link = false;
+    bool solo = false;  // no session: our own Link as co-op idle reads it (what only a session may do asks this)
     std::vector<MapPlayer> others;
 };
 // Fills `out` (its vectors and strings keep their room: no allocation once
@@ -183,6 +184,19 @@ void SetLocalCommands(bool (*commands)(const std::string& text));
 void LocalNotice(std::string line);
 // The same, for a line said as the session ends: it goes to the solo lines at once, as the session's chat goes with it.
 void EndNotice(std::string line);
+// A player's own problem report (design-ingame-bug-report-0153 phase 2A, REPORT_OFFER): SendReportOffer tells the others
+// in the session that ours went to the team, by its random id only, so they can add theirs to it; false when nobody else
+// is there, it is not sent, or `session` (SessionSerial when the player pressed Send) is not the one we are in now: the
+// players of another game are not told. SessionSerial: this Host or Join's own number in this run, 0 for none.
+// TakeReportOffers: the others' since the last call (kept at most 8, the newest). Any thread.
+struct ReportOfferIn {
+    std::uint8_t player = 0;
+    std::string name{};   // as the chat names them
+    std::array<std::uint8_t, 16> id{};
+};
+std::uint64_t SessionSerial();
+bool SendReportOffer(const std::array<std::uint8_t, 16>& id, std::uint64_t session);
+std::vector<ReportOfferIn> TakeReportOffers();
 // A private line (WHISPER, protocol 26) to player `number`, typed by the player: shown here as "you -> Saria: ..."
 // (CoopChat::Channel::whisper), and in that player's game only. Not sent: a notice says why, as SendTypedChat's
 // (not connected, the rate, nobody with that number, ourselves or a seat of our own game). The chat line "/w <player>
@@ -205,7 +219,7 @@ struct ChatLine {
     std::uint8_t sender = 0;  // who wrote it (colour by this number, not by the text); 0 for a notice
     std::uint8_t peer = 0;    // a private line: whom it is for (our number, a seat of ours, or whom we wrote to)
 };
-std::vector<ChatLine> ChatLines();
+std::vector<ChatLine> ChatLines(std::size_t most = CoopChat::kKeep);
 // The session's chat and notices so far (at most CoopChat::kHistory, oldest
 // first; none when no session: a new session starts with none). Row 282: the
 // - menu's Players view lists them.

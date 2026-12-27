@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -16,8 +17,11 @@
 #include <utility>
 #include <vector>
 
+#include "coop_actor_live.h"
+#include "coop/protocol/messages/objects.hpp"
 #include "coop_boss_watch.h"  // bsc-watch: CoopBossWatch::Read
 #include "coop_hit_taken.h"  // CoopHitReplay::TakenCopy
+#include "coop_pvp.h"  // CoopPvp::Refused
 
 namespace Core {
 class System;
@@ -80,11 +84,27 @@ struct LinkHearts {
 std::optional<LinkHearts> OurLife();
 // PvP (coop_pvp_game.cpp; needs LICHII_COOP_OBJECTS=1, on by default): our
 // Link's life in quarter hearts as the object walk last read it; nothing
-// when no walk saw our Link in the last 1.5 s. Any thread.
+// when no walk saw our Link in the last 1.5 s and 30 presents. Any thread.
 std::optional<std::int32_t> OurLinkLife();
 // Rows 93/103 (docs/items.md, "The game's own equip"): our Link's actor (Player_Child or Player_Adult) as the
-// object walk last saw it; nothing when no walk saw it in the last 1.5 s. Any thread.
+// object walk last saw it; nothing when no walk saw it in the last 1.5 s and
+// 30 presents (a game that stood still keeps it). Any thread.
 std::optional<std::uint64_t> OurLinkActor();
+// The same, only while it is still that actor (CoopActorLive): after a load that stood still the last address stays until
+// a walk sees the new Link. For whoever writes through it or gives the game something read from it.
+template <class Guest>
+std::optional<std::uint64_t> OurLiveLinkActor(Guest& guest) {
+    const auto link = OurLinkActor();
+    return link && CoopActorLive::LiveIn(guest, *link) ? link : std::nullopt;
+}
+
+// The "Look there" ping (coop_ping_game.h): the shared object id of an actor of ours, and the actor of a shared
+// object here (0: none). The present thread, as Share.
+std::optional<coop::protocol::ObjectId> IdOfActor(std::uint64_t actor);
+std::uint64_t ActorOfId(const coop::protocol::ObjectId& id);
+// True while the session's walk gives the hits queued for our Link (HurtOurLink). False with no session, also in a
+// Trial run played alone, which notes our Link but gives no queued hit. Any thread.
+bool OurLinkTakesHits();
 // The actor in 'actor''s equipment slot 'slot' (0: the sword hand; 0..7 the hand slots) while present, else 0. Any
 // thread with a guest (design-rogue-item-upgrades-0144: the pieces our Link holds name his hits).
 std::uint64_t HeldPiece(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint32_t slot);
@@ -114,6 +134,8 @@ struct LinkLifeWords {
     std::uint64_t life = 0;
     std::uint64_t max = 0;
 };
+// Our Link's actor, found the same way (any thread, with or without a session).
+std::optional<std::uint64_t> FindOurLinkActor(Core::System& system, std::uint64_t main);
 std::optional<LinkLifeWords> FindOurLinkLife(Core::System& system, std::uint64_t main);
 // The address of our Link's magic record value (CoopMagicRecord::Find on the Player_Child/Player_Adult found as above).
 std::optional<std::uint64_t> FindOurLinkMagic(Core::System& system, std::uint64_t main);
@@ -121,15 +143,17 @@ std::optional<std::uint64_t> FindOurLinkMagic(Core::System& system, std::uint64_
 // own hit at `at` from `from` (Link flinches), or by writing the life when
 // the game does not take that hit within 0.4 s (LICHII_COOP_PVP_REPLAY=0:
 // the write only).
+// `refused`: what becomes of a hit the game refuses (an enemy's is dropped, never written).
 void HurtOurLink(std::int32_t quarters, const std::array<float, 3>& at,
-                 const std::array<float, 3>& from);
+                 const std::array<float, 3>& from, CoopPvp::Refused refused = CoopPvp::Refused::write);
 // The kind words of a PvP strike (coop::protocol::kPvpKindWords; checked in coop_objects.cpp).
 inline constexpr std::size_t kPvpKindWords = 11;
 // Native puppets phase 4, path B (coop_pvp_native_game.cpp): as HurtOurLink, with the strike's kind words in
-// the game's hit (its reaction and effects), and NEVER the life write: a hit the game does not take within 0.4 s
-// stays not taken (docs/native-puppets.md 5.5). `quarters` 0: a no-life kind, the game's hit only. Any thread.
+// the game's hit (its reaction and effects). One the game does not take within 0.4 s goes by `refused` (row 388: a
+// player's is written). `quarters` 0: a no-life kind, the game's hit only. Any thread.
 void HurtOurLinkNative(std::int32_t quarters, const std::array<float, 3>& at, const std::array<float, 3>& from,
-                       const std::array<std::uint32_t, kPvpKindWords>& kind, std::uint8_t player = 0);
+                       const std::array<std::uint32_t, kPvpKindWords>& kind, std::uint8_t player = 0,
+                       CoopPvp::Refused refused = CoopPvp::Refused::write);
 // HurtOurLinkNative's asks are given (the hit replay and the PvP replay are on); off, they are dropped, so a caller
 // with a plain fallback takes HurtOurLink instead. Any thread.
 bool NativeHitsOn();
@@ -142,6 +166,9 @@ void CarryPvpHit(std::uint8_t player);
 // whole copy of the record it took (Life+0x1b20.., CoopHitReplay::ReadTakenCopy), read now.
 // Returns our replay id newly taken, else 0xffffffff.
 std::uint32_t ReplayStepRan(std::uint64_t life, const CoopHitReplay::TakenCopy& taken_copy);
+// fix-boss-core-hookshot-0152: right after it, with its answer (Replayer::StepList).
+void ReplayStepList(std::uint64_t life, std::uint32_t taken, const std::function<bool(std::uint64_t, void*, std::size_t)>& read,
+                    const std::function<bool(std::uint64_t, const void*, std::size_t)>& write);
 // Any thread: our replay id the step of `life` has taken (Replayer::TakenId; 0xffffffff: none), and the replay last
 // written's own id (Replayer::ReplayedId), and the Fingerprint of its copy once taken (Replayer::Print).
 std::uint32_t ReplayTakenId(std::uint64_t life);
@@ -211,9 +238,15 @@ bool LocalEvent();
 // Trial of Courage (rca-trial-no-enemies-0144): whether Share(no session) still has a run's enemies to look after (the
 // run's end clears its list and marks), or the dev switch asks for its walk. Two atomic loads; any thread.
 bool RogueBusy();
+// Solo, only while a session's end is cleaned up (coop_hook.cpp), the present thread: our Link's actor and life, as the
+// session's walk notes them, and the life the down rules want written.
+void SoloLink(Core::System& system);
 // Solo play (no session), the present thread, every frame: a randomizer's Gold Skulltula items end after their get event
 // (coop_gs_item.h). `event_running`: an event runs in our game now.
 void GsItemsSolo(Core::System& system, bool event_running);
+// The play-test bridge's world list with no session at all (a game that never hosted or joined runs no sharing
+// walk): reads only, and only while the bridge asked for it (else one atomic load). Present thread.
+void PlaytestSolo(Core::System& system);
 
 // Network thread, from the session's on_event: takes the object messages.
 void OnEvent(const coop::net::Event& event);
@@ -232,6 +265,12 @@ unsigned TakeChestsOpenedTwice();
 // alive in the last walk of LICHII_COOP_OBJECTS (BossAlive); nothing when
 // no walk ran in the last 1.5 s, or its life is not read. Any thread.
 std::optional<bool> LastBossAlive(std::span<const std::string_view> bodies);
+// The same walk: whether our game has made the boss, a body of his standing on it (BossMade); nothing when unread.
+std::optional<bool> LastBossMade(std::span<const std::string_view> bodies);
+// The same with the body the sisters merge into: `appear` CoopBoss::AppearBodies, `bodies` ::Bodies.
+std::optional<bool> LastBossMade(std::span<const std::string_view> appear, std::span<const std::string_view> bodies);
+// The same walk: whether he is alive but off it, not deleted (BossAway); false when unread.
+bool LastBossAway(std::span<const std::string_view> bodies);
 // The same walk: whether LastBossAlive's false is a body read at life 0 (BossReadDead); false when unread.
 bool LastBossReadDead(std::span<const std::string_view> bodies);
 // The same walk: whether our game has no body of the boss any more (BossGone); false when unread.
@@ -244,11 +283,18 @@ bool LastBossLaterIsBoss(std::span<const std::string_view> first, std::span<cons
 std::optional<bool> LastBossHurt(std::span<const std::string_view> bodies);
 // The same walk: whether the boss is still in its pre-battle phase (BossPreBattle).
 std::optional<bool> LastBossPreBattle(std::span<const std::string_view> bodies);
+// The same walk: the animation the boss plays in its owner's game (ours: our body's; a copy: its owner's last sample,
+// NoteBossOwners); empty when not known.
+std::string LastBossOwnerShows(std::span<const std::string_view> bodies);
+void NoteBossOwners(std::vector<std::pair<std::uint64_t, std::string>> shows);
 // Whether our game owned the dungeon's boss in the last walk (nothing when it is not seen, or the walk is stale).
 std::optional<bool> LastBossOurs(std::span<const std::string_view> bodies);
 // The boss bodies our game is not ready to own (its intro not played here);
 // empty when none. Any thread; used by the next share.
 void SetUnreadyBosses(std::vector<std::string> bodies);
+// fix-gohma-one-starter-0152: the boss bodies whose door cutscene our game started and runs (Sync::SetStarter); empty
+// when none. Holds 1 s: said again at each tick of the boss glue. Any thread; used by the next share.
+void SetStarterBosses(std::vector<std::string> bodies);
 // The boss bodies whose death has begun in some game (player report #105): a refused hit is given to their Life
 // step after the wait (Sync::SetDying). `told`: those whose death another's game told while our copy still lives.
 // Any thread; used by the next share.
@@ -258,6 +304,7 @@ void SetDyingBosses(std::vector<std::string> bodies, std::vector<std::string> to
 struct BossWatchWalk {
     std::uint64_t at_us = 0;
     std::vector<CoopBossWatch::Read> reads;
+    std::vector<CoopBossWatch::Read> helpers;  // larvae-targets: Sync::BossHelperReads (never in reads)
 };
 std::optional<BossWatchWalk> TakeBossWatch();
 // Small keys to give back to our game (the SmallKeyNum flag of the dungeon,

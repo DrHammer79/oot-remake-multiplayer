@@ -189,46 +189,63 @@ std::optional<Box> PaneBox(const float m[12], float w, float h) {
     return b;
 }
 
+std::optional<Box> PaneBox(const float m[12], float x, float y, float w, float h) {
+    float at[12];
+    std::copy(m, m + 12, at);
+    at[9] += m[0] * x + m[3] * y, at[10] += m[1] * x + m[4] * y;
+    return PaneBox(at, w, h);
+}
+
 float TagWidth(const std::string& name) {
     const float extra = static_cast<float>(CoopNativeUi::Width(name)) - static_cast<float>(CoopNativeUi::Width("B"));
     return kTagWidthOne + std::max(extra, 0.0f) * kTagEm / 100.0f;   // (Width: hundredths of an em)
 }
 
+Box TagReach(const std::string& name) {
+    return {kTagLeft - kTagMargin, kTagLeft + TagWidth(name) + kTagMargin, kTagBottom - kTagMargin,
+            kTagBottom + kTagHeight + kTagMargin};
+}
+
 std::optional<std::array<float, 2>> Avoid(const std::string& name, const std::array<float, 2>& at,
                                           const std::vector<Box>& keep_out, std::array<float, 2> half) {
-    const float w = TagWidth(name) / 2.0f + kTagMargin, h = kTagHeight + kTagMargin;
+    const Box reach = TagReach(name);
     // (the point is clear of a box when it is outside the box grown by the balloon's reach)
     const auto inside = [&](const Box& b, const std::array<float, 2>& p) {
-        return p[0] > b.left - w && p[0] < b.right + w && p[1] > b.bottom - h && p[1] < b.top + h;
+        return p[0] > b.left - reach.right && p[0] < b.right - reach.left && p[1] > b.bottom - reach.top &&
+               p[1] < b.top - reach.bottom;
     };
-    const auto on_canvas = [&half](const std::array<float, 2>& p) {   // (on the picture: PictureHalf)
-        return std::fabs(p[0]) <= half[0] && std::fabs(p[1]) <= half[1];
+    // The whole balloon on the picture (PictureHalf), not its point alone: a long name at the right edge was cut there.
+    // (a balloon wider than the picture: its start is kept)
+    const float x_max = std::max(half[0] - reach.right, -half[0] - reach.left), y_max = half[1] - reach.top;
+    const auto on_canvas = [&](const std::array<float, 2>& p) {
+        return p[0] >= -half[0] && p[0] <= x_max && p[1] >= -half[1] && p[1] <= y_max;
     };
-    std::array<float, 2> p = at;
-    for (std::size_t pass = 0; pass <= keep_out.size() + 1; ++pass) {
-        bool moved = false;
-        for (const Box& b : keep_out) {
-            if (!(b.right > b.left) || !(b.top > b.bottom) || !inside(b, p)) continue;
-            const float l = b.left - w, r = b.right + w, lo = b.bottom - h, hi = b.top + h;
-            struct Way {
-                float cost;
-                std::array<float, 2> to;
-            };
-            std::array<Way, 4> ways{{{p[0] - l, {l, p[1]}}, {r - p[0], {r, p[1]}}, {p[1] - lo, {p[0], lo}},
-                                     {hi - p[1], {p[0], hi}}}};
-            std::stable_sort(ways.begin(), ways.end(), [](const Way& a, const Way& c) { return a.cost < c.cost; });
-            // (the nearest way that is clear of the other boxes too; else the nearest on the canvas, for the next round)
-            auto way = std::find_if(ways.begin(), ways.end(), [&](const Way& x) {
-                return on_canvas(x.to) &&
-                       std::none_of(keep_out.begin(), keep_out.end(), [&](const Box& o) { return inside(o, x.to); });
-            });
-            if (way == ways.end()) way = std::find_if(ways.begin(), ways.end(), [&](const Way& x) { return on_canvas(x.to); });
-            if (way == ways.end()) return std::nullopt;
-            p = way->to, moved = true;
-        }
-        if (!moved) return p;
+    const std::array<float, 2> p{std::min(at[0], x_max), std::min(at[1], y_max)};
+    const auto clear = [&](const std::array<float, 2>& q) {
+        return std::none_of(keep_out.begin(), keep_out.end(), [&](const Box& b) {
+            return b.right > b.left && b.top > b.bottom && inside(b, q);
+        });
+    };
+    if (clear(p)) return p;
+    // The nearest clear point has each of its x and y either unchanged or on a side of a (grown) box: all of those are
+    // tried, so boxes side by side (the game's HUD in a corner) never push the tag back and forth between them.
+    std::vector<float> xs{p[0]}, ys{p[1]};
+    for (const Box& b : keep_out) {
+        if (!(b.right > b.left) || !(b.top > b.bottom)) continue;
+        xs.push_back(b.left - reach.right), xs.push_back(b.right - reach.left);
+        ys.push_back(b.bottom - reach.top), ys.push_back(b.top - reach.bottom);
     }
-    return std::nullopt;   // (still pushed back and forth between boxes: no place)
+    std::optional<std::array<float, 2>> best;
+    float best_cost = 0.0f;
+    for (const float x : xs) {
+        for (const float y : ys) {
+            const std::array<float, 2> q{x, y};
+            const float cost = (x - p[0]) * (x - p[0]) + (y - p[1]) * (y - p[1]);
+            if ((best && cost >= best_cost) || !on_canvas(q) || !clear(q)) continue;
+            best = q, best_cost = cost;
+        }
+    }
+    return best;
 }
 
 std::uint32_t TagColour(std::string_view armor, std::uint32_t kokiri, std::uint32_t goron, std::uint32_t zora) {
@@ -239,7 +256,7 @@ std::uint32_t TagColour(std::string_view armor, std::uint32_t kokiri, std::uint3
 
 std::vector<PartTag> PlanParts(const std::vector<Spot>& far_to_near, float width, float height,
                                const std::vector<Box>& keep_out, const std::vector<Spot>& labels,
-                               std::vector<LabelFate>* fates) {
+                               std::vector<LabelFate>* fates, const std::vector<std::size_t>& apart) {
     std::vector<PartTag> out;
     if (fates != nullptr) fates->assign(labels.size(), LabelFate::over_cap);
     if (!(width > 0.0f) || !(height > 0.0f)) return out;
@@ -252,18 +269,38 @@ std::vector<PartTag> PlanParts(const std::vector<Spot>& far_to_near, float width
         t.name += it->mark;   // (after the cut: a long name never loses its mark; Name's slot has room for it)
         t.at = LayoutPoint(it->x, it->y, width, height);
         if (std::fabs(t.at[0]) > half[0] || std::fabs(t.at[1]) > half[1]) continue;   // (off the picture)
-        if (!keep_out.empty()) {   // tag-hud-0130: never over a co-op HUD panel
-            const auto clear = Avoid(t.name, t.at, keep_out, half);
-            if (!clear) continue;
-            t.at = *clear;
-        }
+        // tag-hud-0130: never over a co-op HUD panel; and (no panel too) the whole balloon on the picture
+        const auto clear = Avoid(t.name, t.at, keep_out, half);
+        if (!clear) continue;
+        t.at = *clear;
         t.part = addr::kParts - 1 - out.size();
         t.rgb = it->rgb & 0xFFFFFFu;
         out.push_back(std::move(t));
     }
     // (mod API v5) The labels on the parts the tags left, nearest first, the same checks as a tag.
-    std::size_t placed = 0;
+    // The ones kept apart go first. `taken`: the HUD boxes and, for them, the balloons already placed (what each
+    // shows: from kTagLeft, kTagBottom off its point; Avoid adds the next one's own reach).
+    std::vector<std::size_t> order;
+    std::vector<bool> alone(labels.size(), false);
+    for (const std::size_t i : apart) {
+        if (i < labels.size() && !alone[i]) alone[i] = true;
+    }
     for (std::size_t i = 0; i < labels.size(); ++i) {
+        if (alone[i]) order.push_back(i);
+    }
+    for (std::size_t i = 0; i < labels.size(); ++i) {
+        if (!alone[i]) order.push_back(i);
+    }
+    std::vector<Box> taken = keep_out;
+    const auto take = [&taken](const PartTag& t) {
+        const float x = t.at[0] + kTagLeft, y = t.at[1] + kTagBottom;
+        taken.push_back({x, x + TagWidth(t.name), y, y + kTagHeight});
+    };
+    if (!apart.empty()) {
+        for (const PartTag& t : out) take(t);
+    }
+    std::size_t placed = 0;
+    for (const std::size_t i : order) {
         const Spot& l = labels[i];
         LabelFate fate = LabelFate::over_cap;
         PartTag t;
@@ -274,8 +311,8 @@ std::vector<PartTag> PlanParts(const std::vector<Spot>& far_to_near, float width
                    std::fabs(t.at[0]) > half[0] || std::fabs(t.at[1]) > half[1]) {
             fate = LabelFate::off_picture;
         } else if (out.size() < kMaxTags && placed < kMaxLabels) {
-            std::optional<std::array<float, 2>> clear = t.at;
-            if (!keep_out.empty()) clear = Avoid(t.name, t.at, keep_out, half);
+            const std::vector<Box>& boxes = alone[i] ? taken : keep_out;
+            const auto clear = Avoid(t.name, t.at, boxes, half);
             if (!clear) {
                 fate = LabelFate::in_hud;
             } else {
@@ -283,6 +320,7 @@ std::vector<PartTag> PlanParts(const std::vector<Spot>& far_to_near, float width
                 t.part = addr::kParts - 1 - out.size();
                 t.rgb = l.rgb & 0xFFFFFFu;
                 t.label = static_cast<int>(i);
+                if (alone[i]) take(t);
                 out.push_back(std::move(t));
                 ++placed;
                 fate = LabelFate::shown;
@@ -528,7 +566,8 @@ void Balloons::Colour(Game& game, std::size_t i, std::uint64_t part, std::uint32
 }
 
 bool Balloons::Step(Game& game, const std::vector<Spot>& far_to_near, float width, float height,
-                     const std::vector<Box>& keep_out, const std::vector<Spot>& labels) {
+                     const std::vector<Box>& keep_out, const std::vector<Spot>& labels,
+                    const std::vector<std::size_t>& apart) {
     const std::uint64_t screen = ScreenByVtable(game, addr::kBalloonVtable);
     ++steps_;
     now_ms_ = game.NowMs();
@@ -578,7 +617,7 @@ bool Balloons::Step(Game& game, const std::vector<Spot>& far_to_near, float widt
     seen_ = {};
     label_fates_.clear();
     if (screen == 0) return false;
-    const auto plan = PlanParts(far_to_near, width, height, keep_out, labels, &label_fates_);
+    const auto plan = PlanParts(far_to_near, width, height, keep_out, labels, &label_fates_, apart);
     std::vector<std::uint64_t> now;
     std::vector<bool> shown_labels(labels.size(), false);
     if (!plan.empty() && Block(game)) {
