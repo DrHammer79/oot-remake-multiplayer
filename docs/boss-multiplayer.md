@@ -370,6 +370,24 @@ except the split shots below.
   fight. Written once, put back when he is dead or gone or the session ends (`coop_boss_pieces.h`; test:
   `tests/lichii/boss_pieces_test.cpp`). His turn on the spot is an animation and keeps its speed.
 
+### Wolfos: howl and flank (multiplayer fights)
+
+Not run in a game yet. With "Multiplayer fights" on, two or more players near and two or more living Wolfos (white ones too) run by one game, now and then one that is not attacking stops, turns to the player and howls. 1 s after the howl begins another one jumps to the player's far side. A hit on the howler, or any reaction of its own, before the jump calls it off. First after 6 s of the fight, then 20 s from the end of one to the next. It is at most one at a time, and no more damage, life or speed.
+
+- **The moves are the game's own**: Provoke (80, `Wolfos.action.Provoke.module`: it stands up to 4 s, then plays `Intimidation`) and Jump (13, `Wolfos.action.Jump.module`: it lands at the ask's first place). They are put in where its AI asks for a fight move, in the wrap of the action request (main+0xc08f0), before the owner records the ask, so the copies play them the usual way. No message of its own. `CoopWolfosPack` (`lichii/hook/coop_wolfos_pack.{h,cpp}`).
+- **The player** is the Link of the game that runs the pack: its AI chases that one.
+- **The landing** is 2.5 m behind the player as seen from the howler, and only within 1.2 m of ground the player or a Wolfos has stood or walked on in this fight (its height steady for 0.6 s, so no place passed in the air), at the player's height, so nothing jumps into a pit. None there within 2 s: no jump.
+- **On the other screens**: a plain enemy copy shows the owner's slot 0 animation only, about 0.1 s late, and its own play is refused (docs/objects.md), so the howl should come with the owner's, whatever wait the copy's own Provoke counts. To see in a game.
+
+### A friend's hit frees you (multiplayer fights)
+
+Not run in a game yet. With "Multiplayer fights" on and another player near, a friend's hit on the ReDead or Gibdo whose scream froze you, or on the ReDead, Gibdo or Dead Hand's hand that holds you, frees you, and none of them freezes or grabs you again for 5 s. Mashing the buttons works as ever.
+
+- **It runs in the held player's game** (`CoopFriendFrees`, `lichii/hook/coop_friend_frees.{h,cpp}`): the Link is frozen there, and the enemy that grabs him is run there. No message of its own.
+- **The scream**: our Link runs InterruptSleepParalysis (239). The one that screamed is the nearest ReDead or Gibdo within 8 m, one playing `Shout` first. A frozen Link hits nothing, so when it loses life a friend hit it (a bomb he laid before counts too: any life it loses does; with several ReDeads near, the wrong one may be taken for the screamer). Our Link's Wait is asked, by the way that ends a stun (`CoopPvpStunGame::Wake`), again every 150 ms while he is still frozen, and with it the game's own heal of his SleepParalysis condition (210 frames), which would else keep him in that reaction. For 5 s his own 239 is answered as taken.
+- **The grab** (BasicAttack 112): the friend's hit goes in through the holder's invincibility if it has one, so its own reaction ends the grab. If it still grabs 250 ms later, its next ask becomes a Wait. For 5 s a new 112 is answered as a busy slot. All this also starts at one that runs its grab within 2.5 m and has not caught the player yet.
+- **To see in a game**: whether a holder takes no hit while it holds, whether its AI asks 112 again while it runs it (only then does the Wait come), whether the Wait ends the freeze at once, and how the let-go looks.
+
 ## Who each boss attack goes at (read-150-boss-aim-0141, issue #150, code read of dev 60c7d44af; sisters row after build-bpt-4, 6b9ec6c9f)
 
 Static reading of dev, no game run. "Owner" = the game that runs the boss (or the part). Two rules pick the target
