@@ -129,7 +129,25 @@ except the split shots below.
 ### Queen Gohma (Deku Tree, child)
 - **Ceiling / wander:** she crawls toward her target and drops eggs. With turns she goes after each player; the
   eggs hatch in every game. Fun: yes, one player stuns the eye with the slingshot, the others slash.
-- **Change:** none needed. Later: more eggs with more players (the enemies scale says 125%).
+- **Change (Multiplayer fights on, two or more players; not yet seen in a game):** more eggs a drop, and larvae that
+  move faster and rest less between jumps. Their jump's wind-up and a bite's damage stay the game's own. By the players
+  the fight started with, a straight line between the rows (`lichii/hook/coop_gohma_brood.h`):
+
+  | Players | Eggs a drop (game: 3) | Most eggs and larvae alive | Larva speed | Rest between jumps |
+  |---|---|---|---|---|
+  | 2 | 8 | 12 | 115% | 85% |
+  | 4 | 8 | 12 | 125% | 70% |
+  | 8 | 8 | 12 | 135% | 60% |
+  | 16 | 8 | 12 | 140% | 50% |
+
+  The game that runs her makes the extra eggs beside each egg she lays, toward a different player each, through the
+  spawn director (key bit 53 under a rogue key); the minion rule shares them as hers, so there is no new message, and
+  a hand-over does not make a drop's extras twice. At the limit no extra egg is made; her own three always are.
+  Eggs and limit do not grow with the players: a guest has 16 copy slots for all shared enemies, and the server takes 16
+  spawns at once from one maker, then 2 a second. A rest she shares with the larvae is left as it is.
+  Difficulty makes no copies in a boss room, so it does not multiply them. Every game in the fight scales the larva's
+  own `MovementParam` and `AttackInterval` values from what they are, and puts them back when she is dead or gone, or
+  the session ends. Test: `tests/lichii/gohma_brood_test.cpp`.
 - **Her surface on a copy (fix-gohma-walls-0144):** her CCT move state (2 ceiling, 1 climb, 0 ground) is changed by
   her brain, which a copy skips; a copy's body stayed in the ceiling state the whole fight and went through walls
   and into the ceiling, and a game made her owner ran her on it. A copy now follows its owner's move state through
@@ -281,6 +299,26 @@ except the split shots below.
 ### Bongo Bongo (Shadow Temple, adult)
 - **Two hands, the eye:** both hands must be stunned, then the eye shot. Built for two players already: one takes
   the left hand, one the right.
+- **Change (Multiplayer fights on, two or more players; not yet seen in a game):** now and then small hands come at
+  different players. By the players standing in his room now, those down, out or gone not counted
+  (`lichii/hook/coop_bongo_hands.h`; one left standing: none):
+
+  | Players | New hands a wave | Most alive |
+  |---|---|---|
+  | 2 | 1 | 1 |
+  | 4 | 2 | 3 |
+  | 8 | 4 | 5 |
+  | 16 | 8 | 8 |
+
+  A wave is one hand per two players, rounded up; the most alive is a straight line between the rows. The first wave
+  comes 20 s into the fight, the next 30 s after the last; none while his eye is open (his row `IsWeakpointEnable`), nor in the 5 s after. A hand is
+  the game's own `Enemy_Floormaster_Little` (life 2), made by the spawn director in the game that runs him (key bit 52
+  under a rogue key) about 5 m from its player, always on the drum's skin (within 8.5 m of its middle, x -138.3 z 22; a
+  player stands safely to 9.4 m), and shared as an ordinary enemy (`Sync::ShareFight`), so the game of the
+  player nearest to it runs it. It has no Floormaster, so there is nothing for it to grow back into. The game takes no
+  hit on a hand that holds a player: here a friend's hit goes through, and a hold of 4 s ends the same way. When he dies
+  or is gone, each game takes off the hands it runs. Difficulty makes no copies in a boss room. Test:
+  `tests/lichii/bongo_hands_test.cpp`.
 - **Change:** part targets: the left hand goes for one player, the right for another (today both go for the
   owner). Turns between slams.
 
