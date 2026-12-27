@@ -69,6 +69,8 @@ typedef struct HosCoopHostOptions {
     uint8_t new_players_open; /* design-perma-ban-0144 Phase 2: 1, after a ban players the host has not played with join
                                  without asking (the host turned "Ask about new players" off); 0, every
                                  older caller: they wait for the host's answer */
+    uint8_t enhance;        /* 1: the fights' multiplayer changes (docs/play-online.md, "Multiplayer fights"); 0, every
+                               older caller: off */
 } HosCoopHostOptions;
 
 typedef struct HosCoopJoinOptions {
