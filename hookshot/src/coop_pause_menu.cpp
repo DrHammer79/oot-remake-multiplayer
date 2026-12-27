@@ -638,6 +638,20 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                                            "set below. Applies at your next Host."
                                          : "Off: the world is shared (the usual co-op). On suits players who each play their "
                                            "own randomizer seed. Applies at your next Host.")});
+    // The race clock (coop_race_clock.h): the host of a race starts and stops it.
+    if (live && session_.race && !guest) {
+        static constexpr const char* kGoals[] = {"Ganon", "Six medallions", "Forest Medallion"};
+        Row goal_row = Choice("Race goal", kGoals[session_.race_goal % 3]);
+        goal_row.fixed = session_.race_running;
+        out.push_back({goal_row, Act::kRaceGoal,
+                       session_.race_running ? std::string("A race is running: stop it to pick another goal.")
+                                             : std::string("What ends each player's race in the next one you start.")});
+        out.push_back({Action(session_.race_running ? "Stop race" : "Start race", ""), Act::kRaceStart,
+                       session_.race_running
+                           ? std::string("Ends the race for everyone.")
+                           : std::string("Everyone counts down 3, 2, 1, then one clock runs. Medallions are said as "
+                                         "they are won.")});
+    }
     // Shared floor switches (coop_switch_stand_mode.h), the same way: on by default (the stander in coop_objects.cpp
     // shares none in a race).
     const std::string switches_now =
@@ -841,7 +855,8 @@ void Menu::TrialLines(std::vector<Line>& out) const {
         const std::string scene = !pick                         ? t.arena
                                   : options_.trial_arena.empty() ? std::string("BarinadeStage")
                                                                  : options_.trial_arena;
-        Row r = Choice("Arena", TrialArenaWords(scene));
+        // (a run of This week's Trial says so here: no row of its own, the page holds 7)
+        Row r = Choice(t.weekly ? "This week's Trial" : "Arena", TrialArenaWords(t.weekly ? t.arena : scene));
         r.fixed = !pick;
         r.left = r.right = pick;
         Line arena{r, Act::kTrialArena,
@@ -943,6 +958,17 @@ void Menu::TrialLines(std::vector<Line>& out) const {
                        t.problem.empty() ? std::string("Saves, goes to the title and loads a run file with "
                                                        "your kit, then the arena. Your story save stays as it was.")
                                          : t.problem});
+        // The same waves and arena for everybody until Monday: its own row, refused by its own reason (the picked
+        // arena's does not count here)
+        Row week = Action("This week's Trial",
+                          t.week_wave > 0 ? "Best: wave " + std::to_string(t.week_wave) : std::string(),
+                          !t.week_problem.empty());
+        week.own_value = true;
+        out.push_back({week, Act::kTrialWeek,
+                       t.week_problem.empty()
+                           ? "Starts it: the same waves for everybody until Monday, in " +
+                                 TrialArenaWords(t.week_arena) + ", shrines on. The best wave shown is for your party size."
+                           : t.week_problem});
         return;
     }
     out.push_back({Action("End run", "", session_.trial.state == 6), Act::kTrialEnd,
@@ -1926,7 +1952,7 @@ std::vector<Menu::Line> Menu::Lines() const {
         // (Heroes vs Villains: the first host's values, set as it hosted; a migrated host sees them as a guest does)
         const bool hv_guest = guest || host_now;
         if (page_ == Page::kGameModes) {   // Race mode, and the one way to Heroes vs Villains: its setup page
-            take({Act::kRace});
+            take({Act::kRace, Act::kRaceGoal, Act::kRaceStart});
             out.push_back({PageRow("Heroes vs Villains", HvModeValue(hv_guest)),
                            Act::kOpenHvSetup, "Choose who is who, check every player, then Start it for everyone."});
             // design-rogue-core P1b: after Heroes vs Villains (not with LICHII_COOP_TRIAL=0)
@@ -3539,6 +3565,12 @@ void Menu::Decide(Act act) {
             request_ = Request{Request::Kind::kTrialStart, {}};
         }
         break;
+    case Act::kTrialWeek:
+        if (session_.trial.shown && !TrialOn() && !Guest() && session_.trial.offered &&
+            session_.trial.week_problem.empty()) {
+            request_ = Request{Request::Kind::kTrialWeek, {}};
+        }
+        break;
     case Act::kTrialEnd:
         // (rca-trial-stale-run-rejoin-0144: a guest that owns its run too)
         if (TrialOn() && (!Guest() || session_.trial.own)) request_ = Request{Request::Kind::kTrialEnd, {}};
@@ -3846,6 +3878,8 @@ void Menu::Decide(Act act) {
     case Act::kAskNewPlayers:
     case Act::kGoldSkulltulas:
     case Act::kRace:
+    case Act::kRaceGoal:
+    case Act::kRaceStart:
     case Act::kFloorSwitches:
     case Act::kPickups:
     case Act::kPauseWorld:
@@ -4212,6 +4246,15 @@ void Menu::Change(Act act, int step) {
         request_ = Request{Request::Kind::kSave, {}};
         break;
     }
+    case Act::kRaceStart:
+        if (step != 0 || Guest() || !session_.race) break;   // (Left and Right never start or stop one)
+        request_ = Request{session_.race_running ? Request::Kind::kRaceStop : Request::Kind::kRaceStart, {}};
+        break;
+    case Act::kRaceGoal:
+        if (Guest() || !session_.race || session_.race_running) break;
+        session_.race_goal = (session_.race_goal + (step < 0 ? 2 : 1)) % 3;
+        request_ = Request{Request::Kind::kRaceGoal, std::to_string(session_.race_goal)};
+        break;
     case Act::kRace: {
         const bool want = step > 0 ? true : step < 0 ? false : !options_.race;
         if (want && !options_.race && options_.hv.on) break;   // (its row says why)

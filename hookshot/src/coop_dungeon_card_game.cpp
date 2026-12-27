@@ -15,6 +15,7 @@
 #include "coop_hook.h"
 #include "coop_i18n.h"
 #include "coop_pause_tab.h"
+#include "coop_race_clock_game.h"
 #include "coop_rogue_hud.h"
 #include "coop_rogue_levels.h"
 #include "coop_rogue_result.h"
@@ -30,7 +31,7 @@ using St = CoopRogueScreens::State;
 
 constexpr const char* kTitlePane = "T_GameOver_00";  // the card's title, drawn through its own capture
 
-std::atomic<bool> g_card{false};
+std::atomic<bool> g_card{false}, g_card_up{false};
 
 struct State {
     std::mutex mutex;
@@ -102,9 +103,9 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
         const auto room = card.card.Due();
         if (room && !solo) {
             // (not in a Trial run, nor over a cutscene, a load, a menu, a talk or the game's Game Over: it would hold the pad there;
-            // nor while we are down: it would hide the way back up)
+            // nor while we are down: it would hide the way back up; nor beside the race's result card, on the same screen)
             CoopHook::MapView map;
-            const bool held = CoopRogueLevels::Busy() || nui::PlayUiDown() || !CoopHook::CurrentMapView(map) || map.event ||
+            const bool held = CoopRogueLevels::Busy() || CoopRaceClockGame::CardUp() || nui::PlayUiDown() || !CoopHook::CurrentMapView(map) || map.event ||
                               CoopDbno::OurState() != CoopDbno::State::up ||
                               CoopTeleport::MapUnderway() || CoopPauseTab::GameMenuUp() ||
                               CoopEnemyFormsGame::StripOpen() || nui::ScreenShows(game, nui::kGameTalkVtable) ||
@@ -129,9 +130,12 @@ bool Step(nui::Game& game, std::uint64_t now_ms, std::string_view build, bool so
     if (!want || !s.card.IsOpen()) s.pad.Close();
     s.card_life.Step(game, want, build, now_ms);
     Say(s.card_life.TakeLines());
+    g_card_up.store(s.card_life.Now() != St::none && s.card_life.Now() != St::failed, std::memory_order_release);
     g_card.store(s.pad.IsOpen() || s.pad.Holding(), std::memory_order_release);
     return s.card_life.TakeHeapAsk();
 }
+
+bool CardUp() noexcept { return g_card_up.load(std::memory_order_acquire); }
 
 std::uint64_t OpenScreen() {
     State& s = The();
