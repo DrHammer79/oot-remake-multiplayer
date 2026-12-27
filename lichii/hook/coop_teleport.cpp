@@ -740,7 +740,7 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     // up meanwhile. Tick asks it at the first frame with no menu.
     // A314: nor before a load's arrival is over, nor right after an event (kEventGapUs): Tick asks it then.
     // warp-held-softlock: nor in another player's hands (Local::in_hands): Tick asks it once our Link is let go.
-    const bool gap = any_event_us_ != 0 && now_us < any_event_us_ + kEventGapUs;
+    const bool gap = !local.plain && any_event_us_ != 0 && now_us < any_event_us_ + kEventGapUs;
     const bool event_now = map_event_ && !local.menu && !local.in_hands && !local.landing && !gap;
     event_asks_ = event_now ? 1 : 0;
     if (map_event_ && !event_now) {
@@ -866,7 +866,7 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
             a.menu_wait_over = true;   // (once a stretch)
         }
         // A322: nor while an event runs after our ask: it may be our own map change event, its load still to come.
-        const bool event_up = local.event && event_asks_ > 0;
+        const bool event_up = !local.plain && local.event && event_asks_ > 0;
         if (event_up && !event_up_) event_up_us_ = now_us;
         event_up_ = event_up;
         const bool event_holds = event_up && now_us - event_up_us_ < kEventWaitUs;
@@ -935,7 +935,7 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
             }
             // A314: nor before a load's arrival is over; the first ask not within kEventGapUs of an event's end.
             const bool gap = any_event_us_ != 0 && now_us < any_event_us_ + kEventGapUs;
-            const bool due = event_asks_ == 0 ? !gap : now_us - event_us_ >= kEventAgainUs;
+            const bool due = event_asks_ == 0 && !local.plain ? !gap : now_us - event_us_ >= kEventAgainUs;
             if (map_event_ && !local.menu && !local.in_hands && !local.event && !local.landing && !local.dying &&
                 !local.loading_banc && !reserved_ours && !LoadReserved(local) && due) {
                 if (event_asks_ >= kMaxEventAsks) {

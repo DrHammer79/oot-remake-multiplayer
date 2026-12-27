@@ -596,6 +596,24 @@ TEST_CASE("teleport: a trip is not given up while an event runs after its ask, f
     CHECK_FALSE(r.TakeGaveUp(CoopTeleport::Asker::hv_spirit));
 }
 
+TEST_CASE("teleport: with Heroes vs Villains off a trip waits for no event's end and is given up in its usual time") {
+    Trip trip(true);
+    Local l = At("KokiriForest_Child", 0, 0, 0);
+    l.plain = true;
+    l.event = true;
+    trip.Tick(l, 10 * kS);
+    l.event = false;
+    trip.Start(2, "Saria", l, 10 * kS + 1000);
+    CHECK(trip.Accepted(2, Target("HyruleField_Child", 0, 0, 0), l, 10 * kS + 2000).start_event);
+    Local busy = l;
+    busy.event = true;
+    std::uint64_t t = 11 * kS;
+    bool gave_up = false;
+    for (; !gave_up && t < 11 * kS + 2 * Trip::kGiveUpUs; t += kS) gave_up = trip.Tick(busy, t).gave_up;
+    CHECK(gave_up);
+    CHECK(trip.phase() == Trip::Phase::idle);
+}
+
 TEST_CASE("map ask: held until the last load's arrival is over, the arrival watch's retry is not (A314)") {
     using CoopTeleport::MapAsk;
     for (const bool retry : {false, true}) {
