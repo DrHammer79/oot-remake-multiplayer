@@ -2563,3 +2563,78 @@ TEST_CASE("boss shooter table: twinrova: her shot keeps its way when there is no
     CHECK(two.owner.GetCounts().aimed == 1);
     CHECK(two.owner.ShotsSeen() == 7);
 }
+
+namespace {
+
+// A copy about to make the owner's shot, its bullet still at her body (not moved to her hand yet).
+void AtBodyCopy(Two& two) {
+    NodePrepare(two.og, kParams, kLightBall, kNameText, 7.0f);
+    Own(two.owner, two.og, Kind::prepare, 2, 1000);
+    HerShoot(two.og, 2, 2, {2.0f, 0.0f, 0.0f});
+    Own(two.owner, two.og, Kind::shoot, 1, 1010);
+    two.copy.SetAim(kBoss, kLink, true);
+    LinkAt(two.cg, {-5.0f, 1.0f, 0.0f});
+    RecordIs(two.cg, 5, 1);
+    two.cg.Put<Vec>(kBoss + addr::kActorPosition, {0.0f, -5.0f, 0.0f});
+    two.cg.Put<Vec>(kBall + addr::kActorPosition, {0.0f, -4.5f, 0.0f});  // 0.5 m from her
+    two.Calls(1010);
+    two.Bodies(1010);
+    REQUIRE(two.Next(1010));  // the prepare
+}
+
+}  // namespace
+
+TEST_CASE("boss shooter table: twinrova: a shot still at her body waits, then turns from her hand") {
+    Two two;
+    AtBodyCopy(two);
+    CHECK_FALSE(two.copy.Step(two.cg, true, 5, kMain, 1020));
+    CHECK_FALSE(two.copy.Step(two.cg, false, 0, kMain, 1050));
+    CHECK(two.copy.GetCounts().aim_seen == 0);
+    two.cg.Put<Vec>(kBall + addr::kActorPosition, {0.0f, 2.0f, 0.0f});  // her hand
+    const auto c = two.copy.Step(two.cg, false, 0, kMain, 1080);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kShoot);
+    Near(two.cg.Get<Vec>(c->x[1] + kWayValue), {-2.0f, 0.0f, 0.0f});
+    CHECK(two.copy.GetCounts().aimed == 1);
+    CHECK(Noted(two.copy, "shot 1 waited 2 frames for her hand, from 0.0 2.0 0.0"));
+}
+
+TEST_CASE("boss shooter table: twinrova: a shot at her body after 250 ms flies the owner's way") {
+    Two two;
+    AtBodyCopy(two);
+    CHECK_FALSE(two.copy.Step(two.cg, true, 5, kMain, 1020));
+    CHECK_FALSE(two.copy.Step(two.cg, false, 0, kMain, 1269));
+    const auto c = two.copy.Step(two.cg, false, 0, kMain, 1270);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kShoot);
+    Near(two.cg.Get<Vec>(c->x[1] + kWayValue), {2.0f, 0.0f, 0.0f});
+    CHECK(two.copy.GetCounts().aimed == 0);
+    CHECK(two.copy.GetCounts().not_aimed == 1);
+    CHECK(Noted(two.copy, "not turned: still at her body after 2 frames, from 0.0 -4.5 0.0"));
+}
+
+TEST_CASE("boss shooter table: twinrova: a copy's own AI's shoot does not carry a shot still at her body") {
+    Two two;
+    NodePrepare(two.og, kParams, kLightBall, kNameText, 7.0f);
+    Own(two.owner, two.og, Kind::prepare, 2, 1000);
+    two.Calls(1000);
+    two.Bodies(1000);
+    REQUIRE(two.Next(1000));
+    CHECK_FALSE(two.copy.Step(two.cg, true, 4, kMain, 1000));
+    HerShoot(two.og, 2, 2, {2.0f, 0.0f, 0.0f});
+    Own(two.owner, two.og, Kind::shoot, 1, 1010);
+    two.Calls(1010);
+    two.Bodies(1010);
+    two.copy.SetAim(kBoss, kLink, true);
+    LinkAt(two.cg, {0.0f, 1.0f, -8.0f});
+    HerShoot(two.cg, 4, -1, {2.0f, 0.0f, 0.0f});
+    two.cg.Put<Vec>(kBoss + addr::kActorPosition, {0.0f, 2.0f, 0.5f});  // the bullet is 0.5 m from her
+    CHECK(Own(two.copy, two.cg, Kind::shoot, 1, 1010).skip);
+    CHECK(two.copy.GetCounts().own_carried == 0);
+    CHECK(two.copy.GetCounts().aim_seen == 0);
+    Near(two.cg.Get<Vec>(kParams + kWayValue), {2.0f, 0.0f, 0.0f});
+    two.cg.Put<Vec>(kBoss + addr::kActorPosition, {0.0f, -5.0f, 0.0f});  // now it is at her hand
+    CHECK_FALSE(Own(two.copy, two.cg, Kind::shoot, 1, 1040).skip);
+    CHECK(two.copy.GetCounts().own_carried == 1);
+    Near(two.cg.Get<Vec>(kParams + kWayValue), {0.0f, 0.0f, -2.0f});
+}
