@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -51,6 +52,9 @@ public:
     void Answer(const coop::protocol::EnhanceFight& m);   // (one we no longer wait for, or a later one but the turn to on: ignored)
     void End(const Key& key);
     void Clear(bool tell);   // our Link left the scene (the server is told), or a new session
+    // Our Link's scene, each frame; none while a game loads. Any change ends the fights, a load too: Try Again into
+    // the same scene asks anew.
+    void Scene(const std::optional<std::string>& scene);
     // The same session again after a lost connection: the server may have forgotten us or everything, so each fight is
     // asked for again, with the values it had.
     void Reconnected();
@@ -66,6 +70,7 @@ private:
     };
     std::map<Key, Entry> fights_;
     std::vector<coop::protocol::EnhanceFight> out_;
+    std::string scene_;
 };
 
 }  // namespace CoopEnhance
