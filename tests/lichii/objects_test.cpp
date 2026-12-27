@@ -4263,9 +4263,11 @@ TEST_CASE("objects: a Cucco copy plays its owner's Lifted aliased, from its star
     // Far from its owner's Link the owner's game plays 'Wait_ModelOnlyLOD' as it walks: not put on the copy
     // (its own AI animates it), and the owner's next real animation is played again.
     copy.Receive(EnemySample(id, 1100 * kMs, "Wait_ModelOnlyLOD", 0.0f));
-    CHECK(EnemyPlays(copy, 1150 * kMs, name).empty());
+    CHECK(EnemyPlays(copy, 1150 * kMs, name).at(0).name == "Lifted");  // (its place is still there: sync all S2)
+    CHECK(EnemyPlays(copy, 1210 * kMs, name).empty());
     copy.Receive(EnemySample(id, 1200 * kMs, "Walk", 2.0f));
-    plays = EnemyPlays(copy, 1250 * kMs, name);
+    CHECK(EnemyPlays(copy, 1250 * kMs, name).empty());
+    plays = EnemyPlays(copy, 1310 * kMs, name);
     REQUIRE(plays.size() == 1);
     CHECK(plays[0].name == "Walk");
 }
@@ -5358,7 +5360,7 @@ TEST_CASE("objects: after our hit on a copy the owner's animation is shown on (d
     copy.Plays(1110 * kMs, plays);
     REQUIRE(plays.size() == 1);
     CHECK(plays[0].name == "Walk");
-    // The owner's reaction to our DAMAGE is played at once.
+    // The owner's reaction to our DAMAGE is played at once, from its start (sync all S2: not on the shown time).
     s.state.animation = proto::Animation{"Damage_Head", 2.0f, 1.0f};
     s.state.life = proto::ObjectLife{1, 2};
     s.state.time = {1250 * kMs, 2};
@@ -5368,13 +5370,24 @@ TEST_CASE("objects: after our hit on a copy the owner's animation is shown on (d
     copy.Plays(1270 * kMs, plays);
     REQUIRE(plays.size() == 1);
     CHECK(plays[0].name == "Damage_Head");
-    // And 'Walk' again after it.
+    CHECK(plays[0].frame == 0.0f);
+    for (const std::uint64_t later : {1340, 1360, 1500}) {  // (and stays, its place reached on the way)
+        plays.clear();
+        copy.Plays(later * kMs, plays);
+        REQUIRE(plays.size() == 1);
+        CHECK(plays[0].name == "Damage_Head");
+    }
+    // And 'Walk' again after it, where its place is.
     s.state.animation = proto::Animation{"Walk", 3.0f, 1.0f};
     s.state.time = {1900 * kMs, 3};
     copy.Receive(s);
     Tick(copy, 1910 * kMs, {c}, 2);
     plays.clear();
     copy.Plays(1920 * kMs, plays);
+    REQUIRE(plays.size() == 1);
+    CHECK(plays[0].name == "Damage_Head");
+    plays.clear();
+    copy.Plays(2010 * kMs, plays);
     REQUIRE(plays.size() == 1);
     CHECK(plays[0].name == "Walk");
 }
@@ -14212,13 +14225,17 @@ TEST_CASE("objects: a hit replayed on a copy holds nothing back: the owner's rea
     copy.Plays(1040 * kMs, plays);
     REQUIRE(plays.size() == 1);
     CHECK(plays[0].name == "Run");
-    // The owner's own reaction comes: played as usual.
+    // The owner's own reaction (to its own hit) comes: played where its place is (sync all S2).
     s.state.time = {1100 * kMs, 1};
     s.state.animation = proto::Animation{"Damage_Back", 0.0f, 1.0f};
     copy.Receive(s);
     Tick(copy, 1110 * kMs, {c}, 1);
     plays.clear();
     copy.Plays(1120 * kMs, plays);
+    REQUIRE(plays.size() == 1);
+    CHECK(plays[0].name == "Run");
+    plays.clear();
+    copy.Plays(1210 * kMs, plays);
     REQUIRE(plays.size() == 1);
     CHECK(plays[0].name == "Damage_Back");
     // Then the owner's 'Run' again.
@@ -14227,7 +14244,7 @@ TEST_CASE("objects: a hit replayed on a copy holds nothing back: the owner's rea
     copy.Receive(s);
     Tick(copy, 1910 * kMs, {c}, 1);
     plays.clear();
-    copy.Plays(1920 * kMs, plays);
+    copy.Plays(2010 * kMs, plays);
     REQUIRE(plays.size() == 1);
     CHECK(plays[0].name == "Run");
 
@@ -14629,9 +14646,16 @@ TEST_CASE("objects: a joiner's boss copy and one of a new owner play the first s
 }
 
 TEST_CASE("objects: a take-over goes on from the old owner's newest verb, shown here or not (boss copies P2)") {
-    for (const std::uint8_t next_owner : {std::uint8_t{2}, std::uint8_t{3}}) {  // us, another player
+    struct Case {
+        std::uint8_t next_owner;  // us, another player
+        const char* name;
+    };
+    for (const Case& c : {Case{2, "Enemy_DungeonBoss_Gohma"}, Case{3, "Enemy_DungeonBoss_Gohma"},
+                          Case{2, "Enemy_Stalchild"}, Case{3, "Enemy_Stalchild"}}) {  // (sync all S2: a plain one too)
+        const std::uint8_t next_owner = c.next_owner;
         CAPTURE(static_cast<int>(next_owner));
-        ShownBoss b("Enemy_DungeonBoss_Gohma");
+        CAPTURE(c.name);
+        ShownBoss b(c.name);
         b.Send(ShownBoss::kAttackMs - 132);
         b.Send(ShownBoss::kAttackMs - 66);
         b.Send(ShownBoss::kAttackMs);
@@ -14672,6 +14696,156 @@ TEST_CASE("objects: the owner's short stun, still shown on our boss copy, is no 
     b.seen.animation = proto::Animation{"Stun", 0.0f, 1.0f};
     CHECK(All<proto::Damage>(Tick(b.copy, shown * kMs, {b.seen}, 2)).empty());
     CHECK(b.copy.TakeOwnStuns().empty());
+}
+
+// design-sync-all-0152 S2: the same one moment for every other copy its owner animates.
+TEST_CASE("objects: an enemy's, a townsperson's and an animal's animation starts where its place is shown (sync all S2)") {
+    for (const std::string name : {"Enemy_Stalchild", "Enemy_Octorok", "Npc_Hylia_Woman_001", "Animal_Cucco"}) {
+        CAPTURE(name);
+        REQUIRE_FALSE(CoopObjects::IsBossOrPart(name));
+        ShownBoss b(name);
+        const std::uint64_t behind = Sync::ShownDelayUs(1) / kMs;
+        const std::uint64_t first = ShownBoss::kAttackMs - 20 * ShownBoss::kStepMs;
+        std::uint64_t next = first;
+        std::string playing;
+        float frame = 0.0f;
+        std::uint64_t sample = 0, last = 0, started = 0;
+        int sets = 0;
+        for (std::uint64_t now = first + 20; now < ShownBoss::kAttackMs + 2200; now += 4) {
+            CAPTURE(now);
+            for (; next + 20 <= now; next += ShownBoss::kStepMs) {
+                b.Send(next);
+            }
+            const auto plays = b.Plays(now);
+            REQUIRE_FALSE(plays.empty());
+            const bool reached = now >= ShownBoss::kAttackMs + behind;
+            REQUIRE(plays[0].name == (reached ? "Attack" : "Walk"));
+            REQUIRE(b.copy.BossVerbsIn(now * kMs).at(0).second.seq == (reached ? 2u : 1u));
+            std::vector<CoopObjects::PoseWrite> poses;
+            b.copy.Poses(now * kMs, poses);
+            REQUIRE(poses.size() == 1);
+            if (now > first + 200) {  // (its place is of that moment too: the owner walks 1 m a second)
+                CHECK(std::abs(poses[0].position[0] - static_cast<float>(now - behind) * 0.001f) < 0.01f);
+            }
+            if (playing != plays[0].name) {
+                playing = plays[0].name;
+                frame = plays[0].frame;
+                if (reached) {
+                    started = now;
+                    CHECK(frame <= 1.0f);
+                }
+            } else {
+                frame += static_cast<float>(now - last) * 0.03f;
+                if (plays[0].sample != sample && std::abs(frame - plays[0].frame) > CoopNpcAnim::kFrameSlack) {
+                    ++sets;
+                    frame = plays[0].frame;
+                }
+            }
+            sample = plays[0].sample;
+            last = now;
+        }
+        CHECK(started >= ShownBoss::kAttackMs + behind);
+        CHECK(started < ShownBoss::kAttackMs + behind + 17);
+        CHECK(sets == 0);
+    }
+}
+
+TEST_CASE("objects: a copy still showing its owner's last move does not wake for our Link (sync all S2)") {
+    // The owner's changes its move every 132 ms: our copy, 5 m from our Link, plays what it is given (a guard's reaction
+    // too). One that plays its own AI's move wakes as before.
+    struct Case {
+        const char* name;
+        const char* a;
+        const char* b;
+    };
+    for (const Case& c : {Case{"Enemy_Stalchild", "Walk", "Turn"},
+                          Case{"Npc_Hylia_Soldier_SecurityGuard", "Notice", "Walk"}}) {
+        CAPTURE(c.name);
+        for (const bool own : {false, true}) {
+            CAPTURE(own);
+            Sync sync;
+            sync.SetWake(true);
+            sync.SetPlayer(proto::Vec3{0.0f, 0.0f, 0.0f});
+            Seen seen = Acting(0x100, 0x11, 2, 5.0f, "Wait", c.name);
+            Tick(sync, 0, {seen});
+            const proto::ObjectId id = *sync.IdOf(0x100);
+            Own(sync, id, 2);
+            bool targeting = false;
+            std::uint64_t next = 1000;
+            for (std::uint64_t now = 1020; now < 5000; now += 33) {
+                for (; next + 20 <= now; next += 66) {
+                    sync.Receive(OwnerSample(id, 2, next * kMs, 5.0f, 2, (next - 1000) / 132 % 2 == 0 ? c.a : c.b));
+                }
+                for (const auto& p : All<proto::ObjectPresent>(Tick(sync, now * kMs, {seen}))) {
+                    targeting = targeting || (p.objects[0].flags & kTargeting) != 0;
+                }
+                std::vector<CoopObjects::PlayWish> plays;
+                sync.Plays(now * kMs, plays);
+                REQUIRE(plays.size() == 1);
+                seen.animation = proto::Animation{own ? "Alert" : plays[0].name, 0.0f, 1.0f};
+            }
+            CHECK(targeting == own);
+        }
+    }
+}
+
+TEST_CASE("objects: a copy its owner has just put down is not taken for one our Link carries (sync all S2)") {
+    Sync sync;
+    sync.SetPlayer(proto::Vec3{0.0f, 0.0f, 0.0f});
+    Seen seen = Acting(0x200, 0x22, 1, 1.0f, "Wait", "Animal_Cucco");
+    Tick(sync, 0, {seen});
+    const proto::ObjectId id = *sync.IdOf(0x200);
+    Own(sync, id, 2);
+    std::uint64_t next = 1000;
+    for (std::uint64_t now = 1020; now < 4000; now += 33) {
+        CAPTURE(now);
+        for (; next + 20 <= now; next += 66) {
+            sync.Receive(OwnerSample(id, 2, next * kMs, 1.0f, 1, next < 2000 ? "Lifted" : "Walk"));
+        }
+        Tick(sync, now * kMs, {seen});
+        CHECK_FALSE(sync.AreaClaim(0x200, now * kMs));
+        std::vector<CoopObjects::PlayWish> plays;
+        sync.Plays(now * kMs, plays);
+        REQUIRE(plays.size() == 1);
+        seen.animation = proto::Animation{plays[0].name, 0.0f, 1.0f};
+    }
+    // Our Link lifts it then: ours as before.
+    seen.animation = proto::Animation{"Lifted", 0.0f, 1.0f};
+    Tick(sync, 4000 * kMs, {seen});
+    CHECK(sync.AreaClaim(0x200, 4000 * kMs));
+}
+
+TEST_CASE("objects: the owner's answer to our hit comes with its verbs, and our next hit does not take it back (sync all S2)") {
+    ShownBoss b("Enemy_Stalchild");
+    b.seen.life = proto::ObjectLife{5, 5};
+    const auto hit = [&b](std::uint64_t ms, std::int32_t life) {
+        b.seen.life = proto::ObjectLife{life, 5};
+        Tick(b.copy, ms * kMs, {b.seen}, 2);
+    };
+    const auto shows = [&b](std::uint64_t ms, const char* name, std::uint32_t seq) {
+        CAPTURE(ms);
+        const auto plays = b.Plays(ms);
+        REQUIRE_FALSE(plays.empty());
+        CHECK(plays[0].name == name);
+        CHECK(b.copy.BossVerbsIn(ms * kMs).at(0).second.seq == seq);
+    };
+    for (std::uint64_t ms = 5000; ms <= 5330; ms += 66) {
+        b.Send(ms);
+    }
+    hit(5352, 4);
+    shows(5354, "Walk", 1);
+    // The owner's answer: its reaction and the verb of it, in one sample.
+    b.s.state.time = {5396 * kMs, 1};
+    b.s.state.position = proto::Vec3{5.396f, 0.0f, 0.0f};
+    b.s.state.animation = proto::Animation{"Damage_Front", 0.0f, 1.0f};
+    b.s.state.bsa = proto::BossBsa{2, 9, std::nullopt, {}};
+    b.copy.Receive(b.s);
+    Tick(b.copy, 5410 * kMs, {b.seen}, 2);
+    shows(5412, "Damage_Front", 2);
+    hit(5430, 3);  // our second hit, the first one's answer not at its place yet
+    for (std::uint64_t ms = 5432; ms < 5700; ms += 8) {
+        shows(ms, "Damage_Front", 2);
+    }
 }
 
 // design-boss-copies-0152 P4: ShownBoss, and what its owner's shots say: call 1 (prepare) while it walks, call 2 (shoot) in
@@ -14760,11 +14934,11 @@ TEST_CASE("objects: a joiner's or a new owner's first shots are taken at once, a
     CHECK(b.copy.BossShooterIn((ShownBoss::kAttackMs + 600) * kMs).empty());
 }
 
-TEST_CASE("objects: LICHII_COOP_BOSS_SHOWN_TIME=0 and a plain enemy take the newest shots (boss copies P4)") {
+TEST_CASE("objects: switched off, a boss copy and a plain one take the newest shots (boss copies P4)") {
     for (const bool boss : {true, false}) {
         CAPTURE(boss);
         ShownThrower b(boss ? "Enemy_DungeonBoss_PhantomGanon" : "Enemy_Octorok");
-        b.copy.boss_shown_time = !boss;
+        (boss ? b.copy.boss_shown_time : b.copy.enemy_shown_time) = false;
         b.Throw(ShownBoss::kAttackMs - 66);
         b.Throw(ShownBoss::kAttackMs);
         CHECK(b.Calls(ShownBoss::kAttackMs + 21) == 2);
@@ -14774,11 +14948,11 @@ TEST_CASE("objects: LICHII_COOP_BOSS_SHOWN_TIME=0 and a plain enemy take the new
     }
 }
 
-TEST_CASE("objects: LICHII_COOP_BOSS_SHOWN_TIME=0 and a plain enemy take the newest animation (boss copies P2)") {
+TEST_CASE("objects: switched off, a boss copy and a plain one take the newest animation (boss copies P2)") {
     for (const bool boss : {true, false}) {
         CAPTURE(boss);
         ShownBoss b(boss ? "Enemy_DungeonBoss_Gohma" : "Enemy_Stalchild");
-        b.copy.boss_shown_time = !boss;
+        (boss ? b.copy.boss_shown_time : b.copy.enemy_shown_time) = false;
         b.Send(ShownBoss::kAttackMs - 66);
         b.Send(ShownBoss::kAttackMs);
         CHECK(b.Plays(ShownBoss::kAttackMs + 21).at(0).name == "Attack");

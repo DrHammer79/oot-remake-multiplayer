@@ -1635,6 +1635,10 @@ bool IsPlainStunAnimation(std::string_view name) {
     return first.starts_with("Stun") || first == "ShortStun" || first == "Paralysis" || first == "Faint";
 }
 
+bool IsHitReaction(std::string_view name) {
+    return AnimationBase(name).find("Damage") != std::string_view::npos || IsStunAnimation(name) || IsDeathAnimation(name);
+}
+
 bool IsStunFor(std::string_view actor, std::string_view animation) {
     return IsBossOrPart(actor) ? IsStunAnimation(animation) : IsPlainStunAnimation(animation);
 }
@@ -2817,8 +2821,39 @@ std::size_t Sync::ShownAt(const Object& o, std::uint64_t t) {
     return shown.value_or(0);
 }
 
+bool Sync::EnemyShownTimeOn() {
+    static const bool on = [] {
+        const char* v = std::getenv("LICHII_COOP_ENEMY_SHOWN_TIME");
+        return v == nullptr || std::string_view(v) != "0";
+    }();
+    return on;
+}
+
 bool Sync::OnShownTime(const Object& o) const {
-    return boss_shown_time && IsBossOrPart(o.name);
+    return IsBossOrPart(o.name) ? boss_shown_time : enemy_shown_time && o.owner_animates;
+}
+
+std::size_t Sync::AnswerAt(const Object& o, std::uint8_t owner, std::size_t shown) const {
+    if (o.struck_at == 0 || IsBossOrPart(o.name)) {
+        return shown;
+    }
+    for (std::size_t i = shown + 1; i < o.received.size(); ++i) {
+        const Received& r = o.received[i];
+        if (!r.animation || !IsHitReaction(r.animation->name)) {
+            continue;
+        }
+        // (One shown already stays: our next hit, before its place is reached, does not take it back.)
+        if (r.time == o.answer_shown ||
+            (r.time >= o.struck_at && r.time - o.struck_at <= AnswerHoldUs(kHitNoWakeUs, owner))) {
+            const auto& now = o.received[shown].animation;
+            if (now && AnimationBase(now->name) == AnimationBase(r.animation->name)) {
+                return shown;
+            }
+            o.answer_shown = r.time;
+            return i;
+        }
+    }
+    return shown;
 }
 
 const Sync::Received* Sync::ShownState(const Object& o, std::uint8_t owner, std::uint64_t now_us) const {
@@ -2831,7 +2866,8 @@ const Sync::Received* Sync::ShownState(const Object& o, std::uint8_t owner, std:
     if (o.newest_sample.second <= t || o.newest_sample.second < o.received.back().time) {
         return nullptr;
     }
-    const Received& shown = o.received[ShownAt(o, t)];
+    // (An answer to our hit with its verbs: put in later, they would start another move over it, or it once more.)
+    const Received& shown = o.received[AnswerAt(o, owner, ShownAt(o, t))];
     return shown.seed ? nullptr : &shown;
 }
 
@@ -2841,7 +2877,13 @@ std::string Sync::OwnerAnimationLike(const Object& o, std::uint8_t owner, std::u
     if (o.received.empty() || !OnShownTime(o) || like(newest)) {
         return newest;
     }
-    for (std::size_t i = ShownAt(o, ShownTime(o, owner, now_us)); i < o.received.size(); ++i) {
+    // design-sync-all-0152 S2: a walk reads the slot as the last draw left it, so a plain copy's may be one the owner's
+    // place has just passed (a boss's readers hold on to that themselves).
+    std::uint64_t t = ShownTime(o, owner, now_us);
+    if (!IsBossOrPart(o.name)) {
+        t -= std::min(t, kSlotReadUs);
+    }
+    for (std::size_t i = ShownAt(o, t); i < o.received.size(); ++i) {
         if (const auto& a = o.received[i].animation; a && like(a->name)) {
             return a->name;
         }
@@ -4522,6 +4564,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         if (s.own_hit) {
             o.own_hit_at = now_us;  // design-deku-scrubs-231-0144 (OwnHitWithin)
+            o.struck_at = now_us;
         }
         o.slots = s.slots;
         o.anim_plays = s.anim_plays;  // design-boss-copy-smooth-0151 S1
@@ -4791,6 +4834,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                     o.record_seen.reset();
                 }
                 if (drop > 0 && !ours) {
+                    o.struck_at = now_us;
                     if (o.hit_sum == 0) {
                         o.hit_since = now_us;
                         o.hit_place.reset();
@@ -6324,11 +6368,14 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 const auto& wanted = o.received.back().animation;
                 // Row 167: never its own rest animation (RestPlay): a dormant copy under an owner's
                 // enemy that moved on, not one acting on our Link.
+                // design-sync-all-0152 S2: nor one of the owner's the copy still shows, its newest not reached yet.
+                const auto ours = [&o](std::string_view a) {
+                    return AnimationBase(a) == AnimationBase(o.animation->name);
+                };
                 const bool differs = o.animation && !o.animation->name.empty() && wanted &&
-                                     !wanted->name.empty() &&
-                                     AnimationBase(o.animation->name) != AnimationBase(wanted->name) &&
-                                     (o.reacts || IsGuardReaction(o.animation->name)) &&
-                                     !RestPlay(o, o.animation->name);
+                                     !wanted->name.empty() && (o.reacts || IsGuardReaction(o.animation->name)) &&
+                                     !RestPlay(o, o.animation->name) &&
+                                     !ours(OwnerAnimationLike(o, owner->second.player, now_us, ours));
                 // Or the Mover had to put the owner's one back lately (issue 157).
                 const bool put_back = o.took_over_at != 0 && now_us >= o.took_over_at &&
                                       now_us - o.took_over_at <= kWakeLatchUs;
@@ -6398,8 +6445,12 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         // `Act_LiftRest`, child Ruto: row 304), and
         // its owner's does not (the owner's own carry plays `Lifted` on every copy: that one stays theirs,
         // as CoopBombShare::LiftedHere).
-        const bool owner_lifts = !o.received.empty() && o.received.back().animation &&
-                                 CoopSensorClaim::Carried(AnimationBase(o.received.back().animation->name));
+        // (design-sync-all-0152 S2: also while the copy still shows a carry its owner has just ended.)
+        const auto lifts = [](std::string_view a) { return CoopSensorClaim::Carried(AnimationBase(a)); };
+        const auto holder = owners_.find(o.id);
+        const bool owner_lifts = lifts(holder == owners_.end()
+                                           ? OwnerAnimationNow(o)
+                                           : OwnerAnimationLike(o, holder->second.player, now_us, lifts));
         const bool carried =
             o.animation && CoopSensorClaim::Carried(AnimationBase(o.animation->name)) && !owner_lifts;
         if ((o.sensor_in_area.value_or(false) || carried) && now_seen.contains(address) && !IsBossOrPart(o.name) &&
@@ -7469,7 +7520,8 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 NoteStanding(*o);  // scrub-owner-change-0152: (nobody's: our own AI runs it too); reads `received`
             }
             // design-boss-copies-0152 P2: what the old owner did last, shown here or not, goes to the boss tables first.
-            if (before != 0 && before != self && IsBossOrPart(o->name) &&
+            // design-sync-all-0152 S2: any copy on the shown time (a plain enemy takes its owner's verbs too).
+            if (before != 0 && before != self && (IsBossOrPart(o->name) || OnShownTime(*o)) &&
                 (o->bsa_in || o->orders_in || o->part_orders_in) && handed_states_.size() < 64) {
                 handed_states_.push_back({o->address, o->bsa_in, o->variants_in, o->orders_in, o->part_orders_in});
             }
@@ -7517,6 +7569,8 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             o->shots_in.reset();
             o->newest_sample = {};  // (the new owner, and a forgotten object, start anew)
             o->shown_to = 0;
+            o->struck_at = 0;
+            o->answer_shown = 0;
             // design-copy-most-life-0142 P0: a difference was with the old owner's most; the new owner's (or ours)
             // starts anew, so a hand-over does not leave it in the count's "never level".
             o->owner_max.reset();
@@ -7728,6 +7782,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                         }
                         it->second.See(s.animation.name, s.animation.frame);
                     }
+                    o->owner_animates = o->owner_animates || o->received.back().animation.has_value();
                     if (OnShownTime(*o)) {
                         Received& r = o->received.back();
                         r.bsa = o->bsa_in;
@@ -9425,10 +9480,10 @@ void Sync::Object::NotePlayStart(const Received& shown, std::uint64_t place_time
 }
 
 std::size_t Sync::PlayedAt(const Object& o, std::uint8_t owner, std::uint64_t now_us) const {
-    // design-boss-copies-0152 P2: a boss's or part's animation is its owner's where its place is shown, not the newest
-    // (put on as it came, a move started ~80 ms before the body did, and the next sample set its frame back).
-    // Plain enemies and townspeople: the newest, run back by the delay.
-    return OnShownTime(o) ? ShownAt(o, ShownTime(o, owner, now_us)) : o.received.size() - 1;
+    // design-boss-copies-0152 P2, design-sync-all-0152 S2: a copy's animation is its owner's where its place is shown,
+    // not the newest (put on as it came, a move started ~80 ms before the body did, and the next sample set its
+    // frame back). Switched off (BossShownTimeOn, EnemyShownTimeOn): the newest, run back by the delay.
+    return OnShownTime(o) ? AnswerAt(o, owner, ShownAt(o, ShownTime(o, owner, now_us))) : o.received.size() - 1;
 }
 
 std::int64_t Sync::PlayAge(const Object& o, std::size_t at, std::uint8_t owner, std::uint64_t now_us) {

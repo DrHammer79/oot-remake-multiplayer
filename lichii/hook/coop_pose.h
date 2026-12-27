@@ -614,6 +614,11 @@ std::optional<float> MostTurn(const Pose& a, const Pose& b);
 // own animation wrote there. False: another skeleton, none, or a game without the world build's wrap (a write at the
 // first SVC would be drawn over).
 bool StageBody(CoopPuppet::Guest& guest, std::uint64_t actor, const Pose& pose, std::uint8_t number, float weight);
+// design-sync-all2-0152 S8: `to` shows player `number` from this frame on, `from` did until the last: `from`'s bones as
+// drawn are noted, and `to`'s are mixed from them to its own (its player's pose, or its own animation at the world
+// build) over kBodyBlendMs. Another skeleton: none.
+void BlendBody(CoopPuppet::Guest& guest, std::uint8_t number, std::uint64_t from, std::uint64_t to, std::uint64_t now_ms);
+inline constexpr std::uint64_t kBodyBlendMs = 120;
 // Tests only: snapshots retired and not yet freed (a reader was inside), and the published count.
 std::size_t RetiredForTests();
 

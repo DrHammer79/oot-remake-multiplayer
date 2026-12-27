@@ -90,7 +90,9 @@ $script:ProblemRoutine = 'coop: mods: .+ \([^()\s]+ [^()]*\): (?:on|off)(?:, gam
 # fix-client-disconnect-why-0152: why each link to the host ended, and each failed rejoin try: kept with a report (its
 # "link keeps ending" warning, the same cause again and again, is the problem).
 # filter-45 (0152): the Trial's "menu stayed open" message to the player
-$script:ProblemContext = 'coop: rogue: the menu stayed open, so your game could not save: no run\. Press Start run again and close the menu\.\s*$|' +
+# PR 543 (0152): an autosave our game took but has not made yet (a long cutscene does it too)
+$script:ProblemContext = 'warning: coop: save: our game has held an autosave ask for \d+ s: |' +
+    'coop: rogue: the menu stayed open, so your game could not save: no run\. Press Start run again and close the menu\.\s*$|' +
     'coop: link ended: |coop: rejoin try \d+ failed: |coop: look: the \S+ wardrobe''s step failed \(bad allocation\): tried again at the next step|coop: look: the look worker''s pass failed \(bad allocation\): tried again at the next one|' +
     'warning: coop: the game was not started with Start Squadala|warning: coop: memory: low: |warning: coop: this game''s network thread ran \d+ ms late|warning: coop: host: the server''s thread ran \d+ ms late|' +
     'warning: coop: no packets from the server for \d+ ms|warning: coop: connection lost; reconnecting|coop: host: player \d+ left: .*\(timed out|' +
