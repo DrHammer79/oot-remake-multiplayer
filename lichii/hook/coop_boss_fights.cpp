@@ -8,19 +8,29 @@ namespace CoopBossFights {
 
 std::vector<std::string> Fights::Walk(std::span<const Body> here) {
     std::lock_guard lock(mutex_);
-    std::vector<std::string> over;
-    std::erase_if(fights_, [here, &over](const auto& fight) {
+    std::vector<std::pair<std::string, std::uint64_t>> gone_begun;
+    std::erase_if(fights_, [here, &gone_begun](const auto& fight) {
         const bool gone = std::none_of(here.begin(), here.end(), [&fight](const Body& b) {
             return b.boss == fight.first && b.actor == fight.second.actor;
         });
         if (gone && fight.second.begun) {
-            over.push_back(fight.first);
+            gone_begun.emplace_back(fight.first, fight.second.group);
         }
         return gone;
     });
     for (const Body& b : here) {
         Fight& fight = fights_.try_emplace(std::string(b.boss), Fight{b.actor}).first->second;
         fight.begun = fight.begun || b.begun;
+        fight.group = b.group;
+    }
+    std::vector<std::string> over;
+    for (auto& [boss, group] : gone_begun) {
+        const bool goes_on = group != 0 && std::any_of(fights_.begin(), fights_.end(), [group = group](const auto& f) {
+            return f.second.begun && f.second.group == group;
+        });
+        if (!goes_on) {
+            over.push_back(std::move(boss));
+        }
     }
     return over;
 }
