@@ -47,6 +47,8 @@ Output Spirit::Step(const Input& in) {
     Output out;
     const bool pressed = in.button && !was_button_;
     was_button_ = in.button;
+    // Another save was loaded meanwhile: never more hearts than its Link can have.
+    if (held_life_ && in.life_max && *in.life_max > 0) held_life_ = std::min(*held_life_, *in.life_max);
     if (!in.villain) {
         was_villain_ = false;
         to_nearest_ = asked_auto_ = last_auto_ = false;

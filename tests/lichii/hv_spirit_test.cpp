@@ -626,6 +626,27 @@ TEST_CASE("hv spirit: a Villain's hearts are held, in an enemy, over a loaded sa
     CHECK_FALSE(s.Step(in).set_life);
 }
 
+TEST_CASE("hv spirit: a loaded save with fewer heart containers never gets more hearts than it has") {
+    for (const bool villain : {true, false}) {
+        CAPTURE(villain);
+        sp::Spirit s;
+        sp::Input in;
+        in.villain = true;
+        in.life = 40;
+        in.life_max = 40;
+        CHECK_FALSE(s.Step(in).set_life);
+        in.villain = villain;  // (the save is loaded as a Villain, or as the mode goes off)
+        in.life = 8;
+        in.life_max = 12;
+        CHECK(s.Step(in).set_life == 12);
+        in.life = 12;
+        CHECK_FALSE(s.Step(in).set_life);
+        in.life = 8;
+        in.life_max = 0;  // (not read)
+        CHECK(s.Step(in).set_life.has_value() == villain);
+    }
+}
+
 TEST_CASE("hv spirit: a Hero turned Villain while down is held at the hearts he is raised to, not at the down's life") {
     const std::vector<CoopDbno::Teammate> heroes{Hero(2, 4.0f)};
     sp::Spirit s;

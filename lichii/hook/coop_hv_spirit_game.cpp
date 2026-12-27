@@ -715,6 +715,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
         // Not a Villain: the spirit's own state starts again, and the hearts held for one go back to our Link.
         sp::Input hero;
         hero.life = CoopObjects::OurLinkLife();
+        if (const auto hearts = CoopObjects::OurLife()) hero.life_max = hearts->max;
         if (const auto back = g.spirit.Step(hero); back.set_life) {
             std::lock_guard lock(s.mutex);
             s.main = main_base;
@@ -906,6 +907,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<st
     in.thrown_out = g.was_formed && !formed && CoopEnemyFormsGame::OurFormDied();
     in.boss_room_alone = boss_alone;
     in.life = CoopObjects::OurLinkLife();
+    if (const auto hearts = CoopObjects::OurLife()) in.life_max = hearts->max;
     in.life_owed = CoopDbno::OurLifeOwed();  // (a Hero turned while down: his raise lands after his state is up)
     if (g.hop_asked) {
         in.moved = CoopTeleport::TakeRespawnMove(CoopTeleport::Asker::hv_spirit);
