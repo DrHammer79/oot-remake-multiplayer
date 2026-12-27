@@ -259,6 +259,8 @@ add_executable(coop_tests
   lichii/teleport_test.cpp
   lichii/heroes_villains_test.cpp
   lichii/hv_possess_test.cpp
+  lichii/held_bodies_test.cpp
+  lichii/carry_door_test.cpp
   lichii/hv_malice_test.cpp
   lichii/hv_raise_test.cpp
   lichii/emote_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_emote.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_emote_body.cpp

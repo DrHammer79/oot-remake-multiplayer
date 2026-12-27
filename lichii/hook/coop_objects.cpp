@@ -205,6 +205,7 @@
 #include "coop/protocol/spawn_guard.hpp"
 #include "coop_race_mode.h"
 #include "coop_switch_stand_mode.h"
+#include "coop_held_bodies.h"
 #include "coop_form_drive.h"
 #include "coop_lift_player.h"
 #include "coop_lift_player_game.h"
@@ -256,6 +257,7 @@ std::optional<CoopPuppet::Call> HeldGravityStep(CoopPuppet::Guest& guest, bool a
 std::optional<CoopPuppet::Call> HookStateCaller(CoopPuppet::Guest& guest, bool after_call,
                                                 std::uint64_t result);  // fix-carry-hookshot-pull
 std::optional<CoopPuppet::Call> HeldGravityCaller(CoopPuppet::Guest& guest, bool after_call);  // + held copies
+std::optional<CoopPuppet::Call> HeldBodiesCaller(CoopPuppet::Guest& guest, bool after_call);  // A289
 void NoteHeldCopyStilled(u64 actor);  // rows 435/436 (CoopLiftPlayer::HeldCopyGravity)
 // Boss bodies whose intro this game has not played (SetUnreadyBosses, below).
 std::mutex g_unready_mutex;
@@ -4569,6 +4571,12 @@ public:
                                    [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t,
                                       std::uint64_t) -> std::optional<CoopPuppet::Call> {
                                        return HeldGravityCaller(guest, after_call);
+                                   });
+                // A289: a lifted player's bodies touch nothing while held, so its carrier passes a door.
+                CoopSvc::AddCaller(CoopCallerOrders::kHeldBodies,
+                                   [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t,
+                                      std::uint64_t) -> std::optional<CoopPuppet::Call> {
+                                       return HeldBodiesCaller(guest, after_call);
                                    });
                 // fix-carry-hookshot-pull: while carried with the hookshot out, the hook's state by the game's own
                 // query (CoopLiftPlayer::hook_state); the lift frame frees the carry when the hook pulls our Link.
@@ -14307,6 +14315,72 @@ std::optional<CoopPuppet::Call> HeldGravityStep(CoopPuppet::Guest& guest, bool a
     c.function = function;
     c.x[0] = p;
     c.s0 = *want;
+    return c;
+}
+
+// A289 (coop_held_bodies.h): each frame the setter calls that take a held player's entity bodies off every layer, or
+// give the masks back once no Lifter holds it: our Link and each copy here. Only an actor the game has present is read.
+std::optional<CoopPuppet::Call> HeldBodiesCaller(CoopPuppet::Guest& guest, bool after_call) {
+    static CoopHeldBodies::Keeper keeper;
+    // carry-doors-2: the one set down at a door blocks nobody until the carrier's door is done: off the players' layers
+    // only. It stands on its own feet, so the ground stays (off every layer a real Player falls through the floor).
+    static CoopHeldBodies::Keeper at_door_keeper{CoopHvPossess::kCarriedOffBits};
+    static u64 seen_main = 0;
+    const u64 main = TheBossMain().load();
+    if (main == 0) return std::nullopt;
+    if (after_call) {
+        (keeper.Next() ? keeper : at_door_keeper).Done();
+    } else {
+        if (main != seen_main) {  // a new game process
+            seen_main = main;
+            keeper.Reset();
+            at_door_keeper.Reset();
+        }
+        keeper.FrameCut();  // (the last frame's calls the cap cut off)
+        at_door_keeper.FrameCut();
+        CoopLiftPlayerGame::ReadDoor(guest, OurLinkActor().value_or(0));  // carry-doors-2
+        std::vector<CoopHeldBodies::Seen> now, now_at_door;
+        const auto see = [&](u64 actor, bool held, bool at_door) {
+            // One keeper at a time has an actor: the other waits until its masks are given back.
+            const bool kept = keeper.Keeps(actor), kept_at_door = at_door_keeper.Keeps(actor);
+            held = held && !kept_at_door;
+            at_door = at_door && !held && !kept;
+            if (!held && !at_door && !kept && !kept_at_door) return;
+            CoopHeldBodies::Seen s{actor, 0, held, {}};
+            std::uint32_t state = 0;
+            if (actor == 0 || !guest.Read(actor + CoopPuppet::addr::kActorState, &state, sizeof state) ||
+                state != CoopPuppet::addr::kStatePresent ||
+                !guest.Read(actor + CoopLiftPlayer::held::kActorId, &s.id, sizeof s.id)) {
+                return;
+            }
+            s.bodies = CoopFormAnchor::Anchor::BodiesWithControllerOf(guest, actor, nullptr, nullptr);
+            if (at_door || kept_at_door) {
+                s.held = at_door;
+                now_at_door.push_back(std::move(s));
+            } else {
+                now.push_back(std::move(s));
+            }
+        };
+        const auto copies = CoopPuppet::TakeLiftCopies();
+        const bool our_held = CoopPuppet::OurLinkLifterHeld();
+        if (our_held || keeper.Size() != 0) see(OurLinkActor().value_or(0), our_held, false);
+        const std::uint8_t partner = CoopLiftPlayerGame::DoorPartner();
+        for (const auto& c : copies) see(c.actor, c.held, partner != 0 && c.player == partner && !c.held);
+        const std::size_t players = keeper.Size();
+        keeper.Begin(now);
+        at_door_keeper.Begin(now_at_door);
+        if (keeper.Size() != players) {
+            LOG_INFO(Core, "coop: lift: {} lifted player(s) here with their bodies off every layer (was {})",
+                     keeper.Size(), players);
+        }
+    }
+    auto set = keeper.Next();
+    if (!set) set = at_door_keeper.Next();
+    if (!set) return std::nullopt;
+    CoopPuppet::Call c;
+    c.function = main + CoopFormAnchor::addr::kLayerMaskSetter;
+    c.x[0] = set->first;
+    c.x[1] = set->second;
     return c;
 }
 
