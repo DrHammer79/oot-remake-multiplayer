@@ -124,8 +124,10 @@ enum {
     HOS_COOP_PROBLEM_STEAM = 19,             /* joining by Steam code: the Steam link said why it could not (Steam not
                                                 running, a wrong code, the host gone; design-steam-relay-0144) */
     HOS_COOP_PROBLEM_BAD_ACCESS = 20,       /* hosting: server_allow or server_bind is no address (nothing hosted) */
-    HOS_COOP_PROBLEM_ACCESS_KIND = 21       /* hosting: server_allow or server_bind with a public or Steam friends
+    HOS_COOP_PROBLEM_ACCESS_KIND = 21,      /* hosting: server_allow or server_bind with a public or Steam friends
                                                 only game, which they cannot limit (nothing hosted) */
+    HOS_COOP_PROBLEM_BIND_NOT_HERE = 22     /* hosting: server_bind is no address of this PC now, e.g. its VPN is off
+                                                (nothing hosted) */
 };
 
 typedef struct HosCoopStatus {

@@ -372,7 +372,7 @@ bool ParseAccess(const std::string& allow, const std::string& bind,
     if (!allow.empty() && allowed.empty()) return false;
     if (!bind.empty()) {
         const auto range = coop::server::parse_address_range(bind);
-        if (!range || bind.find('/') != std::string::npos) return false;
+        if (!range || bind.find('/') != std::string::npos || range->first == 0) return false;   // (0.0.0.0: every adapter)
         address = range->first;
     }
     return true;
@@ -380,6 +380,16 @@ bool ParseAccess(const std::string& allow, const std::string& bind,
 std::string Dotted(std::uint32_t ip) {
     return std::to_string(ip >> 24) + "." + std::to_string((ip >> 16) & 255) + "." + std::to_string((ip >> 8) & 255) +
            "." + std::to_string(ip & 255);
+}
+// Is `ip` an address of this PC now? (server_bind with its VPN off is not: said as that, not as a taken port)
+bool AddressIsHere(std::uint32_t ip) {
+    const ENetSocket socket = enet_socket_create(ENET_SOCKET_TYPE_DATAGRAM);
+    if (socket == ENET_SOCKET_NULL) return true;   // (no saying: the server's own start tells)
+    ENetAddress at{};
+    at.host = ENET_HOST_TO_NET_32(ip);
+    const bool here = enet_socket_bind(socket, &at) == 0;
+    enet_socket_destroy(socket);
+    return here;
 }
 }  // namespace
 
@@ -451,8 +461,9 @@ int Menu::HostStart(const HosCoopHostOptions* o) {
                  HOS_COOP_PROBLEM_ACCESS_KIND);
             return 0;
         }
-        // Relay and Steam guests reach the server as 127.0.0.1, this PC: neither is opened (the scripts' server turns
-        // them away, or does not hear them), so 127.0.0.1 can be let in for this PC's own games.
+        // Relay and Steam guests reach the server as 127.0.0.1, this PC, which is let in for this PC's own games: they
+        // would get past server_allow, so neither is opened. (Stricter than the scripts' server, which lets relay
+        // guests in: server/main.cpp.)
         job.relay_via.clear();
         job.relay_key.clear();
         job.relay_room.clear();
@@ -601,6 +612,11 @@ void Menu::RunHost(HostJob job, const std::atomic<bool>& stop) {
         }
         coop::server::HostService host(config);
         std::string why;
+        if (job.bind && config.bind == job.bind && !AddressIsHere(*job.bind)) {
+            Fail("server_bind in coop-options.ini is no address of this PC now (is its VPN on?): nothing is hosted",
+                 HOS_COOP_PROBLEM_BIND_NOT_HERE);
+            return;
+        }
         if (!host.start(why)) {
             Fail(why, host.port_failed() ? HOS_COOP_PROBLEM_PORT_TAKEN : HOS_COOP_PROBLEM_NO_PASSWORD);
             return;

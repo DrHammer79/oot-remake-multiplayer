@@ -2180,3 +2180,12 @@ TEST_CASE("title menu: server_allow and server_bind are read from coop-options.i
     CHECK(o.server_bind == "25.1.2.3");
     CHECK(CoopTitleMenu::Options::Read("", "# server_allow = 25.1.2.3\n").server_allow.empty());
 }
+
+TEST_CASE("title menu: with server_bind only that address is shown to friends") {
+    const std::vector<CoopTitleMenu::LanAddress> all = {{"25.1.2.3", "Hamachi"}, {"192.168.1.5", "home network"}};
+    const auto one = CoopTitleMenu::HeardAddresses(all, "25.1.2.3");
+    REQUIRE(one.size() == 1);
+    CHECK(one.front().address == "25.1.2.3");
+    CHECK(CoopTitleMenu::HeardAddresses(all, "").size() == 2);
+    CHECK(CoopTitleMenu::HeardAddresses(all, "10.0.0.1").empty());
+}

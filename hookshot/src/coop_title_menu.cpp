@@ -1066,6 +1066,13 @@ std::string LanJoinText(std::string_view address, std::uint16_t port, std::strin
     return t;
 }
 
+std::vector<LanAddress> HeardAddresses(std::vector<LanAddress> addresses, std::string_view server_bind) {
+    if (!server_bind.empty()) {
+        std::erase_if(addresses, [&](const LanAddress& a) { return a.address != server_bind; });
+    }
+    return addresses;
+}
+
 std::vector<std::string> LanLines(const std::vector<LanAddress>& addresses, std::uint16_t port,
                                   std::string_view password, bool copied) {
     if (addresses.empty()) {
@@ -1265,6 +1272,8 @@ std::vector<std::string> PlainStatus(const HostView& v) {
         return {"Your name is too long.", "Pick a shorter one in Multiplayer, Settings, You."};
     case HOS_COOP_PROBLEM_BAD_ACCESS:
         return {"Not hosted: a line in coop-options.ini is wrong.", "Fix server_allow or server_bind there, then Host again."};
+    case HOS_COOP_PROBLEM_BIND_NOT_HERE:
+        return {"Not hosted: server_bind's address is not on this PC.", "Start your VPN, or fix that line, then Host again."};
     case HOS_COOP_PROBLEM_ACCESS_KIND:
         return {"Not hosted: server_allow or server_bind is set.", "Host a private game, or remove those lines."};
     default:
