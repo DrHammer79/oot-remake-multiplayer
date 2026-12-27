@@ -352,7 +352,8 @@ TEST_CASE("native tags: off the item box and every other piece of the game's HUD
     const std::vector<T::Box> hud = {item, box(1270, 886, 332, 180), box(-1140, 896, 1300, 212), box(-1560, 918, 1256, 155),
                                      box(-1743, 302, 354, 530), box(-1632, 294, 200, 200), box(1199, 926, 760, 120),
                                      box(1199, 738, 760, 120), box(0, -792, 1062, 177), box(0, 904, 990, 130),
-                                     box(0, 568, 3010, 136), box(1536, -690, 552, 552)};
+                                     box(0, 568, 3010, 136), box(1536, -690, 552, 552),
+                                     box(0, 900, 585, 150)};   // the enemy hearts
     for (const std::string& name : {std::string("B"), std::string(16, 'W')}) {
         const T::Box reach = T::TagReach(name);
         for (float x = -1920.0f; x <= 1920.0f; x += 60.0f) {
@@ -382,6 +383,21 @@ TEST_CASE("native tags: off the item box and every other piece of the game's HUD
     CHECK(part->right == doctest::Approx(-375.0f));
     CHECK(part->bottom == doctest::Approx(100.0f));
     CHECK(part->top == doctest::Approx(120.0f));
+}
+
+// A411: a player half out at the right edge, high up beside the item slot: the slot's keep-out once pushed the tag right,
+// past the picture ("Bor..."). It goes to a place where the whole balloon is on the picture and clear of the slot.
+TEST_CASE("native tags: beside the item slot at the right edge the balloon is not pushed off the picture") {
+    const float m[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 1620.0f, 840.0f, 0};
+    const T::Box slot = *T::PaneBox(m, 240.0f, 360.0f);
+    const std::string name = "Bombchu-3884";
+    const T::Box reach = T::TagReach(name);
+    const auto p = T::Avoid(name, {1900.0f, 880.0f}, {slot});
+    REQUIRE(p);
+    CHECK((*p)[0] + reach.right <= 1920.5f);
+    CHECK((*p)[1] + reach.top <= 1080.5f);
+    CHECK(((*p)[0] + reach.right <= slot.left + 0.5f || (*p)[0] + reach.left >= slot.right - 0.5f ||
+           (*p)[1] + reach.top <= slot.bottom + 0.5f || (*p)[1] + reach.bottom >= slot.top - 0.5f));
 }
 
 TEST_CASE("native tags: tag-hud-0130, PlanParts keeps every tag out of the HUD panels") {

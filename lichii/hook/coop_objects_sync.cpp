@@ -2425,7 +2425,9 @@ std::vector<EnemyCopy> Sync::Creates() const {
         // fix-trial-props-host-reload-0152: one our Link stands at in an event of theirs (they open it) goes when that
         // event is over: the game's opening waits for its chest.
         const bool opening = d.removed && d.address != 0 && OpensProp(d.id, d.position);
-        out.push_back({key, d.name, d.position, d.removed && !opening, d.dead || prop ? std::uint8_t{0} : kRemakes, elite, prop,
+        // A310: the director deletes from outside the event guard (coop_guard.h): a copy our event is with waits here.
+        const bool held = opening || (d.removed && HeldByOurEvent(d.address));
+        out.push_back({key, d.name, d.position, d.removed && !held, d.dead || prop ? std::uint8_t{0} : kRemakes, elite, prop,
                        false});
     }
     return out;
@@ -3828,6 +3830,20 @@ Sync::PartnerWhy Sync::EventPartnerWhy(const Object& o) const {
     return PartnerWhy::none;
 }
 
+bool Sync::HeldByOurEvent(std::uint64_t address) const {
+    const auto o = objects_.find(address);
+    return in_event_ && o != objects_.end() && o->second.event_member.value_or(false);
+}
+
+bool Sync::CopyGoing(std::uint64_t address) const {
+    if (const auto o = objects_.find(address); o != objects_.end() && o->second.copy_gone) {
+        return true;
+    }
+    const auto bound = bound_.find(address);
+    const auto d = bound != bound_.end() ? decided_.find(bound->second) : decided_.end();
+    return d != decided_.end() && d->second.removed;
+}
+
 bool Sync::ActsInOurEvent(const Object& o) const {
     return in_event_ && o.event_member.value_or(false) && IsBossOrPart(o.name);
 }
@@ -5102,7 +5118,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         if (delete_events_ && !deleted && o.id.kind == proto::ObjectKind::placed && owner != owners_.end() &&
             owner->second.player != 0 && o.dead_at == 0 && !o.dead_said && !(o.life && *o.life <= 0 && ZeroIsDeath(o)) &&
             !(o.animation && IsDeathAnimation(o.animation->name)) && !IsHatchingEgg(o.name) &&
-            !bound_.contains(o.address) && !(IsAnnounced(o.name) && gold_taken_.contains(o.id.value))) {
+            !bound_.contains(o.address) && !o.copy_gone && !(IsAnnounced(o.name) && gold_taken_.contains(o.id.value))) {
             // (a split enemy off the walk at life 0 is judged again when its brood dies: split)
             // (skulltula-0118: a taken Gold Skulltula is never away: Flush says it dead)
             away_.push_back({o.id, o.address, now_us + kAwayKeepUs, o.name, o.position, now_us,
@@ -5247,7 +5263,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         const bool wanted = d != decided_.end() && !d->second.removed;
         // Missed by one walk only (still in objects_, as every other actor above): it is that child until two miss it,
         // else the director made a second one beside it.
-        if (now_seen.contains(it->first) || (wanted && objects_.contains(it->first))) {
+        // (A310: one its owner removed that our event is with, the same: it waits for the event's end.)
+        if (now_seen.contains(it->first) || (wanted && objects_.contains(it->first)) || HeldByOurEvent(it->first)) {
             ++it;
             continue;
         }
@@ -5280,12 +5297,17 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         // A copy removed by its maker and no longer on our list is done.
         const bool left = (it->second.address == 0 || !now_seen.contains(it->second.address)) &&
                           !bound_here.contains(it->first);
-        if (!it->second.removed || !left) {
+        // (A310: one missed walk is no leave while our event is with it: the director deletes a copy not listed.)
+        if (!it->second.removed || !left || HeldByOurEvent(it->second.address)) {
             ++it;
             continue;
         }
         // bound_ and slot_bound_ never name a key decided_ lost (Bind only binds kept ones; this keeps them in step).
         const std::uint64_t key = it->first;
+        // (A310: its object may stay some walks more: it is no actor of ours, nor away)
+        if (const auto o = objects_.find(it->second.address); o != objects_.end() && o->second.id == it->second.id) {
+            o->second.copy_gone = true;
+        }
         std::erase_if(bound_, [key](const auto& e) { return e.second == key; });
         std::erase_if(slot_bound_, [key](const auto& e) { return e.second == key; });
         it = decided_.erase(it);
@@ -5718,6 +5740,14 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
     dead_.clear();
     for (auto& [address, o] : objects_) {
         if (o.dead_at == 0 || OpensProp(o.id, o.position)) {  // (a chest our Link opens goes after that)
+            continue;
+        }
+        if (HeldByOurEvent(address)) {
+            // A310: the event waits on it (the thief's catch: deleted under it, the screen stayed black for good).
+            if (!std::exchange(o.event_hold_said, true)) {
+                notes_.emplace_back("ended in its owner's game, but our event is with it: not deleted until that event "
+                                    "ends (A310): " + o.name);
+            }
             continue;
         }
         // fix-forest-painting-enemies-0144: a painting's Poe playing its death here gets kPictureDeathGraceUs.
@@ -6998,8 +7028,19 @@ void Sync::HoldEncounters(std::uint64_t now_us) {
         Held& h = it->second;
         // A dying one (its kill, or its copy's, in the grace before the delete)
         // is not ours any more: a respawn announced meanwhile still gets a copy.
-        const bool ours = std::any_of(objects_.begin(), objects_.end(),
-                                      [&](const auto& e) { return e.second.id == it->first && e.second.dead_at == 0; });
+        const bool ours = std::any_of(objects_.begin(), objects_.end(), [&](const auto& e) {
+            return e.second.id == it->first && e.second.dead_at == 0 && !CopyGoing(e.first);
+        });
+        if (!ours && std::any_of(objects_.begin(), objects_.end(), [&](const auto& e) {
+                return e.second.id == it->first && HeldByOurEvent(e.first);
+            })) {
+            // A310: our event still has the one before it, dead or removed by its owner (the director's copy or our
+            // game's own one): the new one is made once that one is gone.
+            h.heard_us = now_us;
+            h.near_us = 0;
+            ++it;
+            continue;
+        }
         if (ours || now_us - h.heard_us > kEncounterStaleUs) {
             it = held_.erase(it);  // ours came, or its owner left or unloaded it
             continue;
@@ -7296,7 +7337,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             // An encounter of ours that is dying (killed, or its copy killed
             // here) is no longer "ours": a new announcement is a respawn.
             const Object* have = find(spawn->id);
-            const bool have_live = have != nullptr && !(encounter && have->dead_at != 0);
+            // (A310: nor is a copy whose owner removed it, kept only until our event ends.)
+            const bool have_live =
+                have != nullptr && !(encounter && (have->dead_at != 0 || CopyGoing(have->address)));
             if (!made && ((!IsAnnounced(spawn->actor) && !encounter) || have_live ||
                           spawn->player_number == self)) {
                 continue;  // we have that placement ourselves
@@ -8834,7 +8877,7 @@ void Sync::JudgeShots(std::uint8_t self, std::uint64_t now_us, std::vector<LifeW
         w.hit_at = at->at;
         w.way = end.way;
         w.from = PlaceOf(end.player, now_us);
-        CoopBossAim::TheBoard().HitBy(o.address, end.player, now_us);
+        CoopBossAim::TheBoard().HitBy(o.address, end.player, CoopEvery::NowUs());  // (the board's clock, as every other hit)
         o.judged_at[end.player] = std::max<std::uint64_t>(now_us, 1);
         o.stun_watch_until = now_us + kStunWatchUs;
         o.stun_watch_from = end.player;
@@ -9901,7 +9944,9 @@ std::vector<std::uint64_t> Sync::Removes() const {
     // design-child-ids-0142 phase 1: our own actor bound to a slot whose owner removed it (the director never made
     // it, so it is not the director's to delete).
     for (const auto& [address, key] : slot_bound_) {
-        if (const auto d = decided_.find(key); d != decided_.end() && d->second.removed) {
+        // A310: not under our event (a boss's child is no partner of it, so CoopGuard keeps it back within 8 m only).
+        if (const auto d = decided_.find(key);
+            d != decided_.end() && d->second.removed && !HeldByOurEvent(address)) {
             out.push_back(address);
         }
     }

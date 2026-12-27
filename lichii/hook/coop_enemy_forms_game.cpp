@@ -357,6 +357,7 @@ struct Shared {
     // Heroes vs Villains: EndForm asked the end (not the player's press); a hit on the form (HoldPress), which the
     // frame turns into: the player's press waits until this frame time; the last end's ef::Leave (LastLeave).
     std::atomic<bool> end_asked{false};
+    std::atomic<bool> kept{false};  // our own form stayed on over a session's end (ef::EndsWithSession)
     std::atomic<bool> press_hit{false};
     std::atomic<std::uint64_t> press_held_until{0};
     std::atomic<std::uint8_t> last_leave{0};
@@ -1603,7 +1604,7 @@ private:
             Say("form died: Link down (life already 0)");
             return;
         }
-        if (CoopObjects::OurLinkActor()) {
+        if (CoopObjects::OurLinkTakesHits()) {
             CoopObjects::HurtOurLink(hearts, link_at_, link_at_);
             Say("form died: Link down (life " + std::to_string(hearts) + " -> 0, by the game's hit: HurtOurLink)");
         } else {
@@ -3464,12 +3465,15 @@ void EndForm() noexcept {
 }
 
 void SessionOver() noexcept {
+    TheShared().kept.store(false, std::memory_order_release);
     TheShared().session_over.store(true, std::memory_order_release);
 }
 
 bool EndingForSolo() noexcept {
     const Shared& s = TheShared();
-    return s.session_over.load(std::memory_order_acquire) || s.form_live.load(std::memory_order_acquire);
+    // A form of the player's own that stays on after the session is not something left to clean up.
+    return s.session_over.load(std::memory_order_acquire) ||
+           (s.form_live.load(std::memory_order_acquire) && !s.kept.load(std::memory_order_acquire));
 }
 
 void HoldPress() noexcept {
@@ -3816,6 +3820,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     }
     // fix-hv-forms: a Heroes vs Villains possession (StartFor) runs with the switch off (ef::FormRuns).
     const bool over = s.session_over.load(std::memory_order_acquire);
+    bool ending = over;  // false: our form stays, or our Link is not read yet to judge it
     if (over) {
         // Nothing asked before the end starts now; a form that is on ends below (Leave::switch_off).
         s.toggle.store(false, std::memory_order_release);
@@ -3830,9 +3835,21 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         s.switching.store(false, std::memory_order_release);
         if (!f.session.On()) {
             EndPossession(s);  // (an ask that never became a form)
+        } else if (s.on.load(std::memory_order_acquire) && wanted && !s.skip_gate.load(std::memory_order_acquire)) {
+            // The player's own form (C #72): it stays when their own save has the kind, read once our Link is.
+            const std::size_t kind = std::min(s.form_kind.load(std::memory_order_acquire), ef::kKinds.size() - 1);
+            if (!scene) {
+                ending = false;  // (a load: judged when our Link is read again)
+            } else if (!ef::EndsWithSession(false,
+                                            CoopEnemyFormsUnlock::Unlocked(ef::kKinds[kind].enemy))) {
+                ending = false;
+                s.kept.store(true, std::memory_order_release);
+                s.session_over.store(false, std::memory_order_release);
+                Say("the session is over: your form stays (this save has unlocked it)");
+            }
         }
     }
-    const bool runs = ef::FormRuns(wanted, s.skip_gate.load(std::memory_order_acquire), ef::kBuilt, over);
+    const bool runs = ef::FormRuns(wanted, s.skip_gate.load(std::memory_order_acquire), ef::kBuilt, ending);
     // Off: nothing runs, unless our form is still on or being cleared (turned off mid-form: the Session below leaves
     // with Leave::switch_off, the next frames delete it and give the pad back).
     if (!runs && !f.session.On() && !f.switching && !f.drawing && !s.on.load(std::memory_order_acquire)) {
@@ -3843,7 +3860,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         f.after_act_frames = 0;
         s.keeping.store(false, std::memory_order_release);
         if (over) {
-            // Solo has no forms frame: the pad and the strip are the game's from here.
+            // No form stayed: the pad and the strip are the game's until the next frame with forms on (solo too).
             s.armed.store(false, std::memory_order_release);
             s.strip_armed.store(false, std::memory_order_release);
             s.session_over.store(false, std::memory_order_release);

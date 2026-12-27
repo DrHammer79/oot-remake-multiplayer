@@ -2749,6 +2749,30 @@ TEST_CASE("spawn: a held copy is the bomb stand-in, and the owner's animation is
     rig.guest.Set(slot0 + addr::kSlotFrame, 11.0f);
     CHECK_FALSE(d.Step(rig.guest, false, 0, 100));
 
+    // Issue 85: another slot of its owner's (a hookshot's chain): played in that slot, then held to its frame.
+    constexpr std::uint64_t slot3 = 0x67000000;
+    rig.guest.Map(slot3, 0x200);
+    rig.guest.Set(controller + addr::kSlotCount, std::int32_t{4});
+    rig.guest.Set(array + 3 * 0x48, slot3);
+    REQUIRE(rig.guest.Write(names + 0x40, "Chain", 6));
+    rig.guest.Set(slot3 + addr::kSlotName, names);
+    copy.slots = {{3, proto::Animation{"Chain", 40.0f, 1.0f}}};
+    d.SetInput(R::base, {copy});
+    c = d.Step(rig.guest, false, 0, 133);
+    REQUIRE(c);
+    CHECK(c->function == R::base + addr::kPlayAs);
+    CHECK(rig.guest.Get<std::uint32_t>(c->x[0] + 0x10) == 3);
+    CHECK_FALSE(d.Step(rig.guest, true, 0, 133));
+    rig.guest.Set(slot3 + addr::kSlotName, names + 0x40);
+    rig.guest.Set(slot3 + 0x10c, 10.0f);
+    c = d.Step(rig.guest, false, 0, 166);
+    REQUIRE(c);
+    CHECK(c->function == R::base + addr::kSetAsFrame);
+    CHECK(c->x[1] == 3);
+    CHECK(c->s0 == doctest::Approx(40.0f));
+    CHECK_FALSE(d.Step(rig.guest, true, 0, 166));
+    copy.slots.clear();
+
     // Not held: the game's own bomb.
     CoopSpawn::Director plain;
     plain.SetStandIns({"CoopShot_Bomb"});
@@ -5441,6 +5465,268 @@ TEST_CASE("spawn: weapon looks P5: our things carry their look, another player's
         CAPTURE(c.actor);
         CHECK(c.look_keys == (c.actor == "NormalArrow" ? (kKeyFrost | kKeyEdge | kKeyPowder) : 0));
     }
+}
+
+// Issue 85: another player's fire arrow flew and landed here as a plain one.
+TEST_CASE("spawn: another player's elemental arrow flies and bursts in its element, a nocked or plain one does not") {
+    using CoopProjectiles::Element;
+    CoopSpawn::Sync sync;
+    std::vector<proto::Message> send;
+    std::vector<Copy> copies;
+    const std::map<std::uint64_t, std::uint64_t> live;
+    std::uint64_t now = 10'000'000;
+    sync.Tick(kScene, 2, now, {}, live, send, copies);
+    proto::ObjectSpawn spawn;
+    spawn.state.arrow_type = std::uint8_t{1};  // fire, by its owner's word
+    spawn.id = {proto::ObjectKind::made, 1, 91u};
+    spawn.actor = "NormalArrow";
+    spawn.flags = proto::object_spawn::projectile;
+    spawn.state.time = {now, 0};
+    spawn.state.position = proto::Vec3{0.0f, 1.0f, 0.0f};
+    spawn.state.velocity = proto::Vec3{};
+    sync.Receive(Wire(spawn, 1));
+    const auto keys = [&](std::uint64_t at) {
+        copies.clear();
+        sync.Tick(kScene, 2, at, {}, live, send, copies);
+        std::erase_if(copies, [](const Copy& c) { return CoopProjectiles::IsImpact(c.actor); });
+        REQUIRE(copies.size() == 1);
+        return copies[0].look_keys;
+    };
+    CHECK(keys(now + 50 * kMs) == 0);  // nocked: not yet
+    for (std::uint32_t i = 1; i <= 10; ++i) {  // let go: 56 m/s
+        proto::ObjectSample sample;
+        sample.id = spawn.id;
+        sample.state.time = {now + i * 33 * kMs, i};
+        sample.state.position = proto::Vec3{0.0f, 1.0f, 56.0f * 0.033f * float(i)};
+        sample.state.velocity = proto::Vec3{0.0f, 0.0f, 56.0f};
+        sync.Receive(Wire(sample, 1));
+    }
+    CHECK(keys(now + 250 * kMs) == CoopWeaponLook::kKeyArrowFire);
+    CHECK(CoopWeaponLook::KeyName(copies[0].look_keys) == "Coop_Arrow_Fire");
+    proto::ObjectSample other;  // its type changes as it stops: it burned in flight, so it still burns
+    other.id = spawn.id;
+    other.state.time = {now + 11 * 33 * kMs, 11};
+    other.state.position = proto::Vec3{0.0f, 1.0f, 19.0f};
+    other.state.arrow_type = std::uint8_t{2};
+    sync.Receive(Wire(other, 1));
+    CHECK(keys(now + 283 * kMs) == CoopWeaponLook::kKeyArrowFire);
+    proto::ObjectRemove remove;
+    remove.id = spawn.id;
+    remove.reason = proto::RemoveReason::hit;
+    remove.position = {0.0f, 1.0f, 19.0f};
+    sync.Receive(Wire(remove, 1));
+    const std::uint64_t got = now + 340 * kMs;
+    keys(got);
+    keys(got + CoopProjectiles::Track::kBehindUs + kMs);
+    CHECK(copies[0].effect == "Coop_ArrowHit_Fire");
+
+    using CoopProjectiles::Kind;
+    CHECK(CoopWeaponLook::ArrowKey(Kind::arrow, Element::none) == 0);
+    CHECK(CoopWeaponLook::ArrowKey(Kind::seed, Element::fire) == 0);
+    CHECK(CoopProjectiles::HitEffect(Kind::arrow) == "Hit_AdditionalAttacker");
+    CHECK(CoopProjectiles::HitEffect(Kind::seed, Element::ice) == "Hit_AdditionalAttacker");
+}
+
+TEST_CASE("spawn: our arrow goes with its own type, a new one at once, and a type that comes late still counts") {
+    const std::map<std::uint64_t, std::uint64_t> live;
+    std::vector<proto::Message> send;
+    std::vector<Copy> copies;
+    std::uint64_t now = 10'000'000;
+    CoopSpawn::Sync ours;
+    ours.Tick(kScene, 1, now, {}, live, send, copies);
+    auto arrow = Made(0x5000, 3.0f, "NormalArrow");
+    arrow.arrow_type = std::uint8_t{0};
+    ours.Tick(kScene, 1, now += 33 * kMs, {arrow, Made(0x6000, 5.0f)}, live, send, copies);
+    const auto spawns = Of<proto::ObjectSpawn>(send);
+    REQUIRE(spawns.size() == 2);
+    for (const auto& s : spawns) {
+        CHECK(s.state.arrow_type == (s.actor == "NormalArrow" ? std::optional<std::uint8_t>(0) : std::nullopt));
+        CHECK_FALSE(s.state.slots);
+    }
+    send.clear();
+    arrow.arrow_type = std::uint8_t{6};  // light picked with the arrow nocked: not held back for the next sample
+    ours.Tick(kScene, 1, now += kMs, {arrow, Made(0x6000, 5.0f)}, live, send, copies);
+    const auto samples = Of<proto::ObjectSample>(send);
+    REQUIRE(samples.size() == 1);
+    CHECK(samples[0].state.arrow_type == std::optional<std::uint8_t>(6));
+
+    CoopSpawn::Sync theirs;  // the type comes only with the last sample, the arrow already flying
+    theirs.Tick(kScene, 2, now, {}, live, send, copies);
+    proto::ObjectSpawn spawn;
+    spawn.id = {proto::ObjectKind::made, 1, 93u};
+    spawn.actor = "NormalArrow";
+    spawn.flags = proto::object_spawn::projectile;
+    spawn.state.time = {now, 0};
+    spawn.state.position = proto::Vec3{0.0f, 1.0f, 0.0f};
+    spawn.state.velocity = proto::Vec3{0.0f, 0.0f, 56.0f};
+    theirs.Receive(Wire(spawn, 1));
+    const auto keys = [&](std::uint64_t at) {
+        copies.clear();
+        theirs.Tick(kScene, 2, at, {}, live, send, copies);
+        REQUIRE(copies.size() == 1);
+        return copies[0].look_keys;
+    };
+    for (std::uint32_t i = 1; i <= 10; ++i) {
+        proto::ObjectSample sample;
+        sample.id = spawn.id;
+        sample.state.time = {now + i * 33 * kMs, i};
+        sample.state.position = proto::Vec3{0.0f, 1.0f, 56.0f * 0.033f * float(i)};
+        sample.state.velocity = proto::Vec3{0.0f, 0.0f, 56.0f};
+        if (i == 10) {
+            CHECK(keys(now + 250 * kMs) == 0);  // flying, type unknown (an older game): plain
+            sample.state.arrow_type = std::uint8_t{6};
+        }
+        theirs.Receive(Wire(sample, 1));
+    }
+    CHECK(keys(now + 283 * kMs) == CoopWeaponLook::kKeyArrowLight);
+}
+
+// Issue 85: the watcher saw the tip without its chain. The chain's cut-out material is uncovered by an AS command of
+// its own (HookshotChainExtend) in another slot, which was neither sent nor played.
+TEST_CASE("spawn: a hookshot tip goes and is shown with its other AS slots, between two samples by their frame") {
+    const std::map<std::uint64_t, std::uint64_t> live;
+    std::vector<proto::Message> send;
+    std::vector<Copy> copies;
+    std::uint64_t now = 10'000'000;
+    CoopSpawn::Sync ours, theirs;
+    ours.Tick(kScene, 1, now, {}, live, send, copies);
+    theirs.Tick(kScene, 2, now, {}, live, send, copies);
+    send.clear();
+    auto tip = Made(0x7000, 0.0f, "Shootable_Hook");
+    tip.animation = proto::Animation{"HookshotShootHook", 0.0f, 1.0f};
+    const std::uint64_t start = now;
+    for (int i = 0; i <= 10; ++i) {
+        now = start + std::uint64_t(i) * 40 * kMs;
+        tip.position = {float(i) * 0.5f, 0.0f, 0.0f};
+        tip.slots = {{3, proto::Animation{"HookshotChainExtend", float(i) * 10.0f, 1.0f}}};
+        ours.Tick(kScene, 1, now, {tip}, live, send, copies);
+    }
+    const auto spawns = Of<proto::ObjectSpawn>(send);
+    REQUIRE(spawns.size() == 1);
+    REQUIRE(spawns[0].state.slots);
+    CHECK(spawns[0].state.slots->at(0).slot == 3);
+    for (const auto& m : send) theirs.Receive(m);
+    copies.clear();
+    std::vector<proto::Message> none;
+    theirs.Tick(kScene, 2, now, {}, live, none, copies);
+    REQUIRE(copies.size() == 1);
+    REQUIRE(copies[0].slots.size() == 1);
+    CHECK(copies[0].slots[0].slot == 3);
+    CHECK(copies[0].slots[0].animation.name == "HookshotChainExtend");
+    CHECK(copies[0].slots[0].animation.frame > 0.0f);  // shown late, as the tip
+    CHECK(copies[0].slots[0].animation.frame < 100.0f);
+
+    CoopSpawn::SlotPath path;
+    path.Add(1000, {{3, proto::Animation{"HookshotChainExtend", 10.0f, 1.0f}}});
+    path.Add(2000, {{3, proto::Animation{"HookshotChainExtend", 20.0f, 1.0f}}});
+    path.Add(3000, {});
+    CHECK(path.At(1500).at(0).animation.frame == doctest::Approx(15.0f));
+    CHECK(path.At(2500).at(0).animation.frame == doctest::Approx(20.0f));
+    CHECK(path.At(3000).empty());
+}
+
+TEST_CASE("spawn: poses on a hookshot copy do not stop its AS commands, on a horse's copy they do") {
+    using CoopSpawn::AsPlay;
+    Copy c;
+    c.act = Act::show;
+    c.actor = "Shootable_HookLong";
+    c.animation = proto::Animation{"HookshotShootHook", 0.0f, 1.0f};
+    c.slots = {{3, proto::Animation{"HookshotChainExtend", 40.0f, 1.0f}}, {4, proto::Animation{}}};
+    CHECK(CoopSpawn::PlaysOf(c, true) == std::vector<AsPlay>{{0, false}, {3, true}});
+    CHECK(CoopSpawn::PlaysOf(c, false) == std::vector<AsPlay>{{0, true}, {3, true}});
+    c.actor = "Epona";
+    CHECK(CoopSpawn::PlaysOf(c, true).empty());
+    c.act = Act::explode;
+    CHECK(CoopSpawn::PlaysOf(c, false).empty());
+}
+
+TEST_CASE("spawn: an arrow put away without a shot has no element and no burst, on either side") {
+    using CoopProjectiles::Element;
+    const std::map<std::uint64_t, std::uint64_t> live;
+    std::vector<proto::Message> send;
+    std::vector<Copy> copies;
+    std::uint64_t now = 10'000'000;
+    {  // The watcher: `gone` while nocked.
+        CoopSpawn::Sync sync;
+        sync.Tick(kScene, 2, now, {}, live, send, copies);
+        proto::ObjectSpawn spawn;
+        spawn.state.arrow_type = std::uint8_t{1};
+        spawn.id = {proto::ObjectKind::made, 1, 92u};
+        spawn.actor = "NormalArrow";
+        spawn.flags = proto::object_spawn::projectile;
+        spawn.state.time = {now, 0};
+        spawn.state.position = proto::Vec3{0.0f, 1.0f, 0.0f};
+        spawn.state.velocity = proto::Vec3{};
+        sync.Receive(Wire(spawn, 1));
+        copies.clear();
+        sync.Tick(kScene, 2, now + 50 * kMs, {}, live, send, copies);
+        proto::ObjectRemove remove;
+        remove.id = spawn.id;
+        remove.reason = proto::RemoveReason::gone;
+        remove.position = {0.0f, 1.0f, 0.0f};
+        sync.Receive(Wire(remove, 1));
+        for (std::uint64_t t = 60; t < 400; t += 16) {
+            copies.clear();
+            sync.Tick(kScene, 2, now + t * kMs, {}, live, send, copies);
+            for (const Copy& c : copies) {
+                CHECK(c.look_keys == 0);
+                CHECK(c.effect.empty());
+            }
+        }
+    }
+    // The archer runs at 9 m/s with it nocked and puts it away: gone; the same after a shot: hit.
+    for (const bool shot : {false, true}) {
+        CAPTURE(shot);
+        CoopSpawn::Sync sync;
+        send.clear();
+        sync.Tick(kScene, 1, now, {}, live, send, copies);
+        for (int i = 1; i <= 5; ++i) {
+            Seen s;
+            s.address = 0x6000;
+            s.name = "NormalArrow";
+            s.position = {0.0f, 1.0f, 0.3f * float(i)};
+            sync.Tick(kScene, 1, now + std::uint64_t(i) * 33 * kMs, {s}, live, send, copies);
+            if (shot && i == 4) {
+                REQUIRE(sync.Shot("NormalArrow", now + 4 * 33 * kMs));
+            }
+        }
+        sync.Tick(kScene, 1, now + 6 * 33 * kMs, {}, live, send, copies);
+        sync.Tick(kScene, 1, now + 7 * 33 * kMs, {}, live, send, copies);
+        std::vector<proto::RemoveReason> reasons;
+        for (const auto& m : send) {
+            if (const auto* r = std::get_if<proto::ObjectRemove>(&m)) reasons.push_back(r->reason);
+        }
+        REQUIRE(reasons.size() == 1);
+        CHECK(reasons[0] == (shot ? proto::RemoveReason::hit : proto::RemoveReason::gone));
+    }
+}
+
+TEST_CASE("spawn: an elemental arrow's burst falls back to the plain one with a pack that lacks its key") {
+    using R = FxRig;
+    FxRig rig;
+    CoopSpawn::Director d([](const std::string&) {});
+    d.SetStandIns({"CoopShot_Seed", "CoopShotFx_Seed"});
+    Copy copy;
+    copy.key = 9;
+    copy.actor = "Shootable_DekuSeed";  // (the rig's copy; the key is what counts)
+    copy.position = {1.0f, 2.0f, 3.0f};
+    rig.MakeLive(d, copy);
+    copy.effect = "Coop_ArrowHit_Fire";
+    d.SetInput(R::base, {copy});
+    auto c = d.Step(rig.guest, false, 0, 50);
+    std::vector<std::string> keys;
+    for (int i = 0; i < 2; ++i) {
+        REQUIRE(c);
+        REQUIRE(c->function == R::base + R::kSearch);
+        char key[32]{};
+        REQUIRE(rig.guest.Read(c->x[2], key, 31));
+        keys.emplace_back(key);
+        if (i == 1) rig.guest.Set(c->x[1], R::found);
+        c = d.Step(rig.guest, true, std::uint64_t(i), 50);  // (not found, then found)
+    }
+    REQUIRE(c);
+    CHECK(c->function == R::base + R::kEmit);
+    CHECK(keys == std::vector<std::string>{"Coop_ArrowHit_Fire", "Hit_AdditionalAttacker"});
 }
 
 TEST_CASE("spawn: weapon looks P5: a copy wears each of its look keys once, before its hit effect") {
