@@ -269,20 +269,32 @@ her param, own file in the puppet pack), and on the owner game a "lifted" state 
   in a third player's) its entity bodies leave every layer by the game's own setter (`kLayerMaskSetter`), and get their
   own masks back on the frame the hold ends. The sensors stay. In a game the carrier still stopped at the door with this
   on, so the held body is not shown to be the cause.
-- **A at a door while a player is carried** (2026-12-26, `coop_carry_door.h`; not yet played in the game). While Link
-  carries, the game's do-action picker offers only the actions 24, 5 (`OpenShutter`) and 4 (`OpenDoor`), only for a held
-  thing of `LiftableType` 7 and after more checks, and never 20 (`OpenForEvent`); without an offer A is the throw. When a
-  door event did begin while carrying, the carrier did not get through; alone he does. So A, pressed while a door is the
-  first target of the attention's pick range (the game's own range and facing), sets the carried player down by the
-  Lifter's own drop (`Lifter::EndOurDown`). A is held back until the hands are empty and the game's own prompt is the
-  door's, then given to the game. Until then the pick answers the door, not 'Pick Up' of the player just set down, and
-  until the door's event is over that copy's bodies are off the players' layers (the ground stays: it stands), so it blocks nobody. After 3 s without a prompt A is the
-  player's again; a menu ends it, and A in a menu is never taken. A press while carrying that is not taken as the
-  door's logs why (`coop: carry door: A while carrying is not a door's`). On the carried player's game (`Follower`), a set-down followed within 5 s by the carrier's `passage`
-  status moves our Link to the carrier once that event is over and the carrier is 1.5 m to 15 m on. The door may have shut
-  for good, so a menu or event of ours, another event of the carrier's or a down of ours only delays it (20 s from the
-  set-down at most); the place is the one just past the door, also when the carrier walks on. No message is new.
-  Not covered: a door without an event (a town house) or an older game on the carried side: set down, and they walk.
+- **A at a door while a player is carried** (2026-12-27, `coop_carry_door.h`; this start not yet played in the game).
+  While Link carries, the game's do-action picker offers only the actions 24, 5 (`OpenShutter`) and 4 (`OpenDoor`),
+  only for a held thing of `LiftableType` 7 and after more checks, and never 20 (`OpenForEvent`); without an offer A
+  is the throw. When a door event did begin while carrying, the carrier did not get through; alone he does. The first
+  version waited for a door in the attention's list. Played with two players (Forest Temple, a plain door twice, the
+  boss door once) the list had no door at any press, though the same Link alone was offered both. Why is not proven:
+  the doors' `ClientParam` files check a fan, a box, an angle and (shutters) a line, and nothing about carrying. So
+  the door is also found by its own actor (`NearDoor`): one of the dungeon doors (Forest, Shadow, Fire Temple) or a
+  `*_SwitchShutter_*` (boss doors too), Link in front of it (within 1.5 m, in the width of the way) and facing it
+  within about 45 degrees, and its attention sender has a valid `OpenShutter` client, which is the game's own word
+  that it may be opened now (the switch main+0x6b9890 keeps it; a locked or barred door, or one shut for a fight, has
+  none). A chain lock is not a door here, also with a key: set the player down and open it. The rule for the player:
+  facing such a door A is the door's; turned away, or anywhere else, A sets down or throws. The prompt on the screen
+  stays the game's own (put down or throw) until the hands are empty, then it is the door's. A at the door sets the
+  carried player down by the Lifter's own drop (`Lifter::EndOurDown`). A is held back until the hands are empty and
+  the game's own prompt is the door's, then given to the game. Until then the pick answers the door, not 'Pick Up' of
+  the player just set down, and until the door's event is over that copy's bodies are off the players' layers (the
+  ground stays: it stands), so it blocks nobody. After 3 s without a prompt A is the player's again; a menu ends it,
+  and A in a menu is never taken. A press while carrying that is not taken as the door's logs why (`coop: carry door:
+  A while carrying is not a door's`), and every step has a line with the door found and the attention list as it was.
+  On the carried player's game (`Follower`), a set-down followed within 5 s by the carrier's `passage` status moves
+  our Link to the carrier once that event is over and the carrier is 1.5 m to 15 m on. The door may have shut for
+  good, so a menu or event of ours, another event of the carrier's or a down of ours only delays it (20 s from the
+  set-down at most); the place is the one just past the door, also when the carrier walks on. No message is new. Not
+  covered: a town door (not looked for: it has no event, A sets down or throws there) or an older game on the carried
+  side: set down, and they walk.
 
 ### Phase 3 status (native-puppets-c, branch `native-puppets-lift`)
 
