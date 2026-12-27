@@ -725,7 +725,7 @@ private:
         kSameNetwork, kGameKind,
         kOpenCustomize, kNgPlus, kSaveSet,
         kOpenFind, kFindList, kFindSearch, kFindGame, kFindFilter, kFindSort, kFindRefresh, kFindPage,
-        kShowPassword, kNewPassword, kLetIn, kRefuse, kListRoom, kAutoRejoin, kMatchMods, kComeBack, kDamageTaken, kEnemyHearts, kPartyHealth, kOriginal,
+        kShowPassword, kNewPassword, kLetIn, kRefuse, kListRoom, kAutoRejoin, kMatchMods, kComeBack, kDamageTaken, kEnemyHearts, kPartyHealth, kChatBackground, kOriginal,
         kApproveJoins, kAskNewPlayers, kGoldSkulltulas, kRace, kFloorSwitches, kPickups, kPauseWorld, kPvp, kPartyWait, kEnhance, kDbno, kDbnoTime, kDbnoHold, kDbnoHearts, kDbnoBoss,
         kDifficulty, kDifficultyScale, kDifficultyLife, kDifficultyDamage, kDifficultyCount,
         kDifficultyBossLife, kDifficultyBossDamage, kDifficultyNow, kOpenCustomDifficulty,

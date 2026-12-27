@@ -35,8 +35,10 @@ scroll mark; `hookshot/src/coop_chat_log.*`, `coop_chatbox.*`).
 | H | the same 8 rows without a typing line, for 10 s; no key taken |
 | A room notice, the held line | the banner, as below |
 
-Behind the rows and the typing line is the game's own dark band (`Pa_CoopChatBack_0`, a copy of `PaMenuMessage_00`,
-[game-ui.md](game-ui.md)), sized to the rows that show, or to the whole box when it is open (in place of the dialogue log's faint panel). It fades with the last row.
+With **Settings > You > Chat background** on (off by default, `LICHII_COOP_CHAT_BACKGROUND=1` in `coop-options.ini`, counting at
+once, this screen only) the game's own dark band (`Pa_CoopChatBack_0`, a copy of `PaMenuMessage_00`, [game-ui.md](game-ui.md))
+is behind the rows and the typing line, sized to the rows that show, or to the whole box when it is open (in place of the
+dialogue log's faint panel). It fades with the last row. Off: the text alone, and the open box on that panel.
 
 The name is placed by `CoopNativeUi::Width` (the game's font table): the drawn width the game keeps at +0x13c is
 filled a frame late and stays 0 on these panes (row 429). The rows hide (lines kept) during loads, the title, the

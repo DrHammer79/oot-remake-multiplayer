@@ -207,6 +207,7 @@ struct Options {
     // without a model, ours still worn and sent; from the next start). On by default: it shows only files this PC has.
     bool others_models = true;
     bool party_bar = false;        // LICHII_COOP_PARTY_BAR (1: the other players' health as a bar instead of hearts)
+    bool chat_background = false;  // LICHII_COOP_CHAT_BACKGROUND (1: the dark band behind the chat's text; off by default)
     bool enemy_hearts = false;     // LICHII_COOP_ENEMY_HEARTS (1: the Z-targeted enemy's hearts at the top middle of the
                                    // HUD, design-enemy-health-display; off by default)
     std::string relay = kDefaultRelay;   // relay (host and join rooms through it, Host.bat's too; kDefaultRelay without a
@@ -237,7 +238,7 @@ struct Options {
     // base (WithLaunchSwitches), so a save of something else, or the one Host makes, does not change it.
     struct Live {
         bool voice = false, voice_mic = false, chat_key = false, map = false, name_tags = false, aim_stick = false,
-             enemy_hearts = false, party_bar = false, come_back = false, dpad = false;
+             enemy_hearts = false, party_bar = false, come_back = false, dpad = false, chat_background = false;
         bool operator==(const Live&) const = default;
     };
     Live LiveChanges(const Options& base) const;

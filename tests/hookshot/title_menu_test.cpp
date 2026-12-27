@@ -909,6 +909,26 @@ TEST_CASE("title menu: enemy hearts are off unless turned on: on writes 1, off t
     CHECK_FALSE(Options::Read("", "LICHII_COOP_ENEMY_HEARTS=0\r\n").enemy_hearts);
 }
 
+TEST_CASE("title menu: the chat's dark background is off unless turned on: on writes 1, off takes the line away") {
+    CHECK_FALSE(Options{}.chat_background);
+    CHECK_FALSE(Options::Read("", "").chat_background);
+    const Options base;
+    Options o;
+    o.chat_background = true;
+    CHECK(o.LiveChanges(base) == Options::Live{.chat_background = true});   // (counts at once)
+    std::string c, opt;
+    o.WriteChanges(base, c, opt);
+    CHECK(IniGet(opt, "LICHII_COOP_CHAT_BACKGROUND") == "1");
+    CHECK(Options::Read("", opt).chat_background);
+    const auto env = o.Environment();
+    CHECK(std::find(env.begin(), env.end(), std::pair<std::string, std::string>{"LICHII_COOP_CHAT_BACKGROUND", "1"}) != env.end());
+    const Options on = o;
+    o.chat_background = false;
+    o.WriteChanges(on, c, opt);
+    CHECK_FALSE(IniGet(opt, "LICHII_COOP_CHAT_BACKGROUND").has_value());
+    CHECK_FALSE(Options::Read("", "LICHII_COOP_CHAT_BACKGROUND=0\r\n").chat_background);
+}
+
 TEST_CASE("title menu: voice chat is off unless turned on: on writes open, ptt stays ptt, off writes off") {
     Options o;
     CHECK_FALSE(o.voice);       // off by default (row 401, owner 2026-12-02 "mic should stay off for default")
