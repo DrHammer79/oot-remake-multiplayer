@@ -1009,8 +1009,8 @@ TEST_CASE("title menu: a refusal's row keeps the part before the first ':'") {
             CHECK(CoopI18n::Tr(CoopI18n::ForCode(code), line) != line);
         }
     }
-    CHECK(RefusedLine("The connection to the host keeps dropping (timeout)") ==
-          "The connection to the host keeps dropping (timeout).");
+    CHECK(RefusedLine("The connection keeps dropping (timeout)") ==
+          "The connection keeps dropping (timeout).");
 }
 
 TEST_CASE("title menu: the voice's microphone in coop-options.ini") {
