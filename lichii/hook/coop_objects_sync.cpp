@@ -5224,7 +5224,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         const bool wanted = d != decided_.end() && !d->second.removed;
         // Missed by one walk only (still in objects_, as every other actor above): it is that child until two miss it,
         // else the director made a second one beside it.
-        if (now_seen.contains(it->first) || (wanted && objects_.contains(it->first))) {
+        // (A310: one its owner removed that our event is with, the same: it waits for the event's end.)
+        if (now_seen.contains(it->first) || (wanted && objects_.contains(it->first)) || HeldByOurEvent(it->first)) {
             ++it;
             continue;
         }
@@ -5257,7 +5258,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         // A copy removed by its maker and no longer on our list is done.
         const bool left = (it->second.address == 0 || !now_seen.contains(it->second.address)) &&
                           !bound_here.contains(it->first);
-        if (!it->second.removed || !left) {
+        // (A310: one missed walk is no leave while our event is with it: the director deletes a copy not listed.)
+        if (!it->second.removed || !left || HeldByOurEvent(it->second.address)) {
             ++it;
             continue;
         }
@@ -9887,7 +9889,9 @@ std::vector<std::uint64_t> Sync::Removes() const {
     // design-child-ids-0142 phase 1: our own actor bound to a slot whose owner removed it (the director never made
     // it, so it is not the director's to delete).
     for (const auto& [address, key] : slot_bound_) {
-        if (const auto d = decided_.find(key); d != decided_.end() && d->second.removed) {
+        // A310: not under our event (a boss's child is no partner of it, so CoopGuard keeps it back within 8 m only).
+        if (const auto d = decided_.find(key);
+            d != decided_.end() && d->second.removed && !HeldByOurEvent(address)) {
             out.push_back(address);
         }
     }
