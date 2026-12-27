@@ -302,7 +302,7 @@ except the split shots below.
   | 16 | 8 | 8 |
 
   A wave is one hand per two players, rounded up; the most alive is a straight line between the rows. The first wave
-  comes 20 s into the fight, the next 30 s after the last; none while his eye is open, nor in the 5 s after. A hand is
+  comes 20 s into the fight, the next 30 s after the last; none while his eye is open (his row `IsWeakpointEnable`), nor in the 5 s after. A hand is
   the game's own `Enemy_Floormaster_Little` (life 2), made by the spawn director in the game that runs him (key bit 52
   under a rogue key) about 5 m from its player, always on the drum's skin (within 8.5 m of its middle, x -138.3 z 22; a
   player stands safely to 9.4 m), and shared as an ordinary enemy (`Sync::ShareFight`), so the game of the

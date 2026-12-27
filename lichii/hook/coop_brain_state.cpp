@@ -414,7 +414,6 @@ void Table::Publish(std::span<const Member> members) {
             e.planned = false;
             e.mine.reset();
             e.read_mine.reset();  // 6a
-            e.watch_mine.reset();
             // (row 287: a put-back asked under the old role is not this one's: the new owner's game guards its own)
             e.back.reset();
             e.put_back = false;
@@ -1552,7 +1551,6 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         }
         e.mine = ReadValues(guest, e);
         e.read_mine = e.reads.empty() ? std::nullopt : ReadValues(guest, e, e.reads);  // 6a
-        e.watch_mine = e.watch.empty() ? std::nullopt : ReadValues(guest, e, e.watch);
     }
     return std::nullopt;
 }
@@ -1960,13 +1958,13 @@ std::optional<bool> Table::LockRead(std::uint64_t actor) const {
     return it == entries_.end() ? std::nullopt : it->second.lock_last;
 }
 
-std::optional<std::int32_t> Table::Watched(std::uint64_t actor, std::string_view key) const {
+std::optional<std::int32_t> Table::OwnValue(std::uint64_t actor, std::string_view key) const {
     std::lock_guard lock(mutex_);
     const auto it = entries_.find(actor);
-    if (it == entries_.end() || !it->second.watch_mine) {
+    if (it == entries_.end() || !it->second.mine) {
         return std::nullopt;
     }
-    const BrainValue* v = ValueOf(*it->second.watch_mine, KeyId(key));
+    const BrainValue* v = ValueOf(*it->second.mine, KeyId(key));
     return v == nullptr ? std::nullopt : std::optional<std::int32_t>(v->value);
 }
 
