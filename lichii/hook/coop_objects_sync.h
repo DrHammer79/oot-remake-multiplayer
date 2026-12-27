@@ -2452,6 +2452,8 @@ public:
     // coop_fight_count.h: where the living enemies we own whose fight is on stand: hit lately (kFightUs) or coming at
     // our Link (the presence flags in_fight and targeting).
     std::vector<coop::protocol::Vec3> OurFights(std::uint64_t now_us) const;
+    // The enemy whose catch our Link is (he rides it; 0: none): said "held here", so the server runs it in our game.
+    void SetHolder(std::uint64_t address) { holder_ = address; }
     // Native boss sync: each copy's latest owner's boss verbs, by the
     // copy's address (coop_boss_native.h puts them into the game).
     // design-boss-copies-0152 P2: a boss's or part's verbs, variations, orders and look are the ones of the sample it is
@@ -3351,6 +3353,7 @@ private:
     std::uint64_t hatched_count_ = 0;
     std::string scene_;
     std::uint64_t scene_since_ = 0;  // server time of the scene's first walk
+    std::uint64_t holder_ = 0;  // SetHolder
     std::optional<coop::protocol::Vec3> player_;
     struct LinkHit {  // row 230 (NoteOurLinkHit)
         coop::protocol::Vec3 from{};  // the attacker's place
