@@ -250,6 +250,9 @@ std::optional<float> HeartsBottom();
 // runs and it shows (its visible bit, its alpha with its parents'). Any thread.
 std::vector<CoopNativeTags::Box> GameHudBoxes();
 
+// The player status screen's layout while that screen runs, else 0. The game's thread only.
+std::uint64_t StatusLayout();
+
 // On the game's thread with a context that may call (hos_coop_frame's): finds
 // the map panes in the screens' layouts once (and again for a new screen),
 // logging what it found.
