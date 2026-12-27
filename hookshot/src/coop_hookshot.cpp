@@ -118,6 +118,7 @@
 #include "coop_heroes_villains_game.h"
 #include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
+#include "coop_race_clock_game.h"
 #include "coop_rogue_levels.h"
 #include "coop_rogue_module.h"
 #include "coop_rogue_pick_ui.h"
@@ -3080,6 +3081,11 @@ void NativeStep(void* ctx) {
         static CoopOffFrame::Slot rogue_levels_heap_read;   // (made or unloaded: its screen heap line now, off the frame)
         rogue_levels_heap_read.Start([] { UiHeapLog(false); });
     }
+    // The race clock and its result card (coop_race_clock_game.h): Race mode's, never with a Trial run.
+    if (CoopRaceClockGame::Step(game, now, CoopRuntime::MainBuildHex(), !CoopSave::SessionLive())) {
+        static CoopOffFrame::Slot race_clock_heap_read;
+        race_clock_heap_read.Start([] { UiHeapLog(false); });
+    }
     // Dungeon report card (coop_dungeon_card_game.h): after a dungeon boss, in a session.
     if (CoopDungeonCardGame::Step(game, now, CoopRuntime::MainBuildHex(), !CoopSave::SessionLive())) {
         static CoopOffFrame::Slot card_heap_read;
@@ -3088,7 +3094,8 @@ void NativeStep(void* ctx) {
     {   // Behind an open result card nothing shows, as behind the game's Game Over (coop_card_cover.h).
         static CoopCardCover::Cover cover;
         std::vector<std::uint64_t> cards;
-        for (const std::uint64_t s : {CoopRogueLevels::ResultScreen(), CoopDungeonCardGame::OpenScreen()}) {
+        for (const std::uint64_t s : {CoopRogueLevels::ResultScreen(), CoopDungeonCardGame::OpenScreen(),
+                                      CoopRaceClockGame::OpenScreen()}) {
             if (s != 0) cards.push_back(s);
         }
         CoopCardCover::SetUp(!cards.empty());
@@ -8780,7 +8787,8 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
                 const std::uint64_t raw = b;   // (the player's own read, for the pick)
                 const std::int32_t raw_x = s[0];
                 pad = CoopDbno::OnPad(pad, CoopPauseTab::GameMenuUp(),
-                                      CoopRogueLevels::PageOpen() || CoopDungeonCardGame::PageOpen());
+                                      CoopRogueLevels::PageOpen() || CoopDungeonCardGame::PageOpen() ||
+                                          CoopRaceClockGame::PageOpen());
                 if (b != 0) CoopHookshot::g_test_st_dbno = pad.buttons | (b << 32);   // (in high, out low)
                 for (int i = 0; i < 4; ++i) {
                     s[i] = pad.stick[i];
@@ -8798,7 +8806,9 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
                 pad.buttons = CoopRogueLevels::OnPad(pad.buttons, s, SteadyMs(), raw, raw_x);   // P1: a run's pick (no run: as it came)
                 pad.buttons = CoopRoguePickUi::OnPad(pad.buttons, s, SteadyMs());
                 pad.buttons = CoopDungeonCardGame::OnPad(pad.buttons, s, SteadyMs(), CoopPauseTab::GameMenuUp());
-                const bool card_open = CoopRogueLevels::PageOpen() || CoopDungeonCardGame::PageOpen();
+                pad.buttons = CoopRaceClockGame::OnPad(pad.buttons, s, SteadyMs(), CoopPauseTab::GameMenuUp());
+                const bool card_open = CoopRogueLevels::PageOpen() || CoopDungeonCardGame::PageOpen() ||
+                                       CoopRaceClockGame::PageOpen();
                 CoopPadClaims::SetCardOpen(card_open);   // (its presses never reach the swap strip)
                 // The "Look there" ping (coop_ping_game.h): ZL and the other stick's press.
                 pad.buttons = CoopPing::OnPad(pad.buttons, CoopPauseTab::GameMenuUp() || card_open);
