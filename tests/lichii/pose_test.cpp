@@ -2169,6 +2169,73 @@ TEST_CASE("boss bones: two copies of one model each take their own owner's bones
     bb::Reset();
 }
 
+// design-sync-all2-0152 S8: the body that shows a player from now on starts in the pose of the one before.
+TEST_CASE("pose: S8: a change of body mixes the bones over kBodyBlendMs, both ways, and from what is drawn") {
+    CoopPose::ResetForTests();
+    CoopPose::SetLog({}, false);
+    CoopPose::SetWorldWrap(true);
+    FakeGuest g;
+    const std::uint64_t real = 0x7a0000000, stand_in = 0x7b0000000;
+    const std::uint64_t real_local = MakeActor(g, real, kHorseModel, kHorseBones);
+    const std::uint64_t stand_local = MakeActor(g, stand_in, kHorseModel, kHorseBones);
+    const auto y = [](std::uint64_t local) { return local + 100 * paddr::kLocalStride + 0x54; };
+    std::uint64_t now = 700'000;
+    // One frame: the poses at the first SVC, each body's own animation (0.65 the real one's), the world builds.
+    const auto frame = [&](bool stands_in) {
+        CoopPose::Receive(WholeHorse(2, 0.25f), now);  // their pose
+        std::vector<std::pair<std::uint8_t, std::uint64_t>> puppets;
+        if (stands_in) puppets.emplace_back(std::uint8_t{2}, stand_in);
+        CoopPose::OnCalcFrame(g, 0, puppets, now);
+        CoopPose::PublishPoses();
+        g.Put(y(real_local), 0.65f);
+        g.Put(y(stand_local), 0.0f);
+        CoopPose::ApplyAtWorldBuild(g, real + 0x5000);
+        CoopPose::ApplyAtWorldBuild(g, stand_in + 0x5000);
+        now += 16;
+    };
+    frame(false);
+    REQUIRE(Near(BoneY(g, real_local, 100), 0.65f));
+    const auto run = [&](std::uint64_t local, bool stands_in, int frames, float from, float to) {
+        float last = from, worst = 0.0f;
+        for (int i = 0; i < frames; ++i) {
+            frame(stands_in);
+            const float at = BoneY(g, local, 100);
+            worst = std::max(worst, std::fabs(at - last));
+            last = at;
+        }
+        CHECK(worst <= std::fabs(to - from) / 6.0f + 1e-4f);
+        return last;
+    };
+    SUBCASE("to the stand-in and back, each whole") {
+        CoopPose::BlendBody(g, 2, real, stand_in, now);
+        CHECK(Near(run(stand_local, true, 10, 0.65f, 0.25f), 0.25f, 1e-3f));
+        CoopPose::BlendBody(g, 2, stand_in, real, now);
+        CHECK(Near(run(real_local, false, 10, 0.25f, 0.65f), 0.65f, 1e-3f));
+    }
+    SUBCASE("back within 60 ms: from the mixed pose, not from a whole one") {
+        CoopPose::BlendBody(g, 2, real, stand_in, now);
+        const float part = run(stand_local, true, 4, 0.65f, 0.25f);
+        CHECK(part > 0.3f);
+        CHECK(part < 0.6f);
+        CoopPose::BlendBody(g, 2, stand_in, real, now);
+        frame(false);
+        CHECK(Near(BoneY(g, real_local, 100), part, 1e-3f));
+        CHECK(Near(run(real_local, false, 10, part, 0.65f + (0.65f - part)), 0.65f, 1e-3f));
+    }
+    SUBCASE("without it: the whole pose in one frame, as before") {
+        frame(true);
+        CHECK(Near(BoneY(g, stand_local, 100), 0.25f, 1e-3f));
+    }
+    SUBCASE("another skeleton: place only") {
+        const std::uint64_t other = 0x7c0000000;
+        MakeActor(g, other, kHorseModel, kHorseBones - 1);
+        CoopPose::BlendBody(g, 2, other, stand_in, now);
+        frame(true);
+        CHECK(Near(BoneY(g, stand_local, 100), 0.25f, 1e-3f));
+    }
+    CoopPose::ResetForTests();
+}
+
 TEST_CASE("boss bones: a game without the world wrap, and another skeleton, take none") {
     FakeGuest g;
     const std::uint64_t copy = 0x780000000;

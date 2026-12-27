@@ -1158,6 +1158,7 @@ struct PosedBone {
     float rows[9]{};
     float t[3]{};
     float s[3]{};
+    float weight = 1.0f;  // with SnapTarget::weight: S8's bones the pose does not have
     Rows Turn() const {
         Rows r{};
         std::copy_n(rows, 9, r.data());
@@ -1307,6 +1308,18 @@ struct StateData {
     std::optional<std::int64_t> offset_ms;
     std::uint64_t outbox_ms = 0;
     std::map<std::uint8_t, Evenness> evenness;  // the puppets' shown body pose
+    // S8 (BlendBody), by player: the bones of the body shown before, and the one that starts from them.
+    struct BodyBlend {
+        std::uint64_t actor = 0;
+        std::uint64_t start_ms = 0;
+        bool used = false;  // this frame
+        Pose from;
+        float Left(std::uint64_t now_ms) const {
+            const std::uint64_t gone = now_ms - std::min(now_ms, start_ms);
+            return gone >= kBodyBlendMs ? 0.0f : 1.0f - static_cast<float>(gone) / static_cast<float>(kBodyBlendMs);
+        }
+    };
+    std::map<std::uint8_t, BodyBlend> blends;
     unsigned sent = 0, received = 0, written = 0, refused = 0, kept = 0, overwritten = 0;
     unsigned late = 0;  // design-sync-smoothness-0152 P2: PLAYER_POSEs older than their skeleton's newest (not taken)
     unsigned pieces_sent_n = 0, pieces_written = 0;
@@ -1568,6 +1581,39 @@ std::vector<std::uint64_t> HeldPieces(CoopPuppet::Guest& guest, std::uint64_t ac
     return out;
 }
 
+// S8: `pose` with `left` (1 to 0) of `from` in it, where both have a part; what only `from` has goes in `rest`, for the
+// body's own animation to be mixed with. A flag says a part may be skipped: only where both say so.
+Pose MixFrom(const Pose& pose, const Pose& from, float left, Pose& rest) {
+    Pose out = pose;
+    rest.skeleton = from.skeleton;
+    std::vector<BonePose*> at(kMaxSkeletonBones, nullptr);
+    for (BonePose& b : out.bones) {
+        if (b.bone < at.size()) at[b.bone] = &b;
+    }
+    const auto mix = [left](Vec3& v, const Vec3& f) {
+        for (std::size_t i = 0; i < 3; ++i) v[i] += (f[i] - v[i]) * left;
+    };
+    for (const BonePose& f : from.bones) {
+        BonePose* b = f.bone < at.size() ? at[f.bone] : nullptr;
+        if (b == nullptr) {
+            rest.bones.push_back(f);
+            continue;
+        }
+        BonePose r;
+        r.bone = f.bone;
+        r.flags = f.flags;
+        b->flags &= f.flags;
+        if (f.rotation && b->rotation) b->rotation = Nlerp(*b->rotation, *f.rotation, left);
+        if (f.rotation && !b->rotation) r.rotation = f.rotation;
+        if (f.translation && b->translation) mix(*b->translation, *f.translation);
+        if (f.translation && !b->translation) r.translation = f.translation;
+        if (f.scale && b->scale) mix(*b->scale, *f.scale);
+        if (f.scale && !b->scale) r.scale = f.scale;
+        if (r.rotation || r.translation || r.scale) rest.bones.push_back(r);
+    }
+    return out;
+}
+
 // Calc thread, under the lock: the pose onto a puppet's skeleton.
 // `as_id` (row 316, a fairy): the id the actor's skeleton counts as, in place of its own model's.
 // anim-sync P4: with the world wrap (AtWorldBuild) and no as_id (Navi's stays direct) the pose is only prepared here,
@@ -1575,15 +1621,16 @@ std::vector<std::uint64_t> HeldPieces(CoopPuppet::Guest& guest, std::uint64_t ac
 // probe is blind to the AS (probe-anim-p4) and is not run then (PublishPoses counts built instead).
 bool WritePose(State& s, CoopPuppet::Guest& guest, std::uint64_t actor, const Pose& pose,
                std::optional<std::uint32_t> as_id = std::nullopt, std::uint8_t number = 0, bool copy = false,
-               float weight = 1.0f) {
+               float weight = 1.0f, const Pose* rest = nullptr, float rest_weight = 0.0f) {
     const auto skel = FindSkeleton(guest, actor);
     if (!skel || (as_id ? *as_id : skel->id) != pose.skeleton) return false;
     if (!as_id && g_world_wrap.load(std::memory_order_relaxed)) {
         SnapTarget t{skel->object, skel->local, actor, skel->count, number, copy, skel->model, {}, weight};
-        t.bones.reserve(pose.bones.size());
-        for (const BonePose& b : pose.bones) {
-            if (b.bone >= skel->count) continue;
+        t.bones.reserve(pose.bones.size() + (rest != nullptr ? rest->bones.size() : 0));
+        const auto put = [&](const BonePose& b, float bone_weight) {
+            if (b.bone >= skel->count) return;
             PosedBone p;
+            p.weight = bone_weight;
             p.index = b.bone;
             p.flag_bits = (std::uint32_t{b.flags} << addr::kFlagShift) & addr::kFlagMask;
             if (b.rotation) {
@@ -1600,6 +1647,10 @@ bool WritePose(State& s, CoopPuppet::Guest& guest, std::uint64_t actor, const Po
                 p.scale = true;
             }
             t.bones.push_back(p);
+        };
+        for (const BonePose& b : pose.bones) put(b, 1.0f);
+        if (rest != nullptr) {
+            for (const BonePose& b : rest->bones) put(b, rest_weight);
         }
         // (one write per skeleton a frame, the last as the direct write's last would have been)
         const auto same = std::find_if(s.staged.begin(), s.staged.end(),
@@ -1792,6 +1843,15 @@ Wrote WriteFor(State& s, CoopPuppet::Guest& guest, std::uint8_t number, std::uin
         }
     }
     if (!pose) return Wrote::none;
+    if (const auto blend = s.blends.find(number);
+        body && blend != s.blends.end() && blend->second.actor == actor && blend->second.from.skeleton == pose->skeleton) {
+        blend->second.used = true;
+        const float left = blend->second.Left(now_ms);
+        Pose rest;
+        const Pose mixed = MixFrom(*pose, blend->second.from, left, rest);
+        return WritePose(s, guest, actor, mixed, std::nullopt, number, false, 1.0f, &rest, left) ? Wrote::written
+                                                                                                : Wrote::refused;
+    }
     return WritePose(s, guest, actor, *pose, std::nullopt, number) ? Wrote::written : Wrote::refused;
 }
 
@@ -1873,6 +1933,10 @@ void OnCalcFrame(CoopPuppet::Guest& guest, std::uint64_t main_base,
     if (player == 0) {
         OurNaviCell().store(0, std::memory_order_relaxed);  // no Link (title, a load): no Navi of ours to send
     }
+    for (auto it = s.blends.begin(); it != s.blends.end();) {  // S8: over, or carried since
+        it->second.used = false;
+        it = it->second.Left(now_ms) > 0.0f && !AsShown(it->first) ? std::next(it) : s.blends.erase(it);
+    }
     for (const auto& [number, actor] : puppets) {
         if (actor == 0 || number >= s.tracks.size()) continue;
         if (AsShown(number)) continue;  // lift-anim-0131: carried: its AS command shows it, not its bones
@@ -1893,6 +1957,12 @@ void OnCalcFrame(CoopPuppet::Guest& guest, std::uint64_t main_base,
                 ++s.pieces_written;
             }
         }
+    }
+    // S8: a body that takes no pose of ours (the real Player; a stand-in none came for) goes from the noted bones to its
+    // own animation. Only at the world build: written before that, its animation would be drawn over them.
+    for (auto& [number, blend] : s.blends) {
+        if (blend.used || !g_world_wrap.load(std::memory_order_relaxed)) continue;
+        WritePose(s, guest, blend.actor, blend.from, std::nullopt, number, true, blend.Left(now_ms));
     }
     if (s.written_last.size() > kWrittenKeep) {
         s.written_last.erase(s.written_last.begin(),
@@ -2252,10 +2322,10 @@ bool ApplyAtWorldBuild(CoopPuppet::Guest& guest, std::uint64_t skeleton) {
                 const std::uint64_t at = t.local + std::uint64_t{b.index} * addr::kLocalStride;
                 LocalMtx m;
                 if (!guest.Read(at, &m, sizeof m)) continue;
-                if (t.weight < 1.0f) {
+                if (t.weight * b.weight < 1.0f) {
                     // Fading in or out (design-boss-copies-0152 P5): between its own animation and the pose. A flag says
                     // a part may be skipped: only where both say so.
-                    const float w = std::max(0.0f, t.weight);
+                    const float w = std::max(0.0f, t.weight * b.weight);
                     m.flags = (m.flags & ~addr::kFlagMask) | (m.flags & b.flag_bits);
                     if (b.rotation) {
                         const Rows r = QuatToRows(Nlerp(RowsToQuat(RowsOf(m)), RowsToQuat(b.Turn()), w));
@@ -2310,6 +2380,19 @@ bool StageBody(CoopPuppet::Guest& guest, std::uint64_t actor, const Pose& pose, 
     State& s = S();
     std::lock_guard lock(s.mutex);
     return WritePose(s, guest, actor, pose, std::nullopt, number, true, weight);
+}
+
+void BlendBody(CoopPuppet::Guest& guest, std::uint8_t number, std::uint64_t from, std::uint64_t to, std::uint64_t now_ms) {
+    auto pose = from != 0 && to != 0 ? ReadBody(guest, from) : std::nullopt;
+    State& s = S();
+    std::lock_guard lock(s.mutex);
+    s.blends.erase(number);
+    if (!pose) return;
+    StateData::BodyBlend blend;
+    blend.actor = to;
+    blend.start_ms = now_ms;
+    blend.from = std::move(*pose);
+    s.blends.emplace(number, std::move(blend));
 }
 
 std::size_t RetiredForTests() {
