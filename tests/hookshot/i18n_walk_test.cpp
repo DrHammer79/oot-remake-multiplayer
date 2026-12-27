@@ -8,7 +8,10 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <fstream>
+#include <iterator>
 #include <map>
+#include <regex>
 #include <set>
 #include <string>
 #include <vector>
@@ -17,6 +20,7 @@
 #include "coop_lobby_tab.h"
 #include "coop_pause_menu.h"
 #include "coop_pause_tab.h"
+#include "coop_test_paths.hpp"
 
 using namespace CoopPauseMenu;
 
@@ -382,5 +386,172 @@ TEST_CASE("coop i18n walk: the Lobby tab has no English left in Chinese") {
         std::string all;
         for (const auto& [shown, where] : walk.bad) all += "\n" + shown + "  <=  " + where;
         CHECK_MESSAGE(walk.bad.empty(), code << " " << walk.bad.size() << " lines:" << all);
+    }
+}
+
+// The menu's note lines: they are set by the module's glue (coop_pause.cpp, not in this program), so each is listed
+// here as it is shown, and the glue's own source is read: a new SetNote or LocalNotice text must be added.
+TEST_CASE("coop i18n walk: the menu's note lines are in Chinese") {
+    const std::vector<std::string> notes{
+        "The connection was lost and could not be made again. Co-op stopped: choose Join again to retry.",
+        "Your game could not save, so you have not joined. Choose Join again: it asks to join without saving.",
+        "The game's autosave is off, so your game was not saved. Save in System, then Join again.",
+        "The menu stayed open, so your game could not save. Join again and close the menu.",
+        "Your game could not save. Leave your enemy form, then Join again.",
+        "Saving your game, then joining. Close the menu.",
+        "Close the menu: your game saves first, then you join.",
+        "Your game saved a moment ago: you join in about 12 s, keep the menu closed.",
+        "Your game saved a moment ago: you join in a moment, keep the menu closed.",
+        "this is not a code (letters A-Z and 2-9 in groups of five; paste all of it)",
+        "a letter of the code is wrong or missing; copy and paste it again",
+        "the code does not make sense; ask for a new one",
+        "the address in the code is not an internet address",
+        "this is an answer code, not an invite code: ask your friend for the code on their Host page",
+        "the code is from a newer co-op version: close the game, start Squadala again and say yes to the update",
+        "the code is from a newer co-op version: close the game, start start-squadala.sh from a terminal and say yes to the update",
+        "Co-op stopped. Back to the title screen and your own saves.",
+        "Join cancelled.",
+        "Reading this PC's networks: press this again in a moment.",
+        "There is no invite code this time, so no answer code: friends on the same network or a VPN paste your address line instead.",
+        "The code could not be copied: no clipboard tool. Type it into your chat, or install wl-clipboard (Wayland) or xclip (X11).",
+        "Start the game from the kit to choose a model.",
+        "The model choice could not be saved (12).",
+        "Applies at the next start.",
+        "Asked the host for their save again.",
+        "Trial of Courage: close this menu to save, then the title screen.",
+        "Trial of Courage: again.",
+        "Trial of Courage: back to your story file.",
+        "Trial of Courage: saving, then the title screen.",
+        "Randomizer settings: the Mods tab (R), OoT Remake Randomizer.",
+        "Close the menu to use Unstuck",
+        "Race: close this menu, then 3, 2, 1.",
+        "Let them in or refuse them: the Lobby tab (L / R), Let in.",
+        "Who is in your game: the Lobby tab (L / R).",
+        "That room line has no password after it. Ask the host for the join password, then type the room and the password in Join a game.",
+        "Join password: 6 to 128 characters, no spaces. It was not changed.",
+        "Pick what it is about, or type at least 10 letters, first.",
+        "Sending...",
+        "Sent (report #12). Thank you!",
+        "Sent. Thank you!",
+        "No internet: kept on this PC, sent later.",
+        "Kept on this PC: sent at the next start with Squadala.",
+        "A test build: kept on this PC, not sent.",
+        "Too many reports from this PC: try again later.",
+        "Not sent. Please use collect-logs and /bugreport on Discord.",
+        "You just sent one: try again in 12 min.",
+        "3 reports this hour: try again in 12 min.",
+        "The report could not be written on this PC.",
+        "Problem report #12 sent. Thank you!",
+        "Problem report sent. Thank you!",
+        "No internet: report kept on this PC.",
+        "Problem report kept on this PC.",
+        "Test build: report kept on this PC.",
+        "Report not sent: try again later.",
+        "Report not sent: use /bugreport.",
+        "The report could not be written.",
+        "Answer code taken: connecting your friend...",
+        "No answer code found in what you copied: copy the whole code from your friend's message.",
+        "A letter of that answer code is wrong or missing: ask your friend to copy and send it again.",
+        "That is an invite code, not an answer code: copy the code your friend's game shows them.",
+        "Your friend's co-op is newer than yours: close the game, start Squadala again and say yes to the update.",
+        "Your friend's co-op is newer than yours: close the game, start start-squadala.sh from a terminal and say yes to the update.",
+        "That answer code does not make sense: ask your friend for a new one.",
+        "That answer code was made for another invite code (an old one?): send your friend your code again.",
+        "That answer code is over 10 minutes old (or a PC's clock is wrong): ask your friend to join again and send the new one.",
+        "That answer code has no internet address: on the same network or VPN, use Same network or VPN.",
+        "That answer code didn't work: ask your friend to copy it again.",
+        "Your clipboard is empty: copy your friend's answer code first, then press this again.",
+        "That is your own invite code: copy the answer code your friend sends back to you.",
+        "No game answered at a PC called forest: trying the room forest on your relay.",
+        "Your name is in use in that game: joined with (2) after it.",
+        "Co-op is on already in this game: stop it first, or start the game again.",
+        "Co-op did not start.",
+        "No PC called forest was found. To join a room by its name, set a relay first: Co-op Settings, Relay. Or type the host's IP address.",
+        "Paste or type the invite code your host sent you first.",
+        "That invite code is not right; ask the host to copy it again.",
+        "The join password after the address: no spaces, at most 128 characters.",
+        "That is not an invite code or a server address.",
+        "A settings file could not be written.",
+        "No co-op kit found with this game: only your name was saved (coop.ini).",
+        "Saved. Your new name counts now.",
+        "Saved. Co-op is on: some settings count the next time you host or join.",
+        "A settings file could not be written: the choice counts until the game closes.",
+        "No co-op kit found with this game: the choice counts until the game closes.",
+        "The server is not running yet.",
+        "Host a game first: a friend's answer code is pasted while you host.",
+        "That answer code could not be used: host again and ask your friend to join again.",
+        "The clipboard could not be read (another program had it open): press this again.",
+        "The clipboard could not be read: no clipboard tool. Press Ctrl+V here, or install wl-clipboard (Wayland) or xclip (X11), then press this again.",
+        "The clipboard could not be read: no clipboard tool. Press Ctrl+V while typing, install wl-clipboard (Wayland) or xclip (X11), or type the code.",
+        "The clipboard could not be used: write the code down instead.",
+        "No answer code yet.",
+        "No Heroes vs Villains setup yet.",
+        "Copied: ABC",
+        "Link wears it when this menu closes.",
+        "Saves can only be switched in this game's own menu.",
+        "Go back to the title screen first: the saves switch there.",
+        "Leave the multiplayer game first: the saves switch with no session.",
+        "The game has not opened its saves yet.",
+        "Multiplayer saves.",
+        "Solo saves.",
+        "New join password: players who join from now on need it.",
+        "The join password was not changed.",
+        "Not sent: co-op is not connected.",
+        "Letting Saria in.",
+        "Saria was turned away.",
+        "Sent: the chat says what changed.",
+        "Only the host can change the difficulty, while hosting.",
+        "New Game+ off.",
+        "New Game+ 2: start a new file to play it (your hearts carry over).",
+        "No game found on this network. Pick one in Browse games, or host one.",
+        "Copy your friend's code first, then choose Paste code and join.",
+        "No relay is set in coop-options.ini (relay = ...), so a room name has nowhere to be found. Ask your host for their whole room@relay line and paste it.",
+        "No last game to join again: paste your friend's code.",
+        "This game needs the host's password. Type it, then Join.",
+        "Relay: host or host:port (letters, digits, . and -; a port from 1 to 65535). It was not changed.",
+        "Your name: 1 to 16 characters. It was not changed.",
+        "IP address: enter a valid IP address or host name (with optional :port). It was not changed.",
+        "Password: no spaces, at most 128 characters. It was not changed.",
+        "Port: enter a number from 1 to 65535. It was not changed.",
+        "Not now.",
+        "Nothing to paste: copy the room name or address first. You can also type it.",
+        "Applies at your next Host: stop hosting, then start again.",
+    };
+    // names of files, tools and keys a note names
+    static const std::set<std::string> more{"coop", "ini", "options", "txt", "wl", "clipboard", "Wayland", "xclip",
+                                            "X11", "collect", "logs", "bugreport", "start", "squadala", "sh", "OoT",
+                                            "Remake", "Randomizer", "room", "relay", "port", "that"};
+    for (const char* code : {"zh-Hans", "zh-Hant"}) {
+        CoopI18n::ForceLanguage(code);
+        for (const std::string& en : notes) {
+            std::string shown = CoopI18n::Tr(en);
+            INFO(code << ": " << en << " -> " << shown);
+            CHECK(shown != en);
+            for (std::string word = Latin(shown); !word.empty(); word = Latin(shown)) {
+                if (more.count(word) == 0) {
+                    CHECK(word == "");
+                    break;
+                }
+                shown.erase(shown.find(word), word.size());
+            }
+        }
+    }
+    CoopI18n::ForceLanguage("en");
+
+    std::ifstream in(COOP_TEST_SOURCE_DIR + "/../hookshot/src/coop_pause.cpp");
+    REQUIRE(in.good());
+    const std::string src((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::regex call("(SetNote|LocalNotice)\\(([^;]*);"), literal("\"([^\"]*)\"(\\s*\"([^\"]*)\")*");
+    for (std::sregex_iterator c(src.begin(), src.end(), call), none; c != none; ++c) {
+        const std::string args = (*c)[2].str();
+        for (std::sregex_iterator l(args.begin(), args.end(), literal); l != none; ++l) {
+            // adjacent pieces are one line
+            const std::string whole = l->str();
+            const std::string text = std::regex_replace(whole.substr(1, whole.size() - 2), std::regex("\"\\s*\""), "");
+            if (text.size() < 8 || text.find(' ') == std::string::npos) continue;
+            INFO("not in the list above: " << text);
+            CHECK(std::any_of(notes.begin(), notes.end(),
+                              [&](const std::string& n) { return n.find(text) != std::string::npos; }));
+        }
     }
 }
