@@ -2640,6 +2640,14 @@ TEST_CASE("hookshot: every switch of the save folder marks the game's save list 
     const auto step = title.find("if (event == HOS_COOP_TITLE_STEP) {");
     REQUIRE(step != std::string::npos);
     CHECK(title.find("RefreshSaveList(ctx);", step) != std::string::npos);
+    // The title is gone by time and by presents: a stall (no presents) must not close co-op's page on its buttons.
+    const auto up = title.find("bool TitleUp() {");
+    REQUIRE(up != std::string::npos);
+    const std::string up_body = title.substr(up, title.find("\n}", up) - up);
+    CHECK(up_body.find("CoopFresh::Stale(") != std::string::npos);
+    CHECK(title.find("g_last_step_present = CoopFresh::Presents();", step) != std::string::npos);
+    // Left and Right on Back change no row (the selected one is not the one lit).
+    CHECK(title.find("if (focused != look.back) {\n                if ((down & kLeft) != 0)") != std::string::npos);
     // The open title is arranged again only once the game has read the list again (the done case, so only after a
     // switch of the save folder: solo with co-op idle never switches), and a failure changes nothing.
     const auto done = title.find("case R::Action::done:");
