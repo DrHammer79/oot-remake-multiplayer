@@ -52,6 +52,18 @@ public:
         }
         return false;
     }
+    // This body's own mask is kept here: it is to be read until it is given back.
+    bool KeepsBody(std::uint64_t actor, std::uint64_t body) const {
+        for (const Entry& e : entries_) {
+            if (e.actor == actor) return e.bodies.Keeps(body);
+        }
+        return false;
+    }
+    std::vector<std::uint64_t> Actors() const {
+        std::vector<std::uint64_t> out;
+        for (const Entry& e : entries_) out.push_back(e.actor);
+        return out;
+    }
 
     // Once a frame: builds the setter calls to make. An actor not seen this frame (a load, a read that failed) is left
     // as it is and gets its masks back when seen again; its address with another id is another actor: forgotten.

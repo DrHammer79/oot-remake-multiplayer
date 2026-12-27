@@ -685,6 +685,12 @@ public:
     // we set (one the game set itself in between keeps the game's). Nothing kept afterwards.
     std::vector<Set> Back(const std::vector<Body>& now);
     std::size_t Kept() const { return kept_.size(); }
+    bool Keeps(std::uint64_t body) const {
+        for (const Set& k : kept_) {
+            if (k.first == body) return true;
+        }
+        return false;
+    }
     void Reset() { kept_.clear(); }
 
 private:
@@ -982,6 +988,11 @@ public:
     // none was read or it is in the list already; `entities`: the entity bodies read.
     static std::vector<EntityOff::Body> BodiesWithControllerOf(CoopPuppet::Guest& guest, std::uint64_t actor,
                                                                 std::size_t* entities, bool* controller);
+    // carry-doors-2: an actor's sensor bodies on one of `layers` (bits: PhiveConfig LayerSensorCollection), read as above,
+    // and those `also` names on any layer (the ones whose masks are owed back: the layer may have changed since).
+    static std::vector<EntityOff::Body> SensorsOnLayers(CoopPuppet::Guest& guest, std::uint64_t actor,
+                                                        std::uint64_t layers,
+                                                        const std::function<bool(std::uint64_t)>& also = {});
     std::optional<std::int32_t> LinkState(CoopPuppet::Guest& guest) const { return StateNow(guest); }
     // design-fix-492 F1b: whether our form's main body goes on entity layer Player (addr::kFormPressesSwitches; the
     // unit test turns it on).
