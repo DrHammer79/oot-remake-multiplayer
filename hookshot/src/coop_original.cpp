@@ -10,6 +10,7 @@
 #include <sstream>
 #include <system_error>
 
+#include "coop_file_write.h"
 #include "coop_title_menu.h"
 #include "hos_coop_mods.h"
 
@@ -38,19 +39,13 @@ bool Read(const fs::path& p, std::string& out) {
     return true;
 }
 
-bool Write(const fs::path& p, const std::string& text) {
-    const fs::path tmp = p.string() + ".new";
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f || !(f << text)) return false;
-    }
-    std::error_code ec;
-    fs::rename(tmp, p, ec);
-    if (ec) {
-        fs::remove(tmp, ec);
-        return false;
-    }
-    return true;
+// Written whole (coop_file_write.h: the write and the close checked, never a cut file in its place); why: the file's name
+// and the reason.
+bool Write(const fs::path& p, const std::string& text, std::string& why) {
+    CoopFileWrite::Failure failure;
+    if (CoopFileWrite::WriteWhole(p, text, &failure)) return true;
+    why = failure.Text();
+    return false;
 }
 
 // A list OffList wrote (by its comment line, older kits' too, which had no "default off" line).
@@ -126,13 +121,13 @@ bool ApplyMods(const fs::path& mods, bool on, std::string& why) {
             // (no list: an empty file marks it, so the way back removes ours instead of keeping it; the same for a list
             // of ours whose kept file is gone, so the way back never keeps every mod off)
             if (!Read(list, before) || OursIn(before)) before.clear();
-            if (!Write(kept, before)) {
-                why = "could not keep " + Utf8(list) + " as " + kBackupFile;
+            if (!Write(kept, before, why)) {
+                why = "could not keep the mods list as " + why;
                 return false;
             }
         }
-        if (!Write(list, OffList(ModNames(mods)))) {
-            why = "could not write " + Utf8(list);
+        if (!Write(list, OffList(ModNames(mods)), why)) {
+            why = "could not write " + why;
             return false;
         }
         return true;
@@ -151,8 +146,8 @@ bool ApplyMods(const fs::path& mods, bool on, std::string& why) {
     }
     if (before.empty()) {
         fs::remove(list, ec);
-    } else if (!Write(list, before)) {
-        why = "could not write " + Utf8(list);
+    } else if (!Write(list, before, why)) {
+        why = "could not write " + why;
         return false;
     }
     fs::remove(kept, ec);
@@ -188,8 +183,8 @@ void Tab::Flip() {
     Read(options_, text);
     const bool want = !on_;
     std::string why;
-    if (!Write(options_, With(text, want))) {
-        note_ = "Could not write " + Utf8(options_) + ".";
+    if (!Write(options_, With(text, want), why)) {
+        note_ = "Could not write " + why + ".";
         return;
     }
     if (const char* profile = std::getenv("LONGSHOT_PROFILE"); profile != nullptr && *profile != '\0') {

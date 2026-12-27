@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "coop/protocol/messages/base.hpp"
+#include "coop/protocol/messages/shooter.hpp"  // the Shooter calls of a Mirror Shield
 
 namespace coop::protocol {
 
@@ -33,6 +34,16 @@ enum class SampleComponent : std::uint16_t {
   shield_state = 11,  // fix-twinrova-0140: u32, the Link's Mirror Shield state (older builds skip it as unknown)
   guard_state = 12,  // build-pvp-shield-block-p1: u8, the Link's guard (kGuardState* bits; older builds skip it as unknown)
   status = 13,  // design-enemy-status-looks P1 (protocol 27): StatusLook, the sender's shown body's bad condition
+  shield_shots = 14,  // twinrova-beam-both (PLACEHOLDER number, the maintainer may renumber): ShieldShots, what the sender's Mirror Shield shot (older builds skip it)
+  shield_shot_bodies = 15,  // twinrova-beam-both (PLACEHOLDER number): BossShooterBodies, the newest of them (older builds skip it)
+};
+
+// twinrova-beam-both: the beams the sender's Mirror Shield sent back: its Shooter's calls, laid out as a boss's
+// (OBJECT_SAMPLE component 30), then where the beam that is out points (nothing: none is out).
+struct ShieldShots {
+  BossShooterCalls calls;
+  std::optional<std::array<float, 3>> aim;  // the world, finite
+  bool operator==(const ShieldShots&) const = default;
 };
 
 // PLAYER_EQUIP component ids. 1 to 8 are the game's equipped actor names
@@ -90,6 +101,10 @@ inline constexpr std::uint8_t dead = 1u << 4;
 // tag, party HUD, Players page); never part of `away`. A 0.12.0 game or server keeps and relays the bit unread
 // (every reader masks the bits it names), so it just shows nothing there.
 inline constexpr std::uint8_t typing = 1u << 5;
+// carry-through-doors: with in_cutscene: that event is only a door or passage of the same map (its game's own door
+// event). A player carrying another is then shown carrying them through it, not held as in a cutscene. Never part of
+// `away`. An older game or server keeps and relays the bit unread: there the carried player is set down, as before.
+inline constexpr std::uint8_t passage = 1u << 6;
 // Not really here: a player who cannot fight or be fought now (PvP never hits them, and with the
 // puppets perceived no enemy picks their puppet: coop_pvp.cpp Guarded, coop_dbno_body.h UnseenWhy).
 inline constexpr std::uint8_t away = paused | loading | in_cutscene | in_menu | dead;
@@ -157,6 +172,7 @@ struct NaviSample {
   std::uint8_t flags = 0;                     // kNaviShown; other bits refused
   Vec3 offset{};
   Quat rotation{0.0f, 0.0f, 0.0f, 1.0f};
+  std::uint64_t time_us = 0;  // server time, 0: at once (base.hpp kEventTimeRangeUs)
   bool operator==(const NaviSample&) const = default;
 };
 
@@ -334,6 +350,9 @@ struct PlayerSample {
   // design-enemy-status-looks P2 (component 13, protocol 27): the sender's shown body's bad condition (its Link, or
   // its form's actor), StatusLook. Nothing: none on (or an older sender).
   std::optional<StatusLook> status;
+  // twinrova-beam-both (components 14 and 15).
+  std::optional<ShieldShots> shield_shots;
+  std::optional<BossShooterBodies> shield_shot_bodies;
   bool operator==(const PlayerSample&) const = default;
 };
 
@@ -476,6 +495,9 @@ struct PlayerEquip {
 // skeleton, every bone, and is written onto the piece of that skeleton.
 inline constexpr std::size_t kMaxPoseBones = 512;
 inline constexpr float kPoseUnit = 8192.0f;
+// OBJECT_POSE only (protocol 32): a wide bone's translation and scale are in units this many times coarser (+-64, 2 mm):
+// a big boss has bones over 4 m from their parent.
+inline constexpr float kPoseWide = 16.0f;
 // A PoseBone rotation's three 10-bit parts are each at most this; 1023 is refused.
 inline constexpr std::uint32_t kPoseRotationTop = 1022;
 constexpr bool valid_pose_rotation(std::uint32_t r) {
@@ -487,6 +509,7 @@ namespace pose_part {
 inline constexpr std::uint8_t rotation = 1u << 0;
 inline constexpr std::uint8_t translation = 1u << 1;
 inline constexpr std::uint8_t scale = 1u << 2;
+inline constexpr std::uint8_t wide = 1u << 3;  // the unit of the two above (kPoseWide); refused in a PLAYER_POSE
 }  // namespace pose_part
 
 struct PoseBone {
@@ -495,6 +518,7 @@ struct PoseBone {
   std::optional<std::uint32_t> rotation;
   std::optional<std::array<std::int16_t, 3>> translation;
   std::optional<std::array<std::int16_t, 3>> scale;
+  bool wide = false;  // OBJECT_POSE only: translation and scale in kPoseWide's units
   bool operator==(const PoseBone&) const = default;
 };
 
@@ -586,6 +610,7 @@ struct LinkSound {
   std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
   std::string name;                          // the asset's name
   std::uint8_t piece = 0;                    // 0 the Link; kLinkEffectNavi (declared below) her Navi's voice
+  std::uint64_t time_us = 0;  // server time, 0: at once (base.hpp kEventTimeRangeUs)
   bool operator==(const LinkSound&) const = default;
 };
 // LINK_EFFECT (501, row 310): an effect the game itself started on the
@@ -608,6 +633,7 @@ struct LinkEffect {
   std::uint8_t flags = 0;                    // kLinkEffectEnd
   std::string name;                          // the effect's key
   std::uint8_t piece = 0;                    // 0 the Link; 1 to kLinkEffectPieces a held slot + 1; kLinkEffectNavi
+  std::uint64_t time_us = 0;  // server time, 0: at once (base.hpp kEventTimeRangeUs)
   bool operator==(const LinkEffect&) const = default;
 };
 inline bool valid_link_sound_name(std::string_view name) {
@@ -618,6 +644,22 @@ inline bool valid_link_sound_name(std::string_view name) {
   }
   return true;
 }
+
+// ROGUE_WAVE (503, design-element-fx-0152 phase 3): the sender's element sword threw its element at the enemy it is
+// locked on (Trial of Courage). A picture only: each other game in its place flies the same band from start to end; the
+// enemy's condition goes its own way. An element this build does not know is ignored; an older game skips the type.
+inline constexpr std::uint8_t kWaveStorm = 1, kWaveFrost = 2, kWaveFlame = 3;
+inline constexpr float kMaxWavePlace = 100000.0f;  // metres from the scene's origin, each axis
+struct RogueWave {
+  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
+  std::uint8_t element = kWaveStorm;         // not 0
+  std::uint8_t serial = 0;                   // the sender's count of its waves
+  Vec3 start{};
+  Vec3 end{};
+  std::uint8_t lean = 0;  // how the band leans, as the blade did: 1 to 255 for -90 to 90 degrees; 0: not known
+  std::uint64_t time_us = 0;  // server time, 0: at once (base.hpp kEventTimeRangeUs)
+  bool operator==(const RogueWave&) const = default;
+};
 
 struct Emote {
   std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Co-op's chat log in the bottom left corner (coop_chat_log.h).
 #include "coop_chat_log.h"
+#include "coop_pane_alpha.h"
 
 #include <algorithm>
 #include <cmath>
@@ -133,7 +134,7 @@ std::vector<Row> Plan(const std::deque<Line>& lines, std::uint64_t now_ms, const
 Route RouteOf(const ui::ChatIn& line, bool talk_mode, bool log_mode) {
     Route r;
     if (line.notice) {
-        r.banner = true;
+        r.banner = !line.quiet;
     } else if (!log_mode || (line.whisper && !line.mine)) {
         (talk_mode ? r.talk : r.banner) = true;
     } else {
@@ -577,6 +578,18 @@ void Log::Hide(CoopPartyHud::Game& game, Pane& p) {
     if (game.CallFloat(game.At(hud::kPaneAlpha), p.pane, 0.0f)) p.alpha = 0.0f;
 }
 
+// The rows and marks of a screen left open over a load, bound again: Bind forgot that they show, but the game kept them
+// lit. Each is set to alpha 0.
+void Log::Darken(CoopPartyHud::Game& game) {
+    const auto dark = [&game](Pane& p) {
+        if (p.pane != 0 && game.CallFloat(game.At(hud::kPaneAlpha), p.pane, 0.0f)) p.alpha = 0.0f;
+    };
+    dark(back_);
+    dark(bg_);
+    dark(scroll_);
+    EachPane(dark);
+}
+
 void Log::SetPane(CoopPartyHud::Game& game, Pane& p, std::size_t slot, const std::string& text, std::uint32_t colour,
                   float x, float y, float alpha) {
     if (p.pane == 0) return;
@@ -589,6 +602,7 @@ void Log::SetPane(CoopPartyHud::Game& game, Pane& p, std::size_t slot, const std
     // Shown the first time with its own alpha 0 (nothing drawn before it is placed and set), lit the step after.
     const float want = p.shown ? alpha : 0.0f;
     if (p.alpha != want && game.CallFloat(game.At(hud::kPaneAlpha), p.pane, want)) p.alpha = want;
+    if (p.shown && want > 0.0f) CoopPaneAlpha::Refresh(game, game.At(0), p.pane);   // (A277)
     if (!p.shown && game.Call(game.At(hud::kPaneShow), {p.pane, 1, 0, 0, 0})) p.shown = true;
 }
 
@@ -615,6 +629,7 @@ void Log::SetPart(CoopPartyHud::Game& game, Pane& p, bool want, const std::array
     }
     const float a = p.shown ? 1.0f : 0.0f;
     if (p.alpha != a && game.CallFloat(game.At(hud::kPaneAlpha), p.pane, a)) p.alpha = a;
+    if (p.shown) CoopPaneAlpha::Refresh(game, game.At(0), p.pane);   // (A277)
     if (!p.shown && game.Call(game.At(hud::kPaneShow), {p.pane, 1, 0, 0, 0})) p.shown = true;
 }
 
@@ -631,6 +646,7 @@ void Log::SetBand(CoopPartyHud::Game& game, const std::optional<CoopPartyHud::Ba
     }
     const float a = back_.shown ? alpha : 0.0f;
     if (back_.alpha != a && game.CallFloat(game.At(hud::kPaneAlpha), back_.pane, a)) back_.alpha = a;
+    if (back_.shown && a > 0.0f) CoopPaneAlpha::Refresh(game, game.At(0), back_.pane);   // (A277: as its rows)
     if (!back_.shown && game.Call(game.At(hud::kPaneShow), {back_.pane, 1, 0, 0, 0})) back_.shown = true;
 }
 
@@ -645,17 +661,25 @@ void Log::Step(CoopPartyHud::Game& game, const std::vector<Row>& rows, const Box
                 for (auto& s : p.slots) s.Leave(steps_, 0);
             });
         }
+        left_open_ = left_open_ || open_;   // (the game keeps the screen and its panes over a load: still to be shut)
         screen_ = 0, open_ = false;
         return;
     }
+    bool darkened = false;
     if (screen != screen_ || ui::ScreenLayout(game, screen) != layout_) {
         if (!Block(game)) return;
         Bind(game, screen, log);
+        left_open_ = left_open_ || open_;
         open_ = false;
+        if (left_open_) Darken(game), darkened = true;
+        if (left_open_ && log && !std::exchange(said_left_open_, true)) {
+            log->push_back("chat log: the screen was open when a load took it: its old rows are dark now");
+        }
     }
     if (rows.empty() && typing == nullptr && !box.backing && !box.scroll) {
-        if (open_) {   // (every row at alpha 0 first; the screen closed the step after, so its last calc drew nothing)
-            bool dark = true;
+        // (every row at alpha 0 first; the screen closed the step after, so its last calc drew nothing)
+        if (open_ || left_open_) {
+            bool dark = !darkened;
             for (Pane* p : {&back_, &bg_, &scroll_}) {
                 dark = dark && (!p->shown || p->alpha == 0.0f);
                 Hide(game, *p);
@@ -665,8 +689,10 @@ void Log::Step(CoopPartyHud::Game& game, const std::vector<Row>& rows, const Box
                 Hide(game, p);
             });
             if (dark) {
-                ui::ShutScreen(game, screen);
-                open_ = false;
+                // (only one that is up or asked up: after play to the title the game has a new screen, shut)
+                const auto [state, request] = ui::ScreenLook(game, screen);
+                if (state != 0 || request >= 1) ui::ShutScreen(game, screen);
+                open_ = left_open_ = false;
             }
         }
         return;
@@ -674,7 +700,7 @@ void Log::Step(CoopPartyHud::Game& game, const std::vector<Row>& rows, const Box
     const auto [state, request] = ui::ScreenLook(game, screen);
     if (!open_) {
         if (!ui::OpenScreen(game, screen, ui::addr::kInfoOpenMode)) return;
-        open_ = true;
+        open_ = true, left_open_ = false;
         if (npos_ != 0) game.Call(game.At(hud::kPaneShow), {npos_, 0, 0, 0, 0});   // (the dialog stays hidden)
     } else if (state == 0 && request < 1) {   // (shut, not by us: design N2, the banner queue's idle close)
         if (ui::OpenScreen(game, screen, ui::addr::kInfoOpenDirect)) {

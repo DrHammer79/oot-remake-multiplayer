@@ -292,6 +292,11 @@ struct Game {
         return std::any_of(notices.begin(), notices.end(),
                            [&](const std::string& n) { return n.find(part) != std::string::npos; });
     }
+    // trial-hud-look: the timed line on the banner now (CueBanner: the countdown, a wave's start, the result).
+    static bool Cued(std::string_view part) {
+        const auto line = CoopNativeUi::CuedBanner(CoopGameClock::NowMs());
+        return line && line->find(part) != std::string::npos;
+    }
     void WriteSlotIn(const fs::path& dir, const std::string& name, std::uint32_t m) {
         stamp += std::chrono::seconds(10);
         WriteFile(dir / name / "progress.sav", SaveWith(m));
@@ -499,6 +504,8 @@ struct World {
 
     // Both files' state as at the game's start.
     void Reset() {
+        // (first: the menu's look at this world's folder runs on a worker and reads the save folder, cleared below)
+        while (!CoopRogueModule::StoryLooks().Idle()) std::this_thread::yield();
         {
             using namespace CoopSave;
             g_dir.clear(), g_planner = save::Planner{}, g_test_save_ask = false, g_save_request_due = false;
@@ -519,7 +526,6 @@ struct World {
         }
         {
             using namespace CoopRogueModule;
-            while (!StoryLooks().Idle()) std::this_thread::yield();   // (the menu's look at this world's folder)
             g_state = State{}, g_run = CoopRogue::Run{}, g_in_arena = false, g_said_state = RS::idle;
             g_busy = false, g_base = Base{}, g_run_kit = 0, g_run_kit_run = 0, g_problem_at = 0, g_done_run_id = 0, g_me_set = false, g_poll_at = 0;
             g_view_on = false, g_view.reset(), g_local_frames = 0, g_local_since = 0;
@@ -1055,6 +1061,54 @@ TEST_CASE("trial trips: solo after an earlier session, and solo after a session 
     CHECK(g.loaded_mark == 140);
 }
 
+// NEXT293: the title plays its movie again and again. Each time its menu is gone for a moment while its screen lives, and
+// the title's own Link (on Epona) reads as in the game. Counted as a file played, he made a guest ask for the host's save
+// again and put it back on its own folder, seconds after "save is in" (A303).
+TEST_CASE("save folder: the title's own Link behind its movie is no file played (A303)") {
+    World w("coop_title_movie_link");
+    Here here(w);
+    Game& g = w.game;
+    w.StartServer();
+    Peer& host = w.AddPeer("host");
+    host.save_mark = 300;
+    const auto movie = [&] {
+        CoopSave::NoteTitle(false);
+        CoopSave::NoteInGame(true);
+        w.Frame();
+        CoopSave::NoteTitle(true);
+        w.Frame();
+    };
+    g.GoTitle();
+    w.Join();
+    REQUIRE(w.Until([&] { return save::is_coop_dir(g.mounted); }));
+    const std::size_t joined = g.mounts.size();
+    movie();
+    w.Frames(10);
+    CHECK(g.mounts.size() == joined);   // (asked nothing: still on the host's save)
+    CHECK(save::is_coop_dir(g.mounted));
+    // a file really played: the title asks once, and the movie asks no more
+    g.Load();
+    w.Frames(10);
+    g.GoTitle();
+    w.Frame();
+    CHECK_FALSE(CoopSave::g_pending.empty());
+    SUBCASE("the save comes") {
+        REQUIRE(w.Until([&] { return CoopSave::g_pending.empty() && save::is_coop_dir(g.mounted); }));
+        const std::size_t back = g.mounts.size();
+        movie();
+        movie();
+        w.Frames(10);
+        CHECK(g.mounts.size() == back);
+        CHECK(save::is_coop_dir(g.mounted));
+    }
+    SUBCASE("the player's own pick waits on its question: the movie does not count as that file loaded") {
+        CoopSave::CancelPendingSwitch("a test's pick");
+        REQUIRE(CoopSave::g_suspended);
+        movie();
+        CHECK(CoopSave::g_suspended);
+    }
+}
+
 // fix-left-guest-save-words-0153: what the menu asks when co-op ends, for the "still in your friend's save" line.
 TEST_CASE("save folder: a guest left with a file loaded plays the co-op save until the title, never its own saves") {
     World w("coop_left_guest_save");
@@ -1181,6 +1235,26 @@ TEST_CASE("trial trips: the run file cannot be mounted: the story is loaded agai
     CHECK(g.loaded_mark == 150);
 }
 
+TEST_CASE("trial trips: the story slot's marker cannot be written whole: no run, the story is loaded again") {
+    World w("coop_trial_trips_marker");
+    Here here(w);
+    Game& g = w.game;
+    w.Frames(3);
+    g.mark = 150;
+    // (no new file can be made beside it, as on a full disk)
+    const fs::path marker = CoopRogue::MarkerPath(g.own);
+    fs::path part = marker;
+    part += ".new";
+    WriteFile(part / "in the way", Bytes(1, 1));
+    CoopRogueModule::MenuStart();
+    REQUIRE(w.Until([&] { return g.loads == 1; }));
+    w.Frames(10);
+    CHECK(w.Home());
+    CHECK(g.mounted == g.own);
+    CHECK(g.loaded_mark == 150);
+    CHECK_FALSE(fs::exists(marker));
+}
+
 TEST_CASE("trial trips: the title cannot be reached at the end: tried again, never left idle in the run file") {
     World w("coop_trial_trips_stuck");
     Here here(w);
@@ -1221,6 +1295,36 @@ TEST_CASE("trial trips: the title is not reached at Start: the trip stops and th
     CoopRogueModule::MenuStart();   // and a new Start goes all the way
     REQUIRE(w.Until([&] { return World::InArena(); }));
     CHECK(g.loaded_mark == 160);
+}
+
+TEST_CASE("save folder: the choice of saves is read back after a restart, and one that cannot be kept is said") {
+    World w("coop_save_set_kept");
+    Game& g = w.game;
+    CoopSave::NoteTitle(true);
+    const auto restarted = [] {   // (what the next start reads)
+        CoopSave::g_set_read = false, CoopSave::g_mp_saves = false;
+        return CoopSave::MultiplayerSaves();
+    };
+    CHECK(CoopSave::ChooseSaveSet(true).find("could not") == std::string::npos);
+    CHECK(g.mounted.filename().string().ends_with("-mp"));
+    CHECK(restarted());
+    // (no new file can be made beside it, as on a full disk: the old one stays whole, and the player is told)
+    WriteFile(g.root / "coop-saves.ini.new" / "in the way", Bytes(1, 1));
+    CHECK(CoopSave::ChooseSaveSet(false).find("could not be kept") != std::string::npos);
+    CHECK(g.mounted == g.own);
+    CHECK(restarted());
+}
+
+TEST_CASE("save folder: a slot of a write cut off by the game's end is back before the title lists the saves") {
+    World w("coop_save_cut_title");
+    Game& g = w.game;
+    const fs::path coop = save::coop_dir_of(g.own);
+    g.WriteSlotIn(coop, "slot_00.old", 300);
+    REQUIRE_FALSE(fs::exists(coop / "slot_00"));
+    CoopSave::NoteSaveDir(coop.string());
+    CoopSave::NoteTitle(true);
+    CHECK(save::newest_slot(coop) == std::optional<fs::path>(coop / "slot_00"));
+    CHECK(CoopSave::g_restage_due);   // (Longshot plays a copy made at the mount: mounted again)
 }
 
 TEST_CASE("trial trips: the multiplayer saves are not switched to under a run") {
@@ -1965,13 +2069,14 @@ TEST_CASE("design-trial-midrun-players-0152 P3: the host is gone and nobody host
     Game& g = w.game;
     w.StartServer();
     Peer& next = GuestInWaves(w);
+    const std::size_t from = g_log_lines.size();
     HostGoes(w);
     REQUIRE(w.Until([&] { return World::Run() != RS::waves; }, 20000));
     CHECK(World::Run() == RS::result);   // (not straight home)
     CHECK(World::Now() == Step::idle);
     CHECK_FALSE(g.title);
     CHECK(g.Said("the host left the game. Back to your story file in 20 seconds."));
-    CHECK(g.Said("Trial of Courage: Wave 3"));
+    CHECK(Game::Cued("Wave 3"));   // (the result, at once on the banner)
     CHECK_FALSE(g.Said("the host chooses Again or Back"));
     CHECK(CoopRogue::TripSafe());
     CHECK(CoopRogue::ReviveAll());
@@ -1989,7 +2094,7 @@ TEST_CASE("design-trial-midrun-players-0152 P3: the host is gone and nobody host
         REQUIRE(w.Until([&] { return w.Home(); }));
         CHECK(save::is_coop_dir(g.mounted));
         CHECK(CoopRogueModule::MenuState().orphan.empty());
-        CHECK(Banners(g, "Trial of Courage: Wave 3") == 1);   // (one result)
+        CHECK(CountSince(from, "result: ") == 1);   // (one result)
     }
     SUBCASE("Back: home at once") {
         CoopRogueModule::MenuLeave();

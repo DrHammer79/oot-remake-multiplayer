@@ -315,7 +315,10 @@ public:
               std::vector<coop::protocol::Message>& send, std::vector<Create>& creates,
               std::vector<Remove>& removes);
 
-    void Reset();
+    // Out of the session: everything forgotten, the server's clock too.
+    // `keep_unloaded`: the session ended but the scene did not, so its unloaded actors can still be listed again.
+    void Reset(bool keep_unloaded = false);
+    void ForgetUnloaded();
 
     // design-drop-owner-roll-0142 P1: our game's own rolls that passed the create wrap's verdict (Makers::TakeRolls),
     // before Tick: a fresh own drop of that name at that place (kRollAtM) is announced sourced.
@@ -401,6 +404,7 @@ private:
     static bool Clash(const Drop& a, const Drop& b);
     void Sort(Drop& x, std::uint64_t now_us, std::vector<Remove>& removes);
     void Personal(Drop& d, std::uint64_t now_us, std::vector<Remove>& removes);
+    void ForgetScene(bool keep_unloaded);  // another scene: its drops and waits, not the clock
     // Our own roll with no source (TakeSource none): adopted as another game's drop for the same thing, kept as our
     // player's own supply, deleted (beaten), or told unsourced.
     void Unsourced(const Seen& s, std::uint64_t now_us, std::vector<Remove>& removes);
@@ -479,6 +483,7 @@ private:
         Vec3 position{};
     };
     std::map<std::uint64_t, Unloaded> unloaded_;
+    std::string unloaded_scene_;  // the scene they are of, once the session ended there
     static constexpr std::size_t kMaxUnloaded = 1024;
     std::uint64_t counter_ = 0;
     std::uint64_t next_key_ = 1;
