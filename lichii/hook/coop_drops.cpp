@@ -129,6 +129,13 @@ void Sync::Receive(const proto::Message& message) {
 }
 
 void Sync::Reset(bool keep_unloaded) {
+    // The next session's server clock starts at 0 again (as CoopBossScenes::Director::Reset).
+    last_now_ = 0;
+    rolls_.clear();  // stamped with the old clock
+    ForgetScene(keep_unloaded);
+}
+
+void Sync::ForgetScene(bool keep_unloaded) {
     if (!keep_unloaded) {
         ForgetUnloaded();
     } else if (!scene_.empty()) {
@@ -600,7 +607,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
     now_us = std::max(now_us, last_now_);
     last_now_ = now_us;
     if (scene != scene_) {
-        Reset(scene == unloaded_scene_);  // back in a session in the scene we never left: still unloaded here
+        ForgetScene(scene == unloaded_scene_);  // back in a session in the scene we never left: still unloaded here
         scene_ = scene;
         tokens_ = kSendsPerSecond;
         tokens_at_ = now_us;
