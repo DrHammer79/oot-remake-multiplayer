@@ -2522,6 +2522,8 @@ public:
     // design-enemy-status-looks P0: whether the object at `address` is ours (true), another player's (false), or has
     // no owner / is not known (nullopt). Two map finds.
     std::optional<bool> Ours(std::uint64_t address) const;
+    // Whether the object at `address` is known and on its own, no boss's or pack's member as the server said last.
+    bool Alone(std::uint64_t address) const;
     // fix-area-ability-unshared-enemy-0152: the objects another player owns now, the ones that player's game can be asked
     // about. Neither ours nor in here: nobody's (not listed: not shared, another kind here, not walked yet; or no owner
     // known), so our own game's to act on. One handed to us, its owner news still to come, is ours already.
@@ -2648,6 +2650,7 @@ private:
     struct Owner {
         std::uint8_t player = 0;
         std::uint16_t epoch = 0;
+        std::uint32_t group = 0;  // OBJECT_OWNER's: 0 for one on its own
     };
     struct Received {
         std::uint64_t time = 0;

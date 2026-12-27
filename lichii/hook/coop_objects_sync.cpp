@@ -3210,6 +3210,13 @@ std::optional<bool> Sync::Ours(std::uint64_t address) const {
     return owner->second.player == self_;
 }
 
+bool Sync::Alone(std::uint64_t address) const {
+    const auto o = objects_.find(address);
+    if (o == objects_.end()) return false;
+    const auto owner = owners_.find(o->second.id);
+    return owner != owners_.end() && owner->second.group == 0;
+}
+
 std::set<std::uint64_t> Sync::Copies(std::uint64_t now_us) const {
     std::set<std::uint64_t> out;
     for (const auto& [address, o] : objects_) {
@@ -7562,7 +7569,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (had != owners_.end() && owner->epoch < had->second.epoch) {
                 continue;  // an older change, late
             }
-            owners_[owner->id] = {owner->owner, owner->epoch};
+            owners_[owner->id] = {owner->owner, owner->epoch, owner->group};
             if (const auto left = props_left_.find(owner->id);
                 left != props_left_.end() && owner->owner == self && find(owner->id) == nullptr) {
                 // A pot that broke here just before it was handed to us: no walk of ours will miss it any more, and the

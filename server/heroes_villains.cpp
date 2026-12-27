@@ -227,6 +227,7 @@ void HeroesVillains::become(std::uint8_t player, HvSide side, SideReason why, st
   p.reason = why;
   p.wants.reset();
   p.infected = false;
+  p.found = false;
 }
 
 void HeroesVillains::release(std::uint8_t player, PossessReason why, std::uint8_t cooldown_s, std::uint64_t now_us,
@@ -335,6 +336,7 @@ HvResult HeroesVillains::stop(std::uint64_t now_us) {
   HvResult r;
   if (!started_) return r;
   for (auto& [n, p] : players_) release(n, PossessReason::mode_off, 0, now_us, r);
+  hide_again(now_us);
   started_ = false;
   settings_.on = false;
   place_.clear();
@@ -382,7 +384,13 @@ HvResult HeroesVillains::join(std::uint8_t player, std::uint64_t now_us, const H
       p.banished = was.banished;
       p.taken_out = was.taken_out;
       out = was.out;
-      if (out && phase_ == RoundPhase::running && rules().infection) {  // as in dbno(): taken out
+      if (was.found) {  // hide and seek: found in this round (end_round makes the others Villains again)
+        p.found = true;
+        p.reason = was.reason;
+        p.villain_since = was.villain_since;
+        p.wants = was.wants;
+      }
+      if (out && phase_ == RoundPhase::running && rules().infection && !rules().seek) {  // as in dbno(): taken out
         out = false;
         p.side = HvSide::villain;
         p.reason = SideReason::infected;
@@ -495,7 +503,7 @@ HvResult HeroesVillains::leave(std::uint8_t player, std::uint64_t now_us, const 
   HvResult r;
   if (!players_.contains(player)) return r;
   release(player, PossessReason::none, 0, now_us, r);
-  if (Player& p = players_[player]; on() && !who.empty() && (p.side == HvSide::villain || limited(p))) {
+  if (Player& p = players_[player]; on() && !who.empty() && (p.side == HvSide::villain || p.found || limited(p))) {
     add_malice(p, 0, now_us);  // (settles the time so far)
     const bool untold = p.dropped_as.has_value();
     settle(p, now_us);
@@ -553,11 +561,20 @@ HvResult HeroesVillains::pick(std::uint8_t player, std::uint8_t side, std::uint6
   const HvSide want = side == kHvSideOther ? other(p.side) : static_cast<HvSide>(side);
   if (want == p.side) {
     p.wants.reset();
+    if (p.found) p.wants = HvSide::hero;  // hide and seek: stays one after the round
     answer(p.reason);
     return r;
   }
-  const auto infected = std::count_if(players_.begin(), players_.end(), [](const auto& e) { return e.second.infected; });
-  if (want == HvSide::villain && static_cast<std::size_t>(villains() - infected) >= villain_cap()) {  // (the infected take no place)
+  if (p.found) {  // hide and seek: a Villain again when the round ends, their place kept
+    p.wants.reset();
+    answer(SideReason::round_running);
+    return r;
+  }
+  // The infected take no place; the found in hide and seek keep theirs.
+  const auto places = std::count_if(players_.begin(), players_.end(), [](const auto& e) {
+    return e.second.found || (e.second.side == HvSide::villain && !e.second.infected);
+  });
+  if (want == HvSide::villain && static_cast<std::size_t>(places) >= villain_cap()) {
     answer(SideReason::villains_full);
     return r;
   }
@@ -587,6 +604,7 @@ HvResult HeroesVillains::assign(std::uint8_t player, std::uint8_t side, std::uin
   const HvSide want = side == kHvSideOther ? other(p.side) : static_cast<HvSide>(side);
   if (want == p.side) {
     p.wants.reset();
+    p.found = false;  // (hide and seek: the host's pick outlasts the round)
     return r;
   }
   if (p.side == HvSide::hero && p.dbno != DbnoState::up) {
@@ -650,7 +668,7 @@ HvResult HeroesVillains::dbno(std::uint8_t player, DbnoState state, std::uint64_
     tell_round(r, now_us);
   }
   // Infection: taken out (no respawn left; with none to start with, any downing) joins the Villains.
-  if (phase_ == RoundPhase::running && rules().infection &&
+  if (phase_ == RoundPhase::running && rules().infection && !rules().seek &&
       (p.out || (state != DbnoState::up && hv_hero_respawns(rules()) == 0))) {
     const bool asked = p.wants == HvSide::villain;  // (asked for Villain after this round: stays one)
     become(player, HvSide::villain, SideReason::infected, now_us);
@@ -760,6 +778,10 @@ bool HeroesVillains::from_owner(std::uint8_t player, const PossessState& m, std:
   p.taken.reset();
   r.out.push_back({0, out});
   if (m.status == PossessStatus::died && p.villain_left != kHvUnlimited) tell_round(r, now_us);
+  if (m.status == PossessStatus::died && rules().seek && out.killer != 0 && phase_ == RoundPhase::running) {
+    seeks(player, now_us, r);
+    return true;
+  }
   check_end(now_us, r);
   return true;
 }
@@ -814,8 +836,15 @@ void HeroesVillains::end_round(RoundWinner w, std::uint64_t now_us, HvResult& r)
     become(n, HvSide::hero, SideReason::taken, now_us);
     back = true;
   }
+  if (hide_again(now_us)) back = true;
   // Of those away: the infected, and a Villain who asked out, come back as Heroes.
   std::erase_if(gone_, [](const Gone& g) { return g.player.infected || g.player.wants == HvSide::hero; });
+  for (Gone& g : gone_) {  // hide and seek: one found who left keeps their Villain place, as those here
+    if (!g.player.found) continue;
+    g.player.found = g.player.out = false;
+    g.player.side = HvSide::villain;
+    g.player.reason = SideReason::taken;
+  }
   area_.clear();
   const bool swap = round_settings_.swap_sides && !settings_.host_sides && w != RoundWinner::none;
   // Else first: a Villain who asked out counts toward a lowered number.
@@ -848,9 +877,9 @@ void HeroesVillains::check_end(std::uint64_t now_us, HvResult& r) {
       if (p.villain_left != 0 || p.taken) villains_banished = false;
     }
   }
-  if (heroes ? heroes_lost : rules().infection && villains_any) {  // Infection: no Hero is left
+  if (heroes ? heroes_lost : rules().infection && !rules().seek && villains_any) {  // Infection: no Hero is left
     end_round(RoundWinner::villains, now_us, r);
-  } else if (rules().goal == RoundGoal::banish && villains_any && villains_banished) {
+  } else if (rules().goal == RoundGoal::banish && !rules().seek && villains_any && villains_banished) {
     end_round(RoundWinner::heroes, now_us, r);
   }
 }
@@ -904,7 +933,7 @@ bool HeroesVillains::round_from(bool host, std::uint8_t phase, std::uint64_t now
     if (!settings_.rounds) return false;
     if (phase_ == RoundPhase::running) return true;
     if (here(HvSide::villain) == 0) return false;  // none could join once it runs
-    if (settings_.infection && here(HvSide::hero) == 0) return false;  // no Hero to take out
+    if ((settings_.infection || settings_.seek) && here(HvSide::hero) == 0) return false;  // no Hero to take out or seek
     if (!place_.empty() && scene != place_) return false;  // a setup's place: its rounds are played there only
     std::size_t taken = villains();  // with those away who keep their place, the first to leave first
     std::erase_if(gone_, [&](const Gone& g) {
@@ -959,7 +988,13 @@ HvResult HeroesVillains::tick(std::uint64_t now_us) {
       if (p.side == HvSide::hero && p.dbno == DbnoState::up && !p.forfeit && !p.dropped_at) hero_up = true;
     }
     // Survive: a Hero up when the time runs out; Banish: the Villains were not all banished in time.
-    const bool heroes = rules().goal == RoundGoal::survive && hero_up;
+    bool heroes = rules().goal == RoundGoal::survive && hero_up;
+    if (rules().seek) {  // hide and seek: the Villains win with one still disguised (a spirit hides nowhere)
+      heroes = true;
+      for (const auto& [n, p] : players_) {
+        if (p.side == HvSide::villain && p.taken && !p.dropped_at) heroes = false;
+      }
+    }
     end_round(heroes ? RoundWinner::heroes : RoundWinner::villains, now_us, r);
   } else if (now_us - round_told_us_ >= kRoundTellUs) {
     tell_round(r, now_us);
@@ -994,6 +1029,50 @@ HvResult HeroesVillains::reveal(std::uint8_t player) {
   Player& p = it->second;
   p.revealed = true;
   r.out.push_back({0, PossessState{player, *p.taken, p.epoch, PossessStatus::possessed, PossessReason::none, 0, 0, true}});
+  return r;
+}
+
+bool HeroesVillains::hide_again(std::uint64_t now_us) {
+  bool any = false;
+  for (auto& [n, p] : players_) {  // hide and seek: the found hide again (one who asked for Hero stays one)
+    if (!p.found) continue;
+    if (p.wants == HvSide::hero) {
+      p.found = false;
+      continue;
+    }
+    const std::uint64_t since = p.villain_since;
+    become(n, HvSide::villain, SideReason::taken, now_us);
+    p.villain_since = since;  // (their old turn: a lowered number or Swap sides does not take them for new)
+    any = true;
+  }
+  return any;
+}
+
+void HeroesVillains::seeks(std::uint8_t player, std::uint64_t now_us, HvResult& r) {
+  Player& p = players_[player];
+  const bool asked = p.wants == HvSide::hero;  // (asked for Hero after this round: stays one)
+  become(player, HvSide::hero, SideReason::infected, now_us);  // (reason 7: with a Hero's side it says "found")
+  p.found = !asked;
+  tell_sides(r);
+  if (villains() == 0) {
+    end_round(RoundWinner::heroes, now_us, r);
+  } else {
+    tell_round(r, now_us);
+  }
+}
+
+HvResult HeroesVillains::found(std::uint8_t player, std::uint8_t by, std::uint64_t now_us) {
+  HvResult r;
+  auto it = players_.find(player);
+  if (!on() || phase_ != RoundPhase::running || !rules().seek || side(by) != HvSide::hero || it == players_.end() ||
+      it->second.side != HvSide::villain || !it->second.taken) {
+    return r;
+  }
+  release(player, PossessReason::none, 0, now_us, r);
+  if (auto finder = players_.find(by); finder != players_.end() && finder->second.banished < 255) {
+    ++finder->second.banished;  // the round score's count of Villains beaten
+  }
+  seeks(player, now_us, r);
   return r;
 }
 
