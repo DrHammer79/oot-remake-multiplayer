@@ -1147,6 +1147,16 @@ constexpr float NativeGravityScale(bool parked, bool air, bool horse_ground) {
     return horse_ground ? 1.0f : parked || air ? 0.0f : 1.0f;
 }
 
+// A289 (coop_held_bodies.h): the copies of other players in the game now, each with whether a Lifter holds it (our
+// Link's or a carrier's real Player's, by the game's own words). Written once a frame by the main director; taken once
+// (none: it did not run since). The calc thread.
+struct LiftCopy {
+    std::uint64_t actor = 0;
+    bool held = false;
+    std::uint8_t player = 0;  // whose copy (carry-doors-2)
+};
+std::vector<LiftCopy> TakeLiftCopies();
+
 class Director {
 public:
     using Log = std::function<void(const std::string&)>;
@@ -2349,6 +2359,7 @@ private:
     // frame; nothing when its BSA could not be read. Published for the lift glue (OurLinkLift).
     std::optional<CoopLiftPlayer::OurLift> OwnLift(Guest& guest);
     bool PlayerLiftHolds(Guest& guest) const;  // LiftHoldRead
+    std::vector<LiftCopy> LiftCopiesNow(Guest& guest) const;  // TakeLiftCopies
     // lift-model: true when our Link's Lifter holds this copy and the lift does not keep it (`kept`): the game's
     // own let-go is owed (LetGoCall) and the caller leaves the copy where the game has it this frame.
     bool LetGoFirst(Slot& slot, Guest& guest, bool kept, const char* what);

@@ -955,20 +955,49 @@ std::string Director::NativeOffWords(const Slot& slot, Guest& guest, std::uint32
     return out + ", the held actor " + Hex(held) + ": " + words(held, held_state, have);
 }
 
+namespace {
+// Whether `holder`'s Lifter holds the actor `what` now: the game's own words.
+bool LifterHolds(Guest& guest, std::uint64_t holder, std::uint64_t what) {
+    std::uint64_t table = 0, lifter = 0;
+    CoopLiftPlayer::GameHeld g;
+    std::uint32_t id = CoopLiftPlayer::held::kNoId;
+    return ReadValue(guest, holder + CoopBossNative::addr::kActorComponents, table) && table != 0 &&
+           ReadValue(guest, table + CoopLiftPlayer::held::kComponentLifter, lifter) && lifter != 0 &&
+           ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterState, g.state) &&
+           ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterHeldId, g.id) &&
+           ReadValue(guest, what + CoopLiftPlayer::held::kActorId, id) &&
+           CoopLiftPlayer::HeldOf(g, id) == CoopLiftPlayer::HeldBy::this_copy;
+}
+std::vector<LiftCopy> g_lift_copies;  // TakeLiftCopies (the calc thread alone)
+}  // namespace
+
+std::vector<LiftCopy> TakeLiftCopies() {
+    return std::exchange(g_lift_copies, {});
+}
+
+std::vector<LiftCopy> Director::LiftCopiesNow(Guest& guest) const {
+    std::vector<LiftCopy> out;
+    if (slots_.empty() || input_.main_base == 0) return out;
+    const std::uint64_t link = CoopPose::FindPlayer(guest, input_.main_base);
+    for (const Slot& s : slots_) {
+        if (s.phase != Phase::live || s.actor == 0) continue;
+        bool held = link != 0 && LifterHolds(guest, link, s.actor);
+        for (const Slot& h : slots_) {
+            if (held) break;
+            held = &h != &s && h.phase == Phase::live && h.actor != 0 && h.native && h.third_carried != 0 &&
+                   LifterHolds(guest, h.actor, s.actor);
+        }
+        out.push_back({s.actor, held, PlayerOf(s.number)});
+    }
+    return out;
+}
+
 bool Director::PlayerLiftHolds(Guest& guest) const {
     if (slots_.empty() || input_.main_base == 0) return false;
     const std::uint64_t link = CoopPose::FindPlayer(guest, input_.main_base);
     if (link == 0) return false;  // a load
     const auto lifter_holds = [&guest](std::uint64_t holder, std::uint64_t what) {
-        std::uint64_t table = 0, lifter = 0;
-        CoopLiftPlayer::GameHeld g;
-        std::uint32_t id = CoopLiftPlayer::held::kNoId;
-        return ReadValue(guest, holder + CoopBossNative::addr::kActorComponents, table) && table != 0 &&
-               ReadValue(guest, table + CoopLiftPlayer::held::kComponentLifter, lifter) && lifter != 0 &&
-               ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterState, g.state) &&
-               ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterHeldId, g.id) &&
-               ReadValue(guest, what + CoopLiftPlayer::held::kActorId, id) &&
-               CoopLiftPlayer::HeldOf(g, id) == CoopLiftPlayer::HeldBy::this_copy;
+        return LifterHolds(guest, holder, what);
     };
     for (const Slot& s : slots_) {
         if (s.phase != Phase::live || s.actor == 0) continue;
@@ -1007,6 +1036,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     }
     if (this == g_main_director.load(std::memory_order_relaxed)) {  // warp-held-softlock
         g_lift_hold.store(frames_ * 2 + (PlayerLiftHolds(guest) ? 1 : 0), std::memory_order_release);
+        g_lift_copies = LiftCopiesNow(guest);  // A289 (coop_held_bodies.h)
     }
     calls_ = 0;
     own_asked_ = false;
@@ -9865,6 +9895,15 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
                 why = "ocarina";
             }
             break;
+        }
+        // carry-through-doors: a player who carries our Link, or another player here, goes on carrying through a door or
+        // passage they open (status::passage). Held as in a cutscene, their real Player would be parked and let the
+        // carried one go first (third_hold::ParkOf). That stays so for any other event of theirs (a boss's intro).
+        if (show == Show::hold && r.number < 32 && (r.status & coop::protocol::status::passage) != 0 &&
+            (g_our_carrier.load(std::memory_order_relaxed) == r.number ||
+             (g_third_lifters.load(std::memory_order_relaxed) & (1u << r.number)) != 0)) {
+            show = Show::show;
+            why = "";
         }
         Target t;
         t.number = r.number;
