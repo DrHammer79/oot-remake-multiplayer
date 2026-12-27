@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -124,6 +125,8 @@ struct LinkLifeWords {
     std::uint64_t life = 0;
     std::uint64_t max = 0;
 };
+// Our Link's actor, found the same way (any thread, with or without a session).
+std::optional<std::uint64_t> FindOurLinkActor(Core::System& system, std::uint64_t main);
 std::optional<LinkLifeWords> FindOurLinkLife(Core::System& system, std::uint64_t main);
 // The address of our Link's magic record value (CoopMagicRecord::Find on the Player_Child/Player_Adult found as above).
 std::optional<std::uint64_t> FindOurLinkMagic(Core::System& system, std::uint64_t main);
@@ -154,6 +157,9 @@ void CarryPvpHit(std::uint8_t player);
 // whole copy of the record it took (Life+0x1b20.., CoopHitReplay::ReadTakenCopy), read now.
 // Returns our replay id newly taken, else 0xffffffff.
 std::uint32_t ReplayStepRan(std::uint64_t life, const CoopHitReplay::TakenCopy& taken_copy);
+// fix-boss-core-hookshot-0152: right after it, with its answer (Replayer::StepList).
+void ReplayStepList(std::uint64_t life, std::uint32_t taken, const std::function<bool(std::uint64_t, void*, std::size_t)>& read,
+                    const std::function<bool(std::uint64_t, const void*, std::size_t)>& write);
 // Any thread: our replay id the step of `life` has taken (Replayer::TakenId; 0xffffffff: none), and the replay last
 // written's own id (Replayer::ReplayedId), and the Fingerprint of its copy once taken (Replayer::Print).
 std::uint32_t ReplayTakenId(std::uint64_t life);
@@ -252,6 +258,8 @@ unsigned TakeChestsOpenedTwice();
 std::optional<bool> LastBossAlive(std::span<const std::string_view> bodies);
 // The same walk: whether our game has made the boss, a body of his standing on it (BossMade); nothing when unread.
 std::optional<bool> LastBossMade(std::span<const std::string_view> bodies);
+// The same with the body the sisters merge into: `appear` CoopBoss::AppearBodies, `bodies` ::Bodies.
+std::optional<bool> LastBossMade(std::span<const std::string_view> appear, std::span<const std::string_view> bodies);
 // The same walk: whether he is alive but off it, not deleted (BossAway); false when unread.
 bool LastBossAway(std::span<const std::string_view> bodies);
 // The same walk: whether LastBossAlive's false is a body read at life 0 (BossReadDead); false when unread.

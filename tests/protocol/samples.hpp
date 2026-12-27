@@ -88,6 +88,11 @@ inline std::vector<Message> object_messages() {
   all.push_back(HandoverState{0, kPlacedId, 9, full_object_state()});
   all.push_back(ObjectSpawn{0, kMadeId, "NormalArrow", object_spawn::projectile, full_object_state()});
   all.push_back(ObjectSample{1, kPlacedId, 65535, full_object_state()});
+  {
+    PoseBone whole{0, 0x40, 0x20080200u, {{8192, -8192, 1}}, {{8192, 8192, 8192}}};
+    PoseBone lean{236, 0, 0u, {}, {}};
+    all.push_back(ObjectPose{1, kPlacedId, 65535, {123456789012ull, 7}, 0x1234u << 9 | 237u, 237, {whole, lean}});
+  }
   ObjectSample minimal;
   minimal.id = kMadeId;
   minimal.state.time = {1, 2};
@@ -131,6 +136,8 @@ inline std::vector<Message> object_messages() {
   all.push_back(LinkEffect{2, 0, "RotationCut_ChargeFull"});
   all.push_back(LinkEffect{3, 0, "Blur_Default", 1});  // a held piece's key: slot 0's sword
   all.push_back(LinkEffect{0, kLinkEffectEnd, "DinFire"});
+  all.push_back(RogueWave{2, kWaveFrost, 7, {1.0f, 2.0f, 3.0f}, {4.0f, 5.0f, -6.0f}, 255});
+  all.push_back(RogueWave{0, 200, 0, {}, {}, 0});  // (an element of a later build)
   all.push_back(Emote{2, 5});
   all.push_back(Emote{0, 1});
   all.push_back(PlayerName{2, "Zelda"});

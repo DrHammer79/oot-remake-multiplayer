@@ -296,6 +296,12 @@ struct SessionConfig {
   // this is only the longest wait for a FLAG_LOAD that never comes (= silence_timeout_us: a guest silent that long is
   // dropped anyway). 0: off (no fence at all).
   std::uint64_t reset_fence_us = 10'000'000;
+  // design-boss-copies-0152 P5: OBJECT_POSE (channel 4) has a budget of its own, so a boss's bones never take the
+  // object samples': messages a second, and the bytes a second one owner's bones may take of this server's upload, all
+  // receivers together (the owner's game sizes its stream by them: CoopBossBones::kRelayBytes). A pose over it is left
+  // out whole.
+  std::uint32_t object_poses_per_second = 400;
+  std::uint32_t object_pose_relay_bytes_per_second = 180'000;
   // VOICE_FRAME (channel 5) has a budget of its own, so talking never takes
   // the poses' and samples' messages: 50 frames a second, bursts of twice.
   std::uint32_t voice_per_second = 60;
@@ -407,6 +413,10 @@ struct SessionConfig {
   // near-player rule or a hit) until this long after the change. A frozen owner, a group's root,
   // a fish and a boss follow their own rules. 0: off.
   std::uint64_t handover_back_us = 15'000'000;
+  // design-sync-all-0152 S5: a player who comes to an object gets its owner's newest state inside OBJECT_OWNER, a boss
+  // and its parts too (place, life and animation only). false (LICHII_COOP_ENTRY_STATE=0 in the host's environment): in
+  // an OBJECT_SAMPLE of its own after it, none for a boss, as before.
+  bool entry_state = true;
   // design-boss-softlocks-0144 4a: how long a boss row 303 gave to an unready finder stays there, its intro running
   // in that game, against the unready rule (which would hand her back to a ready game on the next tick). 0: off.
   std::uint64_t boss_finder_intro_us = 30'000'000;
@@ -932,7 +942,7 @@ struct Stats {
   std::uint64_t handover_back_held = 0;    // not handed back so soon (handover_back_us)
   std::uint64_t fish_to_lure = 0;         // a fish asked over to the nearest lure (issue 151)
   std::uint64_t spawns_replayed = 0;      // OBJECT_SPAWN sent again to a player entering
-  std::uint64_t samples_replayed = 0;     // an object's newest OBJECT_SAMPLE given to a player who came to it (P6)
+  std::uint64_t samples_replayed = 0;     // an object's newest state given to a player who came to it (P6, S5)
   std::uint64_t same_scene_reloads = 0;   // a load that ended in the scene it began in: spawns replayed (0152)
   std::uint64_t owners_refreshed = 0;     // OBJECT_OWNER repeated (owner_refresh_us)
   std::uint64_t owners_held = 0;          // objects given their first owner after owner_hold_us
@@ -965,6 +975,9 @@ struct Stats {
   // design-sync-smoothness-0152 P2: an order-free PLAYER_SAMPLE or OBJECT_SAMPLE older than its stream's newest (late):
   // a player's relayed but not taken as where it is; an object's not taken nor relayed.
   std::uint64_t late_samples = 0;
+  // design-boss-copies-0152 P5: OBJECT_POSEs passed on, and those left out over object_pose_relay_bytes_per_second.
+  std::uint64_t object_poses_relayed = 0;
+  std::uint64_t object_poses_capped = 0;
   // fix-scene-relay-order-0143: a DUNGEON_EVENT, SWITCH_STATE, PLATFORM_CLOCK or PLATFORM_COUNTER naming a scene its
   // sender had left when it came (late), so dropped; and one sent again to a player who came into its scene within
   // scene_relay_late_us of it.
@@ -1195,6 +1208,9 @@ class Session {
     double object_budget = 0;  // row 405: channel 4's own (object_samples_per_second)
     double voice_budget = 0;
     double cosmetic_budget = 0;  // LINK_SOUND, LINK_EFFECT, EMOTE (cosmetic_per_second)
+    double object_pose_budget = 0;        // OBJECT_POSE messages (object_poses_per_second)
+    double object_pose_relay_budget = 0;  // the bytes its OBJECT_POSEs may still take of our upload
+    std::uint64_t object_pose_relay_us = 0;
     // Proximity voice: the speakers this player hears now, by number, and
     // when each one's last frame was passed on (voice_max_speakers).
     std::map<std::uint8_t, std::uint64_t> voices_heard;
@@ -1553,6 +1569,9 @@ class Session {
     // design-sync-smoothness-0152 P2: the newest OBJECT_SAMPLE taken, its epoch and stamp (protocol::late_stamp).
     std::uint16_t sample_epoch = 0;
     std::uint64_t sample_us = 0;
+    // The same for its newest OBJECT_POSE.
+    std::uint16_t pose_epoch = 0;
+    std::uint64_t pose_us = 0;
     std::uint64_t orphan_since = 0;  // a made enemy its owner stopped listing
     std::uint64_t first_at = 0;      // when it was first listed or spawned (part_fresh_us)
     // Row 149 (boss_stall_us): the owner's move in its samples (animation,
@@ -1900,7 +1919,13 @@ class Session {
                  std::uint64_t now_us);
   // Sends a player who entered a scene the OBJECT_SPAWNs still alive in it.
   void replay_spawns(ConnectionId id, const Connection& c);
-  // Sends a player whose game just listed `oid` its owner's newest sample (design-sync-smoothness-0152 P6).
+  // The state of `o` for a player whose game just listed it (design-sync-all-0152 S5): its owner's newest sample of this
+  // ownership, without what was said once; of a boss or its part only where it is, its life and its animation. None: not
+  // sampled yet, dying, or that player had kSampleReplaysMax of them in this window.
+  std::optional<protocol::ObjectState> entry_state(Connection& c, const Object& o, std::uint64_t now_us);
+  // It is a boss or a battle manager, or a part of one.
+  bool boss_or_part(const Object& o) const;
+  // That state in an OBJECT_SAMPLE of its own (design-sync-smoothness-0152 P6; only with SessionConfig::entry_state off).
   void replay_sample(ConnectionId id, Connection& c, const protocol::ObjectId& oid, const Object& o,
                      std::uint64_t now_us);
   // The player no longer has the object loaded (unload, scene change, leave):
@@ -2092,7 +2117,10 @@ class Session {
                      std::uint8_t channel, const protocol::Message& m);
   std::optional<ConnectionId> connection_of(std::uint8_t number) const;
   // cosmetic: LINK_SOUND, LINK_EFFECT, EMOTE (cosmetic_per_second's budget).
-  bool within_rate(Connection& c, std::uint8_t channel, std::size_t bytes, std::uint64_t now_us, bool cosmetic = false);
+  bool within_rate(Connection& c, std::uint8_t channel, std::size_t bytes, std::uint64_t now_us, bool cosmetic = false,
+                   bool object_pose = false);
+  void on_object_pose(ConnectionId id, Connection& c, std::uint8_t channel, protocol::ObjectPose& pose,
+                      std::uint64_t now_us);
   void count_rate_limited(const Connection& c, const protocol::Message& message);  // row 405: stats_.rate_limited(_by)
   // why: more for the server's log (which version is older), or empty.
   void refuse(ConnectionId id, Connection& c, protocol::RefuseReason reason,
@@ -2309,7 +2337,7 @@ class Session {
   // fight closes kLedgerAfterEndUs after the first outro_end (at most kLedgerOutroMaxUs after the death) with one
   // "boss end:" line and a "missing" line per player that lacks one, when 2+ players were in it. Intro and beaten are
   // judged only where a BOSS_ROOM of it came (Ganondorf and Ganon have no room: their death alone). A player who
-  // leaves is dropped from it. Closed bosses take nothing more until the host loads a save or the session empties.
+  // leaves is dropped from it (ledger_left: with its "missing" line when the fight was only kept open for its scene). Closed bosses take nothing more until the host loads a save or the session empties.
   // bsc-scenes-fix-close-0144: in a fight with a room, a player is judged only when in the fight at its death: its
   // last BOSS_ROOM before the death was not "left" (it walked out, died out of it, or never came past the dungeon's
   // other rooms), or its game ran the death (outro). The others are counted "away" on the end line, no missing line
@@ -2318,20 +2346,32 @@ class Session {
     struct Mark {
       bool intro = false, outro = false, beaten = false;
       bool room = false;  // a BOSS_ROOM of it came from this player
-      bool away = false;  // its last BOSS_ROOM before the death was "left"
+      bool away = false;  // its last BOSS_ROOM before the death was "left", or its first came after the death
+      std::uint64_t scene_us = 0;  // its longest in_cutscene since the death (a talk or an item get sets it too)
     };
     std::string scene;          // BOSS_ROOM's dungeon, else BOSS_SCENE's scene
     bool room = false;          // a BOSS_ROOM of it came
     std::uint64_t close_at = 0;  // 0: no proven death yet
+    std::uint64_t death_at = 0;  // the first outro_start (or outro_end) heard
+    std::uint64_t wait_until = 0;  // not closed before this either: a player's scene still runs
     std::map<std::uint8_t, Mark> players;  // by player number
   };
   static constexpr std::uint64_t kLedgerAfterEndUs = 30'000'000;
   static constexpr std::uint64_t kLedgerOutroMaxUs = 120'000'000;
+  // fix-deku-tree-missing-outro-0152: a player's game says its end when its own death scene is over, so the fight is
+  // not closed while a player with something missing is still in a cutscene (PLAYER_STATUS), nor in the settle time
+  // after it (its messages are on their way; kGoneSettleUs of the hook is 2 s), at most kLedgerSceneMaxUs.
+  static constexpr std::uint64_t kLedgerSettleUs = 5'000'000;
+  static constexpr std::uint64_t kLedgerSceneMaxUs = 300'000'000;
   static constexpr std::size_t kMaxLedgers = 16;
   static constexpr std::uint8_t kLedgerRooms = 8;  // BOSS_ROOM rooms that are BOSS_SCENE's boss index
   void ledger_take(const Connection& c, const protocol::Message& message, std::uint64_t now_us);
   void ledger_close(std::uint64_t now_us);
   void ledger_forget();
+  void ledger_left(const Connection& c, std::uint64_t now_us);
+  static bool ledger_in_fight(const BossLedger& l, const BossLedger::Mark& m);
+  void ledger_missing(std::uint8_t boss, const BossLedger& l, std::uint8_t number, const BossLedger::Mark& m,
+                      std::uint8_t says, bool left);
   std::map<std::uint8_t, BossLedger> boss_ledger_;
   std::set<std::uint8_t> boss_ledger_closed_;
   // Difficulty (protocol/difficulty.hpp): the lobby's (SessionConfig::difficulty, automatic by default) until the

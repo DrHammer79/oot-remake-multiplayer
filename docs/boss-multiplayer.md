@@ -98,11 +98,20 @@ except the split shots below.
   fight after its start (joined or reconnected mid-fight). A mini-boss's line has no intro/outro/beaten fields (no
   events of its own). The host's log has `boss end: <dungeon> (boss N): players N intro N outro N beaten N`, with
   ` away N` for players out of the room at the death (walked out, died out of it, passed through): they are never
-  "missing". A `missing ... from player N` line names a player who was in the fight and did not get that scene.
+  "missing". A `missing ... from player N` line names a player who was in the fight and whose game did not say that
+  scene. The line waits while such a player is still in a cutscene (one player skips the death scene, another watches
+  all of it, about 47 s for Queen Gohma), at most 5 minutes after the death. A missing outro says what that game did
+  show: `(no cutscene there since the death)` = that player probably got no ending; `(in a cutscene or a talk for N s
+  after the death, no end said)` = any event that holds Link counts (a talk, an item get, the warp), so a short N proves
+  no death scene, while a long one (about 47 s) is most likely the scene with only its message missing; `(still in a
+  cutscene, N s)` = it hangs or is very long. `, dead` and `, loading` are added when that player was so at that
+  moment. `, who left now` = that player left while the fight was kept open for its scene.
 - **0.15.0 removes three false alarms** of the 0.14.1/0.14.2 reports (892, 896, 898, 959, 973, 999): a game that heard
   another game's defeat first never said its own fight was over ("missing beaten"); a player who had left the room was
   judged ("missing intro, outro, beaten"); a boss let go as its death began was logged "end left". No intro or death
   event name was proven missing, so the scene table (coop_boss_scenes.cpp) is unchanged.
+- **Up to 0.15.1 a `missing outro` line (also with `beaten`) is no proof of a lost ending**: the fight was closed 30 s
+  after the first player's end, before the end of a player who watched the whole scene could come.
 
 ## Tools we have or can build
 
@@ -128,6 +137,20 @@ except the split shots below.
   surface. Test: `tests/lichii/brain_state_test.cpp`, "fix-gohma-walls-0144". fix-boss-copy-body-0151: every boss and
   part copy follows the same way (not Dark Link's mirror): with one owner per fight a non-leader's boss is never made
   ours, so its body kept its appear state (King Dodongo inside the floor, a Twinrova sister and Phantom Ganon unseen).
+- **Her wait's invincibility (boss-prebattle-0153):** while she waits, her brain holds her invincible by the name
+  `PreBattle` (`OneShotLifeSetInvincible`, main+0x8d7520: the list at Life + 0x1c60) and she cannot be locked on
+  (`OneShotAttentionSenderChangeValid` false). Only the start step of her brain ends both, when that game's own AI finds
+  a target. A copy goes into the fight by its owner's brain verb, so its game never ran the step; made her owner, it
+  kept the name through the fight (seen in logs: one name to the end), and the game's damage step refuses every hit
+  while a name is there. Now a game made her owner in the fight (brain verb 12 or 15) makes the step's two calls that are
+  missing, once each: main+0x8d75e0 takes the name out, main+0x6b9890 puts the lock-on back. Not while she waits, not
+  while her event runs here, not on a copy (its owner judges the hits). main+0x8d75e0 empties the whole list when the
+  name is in it, so it waits while another name is there too. The step's perception reset is not made (its effect was
+  not looked at). Log: `made ours in her fight: her start step never ran here: 'PreBattle' invincibility taken out`.
+  Solo: nothing runs. The other bosses (AI files read): the names held between two steps (Bongo Bongo `Interrupt`,
+  Morpha `Ride`, the Flare Dancer's) are set and taken out in action or utility steps, not in a brain step that waits for a target.
+  When our own session ends while she is a copy here nobody is made her owner, so `Table::EndSession` keeps her for the same two calls (`KeepAlone` forgets her when her body goes or a load starts; it does not run in the frames right after a leave, so `Step` also checks her name before each call). A new session that lists her as ours before the calls are done takes them over.
+  Test: `tests/lichii/brain_state_test.cpp`, "boss-prebattle-0153".
 - **Her look-up start in every game (fix-gohma-start-0144):** her fight starts when a Link looks up at her on the ceiling, from anywhere in the room. Her brain perceives only the Link of the game it runs in, and a copy's own asks are skipped at the wrap, so before this only her owner's look started it (row 303 claimed her only for a Link right under her, 4 m across). Now a boss copy's own AI asking another brain verb than the owner's, or starting another move, is told (`Table::TakeOwnFinds`), and while the owner's copy still waits on the ceiling (`WaitsOnCeilingForLink`) the Sync flags her targeting for 3 s (`Sync::NoteOwnFind`, `kCeilingFindKeepUs`). The server's row-303 rule gives her to that player (`chased_by`, never an unready game), whose game plays her find and intro; every other game's copy follows its verbs. Log: `bosses: Enemy_DungeonBoss_Gohma: our game's own AI found our Link while its owner's waits on the ceiling: claimed for our game, its fight starts here (fix-gohma-start-0144)`.
 - **Her drop is owed to the fight (fix-gohma-no-drop-0152, replaces the one-starter claim):** `Dm_Deku_BossIn` is not the door's cutscene but her drop from the ceiling (`C01`..`C03`), the flow her Appear (`InsideTheDekuTree_BossAppear`) asks; the door's cutscene is the room's `InsideTheDekuTree_BossArea_ShutIn`. A game that joins another's start in her own room is never asked that flow by name, whoever owns her (`Director::Join`; fix-gohma-second-in-0152): its own door event plays it as its own part, and she stays in her wait with her owner. Asked by name on a copy, it waited behind that door event and ran a second time after it. Played on her own body, the flow ran the drop as a plain flow, asked by no boss and told to no copy (gohma-1d8-run2). Before her fight she moves only to a game whose Link she found (row 303; a copy whose own Appear is held keeps that find alive, `Book::TakeHeldAppears`); the starter no longer claims her (`Sync::SetStarter` is fed nothing). The Appear itself is owed: when she is ours, seen in her wait in this visit and out of it now, unhurt, and no Appear was taken in this fight, our game asks it through her own performer (`Director::AppearOwedOurs`, log `boss ask: ... (ours): out of her wait`), as after a hand-over in the middle of a find (gohma-1d8-run5); the ask gate marks it and each copy follows while she is unhurt, whatever animation it shows (`Director::AppearOwed`). "The fight has begun" is her Appear taken here, or lost life, never an animation (`CoopBoss::Readiness`). No game skips its door event at the starter's end (`Director::Skip`): skipped, it never set its flag, the room asked it again, and the copy was left in `Walk_Start` (gohma-4313-run3). After any event of ours, what a boss copy does is no find and no claim until it is back in its owner's wait, at most 10 s (`Sync::kEventLeftoverUs`). Whether her drop was played is read from her owner's animation in every game (`Director::NoteOwnerShows`): a player who came back in the middle of her fight and becomes her owner does not ask it again. A copy's Appear that passed with no owner's ask counts as the ask once she is made ours within 10 s (`Book::Publish`).
 - **No split shot (from the game's files):** Queen Gohma has no spit or other shot. Her pack's `ActorHolderParam` holds one made actor, `Enemy_DungeonBoss_Gohma_Egg` (her eggs, made by `DungeonBossGohma.action.spawn` through `OneShotActorHolderTryRequestCreateActor`, from the boss owner only, #178), and no `*_Bullet_*` actor of the game is hers. Her attacks are the claw (`action.basicattack`) and the jump off the ceiling, both on her own body.
@@ -153,8 +176,10 @@ except the split shots below.
   two Links): every copy's Shooter makes the owner's shot (one native ball per screen from the same call); a
   return goes to the owner, whose Ganon answers it (volley, knockdown), and comes back to every game as a reflect.
   Every ball goes to a random player in the room who is not down, the one who sent it back too (P-C).
-  - **A return by a player who does not own him** (fix-phantom-ganon-rally-0152): his owner's ball is over by the time
-    that return arrives, so it cannot be sent back there. The returned ball hits his copy in that player's game; that
+  - **A return by a player who does not own him** (fix-phantom-ganon-rally-0152): his owner's ball waits at that
+    player's figure for the return or the word that it ended there (fix-rally-ball-waits-for-player-0152; objects.md,
+    "Boss rally balls"), then flies back to him and his own AI parries or falls. Without the wait it was over by the time
+    that return arrived; for a word that still comes too late the rest of this point holds. The returned ball hits his copy in that player's game; that
     hit counts as theirs (`CoopBossRally::OurReturns`; the game names the ball or its maker as the attacker) and goes to
     his owner as a stun with its hit record. The owner's game plays that hit; if he does not fall in 0.6 s, his own
     knock-down move is asked of him (`CoopBossNative::Table::KnockDown`, verb 139), only when that player's return came in
