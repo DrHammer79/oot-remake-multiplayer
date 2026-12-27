@@ -1,7 +1,7 @@
 // Squadala co-op: row 342 P-ANCHOR (reports/forms-design-342.md section 3): our real Link while the player is in an
 // enemy form. He stays in the world (hearts, items, the save, "the player" for scenes, the camera and Navi) but:
 // - hidden (his model bits, ef::BodyHide, and his gear pieces, CoopCharColours::HideGear),
-// - taking no hit on his sensor bodies (the game's no-hit state, ef::NoHit),
+// - taking no hit on his sensor bodies (the game's no-hit state, ef::NoHit), the area sensor apart (IsAreaSensor),
 // - his BODY no longer touching the form: the Character entity layer (the layer every enemy body is on) cleared from
 //   each ENTITY body's layer mask by the game's own layer-mask setter, kept masks given back on leave (EntityOff);
 //   every other layer is kept (ground, floor switches' player check), and his SENSOR bodies are kept, so loading
@@ -736,9 +736,15 @@ inline constexpr std::uint64_t kSensorAttackBits =
 inline constexpr std::uint64_t kSensorObjectBit = 1ull << 0;  // LayerSensorCollection [0] Object (log only)
 // BUILD GUESS (design N5, logged by "anchor: Link's Tgt sensor ..."): his Player_Tgt_Body is the sensor on layer Player
 // whose mask holds an attack layer; Player_ForArea (also layer Player) has only HitToArea = Area, Dust, LocationArea
-// (F2), so it never matches and stays no-hit.
+// (F2), so it never matches (IsAreaSensor below is its rule).
 inline bool IsTgtSensor(std::optional<std::uint32_t> layer, std::uint64_t mask) {
     return layer && *layer == addr::kLayerPlayer && (mask & kSensorAttackBits) != 0;
+}
+// fix-form-exit (NEXT2-390): the area sensor, Player_ForArea: on layer Player like the hurt sensors, but with no attack
+// layer in its mask, so the no-hit protected him from nothing there and hid him from every exit, cave and area zone (a
+// form stopped at an exit). Under a live form it keeps its hit. An unread or empty mask: not one (stays no-hit).
+inline bool IsAreaSensor(std::optional<std::uint32_t> layer, std::uint64_t mask) {
+    return layer && *layer == addr::kLayerPlayer && mask != 0 && (mask & kSensorAttackBits) == 0;
 }
 class TgtOpen {
 public:
@@ -1015,6 +1021,8 @@ private:
     std::optional<float> aim_set_;                  // SetAim (fix-form-attack-direction-0141), this Begin's only
     // design-forms-known-issues-0141 phase 1 (the ZL hold)
     bool zl_set_ = false;                                // SetZl, this Begin's only
+    bool zl_now_ = false;                                // this Begin's ZL (Hide: Link may stand out)
+    bool area_said_ = false;                             // fix-form-exit: the switch-on line, once a spell
     std::optional<std::array<float, 3>> target_set_, target_at_;  // SetLockTarget, and this frame's
     LockReach reach_;                                    // SetLockR
     struct Hold {

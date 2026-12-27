@@ -148,7 +148,7 @@ them on needs no new pack. Solo and in a session alike (nothing needs Host or Jo
 
 - His body is hidden (the bit the game's own AI setter ExecuteModelSetVisible changes, actor+0x4ac 0x800000
   (main+0x2737e50), with his shown bit; his gear pieces as Equipment Hidden does), and on leave only the bits we
-  cleared are set again. His bodies take no hit (the game's own no-hit state, as its invincibility after a hit sets
+  cleared are set again. His bodies take no hit, the area sensor apart (below) (the game's own no-hit state, as its invincibility after a hit sets
   it, main+0x158d40), so hits land on the form. His bodies are off the form's collision layers and he is in the Free
   move state, so he and the form do not push each other. The form presses floor switches as Link does.
 - He is put on the form's whole transform each frame, so the camera, loading zones and his do action follow the form.
@@ -161,9 +161,11 @@ them on needs no new pack. Solo and in a session alike (nothing needs Host or Jo
   got ZL, Link's target list then, what the game locked (cursor, Navi, whose body) and the nearest enemy.
   An enemy closer than that distance in front of the form would be behind him, so on the press (until the game gets
   ZL) the nearest enemy ahead inside it is offered as a player is: he stands half-way to it (newer than 0.14.2; the
-  line says `enemy <name> ... Link half-way to it`). Doors, loading zones and areas see Link by his Player-layer sensor,
-  which takes no hit the whole time he is hidden, also while he stands out; the line's `area sensors no-hit <set>/<all>`
-  checks it on the frames he stood out.
+  line says `enemy <name> ... Link half-way to it`). Exits, caves, loading zones and areas see Link by his area sensor
+  (`Player_ForArea`, layer Player, no attack layer in its mask): under a live form it keeps its hit (before this, a form
+  stopped at an exit). While ZL holds him out it takes no hit, so an exit ahead of the form does not take him: walking
+  into an exit with ZL held waits for ZL up. A Heroes vs Villains possession or spirit keeps it no-hit, as before. The
+  line's `area sensors no-hit <set>/<all>` counts the sensors left no-hit on the frames he stood out.
   A swap with ZL held keeps a lock the game already holds (newer than 0.15.0 rc 3): turning from Link into a form, or
   from one form into another, while ZL stays down and something is locked no longer lets go of ZL for the lead-in, so
   the lock, Navi's mark and the camera stay on that target (`swap with ZL held: the game's lock-on kept` in the log).
