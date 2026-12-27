@@ -130,6 +130,7 @@ private:
     std::atomic<bool> can_show_{false};
     std::uint64_t name_ = 0, left_ = 0, right_ = 0;
     bool open_ = false;           // ours is open (we opened it and have not closed it)
+    bool left_open_ = false;      // it was open when a load took it: shut after the load if the strip is gone
     std::optional<Shown> shown_;  // what it shows
     std::size_t next_text_ = 0;
     std::uint64_t present_screen_ = 0, present_gen_ = 0, present_at_ms_ = 0;

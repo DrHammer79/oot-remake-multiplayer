@@ -29,6 +29,10 @@ using namespace coop::protocol;
 
 namespace {
 
+// Ganon, the last boss: his row in the games' boss table (lichii/hook/coop_boss_beaten.cpp) and his scene.
+constexpr std::uint8_t kLastBoss = 9;
+constexpr std::string_view kLastBossScene = "FinalBattleField";
+
 // design-perma-ban-0144: a Steam account as the ban list keeps it (hashed with the host's key: the list gives none away).
 std::string steam_hash(const HostIdentity& ids, std::uint64_t member) {
   std::uint8_t b[8];
@@ -1304,7 +1308,11 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
   }
   if (const auto* round = std::get_if<RoundState>(&message)) {
     HvResult r;
-    if (!hv_.round_from(host_ && *host_ == id, static_cast<std::uint8_t>(round->phase), now_us, r, c.scene)) ++stats_.hv_dropped;
+    const bool host = host_ && *host_ == id;
+    const bool beaten = round->phase == RoundPhase::ended && round->winner == RoundWinner::heroes;
+    const bool taken = beaten ? hv_.beaten(host, c.number, now_us, r)
+                              : hv_.round_from(host, static_cast<std::uint8_t>(round->phase), now_us, r, c.scene);
+    if (!taken) ++stats_.hv_dropped;
     hv_send(r);
     return;
   }
@@ -1712,6 +1720,13 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     } else if (boss_beaten_.size() < 64 && boss_beaten_.emplace(std::pair{death->boss, death->scene}, kept).second) {
       log("boss " + std::to_string(death->boss) + " died in " + death->scene + " (player " + std::to_string(c.number) +
           "'s game took its death): kept for players who join");
+    }
+    // Heroes vs Villains, Open world: the last boss's death is the Heroes' win, whichever game took it (the host's may
+    // be far from the fight, and a guest's hears of it by no flag of its own). Taken as the host's word: the game of a
+    // Villain in the fight may be the one that took the death. Once a match (beaten).
+    if (death->scene == c.scene && death->boss == kLastBoss && death->scene == kLastBossScene) {
+      HvResult r;
+      if (hv_.beaten(true, c.number, now_us, r)) hv_send(r);
     }
   }
   ledger_take(c, message, now_us);  // bsc-scenes-ledger
@@ -2406,6 +2421,7 @@ void Session::on_pvp_hit(ConnectionId id, Connection& c, Message& message, std::
   send(*target, kChannelOwnership, message);
   ++stats_.pvp_hits_relayed;
   ++stats_.relayed;
+  hv_send(hv_.found(victim, c.number, now_us));  // hide and seek (after the hit is on its way)
 }
 
 // Native puppets phase 3: a lift goes to the one player it names, and only
@@ -2591,10 +2607,13 @@ void Session::on_pvp_result(ConnectionId id, Connection& c, Message& message,
     return;
   }
   pending.erase(match);
-  if (m.outcome == PvpOutcome::taken || m.outcome == PvpOutcome::guard_broken) hv_.hurt(m.attacker, c.number, now_us);
+  const bool landed = m.outcome == PvpOutcome::taken || m.outcome == PvpOutcome::guard_broken;
+  if (landed) hv_.hurt(m.attacker, c.number, now_us);
+  const std::uint8_t attacker = m.attacker;
   send_to_place(c.scene, id, kChannelOwnership, message);  // the attacker may be in the other era's scene
   ++stats_.pvp_results_relayed;
   ++stats_.relayed;
+  if (landed) hv_send(hv_.found(c.number, attacker, now_us));  // hide and seek: the hider was struck
 }
 
 // The host changes down but not out for everyone, as PVP_MODE.
@@ -4603,6 +4622,11 @@ std::optional<ConnectionId> Session::grab_owner(const Object& o, ConnectionId ow
   return std::nullopt;
 }
 
+// boss-group-hits: the part waits for more players to hit it, and says so in its owner's samples.
+bool Session::group_wait(const Object& o) const {
+  return config_.boss_turn_us != 0 && o.last_state && o.last_state->boss_group && o.last_state->boss_group->turns();
+}
+
 boss_parts::Pick Session::part_owner(const Object& o, ConnectionId owner, std::uint64_t now_us) const {
   if (!o.root) return {};
   const auto r = objects_.find(*o.root);
@@ -4628,6 +4652,7 @@ boss_parts::Pick Session::part_owner(const Object& o, ConnectionId owner, std::u
   v.join = root.parts_join;  // 6a
   v.hold = root.join_hold;
   v.one_owner = config_.boss_one_owner;  // design-boss-owner-model-0144 P1a: first pick and owner unfit only
+  v.group_wait = group_wait(o);
   for (ConnectionId id : o.present) {
     const auto it = connections_.find(id);
     if (it == connections_.end()) continue;
@@ -4635,6 +4660,7 @@ boss_parts::Pick Session::part_owner(const Object& o, ConnectionId owner, std::u
     boss_parts::PartPlayer p;
     p.id = id;
     p.number = c.number;
+    p.counted = v.group_wait && c.number >= 1 && (o.last_state->boss_group->done >> (c.number - 1) & 1u) != 0;
     p.fit = !unfit_owner(c, now_us) && !unfit_fight_owner(c, now_us) && has_loaded(id, o) && !root.unready.contains(id);
     p.busy = busy(c);
     p.takes_turns = o.takes_turns.contains(id);
@@ -5830,7 +5856,7 @@ void Session::run_ownership(std::uint64_t now_us) {
         if (!busy_part) r->second.join_hold = false;
       }
       // design-boss-owner-model-0144 P4 (boss_parts_follow_root): the root's owner runs it, as a plain part.
-      if (config_.boss_parts_follow_root) {
+      if (config_.boss_parts_follow_root && !group_wait(o)) {
         if (auto r = objects_.find(*o.root); r != objects_.end() && r->second.owner && has_loaded(*r->second.owner, o)) {
           const ConnectionId root_owner = *r->second.owner;
           if (root_owner != owner && !r->second.ask &&
@@ -8284,6 +8310,7 @@ bool Session::place_only(const Message& m) {
          std::holds_alternative<EnemySound>(m) || std::holds_alternative<RogueWave>(m) ||
          std::holds_alternative<NaviSample>(m) ||
          std::holds_alternative<NaviState>(m) ||
+         std::holds_alternative<BossRing>(m) ||    // (a boss fight's fire or ice ring)
          std::holds_alternative<MirrorBody>(m);  // (design-boss-darklink-morpha-0144 B2: a Dark Link body)
 }
 

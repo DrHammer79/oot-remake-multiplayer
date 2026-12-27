@@ -68,6 +68,7 @@
 #include "coop_pose.h"  // anim-sync P4: our form as a pose source (SetSources)
 #include "coop_puppet.h"
 #include "coop_ride.h"
+#include "coop_form_freeze.h"  // Heroes vs Villains: a form frozen by an ice arrow gets no input
 #include "coop_pvp_stun_game.h"  // design-pvp-nut-stun phase 2: a stunned form gets no input
 #include "coop_save.h"
 #include "coop_spawn.h"
@@ -2361,7 +2362,7 @@ private:
         // nut's stun holding our form (design-pvp-nut-stun phase 2, CoopPvpStunGame::FormHeld) is one more such state:
         // one Wait, no walk/run/hop asked until it ends (fable-gate-0140c-3 S3; OnPad also zeroes the stick then).
         p.no_input = strip_open || g_menu.load(std::memory_order_acquire) || g_event.load(std::memory_order_acquire) ||
-                     CoopPvpStunGame::FormHeld();
+                     CoopPvpStunGame::FormHeld() || CoopFormFreeze::Held();
         const auto camera = CoopCamera::Latest();
         p.stick_yaw = ef::MoveYaw(CoopFormCamera::LatestViewYaw(),
                                   camera ? std::optional<std::array<float, 16>>(camera->clip_from_world) : std::nullopt,
@@ -3770,7 +3771,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         Say("held still: reviving");
     }
     s.revive_said = revive_held;
-    if (CoopPadClaims::FormFrozen(CoopPvpStunGame::FormHeld(), revive_held)) {
+    if (CoopPadClaims::FormFrozen(CoopPvpStunGame::FormHeld() || CoopFormFreeze::Held(), revive_held)) {
         // design-pvp-nut-stun phase 2: a nut's stun holds our form: no move, no attack, no A (the held flags follow
         // the buttons, so a press kept through the stun does not fire when it ends); camera, ZL and pause stay.
         ef::FormPressStep(now, s.held, false);
@@ -3928,6 +3929,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         w.downed = CoopDbno::OurState() != CoopDbno::State::up;
         // design-fix-496 F3: Link's lethal loss is owed: no start until it was given (dead_loss read first).
         w.dying = s.dead_loss.load() || s.loss_owed.load();
+        if (s.skip_gate.load(std::memory_order_acquire)) ef::PossessionWorld(w);
         return w;
     };
     // fix-form-refused-pick-silent-0153: a refused pick or press of the player's: the log's reason, and one line in the

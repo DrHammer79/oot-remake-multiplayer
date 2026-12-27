@@ -21,6 +21,7 @@
 #include "coop_actor_live.h"  // fix-crash-gohma-fight-update-0152
 #include "coop_boss.h"
 #include "coop_boss_beaten.h"
+#include "coop_boss_rings_game.h"
 #include "coop_caller_orders.h"
 #include "coop_boss_native.h"
 #include "coop_event_refused.h"  // design-pause-run-v2 phase 3: BossEventHolds
@@ -30,7 +31,11 @@
 #include "coop_target_hold.h"  // larvae-targets-2: the AI's own choice does not take a helper off its player
 #include "coop_boss_aim.h"  // design-boss-target-steer-0142 phase 1
 #include "coop_weak_point.h"  // fix-king-dodongo-bomb-eaten-0152: his bomb slot
+#include "coop_boss_down.h"
+#include "coop_boss_down_game.h"
 #include "coop_boss_fights.h"
+#include "coop_boss_group.h"
+#include "coop_boss_sisters_hold.h"
 #include "coop_enhance_game.h"
 #include "coop_boss_rally.h"  // design-boss-rally-0151 P-C
 #include "coop_hv_mode.h"  // a Villain is no target of a rally ball
@@ -333,6 +338,7 @@ struct Glue {
     bool scenes_on = true;
     bool scenes_live = false;  // logged once
     std::uint64_t requests_cursor = 0;
+    std::uint32_t lone_before = 0;  // CoopBossScenes::LoneRooms at the last scenes tick
     std::optional<std::int32_t> max_life;          // set by the hook (SetMaxLife)
     std::atomic<std::int32_t> max_life_from_others{0};   // the maximum another game's pickup gave us (0 none)
     std::optional<std::int32_t> max_life_write;    // for the hook (TakeMaxLifeWrite)
@@ -582,6 +588,9 @@ struct Glue {
             }
         }
         local.self = session->with_client([](coop::net::Client& c) { return c.player_number(); });
+        if (const Room* room = scene ? RoomOfScene(*scene) : nullptr) {
+            local.lone_villain = (CoopBossScenes::LoneRooms().load(std::memory_order_acquire) >> room->index & 1u) != 0;
+        }
         local.stage_scene = scenes.StageChangePlaying();  // T1: the sisters' merge is no death
         // Whether Scenes below returns true (its own first check).
         const bool area_rules =
@@ -724,6 +733,7 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
         CoopObjects::SetDyingBosses({});
         CoopBossScenes::RefusedDeaths().store(0, std::memory_order_release);  // (no Director: nothing refused)
         CoopBossScenes::HeldAsks().store(0, std::memory_order_release);
+        CoopBossScenes::HallFight().store(false, std::memory_order_release);
         std::lock_guard lock(searched_mutex);
         searched.clear();  // nothing takes them: none applied late when the rules come on
         return false;
@@ -739,7 +749,8 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
             // Every event the game asked, as the wrap names it (the boss's own may be a setting, not its flow).
             // A refusal once, not at every frame it is asked again (AskLines).
             static CoopBossScenes::AskLines asked;
-            if (const auto line = asked.Line(r.name, r.taken, CoopBossScenes::RefuseAsk(r.name))) {
+            if (const auto line = asked.Line(r.name, r.taken, CoopBossScenes::RefuseAsk(r.name) ||
+                                                                  CoopLiveEvents::TheSpiritStory().WasRefused(r.name))) {
                 LOG_INFO(Core, "coop: boss: {}", *line);
             }
         }
@@ -753,8 +764,12 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
         }
         searched.clear();
     }
+    // hv-spirit-all-doors: a lone Villain's refused intro asks are no start of a fight.
+    const std::uint32_t lone_now = CoopBossScenes::LoneRooms().load(std::memory_order_acquire);
+    CoopBossScenes::DropLoneAsks(ours, lone_now | std::exchange(lone_before, lone_now));
     CoopBossScenes::Local here;
     here.scene = local.scene;
+    here.lone_villain = local.lone_villain;
     here.position = local.position;
     here.event = event;
     here.self = local.self;
@@ -875,6 +890,11 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
     CoopBossScenes::RefusedDeaths().store(a.refuse_deaths, std::memory_order_release);
     // build-boss-rally-pd: our own boss intro / death asks held for the area's shared start (before any ask below).
     CoopBossScenes::HeldAsks().store(a.hold, std::memory_order_release);
+    // hv-spirit-all-doors: Ganondorf has no BOSS_ROOM to say that a Hero is at him.
+    const CoopBossScenes::Director::Phase hall = scenes.phase(8);
+    CoopBossScenes::HallFight().store(hall != CoopBossScenes::Director::Phase::none &&
+                                          hall != CoopBossScenes::Director::Phase::done,
+                                      std::memory_order_release);
     // Player report #105 (a black screen after Gohma's death): once her death has begun in any game, our copy is
     // no copy any more; its own game runs its death (the setting we ask it, its warp and its container).
     std::vector<std::string> dying;
@@ -1134,6 +1154,7 @@ void Watch(bool event_running, const std::optional<std::string>& scene) {
             }
         }
     }
+    CoopBossRings::NoteWalk(walk->reads, scene);
     // bsc-scenes-ledger: each fight's intro / death as our game ran them, and its end here (the end line's fields).
     const auto fight = FightOfScene(scene);
     for (auto& r : walk->reads) {
@@ -1978,6 +1999,10 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         if (CoopBossAim::TheBoard().MoodOf(r.key, now_us).stunned) CoopBossRally::TheRally().Down(r.actor);
         const auto rally = CoopBossRally::TheRally().See(r.actor, now_ms);
         CoopBossRally::TheRally().Fit(r.actor, up_and_here());
+        if (CoopBossGroup::RuleOf(r.actor) != nullptr) {  // boss-group-hits: who is waited for
+            const std::uint16_t players = CoopBossDown::PlayersUpNear(*boss_at, PlaceOf(guest, link));
+            CoopBossGroup::TheCounter().Fit(r.actor, players, now_ms);
+        }
         // fix-phantom-ganon-rally-0152: not while slot 0 names a copy that leaves, or nobody: he needs a player now.
         const bool slot_named = r.kind == CoopBossWatch::aim_addr::kKindActor && r.target != 0;
         if (rally.locked && slot_named && !slot_leaves(r)) {
@@ -2779,6 +2804,8 @@ bool Fighting() {
     return phase == Sync::Phase::intro || phase == Sync::Phase::fight || phase == Sync::Phase::outro;
 }
 
+std::uint32_t Visits() { return TheGlue().sync.Visits(); }
+
 const Room* FightRoomIn(std::string_view scene) {
     return TheGlue().scenes.FightRoomIn(scene);
 }
@@ -2868,6 +2895,7 @@ void ResetFights(Glue& g) {
     g.scenes.Reset();
     CoopBossScenes::RefusedDeaths().store(0, std::memory_order_release);
     CoopBossScenes::HeldAsks().store(0, std::memory_order_release);
+    CoopBossScenes::HallFight().store(false, std::memory_order_release);
     g.readiness.Reset();
 }
 } // namespace
@@ -2910,7 +2938,10 @@ void ForgetFights(bool guest) {
         aim_forget.store(true, std::memory_order_release);  // the calc thread's own (Steer): policy, first pick, ...
         g_forget_refill.store(true);  // fix-crash-gohma-fight-update-0152: G1's ask of the old save's boss
         CoopBossRally::TheRally().Forget();  // design-boss-rally-0151 P-C
+        CoopBossDown::TheBudget().Forget();   // the downs' starts are the old save's
         CoopBossFights::ForgetFights();
+        CoopBossGroup::TheCounter().Forget();
+        CoopBossSistersHold::TheHold().Forget();
         CoopBossAim::TheBoard().Forget();
         CoopBossAsk::TheBook().Forget("the host loaded a save");  // design-boss-event-flag-0142 P1
     }
@@ -3011,7 +3042,10 @@ CoopEnhance::Key KeyOf(std::string_view boss) {
 void WalkFights(std::vector<Fights::Body> here) {
     const bool fight_runs = CoopBoss::TheGlue().sync.phase() == CoopBoss::Sync::Phase::fight;
     for (Fights::Body& b : here) {
-        if (KeyOf(b.boss).kind == CoopEnhance::Kind::boss_room) b.begun = fight_runs;
+        if (const CoopEnhance::Key key = KeyOf(b.boss); key.kind == CoopEnhance::Kind::boss_room) {
+            b.begun = fight_runs;
+            b.group = key.id + 1;
+        }
     }
     for (const std::string& boss : TheFights().Walk(here)) CoopEnhance::End(KeyOf(boss));
     for (const Fights::Body& b : here) {
