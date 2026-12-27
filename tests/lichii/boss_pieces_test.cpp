@@ -187,7 +187,10 @@ TEST_CASE("boss pieces: after a load Ganon's hurt fight is over and asked anew")
     OpenFights f;
     f.Step(7, true, calls);  // hurt: fixed
     fights.TakeOut();
-    f.Keep({}, calls);       // the load
+    fights.Scene(std::nullopt);  // one frame without a scene is no load: the fight goes on
+    f.Step(7, true, calls);
+    CHECK(fights.TakeOut().empty());
+    for (int i = 0; i < CoopEnhance::Fights::kNoSceneFrames; ++i) fights.Scene(std::nullopt);  // the load
     f.Step(7, false, calls);
     const auto out = fights.TakeOut();
     REQUIRE(out.size() == 2);

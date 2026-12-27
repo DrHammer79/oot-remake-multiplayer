@@ -4267,9 +4267,6 @@ public:
             if (!scene || scene->empty()) {
                 CoopBossNative::TheTable().DropReleased();  // meg-wipe-0153: a load: a released boss is gone
                 CoopBrainState::TheTable().KeepAlone([](u64, std::string_view) { return false; });  // (and one kept alone)
-                // A load: Ganon's fights are over, so a retry in the same scene asks anew. (A lost connection with the
-                // scene still there keeps them, for Reconnected.)
-                ganon_fights_.Keep({}, GanonCalls());
             }
             BroodRestore(system);  // Queen Gohma's larvae: no session, the game's own values
             // (No scene check: SoloWorld does not use it, and a scene the reader cannot name, as in the adult field, must not
@@ -10629,6 +10626,8 @@ private:
                          static_cast<int>(P::kGanonTurn * 100.0f + 0.5f), n);
             }
         }
+        // (A load ends the answers by itself, Fights::Scene. Not here at once: a scene not read for a frame, as in a
+        // cutscene, would have a running fight counted anew, off when a player has left or the option is off by then.)
         ganon_fights_.Keep(alive, fight);
         for (const u64 address : ganon_turn_.Actors()) {
             if (!ganons.contains(address)) {
@@ -10636,14 +10635,17 @@ private:
             }
         }
         // A Like Like's hold: longer only while two players who can act are near it (the catch and a friend).
-        const std::vector<std::pair<u8, std::array<float, 3>>> fit = FitPlayers(server_now_us);
+        std::optional<std::vector<std::pair<u8, std::array<float, 3>>>> fit;  // (asked for only with one here)
         std::set<u64> holders;
         for (const Seen& s : seen) {
             if (s.name != P::kLikeLike || (s.life && s.life->life <= 0)) {
                 continue;
             }
+            if (!fit) {
+                fit = FitPlayers(server_now_us);
+            }
             unsigned near = 0;
-            for (const auto& [number, at] : fit) {
+            for (const auto& [number, at] : *fit) {
                 near += std::hypot(at[0] - s.position[0], at[1] - s.position[1], at[2] - s.position[2]) <=
                         P::kFriendNearM;
             }
