@@ -252,8 +252,9 @@ loads dungeon rooms around him, takes loading zones and holds the camera; the fa
   Hidden and in flight again after the load. The same for a grotto's
   way in, the Shadow Temple's boss room after its boss, Navi's words on leaving a dungeon and a switch in Jabu-Jabu
   (read in the game's event flows, not played). The log says "this event waits for our Link to stand".
-  An exit sees Link by his area sensor (`Player_ForArea`), so a flying spirit's sensors with no attack layer in their
-  mask keep their hit (`CoopFormAnchor::IsAreaSensor`); before, he went through the Deku Tree's way out and nothing
+  An exit sees Link by his area sensor (`Player_ForArea`), so a flying spirit's area sensor, found by its name, keeps its
+  hit: its attack layers are switched off first, and only when that reads back does it go on, as under an enemy form
+  (`CoopFormAnchor::kAreaSensorName`). Its mask reads all layers on, so it cannot be told by the mask. Before, he went through the Deku Tree's way out and nothing
   loaded **[game]**; with it **[tests; not yet seen in a game]**. Other areas that look for the player see him too.
   After a load he yields as well until the event the game plays on arrival is over (4 s when there is none). He hovers
   there, hidden and in flight: with gravity on he fell through the floor for as long as that event ran **[game]**. Only a
