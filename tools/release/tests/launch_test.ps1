@@ -2529,6 +2529,14 @@ public static class SeedStub {
             $llock = New-Object System.Threading.Mutex $false, $llockName
             try { $lr = Invoke-Launcher $lexe '--seed make easy' } finally { $llock.Dispose() }
             if ($lr[0] -ne 1 -or $lr[1] -notmatch '(?m)^text=The kit is busy' -or (Test-Path "$lsd\asked.txt")) { $lseed += "a start runs: $($lr[1])" }
+            # (the hidden Squadala.exe ended by force in the middle: what it started ends with it)
+            Set-SeedMode 'wait'; $lkill = Start-Process -FilePath $lexe -ArgumentList '--seed make easy' -PassThru -WindowStyle Hidden
+            for ($i = 0; $i -lt 150 -and -not (Test-Path "$lsd\asked.txt"); $i++) { Start-Sleep -Milliseconds 100 }
+            $lwork = @(Get-CimInstance Win32_Process -Filter "Name = 'Squadala.exe' and ParentProcessId = $($lkill.Id)")
+            foreach ($w in $lwork) { Stop-Process -Id $w.ProcessId -Force }
+            [void]$lkill.WaitForExit(15000)
+            $lleft = @(Get-Process -Name desk -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $env:OOT_COOP_LAUNCHER_DESK })
+            if ($lwork.Count -ne 1 -or -not $lkill.HasExited -or $lleft.Count -ne 0) { $lseed += "ended by force: workers $($lwork.Count), left $($lleft.Count)"; $lleft | Stop-Process -Force }
             if (-not $lnodesk) {
                 $env:OOT_COOP_LAUNCHER_UNSEEN = '1'
                 foreach ($c in @(@('', '--seed-page AB', 'make|AB|easy|', '^Seed AB is ready\. Press Play, then start a New Game \| Generate seed \| Seed AB is ready\..* \| play on$'),

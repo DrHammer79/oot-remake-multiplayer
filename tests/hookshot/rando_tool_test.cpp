@@ -393,6 +393,16 @@ TEST_CASE("rando tool: RunProgram gives a real child the stdin file and the envi
     CHECK(std::getenv("OOTRR_STDIO_TOKEN") == nullptr);
     // a stdin file that is not there: the run does not start
     CHECK(CoopRando::RunProgram(program, args, out, kUntilItEnds, nullptr, dir / "missing.txt", {}) == -1);
+#ifdef _WIN32
+    const std::vector<std::string> waits = {"-NoProfile", "-NonInteractive", "-Command", "Start-Sleep 3600"};
+#else
+    const std::vector<std::string> waits = {"-c", "exec sleep 3600"};
+#endif
+    // the page's Cancel alone (the game goes on): stopped, not "ran longer than 10 minutes"
+    const std::atomic<bool> game_closes{false}, cancelled{true};
+    CHECK(CoopRando::RunProgram(program, waits, out, kUntilItEnds, &game_closes, {}, {}, &cancelled) == CoopRando::kStopped);
+    CHECK(CoopRando::RunProgram(program, waits, out, std::chrono::milliseconds(1), &game_closes, {}, {}, &game_closes) ==
+          CoopRando::kTimedOut);
 }
 
 // The real proof (design F8): the pinned OOTRR (COOP_REAL_OOTRR, set by CI's tools/rando/real_ootrr_test.*) through

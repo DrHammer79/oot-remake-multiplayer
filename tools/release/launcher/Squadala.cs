@@ -1205,6 +1205,13 @@ namespace Squadala
             try { File.WriteAllText(StopFile, ""); } catch (Exception) { }
         }
 
+        // This window asks no more (another request, or it closes): the folder goes now, or with the worker's end.
+        public void Drop()
+        {
+            try { File.WriteAllText(Path.Combine(dir, "left"), ""); } catch (Exception) { }
+            if (worker == null || worker.HasExited) Clean();
+        }
+
         private void Clean()
         {
             if (worker != null) { worker.Dispose(); worker = null; }
@@ -1244,6 +1251,8 @@ namespace Squadala
                     bool made;
                     mine = new System.Threading.Mutex(true, Settings.KitLockName(Path.Combine(top, Kit.HomeName)), out made);
                     if (!made) return Refuse(answer, StartRuns);
+                    if (Settings.GameRunning()) return Refuse(answer, GameRuns);    // (a start that ended between the two looks)
+                    EndsWith.Hold(Process.GetCurrentProcess(), true);               // (this process ended by force: OOTRR ends too)
                     // (a game opened some other way meanwhile: its mods are never written under it)
                     watch = new System.Threading.Timer(delegate { if (Settings.GameRunning()) try { File.WriteAllText(stop, ""); } catch (Exception) { } }, null, 1000, 1000);
                 }
@@ -1266,9 +1275,31 @@ namespace Squadala
             {
                 if (watch != null) watch.Dispose();
                 if (mine != null) mine.Dispose();
-                // (the window that asked has closed: nobody else clears its folder)
-                if (parent > 0) { try { Process.GetProcessById(parent).Dispose(); } catch (ArgumentException) { try { Directory.Delete(Path.GetDirectoryName(request), true); } catch (Exception) { } } catch (Exception) { } }
+                // (the window that asked has closed or asks no more: nobody else clears its folder)
+                if (File.Exists(Path.Combine(Path.GetDirectoryName(request), "left"))) { try { Directory.Delete(Path.GetDirectoryName(request), true); } catch (Exception) { } }
+                else if (parent > 0) { try { Process.GetProcessById(parent).Dispose(); } catch (ArgumentException) { try { Directory.Delete(Path.GetDirectoryName(request), true); } catch (Exception) { } } catch (Exception) { } }
             }
+        }
+    }
+
+    // A program that ends when this process does, however this one ends (a Windows job object, closed with its last handle).
+    internal static class EndsWith
+    {
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr CreateJobObjectW(IntPtr security, string name);
+        [DllImport("kernel32.dll")] private static extern bool SetInformationJobObject(IntPtr job, int kind, byte[] info, int size);
+        [DllImport("kernel32.dll")] private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+
+        // children: what it starts ends too; else that goes its own way (the browser OOTRR's page opens in).
+        public static void Hold(Process p, bool children)
+        {
+            try
+            {
+                IntPtr job = CreateJobObjectW(IntPtr.Zero, null);       // (never closed by us: Windows does it at our end)
+                byte[] info = new byte[IntPtr.Size == 8 ? 144 : 112];   // JOBOBJECT_EXTENDED_LIMIT_INFORMATION; LimitFlags at 16
+                BitConverter.GetBytes(0x2000 | (children ? 0 : 0x1000)).CopyTo(info, 16);   // KILL_ON_JOB_CLOSE, SILENT_BREAKAWAY_OK
+                if (job != IntPtr.Zero && SetInformationJobObject(job, 9, info, info.Length)) AssignProcessToJobObject(job, p.Handle);
+            }
+            catch (Exception) { }       // (then it is only ended the usual way)
         }
     }
 
@@ -3398,7 +3429,7 @@ namespace Squadala
             glide.Interval = 16;
             glide.Tick += delegate { GlideStep(); };
             Activated += delegate { if (start == null && !waiting) { LoadSettings(); if (page == RandoPage || page == SeedMorePage) LookAtSeed(); } };
-            FormClosed += delegate { Rooms.Stop(); EndSite(); };
+            FormClosed += delegate { Rooms.Stop(); EndSite(); if (looking != null) looking.Drop(); if (making != null) making.Drop(); };
             FormClosing += delegate
             {
                 if (making != null) making.Stop();      // (a seed half made: ended, and the one before it stays)
@@ -3992,7 +4023,7 @@ namespace Squadala
             if (why != null) { seedFailed = why; LoadSettings(); return; }
             making = d;
             makingWhat = action;
-            looking = null;
+            if (looking != null) { looking.Drop(); looking = null; }
             status.Text = action == "make" ? "Your seed is being made. You can look at the other pages meanwhile." : "";
             seedTimer.Start();
             LoadSettings();
@@ -4186,6 +4217,7 @@ namespace Squadala
                 si.UseShellExecute = false;
                 si.CreateNoWindow = true;
                 site = Process.Start(si);
+                EndsWith.Hold(site, false);
                 status.Text = "OOTRR's page opens in your browser. It ends when this window closes.";
             }
             catch (Exception e) { status.Text = "OOTRR's page did not open: " + e.Message; }
