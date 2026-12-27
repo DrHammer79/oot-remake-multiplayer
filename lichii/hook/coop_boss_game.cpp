@@ -30,6 +30,8 @@
 #include "coop_target_hold.h"  // larvae-targets-2: the AI's own choice does not take a helper off its player
 #include "coop_boss_aim.h"  // design-boss-target-steer-0142 phase 1
 #include "coop_weak_point.h"  // fix-king-dodongo-bomb-eaten-0152: his bomb slot
+#include "coop_boss_fights.h"
+#include "coop_enhance_game.h"
 #include "coop_boss_rally.h"  // design-boss-rally-0151 P-C
 #include "coop_hv_mode.h"  // a Villain is no target of a rally ball
 #include "coop_hv_side_game.h"
@@ -2848,6 +2850,7 @@ void ForgetFights(bool guest) {
         aim_forget.store(true, std::memory_order_release);  // the calc thread's own (Steer): policy, first pick, ...
         g_forget_refill.store(true);  // fix-crash-gohma-fight-update-0152: G1's ask of the old save's boss
         CoopBossRally::TheRally().Forget();  // design-boss-rally-0151 P-C
+        CoopBossFights::ForgetFights();
         CoopBossAim::TheBoard().Forget();
         CoopBossAsk::TheBook().Forget("the host loaded a save");  // design-boss-event-flag-0142 P1
     }
@@ -2926,3 +2929,43 @@ std::vector<std::string> TakeLines() {
 }
 
 } // namespace CoopBoss
+
+namespace CoopBossFights {
+namespace {
+
+// The boss's room, or for Ganondorf, who has none in the table, an id of his name (FNV-1a; the server keeps it per
+// scene).
+CoopEnhance::Key KeyOf(std::string_view boss) {
+    for (const CoopBoss::Room& room : CoopBoss::Rooms()) {
+        for (const std::string_view body : CoopBoss::Bodies(room)) {
+            if (body == boss) return {CoopEnhance::Kind::boss_room, room.index};
+        }
+    }
+    std::uint64_t id = 0xcbf29ce484222325;
+    for (const char c : boss) id = (id ^ static_cast<std::uint8_t>(c)) * 0x100000001b3;
+    return {CoopEnhance::Kind::enemy, id};
+}
+
+}  // namespace
+
+void WalkFights(std::vector<Fights::Body> here) {
+    const bool fight_runs = CoopBoss::TheGlue().sync.phase() == CoopBoss::Sync::Phase::fight;
+    for (Fights::Body& b : here) {
+        if (KeyOf(b.boss).kind == CoopEnhance::Kind::boss_room) b.begun = fight_runs;
+    }
+    for (const std::string& boss : TheFights().Walk(here)) CoopEnhance::End(KeyOf(boss));
+    for (const Fights::Body& b : here) {
+        // (Ganondorf: everyone in his scene counts, the server never takes more than are there)
+        if (TheFights().Begun(b.boss)) {
+            TheFights().Told(b.boss, CoopEnhance::ForFight(KeyOf(b.boss), coop::protocol::kMaxPlayers, true).on);
+        }
+    }
+}
+
+void HurtFight(std::string_view boss) { CoopEnhance::Hurt(KeyOf(boss)); }
+
+void ForgetFights() {
+    for (const std::string& boss : TheFights().Forget()) CoopEnhance::End(KeyOf(boss));
+}
+
+}  // namespace CoopBossFights

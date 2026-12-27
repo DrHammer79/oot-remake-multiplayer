@@ -92,6 +92,7 @@
 #include "coop_boss_orders.h"
 #include "coop_boss_shooter_table.h"
 #include "coop_boss_aim.h"  // design-boss-rally-0151 P-C: Board().Self()
+#include "coop_boss_fights.h"  // whether a fight has the multiplayer changes
 #include "coop_boss_rally.h"  // design-boss-rally-0151 P-C
 #include "coop_enemy_shots.h"
 #include "coop_boss_shots.h"
@@ -14758,7 +14759,17 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
         g_boss_lives.clear();  // another scene's bodies (left with the scene, not deleted one by one)
         g_boss_scene = scene;
     }
+    std::vector<CoopBossFights::Fights::Body> bodies;
     for (const Seen& s : g_bosses) {
+        if (!CoopBossRally::HasRally(s.name)) continue;
+        // (Ganondorf's scene is the whole castle: his fight begins when our Link is in his area)
+        const bool near = link && CoopBossAim::Distance({(*link)[0], (*link)[1], (*link)[2]}, s.position) <=
+                                      CoopBossAim::kAreaM;
+        bodies.push_back({s.name, s.address, near});
+    }
+    CoopBossFights::WalkFights(std::move(bodies));  // whether each fight has the multiplayer changes
+    for (const Seen& s : g_bosses) {
+        if (s.life && s.life->life < s.life->max) CoopBossFights::HurtFight(s.name);  // (fixed for the fight from here on)
         if (s.life && CoopBossRally::FinalVolleyOn()) CoopBossRally::TheRally().Life(s.name, s.life->life, s.life->max);  // (the final volley)
         // Every boss body's death as our walk reads it (the LANE1 checks look for this line in each game).
         // Once per body: by its own last reading (row 191: several eggs share the name).
