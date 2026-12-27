@@ -269,6 +269,11 @@ Goal GoalChoice() {
     std::lock_guard lock(g.mutex);
     return g.goal;
 }
+Goal RowGoal() {
+    Glue& g = The();
+    std::lock_guard lock(g.mutex);
+    return g.view.on ? g.view.goal : g.goal;
+}
 
 std::vector<std::string> Frame(bool session, bool race, bool hosting, std::uint32_t epoch, std::uint64_t now_us,
                                std::uint8_t me, std::uint8_t host, const std::vector<Player>& players,
