@@ -2219,6 +2219,12 @@ std::optional<CoopPuppet::Call> Director::Step(CoopPuppet::Guest& guest, bool af
     namespace addr = CoopPuppet::addr;
     if (!after_call) {
         NewFrame(guest, now_ms);
+    } else if (pending_ == Pending::tell_kill) {
+        if (telling_) {
+            told_.erase(telling_->id);
+            Say("elite " + Hex(telling_->id) + ": its tell " + telling_->key + " put out (no elite any more)");
+        }
+        pending_ = Pending::none;
     } else if (pending_ == Pending::tell_search || pending_ == Pending::tell_emit) {
         // coop_story_elite.h: no slot is this call's.
         if (telling_ && pending_ == Pending::tell_search) {
@@ -2227,6 +2233,12 @@ std::optional<CoopPuppet::Call> Director::Step(CoopPuppet::Guest& guest, bool af
                 Say("elite " + Hex(telling_->id) + ": its effect user has no " + telling_->key + "; no tell");
             }
         } else if (telling_) {
+            if (const auto it = told_.find(telling_->id); it != told_.end()) {
+                std::uint64_t handle = 0;
+                if (ReadValue(guest, TellBase() + kSlotEmitHandle, handle)) {
+                    it->second.handle = handle;
+                }
+            }
             Say("elite " + Hex(telling_->id) + ": wears its tell " + telling_->key + " (the game's own emit)");
         }
         pending_ = Pending::none;
@@ -2396,7 +2408,7 @@ std::optional<CoopPuppet::Call> Director::Step(CoopPuppet::Guest& guest, bool af
     if (auto search = NextEmit(guest)) {
         return search;
     }
-    if (auto search = NextTell(guest)) {
+    if (auto search = NextTell(guest, now_ms)) {
         return search;
     }
     if (calls_ < kMaxCallsPerFrame) {
@@ -2751,6 +2763,7 @@ constexpr int kFieldShortLives = 3;               // ... and is asked for again 
 constexpr std::uint64_t kResourceAccessor = 0x18;
 constexpr std::uint64_t kXLinkSearch = 0x43db00;
 constexpr std::uint64_t kXLinkEmit = 0x440630;
+constexpr std::uint64_t kXLinkKill = 0x7cc120;  // (&handle), as CoopPuppetSound and CoopPuppetFlame call it
 // An effect the emit made (an event of the game's xlink2), as the game's own callers place it.
 constexpr std::uint64_t kEventPools = 0x4c7e260;    // -> the events' start, one per pool
 constexpr std::uint64_t kEventStrides = 0x4c7e268;  // -> an event's size, one per pool
@@ -2999,18 +3012,49 @@ void Director::WatchField(CoopPuppet::Guest& guest, Slot& slot, const Copy& copy
 
 // coop_story_elite.h: one of the game's own actors' tells, asked once per body, by the same search and emit as a
 // copy's effect (in the tells' own bytes after the name cells).
-std::optional<CoopPuppet::Call> Director::NextTell(CoopPuppet::Guest& guest) {
-    // Kept while its body is there, whatever the walk names: the light lasts as long as the body, so one that is named
-    // again (a player back, the option on again) has it still, and a second emit would lay another over it.
+std::optional<CoopPuppet::Call> Director::NextTell(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
+    // Kept while its body is there, whatever one walk names: the light lasts as long as the body, so a second emit
+    // would lay another over it. Not named for kTellEndMs: put out below, and asked again when it is named again.
     std::erase_if(told_, [&](const auto& t) {
         std::uint64_t vtable = 0;
-        return !ReadValue(guest, t.second.actor, vtable) || vtable != t.second.vtable;
+        return !ReadValue(guest, t.second.tell.actor, vtable) || vtable != t.second.tell.vtable;
     });
     if (block_ == 0) {
         return std::nullopt;
     }
+    for (auto it = told_.begin(); it != told_.end(); ++it) {
+        Told& told = it->second;
+        if (std::any_of(tells_.begin(), tells_.end(), [&](const Tell& t) { return t.id == it->first; })) {
+            told.unnamed_ms = 0;
+            continue;
+        }
+        if (told.unnamed_ms == 0) {
+            told.unnamed_ms = std::max<std::uint64_t>(now_ms, 1);
+        }
+        if (now_ms - std::min(now_ms, told.unnamed_ms) < kTellEndMs) {
+            continue;
+        }
+        if (!told.handle) {
+            told_.erase(it);  // (never started: the search found nothing, or no emit; a handle of zeros could name another's)
+            break;
+        }
+        const std::array<std::uint64_t, 2> handle{*told.handle, 0};
+        if (!guest.Write(TellBase() + kSlotEmitHandle, handle.data(), sizeof handle)) {
+            continue;
+        }
+        if (EmittedEvent(guest, TellBase() + kSlotEmitHandle) == 0) {
+            told_.erase(it);  // (it ended by itself: nothing to put out)
+            break;
+        }
+        telling_ = told.tell;  // (told_ keeps it until the call was made: else asked again)
+        CoopPuppet::Call call;
+        call.function = base_ + kXLinkKill;
+        call.x[0] = TellBase() + kSlotEmitHandle;
+        pending_ = Pending::tell_kill;
+        return call;
+    }
     for (const Tell& t : tells_) {
-        if (const auto it = told_.find(t.id); it != told_.end() && it->second.actor == t.actor) {
+        if (const auto it = told_.find(t.id); it != told_.end() && it->second.tell.actor == t.actor) {
             continue;
         }
         std::uint64_t vtable = 0, resource = 0, accessor = 0;
@@ -3025,7 +3069,7 @@ std::optional<CoopPuppet::Call> Director::NextTell(CoopPuppet::Guest& guest) {
             !guest.Write(TellBase() + kSlotLocator, zero.data(), zero.size())) {
             continue;  // (not ready yet: asked again)
         }
-        told_[t.id] = t;
+        told_[t.id] = Told{t};
         telling_ = t;
         CoopPuppet::Call call;
         call.function = base_ + kXLinkSearch;
@@ -3044,7 +3088,9 @@ std::optional<CoopPuppet::Call> Director::TellEmit(CoopPuppet::Guest& guest) {
         return std::nullopt;  // (gone between the two calls)
     }
     const std::uint64_t user = ELinkUser(guest, telling_->actor);
-    if (user == 0 || !ReadValue(guest, TellBase() + kSlotLocator, locator) || locator == 0) {
+    const std::array<std::uint8_t, 0x10> empty{0xff, 0, 0xff, 0xff};  // (as the game's nodes start a handle)
+    if (user == 0 || !ReadValue(guest, TellBase() + kSlotLocator, locator) || locator == 0 ||
+        !guest.Write(TellBase() + kSlotEmitHandle, empty.data(), empty.size())) {
         return std::nullopt;
     }
     CoopPuppet::Call call;
@@ -3165,8 +3211,10 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
     // Row 479 (design-forms-0433 F3): a list emptied with base 0 (the last form, form copy, ride, drop or puppet
     // list gone) is not a new game. While a slot is in use the base is kept, so every live copy goes through the
     // normal delete (Next) and every creating one through the normal drop; once no slot is in use it may go to 0.
+    // (coop_story_elite.h: the same while a tell is still to be put out.)
     if (base == 0 && base_ != 0 &&
-        std::any_of(slots_.begin(), slots_.end(), [](const Slot& slot) { return slot.key != 0; })) {
+        (!told_.empty() ||
+         std::any_of(slots_.begin(), slots_.end(), [](const Slot& slot) { return slot.key != 0; }))) {
         base = base_;
     }
     if (base != base_) {
