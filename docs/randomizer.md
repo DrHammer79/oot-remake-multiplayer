@@ -11,7 +11,7 @@ The randomizer is **off** until the host makes a seed. Each game builds the seed
 
 ## Host
 
-1. Open the game's **−** menu (or press **F1**; on the title screen **−**) and go right to the **Mods** tab, after **Multiplayer** and **Lobby**. Press **A** on the **OoT Remake Randomizer** row. The first row of its page always says where you are and what comes next.
+1. Open the game's **−** menu (or press **F1**; on the title screen **−**) and go right to the **Mods** tab, after **Multiplayer** and **Lobby**. Press **A** on the **OoT Remake Randomizer** row. The first row of its page always says where you are and what comes next. (This page is new in 0.15.2: checked by tests, not yet played by hand.)
 2. Pick what to play. Nothing is made, stored or sent to other players until step 3.
    - **Seed**: leave it empty for a random one, or type a seed word to play a seed again (the same word and settings make the same world). After a seed is made it is empty again.
    - **Preset**: one of the presets the kit's OOTRR builds (the row lists only those; the game tries each once per OOTRR). Left / Right or A steps through them. A preset replaces changed settings:
@@ -92,7 +92,7 @@ A guest with the same folder (the same files) gets in. A guest without it, or wi
 
 - **No seed was made.** In the logs of reports #96 and #97 the **Randomizer** switch was off in every session. The chests were vanilla because no seed was played. Open the randomizer's page and press **Generate seed**; the first row must read "Playing seed X" after the restart.
 - **Guests loading old saves.** A guest who joined with an older save loaded brought that save's items into the host's new file (fixed in 0.11.3). On 0.11.2 or older: guests close the game, start it fresh, join from the title, and load only after "Success, load any save.". Deleting your save folder does not help, because the items came from another player's running game.
-- **Not restarting, or restarting too early.** The seed plays only after the restart that follows "is ready". A restart before that line stops the build; it starts again at the next start.
+- **Not restarting, or restarting too early.** The seed plays only after the restart that follows "is ready". A restart before that line stops the build and changes nothing: press **Generate seed** again.
 - **No new save.** The host starts a New Game after the restart.
 - **Different kits.** A guest on another release (for example 0.11.1 with OOTRR 0.5.0 next to a 0.11.2 host) builds another world from the same seed word.
 - **After a kit update that brings another OOTRR** (0.11.1 to 0.11.2, 0.11.2 to 0.11.3, 0.11.3 to 0.11.4, 0.11.4 to 0.11.5): the new OOTRR cannot use the old seeds, so the kit removes them (a seed copied from another PC, without its seed file here, is kept and the start says so: ask the host for the seed made with the new OOTRR). Each game builds the seed again at its next start, then needs one more restart, and the host needs a New Game.
