@@ -1010,8 +1010,8 @@ Tests: boss_look_test, codec_test (component 45).
 | Nabooru's Iron Knuckle | no: its node (ExecuteLookIKArbiterActivateByTargetSlot) follows a target slot of its own game and holds no place |
 | Barinade's beam | not this cause: it is steered in each game. Her aim uses the same node on her copies too, so her look is not sent (`SendsLook`) |
 | The beam a Mirror Shield sends back | not by this: by its own way, see below |
-| A beam taken in by a player who does not own the sister | it flies the owner's line, so it reaches a player who stands on that line, in their own game (one hit: the owner's game sends none for a boss that is not steered); not seen in a game yet |
-| A sister aiming at a player who does not own her | **no**: both sisters run in one game (`boss_parts_follow_root`) and go at that game's own Link; they go at the other player when that one owns the fight (the owner down, dead or away) |
+| A beam taken in by a player who does not own the sister | it flies the owner's line, so it reaches a player who stands on that line, in their own game (one hit: the owner's game sends none of a sister's); not seen in a game yet |
+| A sister aiming at a player who does not own her | yes since fix-twinrova-sisters-aim-guest-0152 ([boss-multiplayer.md](boss-multiplayer.md) "Koume and Kotake"); not seen in a game yet |
 
 ## Mirror Shield beams: a player's reflect is shown to everybody (twinrova-beam-both)
 

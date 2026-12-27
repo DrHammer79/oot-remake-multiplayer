@@ -1604,7 +1604,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                                       const std::vector<CoopBossWatch::AimContact>& contacts,
                                       const std::map<std::uint64_t, std::uint64_t>& slot_links,
                                       const std::map<std::uint64_t, std::uint64_t>& signs,
-                                      const std::map<std::uint64_t, std::optional<bool>>& attacks,
+                                      std::map<std::uint64_t, std::optional<bool>> attacks,
                                       const std::vector<CoopBossWatch::AimRead>& taken,
                                       const std::vector<std::uint64_t>& handed_over,
                                       const std::vector<std::uint64_t>& fighting) {
@@ -1716,10 +1716,24 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
     // (Bongo Bongo's hands) takes the root's pick of this frame.
     std::vector<std::string_view> read_actors;
     for (const auto& r : reads) read_actors.push_back(r.actor);
+    {
+        // fix-twinrova-sisters-aim-guest-0152: a beam of one sister holds all three.
+        std::vector<std::pair<std::string_view, std::optional<bool>>> read;
+        for (const auto& r : reads) {
+            const auto a = attacks.find(r.key);
+            if (CoopBossAim::SistersFight(r.actor)) read.emplace_back(r.actor, a == attacks.end() ? std::nullopt : a->second);
+        }
+        const auto attack = CoopBossAim::SistersAttack(read);
+        for (const auto& r : reads) {
+            if (CoopBossAim::SistersFight(r.actor)) attacks[r.key] = attack;
+        }
+    }
     struct RootPick {
         std::optional<std::uint8_t> player;
         std::uint64_t key = 0;  // the root (its blackboard holds each part's order)
         std::uint32_t on_stage = 0;  // FilterStage's bits (0: no stage, or nobody on it)
+        std::uint32_t fit = 0;       // the sisters: who may be their target now (bit n: player n)
+        bool named = false;          // the sisters: slot 0 of the one who picks holds a player (their fight is on)
     };
     std::map<std::string_view, RootPick> root_picks;
     // The player slot 0 holds now (0 our Link), nothing for no player.
@@ -1821,7 +1835,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             CoopBossAim::TheBoard().Own(r.key, std::nullopt);
             continue;
         }
-        if (const auto root = CoopBossAim::FollowsRoot(r.actor)) {
+        if (const auto root = CoopBossAim::FollowsRoot(r.actor, read_actors)) {
             // Its root's pick; our Link in the grab. The root not ours or not read this frame, or the part's order not
             // read: left to its own search (nothing set, no pick sent).
             const auto rpick = root_picks.find(*root);
@@ -1831,6 +1845,24 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             }
             const auto a = attacks.find(r.key);
             const std::optional<bool> attacking = a == attacks.end() ? std::nullopt : a->second;
+            if (CoopBossAim::SistersFight(r.actor)) {
+                // fix-twinrova-sisters-aim-guest-0152: the other sister and the manager go at the same player. Not before
+                // the fight: the manager has its target from the start, the sisters theirs when they wake.
+                if (!rpick->second.named) {
+                    CoopBossAim::TheBoard().Own(r.key, std::nullopt);
+                    continue;
+                }
+                const auto has = held(r);
+                const bool fits = has && *has < 32 && (rpick->second.fit >> *has & 1u) != 0;
+                const bool keep = CoopBossAim::SistersKeep(attacking, has, fits);
+                const std::uint8_t goes = keep ? *has : *rpick->second.player;
+                CoopBossAim::TheBoard().Own(r.key, goes);
+                if (keep && !slot_leaves(r)) continue;
+                want_set(r, goes == 0 ? link : copy_of(goes), goes == 0 ? kAskLink : goes,
+                         goes == 0 ? std::string("our Link") : who(goes) + "'s copy", false, attacking == false,
+                         slot_leaves(r));
+                continue;
+            }
             // bongo-poison-idle: our Link off the drum while another is on it: no hand goes at it, the grab too.
             const std::uint32_t on_stage = rpick->second.on_stage;
             const bool our_link_fits = CoopBossAim::StageAllows(on_stage, 0);
@@ -1977,6 +2009,13 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                 }
             }
         }
+        if (CoopBossAim::SistersFight(r.actor)) {
+            std::uint32_t known = 0;
+            for (const auto& c : candidates) {
+                if (c.player < 32 && CoopBossShield::TheTable().Knows(c.player)) known |= 1u << c.player;
+            }
+            CoopBossAim::FilterShieldUnknown(candidates, known);
+        }
         const auto up_and_here = [&candidates, &boss_at, we_are_up] {
             std::vector<std::uint8_t> fit;
             for (const auto& c : candidates) {
@@ -1992,7 +2031,9 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         };
         // Our Link down is no candidate of a rally boss while another player fits, however near it lies (the other
         // players' downed Links never are: UnfightablePlayers).
-        if (!we_are_up && CoopBossRally::HasRally(r.actor) && !up_and_here().empty()) {
+        // The sisters the same (fix-twinrova-sisters-aim-guest-0152).
+        const bool sisters = CoopBossAim::SistersFight(r.actor);
+        if (!we_are_up && (CoopBossRally::HasRally(r.actor) || sisters) && !up_and_here().empty()) {
             for (auto& c : candidates) {
                 if (c.player == 0) c.ok = false;
             }
@@ -2164,11 +2205,41 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                                    return c.ok && c.player == *held_now;
                                });
         if (turns && turn.settled && held_fits) TheAimPolicy().Adopt(r.key, *held_now);
+        if (sisters) {
+            for (const auto& c : candidates) {
+                if (c.ok && c.player < 32) root.fit |= 1u << c.player;
+            }
+            root.named = held_now.has_value();
+            const auto a = attacks.find(r.key);
+            const auto attack = a == attacks.end() ? std::nullopt : a->second;
+            const bool keep = CoopBossAim::SistersKeep(attack, held_now, held_fits) && !slot_leaves(r);
+            static std::optional<std::pair<bool, std::uint8_t>> sisters_said;
+            static std::uint32_t sisters_lines = 0;
+            if (const std::pair now{keep, held_now.value_or(0xff)}; held_now && sisters_said != now) {
+                sisters_said = now;
+                if (++sisters_lines <= 64 || sisters_lines % 100 == 0) {
+                    LOG_INFO(Core, "coop: boss aim: the sisters go at {} ({}; who may be the target: bits {:#x}, bit 0 our "
+                             "Link)", who(*held_now), keep ? "an attack runs: kept until it ends"
+                                                     : held_fits ? "between attacks: the pick may change"
+                                                                 : "may not be the target any more", root.fit);
+                }
+            }
+            if (keep) {
+                TheAimPolicy().Adopt(r.key, *held_now);
+                CoopBossAim::TheBoard().Own(r.key, *held_now);
+                root.player = *held_now;
+                continue;
+            }
+        }
         const auto pick = TheAimPolicy().Choose(r.key, *boss_at, candidates, mood, hold || turn.hold || hold_scored,
                                                 turns ? CoopBossAim::kStageMarginM : CoopBossAim::kHysteresisM);
         if (turns && pick && pick->changed) TheAimTurns().Changed(r.key);
         CoopBossAim::TheBoard().Own(r.key, pick ? std::optional(pick->player) : std::nullopt);
         if (pick) root.player = pick->player;
+        if (pick && sisters) {
+            root.player = CoopBossAim::SistersShown(pick->player, held_now, held_fits);
+            CoopBossAim::TheBoard().Own(r.key, root.player);
+        }
         // design-boss-rally-0151 P-C: whom slot 0 holds now (the pick may wait at the gate): the ball shot next
         // flies at that player.
         if (r.kind == CoopBossWatch::aim_addr::kKindActor && r.target != 0) {
@@ -2212,7 +2283,7 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         const std::uint64_t want = pick->player == 0 ? link : copy_of(pick->player);
         want_set(r, want, pick->player == 0 ? kAskLink : pick->player,
                  pick->player == 0 ? std::string("our Link") : "P" + std::to_string(pick->player) + "'s copy", force,
-                 pick->close,
+                 pick->close && !(sisters && attacks[r.key] == true),  // (no beam is swept to another player)
                  CoopBossAim::StageDrops(root.on_stage, held_now) || held_out || slot_leaves(r));
     }
     std::vector<CoopTargetHold::Entry> holds;  // larvae-targets-2: ours and our copies of another's
@@ -2275,6 +2346,15 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             if (++balls <= 16 || balls % 100 == 0) {
                 LOG_INFO(Core, "coop: boss aim: {}'s rally ball hit P{}'s copy here: not said, their own game's ball hits "
                          "them ({} so far)", from->actor, c.player, balls);
+            }
+            continue;
+        }
+        // fix-twinrova-sisters-aim-guest-0152: a sister's beam is made in that player's game too, and hits them there.
+        if (from != reads.end() && CoopBossAim::OnlySplitShots(from->actor)) {
+            static std::uint32_t beams = 0;
+            if (++beams <= 16 || beams % 100 == 0) {
+                LOG_INFO(Core, "coop: boss aim: {}'s beam hit P{}'s copy here: not said, their own game's beam hits them ({} "
+                         "so far)", from->actor, c.player, beams);
             }
             continue;
         }

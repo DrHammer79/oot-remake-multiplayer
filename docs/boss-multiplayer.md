@@ -442,7 +442,7 @@ for every row unless the row says otherwise:
 | Volvagia | falling rocks | each game's arena, at its own Link | "Volvagia's falling rocks" below (row 234) | rocks fall on every player | whether a copy's Volvagia switches its arena on: not checked in a game |
 | Morpha | tentacle grab | every tentacle runs in her owner's game (boss_parts_follow_root); each goes at the target of its own search, never set by us (`KeepsOwnTarget`: a set is followed by its end); in the Spin (the grab) her body goes at the owner's Link (design-boss-darklink-morpha-0144 C1). B-GRAB: in the Spin her owner may pick a player who runs a tentacle (FilterGrab). `LICHII_COOP_BOSS_GRAB_ANY=0` turns it off | coop_boss_game.cpp Steer, coop_boss_aim.h KeepsOwnTarget / KeepsOurLink / FilterGrab | slams at the player each tentacle's own search found; in the Spin that player too: our Link is grabbed, a Spin at another player's copy most likely misses (the catch is somebody riding the tentacle; read, not seen in a game) | - |
 | Bongo Bongo | punch, swipe, crush, clap, clench (both hands) | both hands run in the body's owner's game (boss_parts_follow_root) and, with boss_steer_all, go at the body's pick; the clench (the grab) and the clap go at the owner's Link | coop_boss_aim.h FollowsRoot, HandKeepsOurLink; "Bongo Bongo's hands" below | the punch, swipe and crush go at the picked player on every screen | not seen in a game; a guest is never clapped or grabbed; what the clap does to another player's copy is not known |
-| Twinrova (sisters) | fire and ice beams | both sisters run in the fight owner's game (`boss_parts_follow_root`) and aim at that game's own Link (`kNotSteered`); every game makes the beam (split) at the owner's prepared place (shooter table), along the owner's broom (`coop_boss_look.h`) | coop_objects_sync.cpp:451-462; coop_boss_shooter_table.h:12-16, 37 | each beam flies the same line on both screens and hits who stands on it | not seen in a game |
+| Twinrova (sisters) | fire and ice beams | both sisters run in the fight owner's game (`boss_parts_follow_root`) and, with boss_steer_all, go at one player picked between beams ("Koume and Kotake" below); every game makes the beam (split) at the owner's prepared place (shooter table), along the owner's broom (`coop_boss_look.h`) | coop_objects_sync.cpp:451-462; coop_boss_shooter_table.h:12-16, 37 | each beam flies the same line on both screens and hits who stands on it | not seen in a game |
 | Twinrova (fused) | fire, ice, mixed shots | turn rule (4 ends, 12 s) + perception; split, at the owner's place | boss_turns.hpp:33-34; coop_boss_shots.cpp:37 | she shoots at the turn's player on both screens | - |
 | Ganondorf | energy balls, multi-ball | light/charge balls shared (one ball, the owner's), other shots split | coop_enemy_shots.cpp IsSplitShot (IsRallyBall), design-boss-rally-0151 P-A | one ball; a non-owner's charge-ball return is P-C (IsReflect) | **not seen in a game** |
 | Ganondorf | dash, slam, shockwaves | turn rule + perception; shocks split | coop_enemy_shots.cpp:58-61 | at the turn's player | - |
@@ -744,7 +744,8 @@ name):
 | Volvagia | none (event only) | clean |
 | Morpha | `QueryTargetIsSwim` (actionseq.root) | met by a land filter (C1 below): steered with boss_steer_all |
 | Bongo Bongo | body: `QueryGetPlayerStatusIsActiveGlassTruth`; hands: `OneShotEnemyRequestPredationEatDamageToPlayer`, `QueryBongoBongoCatchPosition` (the grab), `QueryTargetIsAfterRevivalFairyInvincible` | hands: follow the body's pick, the clench and the clap keep the owner's Link ("Bongo Bongo's hands" below) |
-| Twinrova (Kotake, Koume) | `QueryTargetGetTargetEquipedMirrorShieldAbsorbElement` (the manager's actionseq and utility) | open |
+| Kotake, Koume, their manager | `QueryKotakeKoumeGetBattleTargetMirrorShieldState`, `QueryIsTargetHaveActionVerbAttribute` 22 (the beam's target was hit) | met ("Koume and Kotake" below): steered with boss_steer_all |
+| Twinrova (fused) | `QueryTargetGetTargetEquipedMirrorShieldAbsorbElement` (actionseq and utility) | open |
 | Ganondorf | none by name; `PlayerOnlyBoss` today | open |
 | Ganon | none by name | clean |
 | Dead Hand (mini-boss) | hand: `OneShotEnemyRequestPredationEatDamageToPlayer`, `OneShotEnemyRequestRestraintSuperArmorEndToPlayer`, `QueryIsPlayerChild` | open |
@@ -903,7 +904,7 @@ the same copy with no act at it since the first keeps that copy out 60 s instead
 Plain enemies, slot 0 and the parked body (NEXT2-274, an Iron Knuckle hit by another player; not yet seen fixed in a
 game). Slot 0 of an enemy of ours can name another player's real Player, which is parked 500 m up while their donor
 shows an action: the enemy then waits for good. Read each frame for every enemy of ours while another player is here
-(`Table::OurEnemies`; not the steered bosses, nor those of `kNotSteered`: Twinrova and the sisters, Dark Link, Dead Hand,
+(`Table::OurEnemies`; not the steered bosses, nor those of `kNotSteered`: the fused Twinrova, Dark Link, Dead Hand,
 the Gerudo thieves): the players it names keep their real
 Player in place as in a boss fight (`CoopPuppet::SetAimedPlayers`). Parked away all the same (within 3 m of our Link, a
 cutscene, a carry), our Link is put in the slot after 3 s if he is within 20 m. And an enemy with an empty slot that
@@ -974,10 +975,25 @@ attacking, that no attack breaks off any more, and what the clench and the clap 
 (the grab's damage node names no target).
 
 Lines: `boss aim: Enemy_DungeonBoss_BongoBongo_LeftHand order
-<n>: goes at ...`. Still not steered, with their reasons in `kNotSteered`: Twinrova and her sisters (the target's
-Mirror Shield; each sister runs in her own player's game), Dead Hand (his hands are plain enemies, each in its nearest
+<n>: goes at ...`. Still not steered, with their reasons in `kNotSteered`: the fused Twinrova (the target's
+Mirror Shield), Dead Hand (his hands are plain enemies, each in its nearest
 player's game), the Gerudo thieves and Dark Link (they read the player's own moves). **Not proven in a game.** Tests:
 `boss_aim_test.cpp`.
+
+Koume and Kotake (fix-twinrova-sisters-aim-guest-0152): both went only at the Link of the game that owns them. Now one
+sister (Kotake, or Koume once Kotake is beaten) picks as every steered boss does: the nearest player who can fight, or who
+last hit her. The other sister and their battle manager go at the same player.
+- **No change in a beam.** While either sister attacks, all three keep their player. If that player goes down or leaves, the
+  next one is picked at once but aimed at after the beam. The other games are told whom she really goes at.
+- **One hit.** Every game makes the beam and it hits that game's own Link. So her hits on another player's copy are not
+  sent (`OnlySplitShots`).
+- **The end of a beam.** 30 frames after the game sees its target hit; if a copy does not show that, at the beam's own
+  limit of 110 frames.
+- **Mirror Shield.** The fight follows whichever player's shield is in use (dungeons-boss.md "Mirror Shield state"). A player
+  whose game sends no shield state (before 0.14.0) is not picked.
+- `LICHII_COOP_BOSS_SISTERS_AIM=0` in the owner's game: her own Link only, as before. The fused Twinrova is not changed.
+- Lines: `boss aim: the sisters go at ...`, `boss aim: Enemy_DungeonBoss_Kotake goes at P2 (nearest, ...)`,
+  `...'s beam hit P2's copy here: not said`. **Not proven in a game.**
 
 ## Who asks which scene (design-boss-event-flag-0142 phase 0, 2026-12-12)
 
