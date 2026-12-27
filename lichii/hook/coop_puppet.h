@@ -2690,6 +2690,7 @@ struct Remote {
     std::uint32_t custom = 0;
     // design-custom-models-0145: the custom model they wear (MOD_DATA coop/skin, CoopSkins::Decode); none: Link.
     std::optional<CoopSkins::Value> skin;
+    bool guarding = false;  // fair-aggro: their shield is up in the sample shown now (component 12)
     // Issue 86: their DBNO state is not up (SetDownedPlayers; Publish fills it). Their crawl is then DBNO's, shown;
     // otherwise a crawl is a crawlspace and their copy is hidden (coop::host::visibility).
     bool downed = false;
@@ -3467,6 +3468,16 @@ std::optional<Vec3> FightCandidatePlace(std::uint8_t number, bool helper = false
 const char* FightOutWhy(std::uint8_t number);
 // Kept by the plan, but the put parked it away (a throw, a horse): why FightCandidatePlace has nothing (a log line's).
 bool FightNotPut(std::uint8_t number);
+// fair-aggro (CoopBossAim::Aggro): how player `number` stands in a fight, as of the last Publish (0: our own Link, from
+// the sample we send, so it does not hang on the PvP glue). `helpless`: its game says it cannot act now (frozen, shocked,
+// asleep), or, our own Link only, it is away (paused, loading, a cutscene, a menu, dead); the others' away is
+// UnfightablePlayers. Older than a second: nothing known. Any thread.
+struct FightStance {
+    std::optional<std::array<float, 2>> facing;  // x, z
+    bool guarding = false;
+    bool helpless = false;
+};
+FightStance FightStanceOf(std::uint8_t number);
 // The put's word: how far a kept real Player stood from its put spot (the 'fight keep' line's max). Any thread.
 void NoteFightKeepOff(std::uint8_t number, float metres);
 // The put's word (review B1): the plan kept player 'number' but the put parked it away (a throw, a horse): no candidate.

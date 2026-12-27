@@ -8354,7 +8354,12 @@ COOP_HOOKSHOT_EXPORT int hos_coop_menu_input(int tab, int event, int arg, int ar
         if (!g_on) {
             if (!g_original_on || tab != 0) return 0;
             std::lock_guard lock(g_original_mutex);
-            return g_original.Input(event, arg, arg2) ? 1 : 0;
+            const std::string before = g_original.note();
+            const bool took = g_original.Input(event, arg, arg2);
+            if (!g_original.note().empty() && g_original.note() != before) {
+                LOG_WARNING(Core, "coop: original game: {}", g_original.note());
+            }
+            return took ? 1 : 0;
         }
         return CoopPause::Input(tab, event, arg, arg2) ? 1 : 0;
     });
