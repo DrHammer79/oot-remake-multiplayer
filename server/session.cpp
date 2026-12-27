@@ -2718,7 +2718,7 @@ void Session::on_flag_set(ConnectionId id, Connection& c, Message& message, std:
     std::vector<FlagEntry> answer;
     std::size_t timed_out = 0;
     std::erase_if(entries, [&](const FlagEntry& e) {
-      if (e.kind == FlagKind::count_delta) return false;
+      if (is_count_change(e.kind)) return false;
       const auto it = reset_fence_.find(e.key);
       if (it == reset_fence_.end() || it->second.value == e.value || it->second.load <= acked) return false;
       if (received_us >= std::max(it->second.at_us, fence_from_us) + config_.reset_fence_us) {
@@ -3130,6 +3130,9 @@ void Session::on_flag_delta(ConnectionId id, Connection& c, FlagDelta delta) {
       it->second.value = static_cast<std::uint32_t>(static_cast<std::int32_t>(
           std::clamp<std::int64_t>(sum, 0, std::numeric_limits<std::int32_t>::max())));
       answer();
+      if (delta.entry.kind == FlagKind::count_back) {  // no find: the others are told before the total
+        send_to_others(id, kChannelProgress, FlagOrigin{c.number, {delta.entry}});
+      }
       send_to_others(id, kChannelProgress, FlagState{c.number, {it->second}});
       return;
     }
