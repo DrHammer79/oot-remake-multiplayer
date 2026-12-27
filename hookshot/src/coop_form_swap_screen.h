@@ -17,7 +17,10 @@
 //    own picture object (coop_native_icon.h) on the slot's Pa_ReplaceIcon_00/P_ReplaceIcon_00, named the entry's form
 //    actor (SwapView::actors, the pack's UI/Tex/Icon/CoopForm_<X>, tools/puppet_pack/form_icons.py), set again only
 //    when a slot's name changes; Link's slot shows the game's icon of his tunic (CoopEnemyFormsUi::LinkPicture); no
-//    name (an older glue) and an object the game did not make: hidden;
+//    name (an older glue) and an object the game did not make: hidden; a kind not unlocked (SwapView::locked): its
+//    picture dimmed (kLockedAlpha), and the "Select" guide hidden while the cursor is on it; the picture's shadow pane
+//    P_ReplaceIconSh_00 always hidden (616 wide in slots 440 apart, and the pack has no _Sh texture for it: it drew as
+//    a dark box over the neighbours);
 //  - the name under the cursor in Pa_SlideListB_00/T_Text_00 (SwapView::names, the game's own enemy names); the arrows
 //    N_Arrow_00 / N_Arrow_01 shown while there is more to that side.
 // A pack without the screen: Present is false and nothing is called (the glue keeps P1's hold toggle).
@@ -51,6 +54,7 @@ inline constexpr std::uint64_t kPaneMsgAttrs = 0x10;    // text pane+: its messa
 inline constexpr std::uint64_t kPaneFlags = 0xa8;       // pane+: u32, bits 22..25 the kind (coop_party_hud.h)
 inline constexpr std::uint32_t kTextPaneKind = 2;
 inline constexpr std::uint64_t kPaneAlphaAll = 0x78;   // pane+: float, its alpha with its parents' (CoopMapPage::kPaneAlpha)
+inline constexpr std::uint64_t kPaneAlpha = 0x2d8ac0;   // (pane, s0 0..1) its own alpha (coop_party_hud.h)
 }  // namespace addr
 
 // The pane paths, as the pack names them (form_swap_ui.py SLOT_NAME, LIST_PART; the game's PaItemBtn_00 and
@@ -65,6 +69,9 @@ inline constexpr const char* kSlotPicture = "N_ReplaceIcon_00";
 inline constexpr const char* kSlotCount = "N_Num_00";
 // The picture pane inside the slot's picture part (the layout the game's picture object is made on: kPathFind's out).
 inline constexpr const char* kSlotPicturePart = "Pa_ReplaceIcon_00/P_ReplaceIcon_00";
+inline constexpr const char* kSlotPictureShadow = "Pa_ReplaceIcon_00/P_ReplaceIconSh_00";
+inline constexpr const char* kSelectGuide = "Pa_Guide_00";   // (the layout's own part: "Select")
+inline constexpr float kLockedAlpha = 0.35f;                 // a picture of a kind not unlocked
 
 // What one frame writes, from the view and what is shown (pure, tested).
 struct Shown {
@@ -72,6 +79,8 @@ struct Shown {
     bool left = false, right = false;                         // the arrows
     std::string name;                                         // under the cursor
     std::array<std::string, CoopEnemyFormsUi::kSwapSlots> pictures;   // each slot's texture ("": none)
+    std::array<bool, CoopEnemyFormsUi::kSwapSlots> locked{};          // each slot's kind not unlocked
+    bool select = true;                                               // the entry under the cursor can be taken
     bool operator==(const Shown&) const = default;
 };
 Shown ShownFor(const CoopEnemyFormsUi::SwapView& v);
@@ -119,7 +128,7 @@ private:
 
     std::uint64_t block_ = 0;
     std::uint64_t layout_ = 0;    // the layout the panes below were found in
-    std::array<std::uint64_t, CoopEnemyFormsUi::kSwapSlots> slot_{}, picture_{}, count_{};
+    std::array<std::uint64_t, CoopEnemyFormsUi::kSwapSlots> slot_{}, picture_{}, count_{}, shadow_{};
     std::array<std::uint64_t, CoopEnemyFormsUi::kSwapSlots> icon_{};   // the picture objects (0: none)
     std::array<std::string, CoopEnemyFormsUi::kSwapSlots> set_;        // the name last set on each (reset on close)
     std::size_t icon_layouts_ = 0;   // layouts picture objects were made on
@@ -128,8 +137,9 @@ private:
     std::size_t pictures_slot_ = 0;   // the slot of the first Set
     bool failed_ = false;             // an open failed (or its layout was not readable) since the last good one
     std::atomic<bool> can_show_{false};
-    std::uint64_t name_ = 0, left_ = 0, right_ = 0;
+    std::uint64_t name_ = 0, left_ = 0, right_ = 0, select_ = 0;
     bool open_ = false;           // ours is open (we opened it and have not closed it)
+    bool left_open_ = false;      // it was open when a load took it: shut after the load if the strip is gone
     std::optional<Shown> shown_;  // what it shows
     std::size_t next_text_ = 0;
     std::uint64_t present_screen_ = 0, present_gen_ = 0, present_at_ms_ = 0;

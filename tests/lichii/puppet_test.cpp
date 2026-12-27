@@ -6054,6 +6054,50 @@ TEST_CASE("fix-owner6-nayru-3: a shown real Player gets the game's Nayru start/s
     CHECK(g_native_fails.empty());
 }
 
+TEST_CASE("fix-puppet-voices-0152: a body's own voice is answered, shown or hidden, once their game sends their voice") {
+    struct BodiesReset {
+        BodiesReset() { CoopLinkSound::ResetBodyUsers(); }
+        ~BodiesReset() { CoopLinkSound::ResetBodyUsers(); }
+    } bodies_reset;
+    Game g;
+    Director d;
+    MakeLive(d, g);
+    constexpr std::uint64_t kParts = 0x500000000;
+    constexpr std::uint64_t kXLink = kParts + 0x400;
+    constexpr std::uint64_t kUser = kParts + 0x800;
+    constexpr std::uint64_t kText = kParts + 0xd00, kAsset = kParts + 0xd40, kCell = kParts + 0xd80;
+    g.guest.Map(kParts, 0x1000);
+    g.guest.Set(kActor + addr::kActorParts, kParts);
+    g.guest.Set(kParts + CoopPuppetSound::addr::kPartsXLink, kXLink);
+    g.guest.Set(kXLink + CoopPuppetSound::addr::kXLinkSoundUser, kUser);
+    const std::array<char, 12> name{"Damage_S_01"};
+    for (std::size_t i = 0; i < name.size(); ++i) g.guest.Set(kText + i, name[i]);
+    g.guest.Set(kAsset, kText);
+    g.guest.Set(kCell, kAsset);
+    const auto answered = [&g](std::uint64_t cell, std::uint64_t now) {
+        return CoopLinkSound::AnswerBoomEmit(
+            kUser, cell, [&g](std::uint64_t a, void* out, std::size_t n) { return g.guest.Read(a, out, n); }, now);
+    };
+    d.SetInput(Wants({At(1, 4, 5, 6)}));
+    Frame(d, g, 300);
+    CHECK_FALSE(answered(kCell, 300));  // no sound of player 1's Link came: their body speaks by itself, as before
+    CoopLinkSound::NoteVoiceRelayed(1);
+    Frame(d, g, 333);
+    CHECK(answered(kCell, 333));
+    const std::uint64_t block = d.Slots()[0].block;
+    REQUIRE(block != 0);
+    g.guest.Set(block + CoopLinkSound::block::kSoundAsset, kAsset);
+    CHECK_FALSE(answered(block + CoopLinkSound::block::kSoundAsset, 333));  // our relayed start on it is played
+    // Hidden long enough for a shown body's note to be stale: still answered.
+    Target hidden = At(1, 4, 5, 6);
+    hidden.show = CoopPuppet::Show::hide;
+    d.SetInput(Wants({hidden}));
+    const std::uint64_t later = 400 + 2 * CoopLinkSound::kBodyUserStaleMs;
+    Frame(d, g, later);
+    REQUIRE(d.Slots()[0].phase == Phase::live);
+    CHECK(answered(kCell, later));
+}
+
 TEST_CASE("puppet link sound: a sound call the cave did not make does not silence the puppet") {
     Game g;
     Director d;
@@ -7548,6 +7592,97 @@ TEST_CASE("native look: the Director keeps the donor made and parked, and lets i
         CHECK(deletes == 1);
         CHECK(d.NativeLooks().empty());
     }
+}
+
+// design-sync-all2-0152 S8: their real Player walks 0.9 m ahead of the late place, a swing starts, then they walk on.
+namespace {
+struct BodyRun {
+    float worst = 0.0f;  // the biggest step of the body shown, across both bodies
+    float back = 0.0f;   // the biggest step back
+    int changes = 0;
+};
+BodyRun RunBodies(bool blend, float late_by, bool carried = false) {
+    NativeReset reset;
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    Game g;
+    g.guest.Map(kActor2, 0x400);
+    g.guest.Map(kRequest2, 0x30);
+    Director d;
+    d.SetBodyBlend(blend);
+    Target t = At(1, 3, 0, 0, CoopNativePlayer::RemoteActorFor(false));
+    t.donor = "CoopPuppet_Child_Red";
+    std::vector<std::uint64_t> heaps;
+    int creates = 0;
+    std::uint64_t now = 100;
+    d.SetInput(Wants({t}));
+    for (; now < 2000 && creates < 2; now += 33) {
+        for (const auto& c : FrameBlocks(d, g, now, heaps)) {
+            if (c.function != kBase + addr::kCreate) continue;
+            if (creates++ == 0) {
+                g.Spawn(c.x[3]);
+                g.guest.Set(kActor, kBase + addr::kActorVtable);
+                GiveComponents(g);
+            } else {
+                SpawnSecond(g, c.x[3]);
+            }
+        }
+    }
+    REQUIRE(creates == 2);
+    for (int i = 0; i < 6; ++i, now += 33) FrameBlocks(d, g, now, heaps);
+    d.SetNativeDressed(1, kActor);  // (shown from here on)
+    for (int i = 0; i < 6; ++i, now += 33) FrameBlocks(d, g, now, heaps);
+    const float walk = 7.0f * 0.016f;
+    const auto x = [&](std::uint64_t actor) { return g.guest.Get<std::array<float, 3>>(actor + addr::kActorPosition)[0]; };
+    float real = 3.0f;  // where their stick has brought them
+    g.guest.Set(kActor + addr::kActorPosition, std::array<float, 3>{real, 0, 0});
+    BodyRun r;
+    std::optional<float> last;
+    std::optional<std::uint64_t> was;
+    if (carried) CoopPose::SetAsShown(1u << 1);
+    for (int i = 0; i < 60; ++i, now += 16) {
+        real += walk;
+        auto at = g.guest.Get<std::array<float, 3>>(kActor + addr::kActorPosition);
+        if (!t.native_parked) at[0] += walk;  // the real Player's own move
+        g.guest.Set(kActor + addr::kActorPosition, at);
+        t.position = {real - late_by, 0, 0};
+        t.newest = CoopPuppet::Vec3{real, 0, 0};
+        t.native_parked = i >= 15 && i < 35;
+        d.SetInput(Wants({t}));
+        FrameBlocks(d, g, now, heaps);
+        // The one drawn: the real Player once it is back and shown (one frame after its park ends).
+        const bool stands_in = i >= 15 && i < 36;
+        const std::uint64_t body = stands_in ? kActor2 : kActor;
+        const float shown = x(body);
+        if (i >= 5) {
+            if (last) {
+                r.worst = std::max(r.worst, shown - *last);
+                r.back = std::max(r.back, *last - shown);
+            }
+            if (was && *was != body) ++r.changes;
+            last = shown;
+            was = body;
+        }
+    }
+    if (carried) CoopPose::SetAsShown(0);
+    return r;
+}
+}  // namespace
+
+TEST_CASE("native body: S8: a change between the real Player and its stand-in is no hop, either way") {
+    const float walk = 7.0f * 0.016f;
+    const BodyRun on = RunBodies(true, 0.9f);
+    CHECK(on.changes == 2);
+    CHECK(on.worst <= walk + 0.1f);
+    CHECK(on.back <= 0.01f);
+    const BodyRun off = RunBodies(false, 0.9f);  // LICHII_COOP_BODY_BLEND=0: in one frame
+    CHECK(off.changes == 2);
+    CHECK(off.back > 0.5f);
+    // Carried by another player: the place is the lift code's, no ease.
+    const BodyRun carried = RunBodies(true, 0.9f, true);
+    CHECK(carried.back > 0.5f);
+    // Past kWarpM between the two: at once.
+    const BodyRun warp = RunBodies(true, 30.0f);
+    CHECK(warp.back > 20.0f);
 }
 
 // Row 11 animations (native-look-0121 3/n): the real Player only while they move; their puppet for the rest.
@@ -10019,6 +10154,112 @@ TEST_CASE("puppet sounds: Collect leaves them, TakeSounds hands each out once") 
     CoopShowDelay::Set(kSounding, 0);   // (the shown delay CollectFrom set, for the other tests)
 }
 
+TEST_CASE("native body: S9: a player's newest place is collected at most 110 ms past the time shown, while samples come") {
+    namespace proto = coop::protocol;
+    constexpr std::uint8_t kWalker = 9;
+    coop::presence::Presence p;
+    proto::Welcome w;
+    w.player_number = 1;
+    p.on_welcome(w);
+    proto::PlayerJoined join;
+    join.player_number = kWalker;
+    join.nickname = "Nine";
+    REQUIRE(p.on_joined(join));
+    std::uint64_t now = 10'000'000;
+    std::uint32_t seq = 0;
+    std::uint64_t newest = 0;
+    for (int i = 0; i < 100; ++i, now += 20'000) {  // 5 m/s, each sample 10 ms old
+        proto::PlayerSample s;
+        s.player_number = kWalker;
+        newest = now - 10'000;
+        s.time = {newest, ++seq};
+        s.position = proto::Vec3{static_cast<float>(i) * 0.1f, 0.0f, 0.0f};
+        s.velocity = proto::Vec3{5.0f, 0.0f, 0.0f};
+        p.on_sample(s);
+        p.seen(kWalker, newest, now);
+    }
+    const auto seen = CoopPuppet::CollectFrom(p, now);
+    REQUIRE(seen.size() == 1);
+    REQUIRE(seen[0].newest.has_value());
+    const float ahead = (*seen[0].newest)[0] - seen[0].position[0];
+    CHECK(ahead > 0.05f);
+    CHECK(ahead <= 0.11f * 5.0f + 0.01f);
+    CHECK((*seen[0].newest)[0] <= 9.9f + 0.001f);  // never past the newest sample
+    // No sample for 250 ms: the delayed place, as before.
+    const auto late = CoopPuppet::CollectFrom(p, newest + CoopNativeKeep::kNewestAgeUs);
+    REQUIRE(late.size() == 1);
+    CHECK_FALSE(late[0].newest.has_value());
+    CoopShowDelay::Set(kWalker, 0);
+}
+
+TEST_CASE("native body: S9: the planner gives the newest place in plain movement only, and none with the switch off") {
+    NativeReset reset;
+    using CoopPuppet::Planner;
+    CoopPuppet::PlannerSettings s;
+    s.native_player = true;
+    REQUIRE(s.keep_newest);  // on by default
+    std::vector<CoopPuppet::Remote> remotes(1);
+    CoopPuppet::Remote& r = remotes[0];
+    r.number = 2;
+    r.young = true;
+    r.scene = "Kokiri";
+    r.anim = CoopPuppet::Anim{"Move"};
+    r.position = {10.0f, 0.0f, 10.0f};
+    r.newest = CoopPuppet::Vec3{10.5f, 0.0f, 10.0f};
+    r.newest_velocity = {5.0f, 0.0f, 0.0f};
+    CoopPuppet::SetNativeAllowed(1u << 2);
+    const auto plan = [&](Planner& p) {
+        auto in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{60.0f, 0, 10}, false, remotes, 1000);
+        REQUIRE(in.targets.size() == 1);
+        return in.targets[0];
+    };
+    Planner on(s);
+    auto t = plan(on);
+    REQUIRE(t.newest.has_value());
+    CHECK((*t.newest)[0] == doctest::Approx(10.5f));
+    CHECK(t.position[0] == doctest::Approx(10.0f));  // (their puppet and name stay at the shown time)
+    r.anim = CoopPuppet::Anim{"Wait"};               // starts to walk: shown standing, their stick is on already
+    CHECK(plan(on).newest.has_value());
+    r.newest_stands = true;                          // stands (a lift may move them): the place shown
+    CHECK_FALSE(plan(on).newest.has_value());
+    r.anim = CoopPuppet::Anim{"Move"};               // has stopped, shown still walking: where they stopped
+    CHECK(plan(on).newest.has_value());
+    r.anim = CoopPuppet::Anim{"AttackA"};
+    CHECK_FALSE(plan(on).newest.has_value());
+    r.anim = CoopPuppet::Anim{"Move"};
+    r.newest = CoopPuppet::Vec3{60.0f, 0.0f, 10.0f};  // a warp
+    CHECK_FALSE(plan(on).newest.has_value());
+    r.newest = CoopPuppet::Vec3{10.5f, 0.0f, 10.0f};
+    s.keep_newest = false;
+    Planner off(s);
+    CHECK_FALSE(plan(off).newest.has_value());
+}
+
+TEST_CASE("native player: S9: kept at the newest place while it walks, at the delayed one without it") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d;
+    MakeNativeLive(d, g, At(1, 0, 0, 0, "Player_Child"), kBase + addr::kActorVtable, true);
+    for (std::uint64_t t = 240; t < 400; t += 33) Frame(d, g, t);
+    // The body is where its stick brought it, 0.6 m past the delayed place.
+    Target walk = At(1, -0.6f, 0, 0, "Player_Child");
+    walk.newest = CoopPuppet::Vec3{0.0f, 0.0f, 0.0f};
+    d.SetInput(Wants({walk}));
+    CHECK(Frame(d, g, 400).empty());  // no nudge
+    walk.newest.reset();
+    d.SetInput(Wants({walk}));
+    CHECK(Frame(d, g, 433).size() == 1);  // the switch off, standing, an action: pulled back, as before
+    // Far off: put at the newest place.
+    walk = At(1, 20.0f, 0, 0, "Player_Child");
+    walk.newest = CoopPuppet::Vec3{20.8f, 0.0f, 0.0f};
+    d.SetInput(Wants({walk}));
+    Frame(d, g, 466);
+    CheckPosition(g.guest, kActor + addr::kActorPosition, 20.8f, 0, 0);
+}
+
 TEST_CASE("puppet (fix-fairy-no-pack-0142): a look copy the game keeps refusing turns the copies off, said once") {
     Game g;
     g.create_result = 0;  // no row for the copy in the table the game reads (no pack there)
@@ -11606,4 +11847,31 @@ TEST_CASE("native player: the keep never gets the slide, only the true place (sy
     d.SetInput(Wants({t}));
     for (std::uint64_t now = 240; now < 400; now += 33) CHECK(Frame(d, g, now).empty());  // on its place: not moved
     CheckPosition(g.guest, kActor + addr::kActorPosition, 0, 0, 0);
+}
+
+TEST_CASE("carry-through-doors: a carrier at a door is shown as carrying, at a boss's intro held as in a cutscene") {
+    CoopPuppet::Planner p;
+    std::vector<CoopPuppet::Remote> remotes(1);
+    remotes[0].number = 2;
+    remotes[0].scene = "Kokiri";
+    remotes[0].adult = true;
+    remotes[0].status = coop::protocol::status::in_cutscene;
+    const auto show = [&](bool ours) {
+        const auto in = p.Plan(kBase, std::string("Kokiri"), std::nullopt, ours, remotes, 0);
+        REQUIRE(in.targets.size() == 1);
+        return in.targets[0].show;
+    };
+    CHECK(show(false) == CoopPuppet::Show::hold);
+    CoopPuppet::WatchGamePlaces(true);  // (a connected session: the carriers count only there)
+    CoopPuppet::SetOurCarrier(2);       // they carry our Link
+    CHECK(show(false) == CoopPuppet::Show::hold);  // a boss's intro: held, so their Player lets our Link go first
+    remotes[0].status = coop::protocol::status::in_cutscene | coop::protocol::status::passage;  // a door
+    CHECK(show(false) == CoopPuppet::Show::show);
+    CHECK(show(true) == CoopPuppet::Show::hide);  // our own event: hidden as ever
+    CoopPuppet::SetOurCarrier(0);
+    CoopPuppet::SetThirdCarries(1u << 2, 1u << 3);  // they carry player 3
+    CHECK(show(false) == CoopPuppet::Show::show);
+    CoopPuppet::SetThirdCarries(0, 0);
+    CHECK(show(false) == CoopPuppet::Show::hold);
+    CoopPuppet::WatchGamePlaces(false);
 }

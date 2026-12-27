@@ -167,6 +167,8 @@ TEST_CASE("coop i18n: the chat's join and leave notices around a name") {
     // teleport's stop notice keeps its own sentence (coop_teleport.cpp).
     CHECK(CoopI18n::Tr(hans, "teleport: stopped: Saria left") == "传送：已停下：Saria 离开了");
     CHECK(CoopI18n::Tr(hant, "teleport: stopped: Saria left") == "傳送：已停下：Saria 離開了");
+    CHECK(CoopI18n::Tr(hans, "teleport: Saria is in Goron City now: not moved there") ==
+          "传送：Saria 现在在 哥隆城：没有过去");
     CHECK(CoopI18n::Tr(hans, "teleport: stopped: you left Hyrule Field") ==
           "传送：已停下：你离开了 海拉鲁平原");
     // The chat's own notices with a number or a note (the player saw "joined as
@@ -309,14 +311,14 @@ TEST_CASE("coop i18n: the pause menu's Multiplayer tab (the game's own page)") {
     CHECK(CoopI18n::Tr(hans, "Hosting") == "房间已开");
     CHECK(CoopI18n::Tr(hant, "Hosting") == "房間已開");
     CHECK(CoopI18n::Tr(hans, "Copy invite code") == "复制邀请码");
-    CHECK(CoopI18n::Tr(hans, "Players (just you)") == "人数：只有你");
+    CHECK(CoopI18n::Tr(hans, "Players (just you)") == "玩家：只有你");
     CHECK(CoopI18n::Tr(hans, "Stop hosting") == "停止房间");
     CHECK(CoopI18n::Tr(hans, "Host a game") == "创建房间");
     CHECK(CoopI18n::Tr(hans, "Join a game") == "加入房间");
     // The rows with a value: the whole row is the shape's line.
     CHECK(CoopI18n::Tr(hans, "Room: 7QK-2") == "房间：7QK-2");
     CHECK(CoopI18n::Tr(hans, "Copy room: 7QK-2") == "复制房间：7QK-2");
-    CHECK(CoopI18n::Tr(hans, "Players (3)") == "人数：3");
+    CHECK(CoopI18n::Tr(hans, "Players (3)") == "玩家：3");
     CHECK(CoopI18n::Tr(hans, "Let in Saria") == "放行 Saria");
     CHECK(CoopI18n::Tr(hans, "Let in Saria (+2)") == "放行 Saria（+2）");
     CHECK(CoopI18n::Tr(hant, "Let in Saria (+2)") == "放行 Saria（+2）");
@@ -356,6 +358,15 @@ TEST_CASE("coop i18n: the commands' help, the save notices and the teleport refu
           "传送：4090 正在打 BOSS；那里不能传送");
     CHECK(CoopI18n::Tr(hans, "teleport: 4090 is not in the game") == "传送：4090 不在游戏里");
     CHECK(CoopI18n::Tr(hans, "teleport: 4090 refused (reason 3)") == "传送：4090 拒绝了（原因 3）");
+}
+
+TEST_CASE("coop i18n: Unstuck's and Come back's lines") {
+    const CoopI18n::Lang* hans = ByCode("zh-Hans");
+    const CoopI18n::Lang* hant = ByCode("zh-Hant");
+    CHECK(CoopI18n::Tr(hans, "You kept falling: back at the entrance") == "你一直掉下去：已回到入口");
+    CHECK(CoopI18n::Tr(hant, "You kept falling: now beside Saria") == "你一直掉下去：已到 Saria 身邊");
+    CHECK(CoopI18n::Tr(hans, "Unstuck is ready again in 12 s") == "12 秒后才能再次脱困");
+    CHECK(CoopI18n::Tr(hant, "You are back where you left off") == "你回到了上次離開的地方");
 }
 
 TEST_CASE("coop i18n: the saves that switch folders, and the settings' own labels") {
@@ -1276,7 +1287,8 @@ std::vector<std::string> MenuHelps() {
     for (const auto& session : sessions) {
         for (const auto& [page, options] : std::vector<std::pair<Page, CoopTitleMenu::Options>>{
                  {Page::kMain, {}}, {Page::kHost, {}}, {Page::kJoin, {}}, {Page::kLocal, {}}, {Page::kSettings, {}},
-                 {Page::kSettings, voice_on}, {Page::kCommands, {}}, {Page::kCustomize, {}}, {Page::kFind, {}}}) {
+                 {Page::kSettings, voice_on}, {Page::kCommands, {}}, {Page::kCustomize, {}}, {Page::kFind, {}},
+                 {Page::kSetControls, {}}, {Page::kDpad, {}}}) {
             CoopPauseMenu::Menu m;
             m.Show(options);
             m.SetSession(session);
@@ -1306,6 +1318,27 @@ std::vector<std::string> MenuHelps() {
         for (std::size_t r = 0; r < rows && r < 64; ++r) {
             m.Select(r);
             if (!m.view().typing) out.push_back(m.view().help);
+        }
+    }
+    // (A314: Heroes vs Villains' setup page and every page of More rules, for both match types: Round goal's help ran
+    // off the bottom)
+    for (const bool rounds : {false, true}) {
+        CoopTitleMenu::Options hv;
+        hv.hv.on = true, hv.hv.rounds = rounds;
+        for (const Page page : {Page::kGameModes, Page::kHvSetup, Page::kHvRules}) {
+            CoopPauseMenu::Menu m;
+            m.Show(hv);
+            m.Open(page);
+            for (int turn = 0; turn < 8; ++turn) {
+                const std::size_t rows = m.view().rows.size();
+                for (std::size_t r = 0; r < rows && r < 64; ++r) {
+                    m.Select(r);
+                    if (!m.view().typing) out.push_back(m.view().help);
+                }
+                if (page != Page::kHvRules) break;
+                m.Select(0);   // ("Page")
+                m.Press(Input::kRight);
+            }
         }
     }
     // The look page in pages (Character Select's Customize screen, coop_snail_custom.h): every page of Link's and of a

@@ -321,6 +321,9 @@ public:
     // has a line.
     void MinusViewChanged(int row);
     void MinusEnterList();
+    // The module opened a page on the list itself (the Lobby's Players or Let in): the list has the pad, also before
+    // this tab's lines are read (MinusTabMoved: none yet, so MinusEnterList refused and the page was shut again).
+    void MinusHoldList() { minus_list_ = minus_tab_ >= 0; }
     int MinusLine() const { return minus_line_; }
     int TakeMinusLineDecide() { return std::exchange(minus_line_decide_, -1); }
     bool TakeMinusListBack() { return std::exchange(minus_list_back_, false); }

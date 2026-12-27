@@ -3505,7 +3505,7 @@ void LobbyFollow(bool now, bool left) {
             if (!ln.at_top) CoopLobbyTab::NativeInput(HOS_COOP_MENU_SHOW, g_lobby_chat_rows);   // (from the top)
             open(static_cast<int>(i), want == 2 ? "asks to join" : "Players");
             std::lock_guard lock(g_mutex);
-            g_page.MinusEnterList();
+            g_page.MinusHoldList();   // (the tab came this moment: its lines may not be read yet)
             return;
         }
     }

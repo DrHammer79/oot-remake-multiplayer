@@ -48,7 +48,9 @@ enum class Page { kMain, kHost, kJoin, kLocal, kSettings, kCommands, kCustomize,
                   // game) and its More rules (the values' pages)
                   kHvSetup, kHvRules,
                   // design-ingame-bug-report-0153: Report a problem (Settings' row, or the window's key in play)
-                  kReport };
+                  kReport,
+                  // Settings > Controls > D-pad (coop_dpad_slots.h)
+                  kDpad };
 
 // The chat's commands, as the Commands page lists them (docs/setup.md "Chat
 // commands"): what is typed, and what it does. A new command adds its line here.
@@ -202,7 +204,9 @@ struct Request {
                       kToTitle,       // guest-leave-to-title-0153: the Title screen row
                       // design-ingame-bug-report-0153: the Report a problem page opened; its Send (report_draft()); its
                       // Cancel (the draft is empty by then; `text` "close": the key had opened it, the window closes)
-                      kReportOpen, kReportSend, kReportCancel
+                      kReportOpen, kReportSend, kReportCancel,
+                      kRaceStart, kRaceStop, kRaceGoal,  // the race clock (coop_race_clock.h); kRaceGoal: text "0".."2"
+                      kTrialWeek      // This week's Trial (coop_rogue_week.h): start it
     };
     Kind kind = Kind::kHost;
     std::string text;
@@ -278,8 +282,11 @@ struct Session {
     bool rules = false;
     bool pvp = false;
     bool party_wait = false;   // wait for the party in this session (CoopPartyWait::On)
+    bool enhance = false;      // the fights' multiplayer changes in this session (CoopEnhance::On)
     bool gold_own = false;   // Gold Skulltulas not shared in this session (CoopGoldMode::InForce)
     bool race = false;       // race mode in this session (CoopRaceMode::InForce)
+    bool race_running = false;    // a race is on (CoopRaceClock::Now)
+    int race_goal = 0;            // the host's pick for the next race (CoopRaceClock::Goal)
     bool floor_switches = true;   // shared floor switches in this session (CoopSwitchStandMode::InForce)
     bool pickups_shared = false;  // the host's item pickup rule in this session (CoopPickupShare::Setting)
     bool pause_world = false;     // the world runs in menus in this session (CoopPauseWorldMode::InForce)
@@ -335,6 +342,10 @@ struct Session {
         };
         std::vector<Feat> feats = {};
         std::uint8_t kit = 0;         // design-trial-hero-kits-0153: our own kit in this run (coop_rogue_kits.h)
+        bool weekly = false;          // This week's Trial (CoopRogueModule::MenuTrial has the four)
+        std::string week_arena = {};
+        std::string week_problem = {};
+        int week_wave = 0;
         bool operator==(const Trial&) const = default;
     };
     Trial trial;
@@ -562,6 +573,9 @@ public:
     // design-n64-aim-stick-0152: which of local co-op's extra players in this game (seat 1 to 3; [0] is not read) are in
     // play: each has its own Aim with the left stick row.
     void SetAimSeats(const std::array<bool, CoopAimStick::kSeats>& in) { aim_seats_ = in; }
+    // The D-pad page: Link's age now (the page opens on it) and the items the save has (a bit per CoopDpadSlots::kItems
+    // row); no save loaded: no age, every item.
+    void SetDpadSeen(std::optional<std::size_t> age, std::uint64_t owned) { dpad_seen_ = age, dpad_owned_ = owned; }
     // Row 229: what the voice's microphone gives now (CoopVoice::MicStatus): the Microphone row's words after its
     // name ("(Off in Longshot)", MicStatusWords) and one sentence after the Proximity voice chat row's help
     // (MicStatusNote); both "" when it reaches the others or is not known yet.
@@ -657,10 +671,21 @@ public:
     void Saved() { shown_ = options_; }
     // The settings as last put in force in the running game: Save puts in force only what differs from them
     // (Options::LiveChanges), then PutInForce takes the menu's. Apart from shown(), which moves on only when the file was
-    // written: after a failed write a setting changed back still counts. The first Show reads what the game started with;
-    // a later one (each opening) leaves them.
+    // written: after a failed write a setting changed back still counts. StartedWith gives what the game started with
+    // (the module's start); without it the first Show does. A later Show leaves them.
     const CoopTitleMenu::Options& in_force() const { return in_force_; }
+    void StartedWith(const CoopTitleMenu::Options& options) { in_force_ = options, in_force_read_ = true; }
     void PutInForce() { in_force_ = options_; }
+    // After a Show: what the files say now and the running game does not do yet (another game of this PC saved it: the
+    // file is one for all of them), for the caller to put in force, so the rows never say other than the game does. The
+    // name stays Save's (it also tells the session).
+    CoopTitleMenu::Options::Live Follow() {
+        const auto changed = options_.LiveChanges(in_force_);
+        const std::string name = in_force_.name;
+        in_force_ = options_;
+        in_force_.name = name;
+        return changed;
+    }
     // A setting changed from outside the rows (the overlay's Relay, Room name, ...): as a row's change, saved by the next
     // Save; the base stays the one Show read.
     void Edit(const CoopTitleMenu::Options& options) { options_ = options; }
@@ -686,12 +711,13 @@ private:
         kName, kLook, kPlayers, kVoice, kMic, kVoiceMode, kChatKey, kController, kKeyboard, kMapPlayers, kMapNames,
         kNameTags,   // (player-markers-toggle-0144)
         kAimStick, kAimStick2, kAimStick3, kAimStick4,   // (design-n64-aim-stick-0152: one per seat, in seat order)
+        kControlsPage, kOpenDpad, kDpadAge, kDpadLayer, kDpadUp, kDpadDown, kDpadLeft, kDpadRight,   // (the D-pad page; directions in order)
         kModel, kModelRestart, kOthersModels,   // (design-custom-models-0145 phase 2)
         kSameNetwork, kGameKind,
         kOpenCustomize, kNgPlus, kSaveSet,
         kOpenFind, kFindList, kFindSearch, kFindGame, kFindFilter, kFindSort, kFindRefresh, kFindPage,
         kShowPassword, kNewPassword, kLetIn, kRefuse, kListRoom, kAutoRejoin, kMatchMods, kComeBack, kDamageTaken, kEnemyHearts, kPartyHealth, kOriginal,
-        kApproveJoins, kAskNewPlayers, kGoldSkulltulas, kRace, kFloorSwitches, kPickups, kPauseWorld, kPvp, kPartyWait, kDbno, kDbnoTime, kDbnoHold, kDbnoHearts, kDbnoBoss,
+        kApproveJoins, kAskNewPlayers, kGoldSkulltulas, kRace, kFloorSwitches, kPickups, kPauseWorld, kPvp, kPartyWait, kEnhance, kDbno, kDbnoTime, kDbnoHold, kDbnoHearts, kDbnoBoss,
         kDifficulty, kDifficultyScale, kDifficultyLife, kDifficultyDamage, kDifficultyCount,
         kDifficultyBossLife, kDifficultyBossDamage, kDifficultyNow, kOpenCustomDifficulty,
         kCharAges, kCharChild, kCharAdult,
@@ -702,7 +728,7 @@ private:
         kYes, kNo, kPasteJoin, kOpenLobby, kResync, kNewerSave, kNewerSaveAsk, kUnstuck,
         kOpenLetIn, kOpenWhoCanJoin, kOpenDownButNotOut, kOpenSharedItems, kOpenDifficulty,
         kOpenGameModes, kHvPage, kHvSide, kHvRoundGo, kHv, kHvPreset, kHvLook, kHvArea, kHvSwap, kHvHearts, kHvScore, kHvFanfare, kHvVillains, kHvLives, kHvRespawns, kHvBonus, kHvFriendlyFire, kHvRounds, kHvGoal,
-        kHvRoundMin, kHvInfection, kHvEject, kHvLeave, kHvHop, kHvNear, kHvSeeHeroes, kHvShowNames,
+        kHvRoundMin, kHvSeek, kHvInfection, kHvEject, kHvLeave, kHvHop, kHvNear, kHvSeeHeroes, kHvShowNames,
         kHvAmbush, kHvLock, kHvEngaged, kHvProtect, kHvGrace, kHvWarn, kHvWindup,
         kHvMalice, kHvMaliceStart, kHvMaliceTime, kHvMaliceLoss, kHvMaliceHit,
         kHvSides, kHvAssign1, kHvAssign2, kHvAssign3, kHvAssign4, kHvAssign5,  // (the host's player rows, in order)
@@ -715,13 +741,15 @@ private:
         // design-rogue-core P1b: Game modes' Trial of Courage row and its page's rows
         kOpenTrial, kTrialArena, kTrialKit, kTrialShrines, kTrialStart, kTrialEnd, kTrialInfo, kTrialAgain, kTrialBack,
         kTrialLeave, kTrialRejoin,   // design-trial-guest-page-0145 P2: a guest's rows
+        kTrialWeek,   // This week's Trial: start it
         kOpenTrialFeats, kTrialFeatsPage,   // design-trial-feats-0153: the Trial page's last row, its page's Page row
         kTrialFeatRewards,                  // ... and its Feat rewards row
         kSteam,   // steam-opt-in-0151: Settings' Use Steam row, and the question page that asks it first
         kJoinUnsaved,   // design-join-in-game-save-first-0153: Join a game's Join without saving
         kToTitle,       // guest-leave-to-title-0153: the first page's Title screen, still in a friend's save
         // design-ingame-bug-report-0153
-        kOpenReport, kReportAbout, kReportWith, kReportText, kReportPicture, kReportWhat, kReportSend, kReportCancel
+        kOpenReport, kReportAbout, kReportWith, kReportText, kReportPicture, kReportWhat, kReportSend, kReportCancel,
+        kRaceGoal, kRaceStart    // the race clock's rows under Race mode
     };
     struct Line;   // a row, what it does and its help
     std::vector<Line> Lines() const;
@@ -748,6 +776,10 @@ private:
     int HvSetupPages() const;    // the setup page's pages: the setup, the players (5 a page), the checklist
     std::string HvNameOf(std::uint8_t number) const;
     std::string HvFirstFail(bool test_alone) const;   // Start's grey reason, "" none
+    // Why Start would refuse now, "" it goes: the server's check, then the host's place (a guest's save decides nothing).
+    std::string HvStartHeld(bool guest) const;
+    // The mode's own row, on every page that shows it (A356): Off, On (not in a session), Not ready, `ready` or Running.
+    const char* HvModeValue(bool guest, const char* ready = "Ready") const;
     void HvSetupLines(std::vector<Line>& out, bool guest) const;
     // Phase 2: a place's name ("" the whole world), and why the host's Start waits for the place ("" it does not).
     std::string HvPlaceName(const std::string& scene) const;
@@ -860,6 +892,10 @@ private:
     bool rando_shortcut_ = false;   // SetRandoShortcut
     bool local_seat_ = false;   // SetLocalSeat
     std::array<bool, CoopAimStick::kSeats> aim_seats_{};   // SetAimSeats
+    int controls_page_ = 0;   // Settings > Controls with more rows than a page holds: 0 or 1
+    std::optional<std::size_t> dpad_seen_;   // SetDpadSeen
+    std::uint64_t dpad_owned_ = CoopDpadSlots::kAllItems;
+    std::size_t dpad_age_ = CoopDpadSlots::kChild, dpad_layer_ = CoopDpadSlots::kPlain;   // what the page shows
     std::string voice_words_, voice_note_;   // SetVoiceStatus
     int ngplus_level_ = 0, ngplus_unlocked_ = 0, ngplus_hearts_ = 0;   // (Navi) New Game+ (SetNgPlus)
     struct CharAges {   // SetCharacterAges

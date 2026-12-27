@@ -4,6 +4,7 @@
 // the log CoopChat_00 (both are the talk window's layout), flag on or off.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -15,6 +16,7 @@
 
 #include "coop_chat_log.h"
 #include "coop_chatbox.h"
+#include "coop_pane_alpha.h"
 
 namespace cl = CoopChatLog;
 namespace ui = CoopNativeUi;
@@ -47,6 +49,8 @@ struct FakeGame final : CoopPartyHud::Game {
     std::vector<std::uint64_t> closes;
     std::uint64_t heap = kHeap;
     bool chat_first = true;   // CoopChat_00 listed before CoopTalk_00 in the UI manager
+    std::uint64_t parent = 0;            // every pane's parent, when a test gives one (CoopPaneAlpha::kParent)
+    std::vector<std::uint64_t> again;    // panes the game was asked to work out again
 
     FakeGame() {
         ui::SetSceneLoading(false);
@@ -160,6 +164,8 @@ struct FakeGame final : CoopPartyHud::Game {
             shown[x[0]] = static_cast<int>(x[1]);
             return 0;
         }
+        if (f == kMain + CoopPaneAlpha::kParent) return parent;
+        if (f == kMain + CoopPaneAlpha::kMarkAgain) again.push_back(x[0]);
         if (f == kMain + hud::kPaneSizeDirty) size_told[x[0]]++;
         if (f == kMain + 0x152b220) {   // (the game's SetSize: w, h in s0, s1, which this call does not give: 0)
             const std::array<float, 2> size{};
@@ -382,6 +388,79 @@ TEST_CASE("chat log: rows set, shown dark then lit, faded and the screen closed,
     CHECK(g.closes[0] == kChat);
     CHECK_FALSE(log.open());
     CHECK(g.State(kTalk) == 0);   // (the chat window never opened or closed by the log)
+    ui::SetChatLogMark(0);
+}
+
+TEST_CASE("chat-row-stuck: a row up when a load begins is dark and its screen shut after it, with no line left") {
+    FakeGame g;
+    ui::SetChatLogMark(MarkIn(g));
+    cl::Log log;
+    std::vector<std::string> said;
+    const auto rows = cl::Plan(Lines({{"Saria: hi", 1000}}), 1200, {});
+    log.Step(g, rows, 1200, &said);
+    log.Step(g, rows, 1233, &said);
+    const std::uint64_t row0 = g.Pane(kChatLayout, "Pa_CoopChatText_0");
+    REQUIRE(g.alpha[row0] == 1.0f);
+    const std::uint64_t band = g.Pane(kChatLayout, "Pa_CoopChatBack_0");
+    REQUIRE(g.alpha[band] == 1.0f);
+    ui::SetSceneLoading(true);
+    log.Step(g, {}, 1266, &said);
+    CHECK(log.open());   // (still stepped: the game keeps the screen and its lit row over the load)
+    ui::SetSceneLoading(false);
+    ui::SetRunningScreens(std::vector<std::uint64_t>{}, true);
+    SUBCASE("the line has gone meanwhile") {
+        log.Step(g, {}, 20000, &said);
+        CHECK(g.alpha[row0] == 0.0f);
+        CHECK(g.alpha[band] == 0.0f);
+        CHECK(g.closes.empty());   // (dark for a step first)
+        log.Step(g, {}, 20033, &said);
+        CHECK(g.closes == std::vector<std::uint64_t>{kChat});
+        CHECK_FALSE(log.open());
+    }
+    SUBCASE("the game has it shut (a new screen after the title): not shut again") {
+        g.Put(kChat + ui::addr::kScreenState, std::uint8_t{0});
+        g.Put(kChat + ui::addr::kScreenRequest, std::int8_t{0});
+        log.Step(g, {}, 20000, &said);
+        log.Step(g, {}, 20033, &said);
+        CHECK(g.closes.empty());
+    }
+    SUBCASE("the line still lives: shown again, then ended as ever") {
+        log.Step(g, rows, 2000, &said);
+        CHECK(g.alpha[row0] == 0.0f);
+        log.Step(g, rows, 2033, &said);
+        CHECK(g.alpha[row0] == 1.0f);
+        log.Step(g, {}, 20000, &said);
+        log.Step(g, {}, 20033, &said);
+        CHECK(g.alpha[row0] == 0.0f);
+        CHECK(g.closes.size() == 1);
+        CHECK_FALSE(log.open());
+    }
+    ui::SetChatLogMark(0);
+}
+
+TEST_CASE("chat log: a row and its dark band left pale after a load are worked out again by the game") {
+    FakeGame g;
+    ui::SetChatLogMark(MarkIn(g));
+    cl::Log log;
+    std::vector<std::string> said;
+    const auto rows = cl::Plan(Lines({{"Saria: hi", 1000}}), 1200, {});
+    log.Step(g, rows, 1200, &said);
+    log.Step(g, rows, 1233, &said);
+    g.parent = 0x9e000000;
+    g.Put(g.parent + CoopPaneAlpha::kDrawn, 0.3f);
+    const std::vector<std::uint64_t> ours = {g.Pane(kChatLayout, "Pa_CoopChatBack_0"),
+                                             g.Pane(kChatLayout, "Pa_CoopChatText_0")};
+    for (const std::uint64_t p : ours) {
+        REQUIRE(g.alpha[p] == 1.0f);
+        g.Put(p + CoopPaneAlpha::kFlags, CoopPaneAlpha::kShown | CoopPaneAlpha::kOwnUsed);
+        g.Put(p + CoopPaneAlpha::kOwn, 1.0f);
+        g.Put(p + CoopPaneAlpha::kDrawn, 0.3f);
+    }
+    log.Step(g, rows, 1266, &said);
+    CHECK(g.again.empty());   // (as pale as the screen itself)
+    g.Put(g.parent + CoopPaneAlpha::kDrawn, 1.0f);
+    log.Step(g, rows, 1300, &said);
+    for (const std::uint64_t p : ours) CHECK(std::count(g.again.begin(), g.again.end(), p) == 1);
     ui::SetChatLogMark(0);
 }
 
@@ -796,6 +875,13 @@ TEST_CASE("chat log P3: FLAG OFF = 0.14.2's routing: notices on the banner, ever
     const ui::ChatIn notice{"Saria joined", true, 0, 0};
     CHECK(cl::RouteOf(notice, true, false) == cl::Route{true, false, false});
     CHECK(cl::RouteOf(notice, false, false) == cl::Route{true, false, false});
+}
+
+TEST_CASE("heroes villains: with Banners and fanfares off a win is in the chat's history only") {
+    ui::ChatIn won{"The Heroes beat the game!", true, 0, 0};
+    CHECK(cl::RouteOf(won, true, true).banner);
+    won.quiet = true;
+    for (const bool log : {false, true}) CHECK(cl::RouteOf(won, true, log) == cl::Route{});
 }
 
 TEST_CASE("chat log P3: log on: the room's chat and ours in the log, a private line to us in the chat window only") {

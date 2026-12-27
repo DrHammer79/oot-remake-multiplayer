@@ -18,8 +18,11 @@ namespace CoopChat {
 
 using Clock = std::chrono::steady_clock;
 
-// How many lines the banner reads (Lines); older ones are only in the history.
+// How many lines the window's chat reads (Lines); older ones are only in the history.
 inline constexpr std::size_t kKeep = 6;
+// How many the banner's queue reads: all that can come between two of its looks. With kKeep a round's end with more
+// than six side changes behind it was never seen by the queue.
+inline constexpr std::size_t kFeed = 32;
 // How many lines the session's history keeps (History: the - menu's Players view lists them, row 282; the chat
 // window's H replays its last, chat-box-340); older ones are dropped. The log lives as long as the session (Coop): a
 // new session starts with none. 1000 (chat-box-340, the owner's chat history: the whole of a session's chat).
@@ -61,10 +64,10 @@ public:
         }
     }
 
-    // The last kKeep lines, oldest first (the banner and the window's chat).
-    std::vector<Line> Lines() const {
+    // The last `most` lines, oldest first (kKeep: the window's chat; kFeed: the banner's queue).
+    std::vector<Line> Lines(std::size_t most = kKeep) const {
         std::lock_guard lock(mutex_);
-        const std::size_t from = lines_.size() > kKeep ? lines_.size() - kKeep : 0;
+        const std::size_t from = lines_.size() > most ? lines_.size() - most : 0;
         return {lines_.begin() + static_cast<std::ptrdiff_t>(from), lines_.end()};
     }
 

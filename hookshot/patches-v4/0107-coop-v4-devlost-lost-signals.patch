@@ -1,0 +1,213 @@
+coop: v4 a lost device's report says whether the GPU ran every submission and only its signals are missing (row 2624)
+
+Base: Longshot v4.3.1 (d5018a967) + patches-v4 0001-0102. Apply with: git apply hookshot/patches-v4/0107-coop-v4-devlost-lost-signals.patch
+
+fix-devlost-890m-end-0152 (row 2624, Radeon 890M, Windows driver 26.11.2): 'the GPU hung: no submission finished in 30 s'. The
+timeline stood at 639913 of 639924 sent, yet all of the last 65536 markers had finished, the newest of them the end of recording
+639924 itself. So the GPU had run all marked work of the 11 submissions whose signals were not seen: no draw, dispatch or upload hung.
+The report did not say so: its 'RUNNING after: ... recording end' reads as a hang there, and its clock ('no marked work for
+79 ms') is set again every 100 ms while no marked work is left.
+- gpu/vk/vk_replay.cpp submit_recording: marker 'S' as a recording's last command (after the occlusion copies, the timestamps and the
+  host's barrier, which had none), its key the timeline value the submit signals, 0 where it signals none.
+- gpu/vk/lost_signals.h (new, format only), vk_replay.cpp vk_lost_signals, vk_draw.cpp lost_signals_report: two lines after
+  'vk: device lost: reading ...'. 'vk: device lost: signals: ...' (AMD's buffer markers only): the newest submission run to its last
+  command against the timeline, or the one the GPU stopped in, and how long ago a marker last finished. 'vk: device lost:
+  semaphores: ...' (every card): the timeline, the recordings' timeline and the present gate, done against sent.
+- gpu/vk/vk_draw.cpp marker_clock_start: keeps when a marker last finished, apart from the time that also moves with none left.
+- gpu/vk/tests/draw/draw_stream_visibility.cpp: Longshot's own check of submit_recording gets a stand-in for the marker.
+Log lines and one marker a recording, only with the markers on (0055, 0046): no wait, blocking lock, barrier or copy added, nothing
+drawn differently. The cause of the missing signals is not proven, and this does not fix it.
+Renderer only: rebuilds the exe, no game site. Solo and co-op alike.
+
+diff --git a/gpu/vk/lost_signals.h b/gpu/vk/lost_signals.h
+new file mode 100644
+index 000000000..e480cf3c0
+--- /dev/null
++++ b/gpu/vk/lost_signals.h
+@@ -0,0 +1,58 @@
++// (Squadala, oot-remake-multiplayer row 2624: a Radeon 890M, 'the GPU hung', every marker finished, the last one the end of the
++// newest recording, and the timeline 11 values behind) Whether the GPU stopped inside a submission or ran it all while its
++// signal was never seen, for the device-lost report (vk_draw.cpp lost_signals_report). Every recording's last command is a
++// marker of kind 'S' whose key is the timeline value its submit signals (vk_replay.cpp submit_recording). Header only: tested
++// on its own (oot-remake-multiplayer tools/hookshot/tests/test_devlost_lost_signals_v4.py)
++#pragma once
++#include <cstddef>
++#include <cstdint>
++#include <cstdio>
++
++struct LostSignals {
++    bool read = false;                        // (the timeline could be read)
++    uint64_t done = 0, sent = 0;              // (the timeline's value now, the newest value a submission in the queue signals)
++    bool markers = false;                     // (AMD's buffer markers: ran and stood are known)
++    uint64_t ran = 0;                         // (the newest value whose 'S' marker finished, 0 none)
++    uint64_t stood = 0;                       // (the oldest value past it whose 'S' marker did not, 0 none)
++    bool left = false;                        // (a recording's 'S' marker did not finish, with a value or without: a part, or one still held)
++    int64_t moved_ms = -1;                    // (since the last marker finished, -1 not known)
++    bool rec_read = false;
++    uint64_t rec_done = 0, rec_sent = 0;      // (the recordings' own timeline)
++    bool gate = false;                        // (the present gate is in use, and its values could be read)
++    uint64_t gate_done = 0, gate_upto = 0, gate_handed = 0;   // (its value now, the newest signal queued, the newest handed to the presenter)
++};
++
++/// The report's lines, one a call: 0 what the GPU ran, 1 the semaphores. False: nothing to say
++inline bool lost_signals_line(char* s, size_t n, const LostSignals& m, int which) {
++    using ull = unsigned long long;
++    if (which == 0) {
++        if (!m.markers) return false;
++        char moved[64] = "", stop[128] = "", at[64] = "not readable";
++        if (m.read) snprintf(at, sizeof at, "at %llu of %llu sent", (ull)m.done, (ull)m.sent);
++        // (batched submits signal once, for the whole batch: a value's work can be done while a later recording of its batch hangs)
++        if (m.stood) snprintf(stop, sizeof stop, "; it stopped inside submission %llu or before it (its last command not reached)", (ull)m.stood);
++        else if (m.left) snprintf(stop, sizeof stop, "; a later recording's last command was not reached (it hangs there, or was not sent yet)");
++        else if (m.ran >= m.sent) snprintf(stop, sizeof stop, "; nothing sent was left to run, so no draw or dispatch hung");
++        if (m.moved_ms >= 0) snprintf(moved, sizeof moved, "; the last marker finished %lld ms ago", (long long)m.moved_ms);
++        if (m.ran && !m.read)
++            snprintf(s, n, "vk: device lost: signals: the GPU ran submission %llu of %llu sent to its last command; the timeline is not "
++                     "readable%s%s", (ull)m.ran, (ull)m.sent, stop, moved);
++        else if (m.ran > m.done)
++            snprintf(s, n, "vk: device lost: signals: the GPU ran submission %llu to its last command, but the timeline is %s: "
++                     "%llu submissions done whose signal was not seen%s%s", (ull)m.ran, at, (ull)(m.ran - m.done), stop, moved);
++        else if (m.stood)
++            snprintf(s, n, "vk: device lost: signals: the GPU stopped inside submission %llu or before it (its last command not reached); "
++                     "the timeline is %s%s", (ull)m.stood, at, moved);
++        else
++            snprintf(s, n, "vk: device lost: signals: no submission past the timeline's %llu has its last command's marker (%llu sent)%s",
++                     (ull)m.done, (ull)m.sent, moved);
++        return true;
++    }
++    char tl[64] = "not readable", rec[64] = "not readable", gate[128] = "not in use";
++    if (m.read) snprintf(tl, sizeof tl, "%llu of %llu sent", (ull)m.done, (ull)m.sent);
++    if (m.rec_read) snprintf(rec, sizeof rec, "%llu of %llu sent", (ull)m.rec_done, (ull)m.rec_sent);
++    if (m.gate) snprintf(gate, sizeof gate, "%llu, signals queued to %llu, handed over to %llu", (ull)m.gate_done, (ull)m.gate_upto,
++                         (ull)m.gate_handed);
++    snprintf(s, n, "vk: device lost: semaphores: timeline %s; recordings' timeline %s; present gate %s", tl, rec, gate);
++    return true;
++}
+diff --git a/gpu/vk/tests/draw/draw_stream_visibility.cpp b/gpu/vk/tests/draw/draw_stream_visibility.cpp
+index acfd6079d..584e3b40a 100644
+--- a/gpu/vk/tests/draw/draw_stream_visibility.cpp
++++ b/gpu/vk/tests/draw/draw_stream_visibility.cpp
+@@ -141,6 +141,7 @@ int flush_reason=0;constexpr int FR_CAP=1,FR_OTHER=0;bool batch_gpu_idle() { ret
+ void device_lost() { require(false,"unexpected device loss"); }
+ void note_timeline_sent(uint64_t) {}
+ bool memory_sparse_wait(VkSemaphoreSubmitInfo*) { return false; }   // (vk_memory.cpp: no sparse mirror binds here)
++void checkpoint_mark(VkCommandBuffer, uint64_t, char) {}   // (Squadala, patch 0107: the recording's last marker, no work of the GPU's)
+ void host_read_barrier(VkCommandBuffer) {}   // (vk_replay.cpp: the GPU's writes made visible to the host's reads, not the stream's)
+ VkResult submit_or_retry(const VkSubmitInfo2& si, VkFence fence) { return vkQueueSubmit2(dev.queue, 1, &si, fence); }   // (vk_replay.cpp: no refusal here)
+ void dlss_async_add_wait(const Recording&, VkSubmitInfo2&, VkSemaphoreSubmitInfo (&)[2]) {}   // (RX_VK_ASYNC_DLSS off: nothing waited for or held)
+diff --git a/gpu/vk/vk_draw.cpp b/gpu/vk/vk_draw.cpp
+index 57ff8fd99..9ae5ca561 100644
+--- a/gpu/vk/vk_draw.cpp
++++ b/gpu/vk/vk_draw.cpp
+@@ -44,6 +44,7 @@
+ #include "shader_recompiler/backend/spirv/emit_spirv.h"
+ #include "shader_recompiler/ir_opt/sim_turf_pool_pass.h"   // adaptive simulated-turf lists: sim_turf_private_binding
+ #include "note_pack.h"
++#include "lost_signals.h"   // (Squadala, patch 0107: the device-lost report's signals lines)
+ #include "fallback_overlap.h"
+ #include "settings/sim_turf.h"
+ #include "sim_turf_capacity.h"
+@@ -8905,6 +8906,7 @@ const char* checkpoint_kind(char c) {
+          : c == 'R' ? "rt pass"
+          // (Squadala, rows 957 and 1152: the work between the last "write-back of pool" and the next submission's markers)
+          : c == 'B' ? "write-backs done, pools" : c == 'F' ? "sparse fill of pool" : c == 'f' ? "late pages' fix, count"
++         : c == 'S' ? "submission's last command, timeline value" // (Squadala, patch 0107, row 2624: submit_recording)
+          : c == 'E' ? "recording end, part" : c == 'k' ? "mirror make fill of pool"
+          // (Squadala, row 2398: a recording's end, between its last dispatch or draw and the first "write-back of pool")
+          : c == 'U' ? "uniform updates into guest memory, count" : c == 'W' ? "write-backs' barrier, ranges"
+@@ -9030,6 +9032,7 @@ namespace {
+ // Reads only: no lock, no wait, nothing the GPU sees; the marker ring is read from the newest marker down to the last done one
+ std::atomic<int64_t> marker_progress_ns{0}, marker_lost_ns{0}, marker_waiting_ns{0};
+ std::atomic<uint32_t> marker_progress_seq{0};
++std::atomic<int64_t> marker_moved_ns{0};   // (Squadala, patch 0107: when a marker last finished; the time above also moves with none left to run)
+ void marker_clock_start() {
+     static std::atomic<bool> started{false};
+     if (!checkpoints_on() || started.exchange(true)) return;   // (Squadala, patch 0095: with NVIDIA's checkpoints too, the timeline alone)
+@@ -9048,6 +9051,7 @@ void marker_clock_start() {
+                 if (marker_words[2 * ((s - 1) & 0xFFFF) + 1] == s) { newest = s; break; }
+             const int64_t now = steady_ns();
+             if (newest > done) done = newest;
++            if (newest) marker_moved_ns.store(now, std::memory_order_relaxed);   // (Squadala, patch 0107)
+             if (newest || done >= n) {   // (newer work finished, or every marked piece of work had)
+                 marker_progress_ns.store(now, std::memory_order_relaxed);
+                 marker_progress_seq.store(done, std::memory_order_relaxed);
+@@ -9097,6 +9101,31 @@ void marker_clock_line() {
+ /// (Squadala, patch 0095) The clock with NVIDIA's checkpoints (vk_main.cpp, once the device is made)
+ void checkpoint_clock_start() { marker_clock_start(); }
+ 
++void vk_lost_signals(LostSignals& m);   // (vk_replay.cpp)
++/// (Squadala, patch 0107, row 2624) The loss report's lines on what the GPU ran against what its signals say (lost_signals.h)
++static void lost_signals_report() {
++    LostSignals m;
++    vk_lost_signals(m);
++    if (marker_words) {
++        m.markers = true;
++        const int64_t moved = marker_moved_ns.load(std::memory_order_relaxed);
++        if (moved) m.moved_ms = (steady_ns() - moved) / 1000000;
++        const uint32_t n = checkpoint_n.load(), window = std::min(n, 0x10000u);
++        const auto each = [&](auto&& f) {
++            for (uint32_t k = 0; k < window; k++) {
++                const uint32_t s = n - k, i = (s - 1) & 0xFFFF;
++                const Checkpoint& c = checkpoints[i];
++                if (c.kind == 'S' && c.seq == s) f(c.prog, marker_words[2 * i + 1] == s);
++            }
++        };
++        each([&](uint64_t v, bool ran) { if (ran) m.ran = std::max(m.ran, v); else m.left = true; });
++        each([&](uint64_t v, bool ran) { if (!ran && v > m.ran && v <= m.sent && (!m.stood || v < m.stood)) m.stood = v; });
++    }
++    char s[512];
++    for (int which = 0; which < 2; which++)
++        if (lost_signals_line(s, sizeof s, m, which)) logf("%s", s);
++}
++
+ void buffer_markers_init() {
+     if (!vkCmdWriteBufferMarkerAMD) return;
+     const VkDeviceSize size = 8ull << 16;
+@@ -9183,6 +9212,7 @@ void checkpoints_report() {
+     logf("vk: device lost: reading %s", dev.checkpoints ? "the checkpoints"
+                                         : marker_words ? "the buffer markers"
+                                                        : "the fault info (RX_VK_CHECKPOINTS=1 for markers)");
++    lost_signals_report();   // (Squadala, patch 0107)
+     if (checkpoints_on()) marker_clock_line();   // (Squadala, patches 0088 and 0095: a timeout or a fault, by how long the GPU had finished nothing)
+     logf("vk: device lost: ray tracing rows on: %#x (1 AO, 2 sun shadows, 4 GI, 8 reflections, 16 lamp shadows, 32 lantern lights); "
+          "position fetch %s, cut-outs cut %s", (unsigned)rt::mode(), rt::scene_position_fetch() ? "yes" : "no",
+diff --git a/gpu/vk/vk_replay.cpp b/gpu/vk/vk_replay.cpp
+index 0de99feb3..c192a36a6 100644
+--- a/gpu/vk/vk_replay.cpp
++++ b/gpu/vk/vk_replay.cpp
+@@ -44,6 +44,7 @@
+ #include "vk_dlssg.h"   // (NVIDIA DLSS Frame Generation through Streamline)
+ #include "vk_fsr3_inputs.h"   // (the camera jitter while AMD FSR 3.1 upscales)
+ #include "status_line.h"
++#include "lost_signals.h"   // (Squadala, patch 0107: vk_lost_signals)
+ #include "vk_reflex.h"
+ #ifdef TRACY_ENABLE
+ #include "../../host/hos_tracy.h"   // (LONGSHOT_TRACY: the profiler's zones; nothing in any other build)
+@@ -1143,6 +1144,19 @@ VkResult wait_lost(VkResult r, const char* what, uint64_t v) {
+ uint64_t vk_timeline_completed() { return timeline ? completed() : 0; }
+ VkSemaphore vk_timeline() { return timeline; }
+ uint64_t vk_timeline_sent() { return timeline_sent.load(std::memory_order_relaxed); }
++/// (Squadala, patch 0107, row 2624) The semaphores as they read at a device loss (vk_draw.cpp lost_signals_report). The gate's lock is
++/// only tried: the thread that lost the device may hold it
++void vk_lost_signals(LostSignals& m) {
++    const auto value = [](VkSemaphore s, uint64_t& v) {
++        return s && vkGetSemaphoreCounterValue(dev.device, s, &v) == VK_SUCCESS && v != UINT64_MAX;
++    };
++    m.sent = vk_timeline_sent(), m.read = value(timeline, m.done);
++    m.rec_sent = dlss_async_rec_sent(), m.rec_read = value(rec_timeline, m.rec_done);
++    std::unique_lock g(present_gate_mu, std::try_to_lock);
++    if (!g.owns_lock()) return;
++    m.gate_upto = present_gate_upto, m.gate_handed = present_gate_handed.load();
++    m.gate = value(present_gate, m.gate_done);
++}
+ void vk_timeline_wait(uint64_t v) {   // (at most 250 ms: a submission held back behind the caller's thread goes on without it)
+     if (!timeline || completed() >= v) return;
+     // (a burst recording whose write-back stamped wb_pages with burst_value does not advance `timeline` while an older queue
+@@ -1808,6 +1822,7 @@ void submit_recording(Recording& r, bool signal_value = true, uint64_t signal_at
+     // (PerfInstr B1: the hash's copy after the end timestamp, out of the replay's GPU time; full_barrier keeps it after the replay)
+     if (bench_hash_tex) perf_bench_copy(bench_hash_tex, r.cmd), bench_hash_tex = nullptr;
+     host_read_barrier(r.cmd);
++    checkpoint_mark(r.cmd, signal_value ? (signal_at ? signal_at : r.value) : 0, 'S');   // (Squadala, row 2624: its last command, with the value its submit signals)
+     if (!rec::parts_wanted()) {   // (RX_VK_RECORDER_PARTS: the recorder ends it instead, part_submit)
+         if (upload_begun) vkEndCommandBuffer(r.upload);
+         vkEndCommandBuffer(r.cmd);

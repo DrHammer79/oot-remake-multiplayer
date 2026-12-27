@@ -153,9 +153,11 @@ struct Box {
 // (mod API v5) `labels` nearest first, after the tags: the same checks and Avoid as a tag, parts on down from where
 // the tags stopped; `fates` (optional) gets one LabelFate per label. With no labels the plan is exactly the tags'
 // alone.
+// `apart`: indices into `labels` of balloons that must not lie on another one (the "Look there" pings). They get
+// parts before the other labels and are moved clear of every tag and every earlier one of them.
 std::vector<PartTag> PlanParts(const std::vector<Spot>& far_to_near, float width, float height,
                                const std::vector<Box>& keep_out = {}, const std::vector<Spot>& labels = {},
-                               std::vector<LabelFate>* fates = nullptr);
+                               std::vector<LabelFate>* fates = nullptr, const std::vector<std::size_t>& apart = {});
 
 // A pane as the game draws it, as a Box: its global matrix (pane+0x28, 3 x 4 by column: x axis [0] [1], y axis [3]
 // [4], its place [9] [10] on the canvas, centre 0, y up; as coop::overlay::map::pane_point reads it) and its own size
@@ -226,7 +228,8 @@ public:
     // False when the balloon screen is not there (the title, a load) or the game gave no memory for the names.
     // (mod API v5) `labels`: the mods' labels, nearest first (PlanParts); label_fates() says what became of each.
     bool Step(Game& game, const std::vector<Spot>& far_to_near, float width, float height,
-              const std::vector<Box>& keep_out = {}, const std::vector<Spot>& labels = {});
+              const std::vector<Box>& keep_out = {}, const std::vector<Spot>& labels = {},
+              const std::vector<std::size_t>& apart = {});
     // (mod API v5) One per label of the last Step (empty when it found no balloon screen): shown only when its part
     // was taken, named, moved and opened.
     const std::vector<LabelFate>& label_fates() const { return label_fates_; }
