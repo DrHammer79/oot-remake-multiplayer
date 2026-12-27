@@ -2790,6 +2790,14 @@ bool Sync::BossShownTimeOn() {
     return on;
 }
 
+bool Sync::EntryStateOn() {
+    static const bool on = [] {
+        const char* v = std::getenv("LICHII_COOP_ENTRY_STATE");
+        return v == nullptr || std::string_view(v) != "0";
+    }();
+    return on;
+}
+
 std::uint64_t Sync::ShownTime(const Object& o, std::uint8_t owner, std::uint64_t now_us) const {
     const std::uint64_t behind = ShownDelayUs(owner);
     const std::uint64_t t = now_us > behind ? now_us - behind : 0;
@@ -2861,6 +2869,9 @@ bool Sync::EnemyOwnHitOn() {
 }
 
 std::uint64_t Sync::HurtSince(const Object& o, std::size_t at) {
+    if (o.received[at].seed && o.kept_play) {
+        return o.kept_play->hurt_since;  // (S5: its old owner's reaction runs on over the hand-over's stand-in)
+    }
     const auto& shown = o.received[at].animation;
     if (!shown || !IsHitReaction(shown->name)) {
         return 0;
@@ -7007,7 +7018,16 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
     });
     if (forget) {
         std::erase_if(owners_, [](const auto& e) { return e.first.kind == proto::ObjectKind::placed; });
+        early_samples_.clear();
     }
+    // (One whose news never came: too old to be shown, and the object may be another by now, with its life full again.)
+    std::erase_if(early_samples_, [now_us](const auto& e) {
+        const std::uint64_t t = e.second.state.time.server_time_us;
+        return now_us > t && now_us - t > kPoseStaleUs;
+    });
+    // design-sync-all-0152 S5: the states that came with (or before) the news of an owner, taken as that owner's samples
+    // once the inbox is through: one older than a sample in it is late, and dropped as any late one.
+    std::vector<proto::Message> entry_states;
     const auto find = [this](const proto::ObjectId& id) -> Object* {
         for (auto& [address, o] : objects_) {
             if (o.id == id) {
@@ -7022,7 +7042,8 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
         o.hurt_left = 0;
         o.hurt_until = 0;
     };
-    for (const proto::Message& m : inbox) {
+    for (const auto* const messages : {&inbox, &entry_states})
+    for (const proto::Message& m : *messages) {
         if (const auto* spawn = std::get_if<proto::ObjectSpawn>(&m)) {
             // A rolled enemy the decider made, or a placed one its owner
             // announced: created here by the director.
@@ -7533,6 +7554,23 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 h->handed_until = 0;
                 h->asked_at = 0;  // design-enemy-sync phase 4: no hand-over pending any more
             }
+            const std::size_t states_before = entry_states.size();
+            if (owner->owner != 0 && owner->owner != self) {
+                const auto early = early_samples_.find(owner->id);
+                const bool came = early != early_samples_.end() && early->second.epoch == owner->epoch &&
+                                  early->second.player_number == owner->owner;
+                // (Of one time they are the same sample, and a boss's in the news has no verbs: the early one.)
+                if (owner->state && !(came && early->second.state.time.server_time_us >=
+                                                  owner->state->time.server_time_us)) {
+                    entry_states.emplace_back(proto::ObjectSample{owner->owner, owner->id, owner->epoch, *owner->state});
+                } else if (came) {
+                    entry_states.emplace_back(std::move(early->second));
+                }
+            }
+            if (const auto early = early_samples_.find(owner->id);
+                early != early_samples_.end() && early->second.epoch <= owner->epoch) {
+                early_samples_.erase(early);
+            }
             Object* o = owner->owner != before ? find(owner->id) : nullptr;
             if (o == nullptr) {
                 continue;
@@ -7552,7 +7590,11 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             // Another owner: its samples alone place the enemy from now on,
             // none of the old owner's are blended in. Its boss verbs too: the
             // new owner's first state is the one the copy starts from.
-            if (!o->sampled && !o->received.empty() && !o->received_seed) {
+            // S5: but what it showed runs on until the new owner's first sample (an enemy of ours keeps its own AI's play).
+            o->kept_play = entry_state && before != 0 && before != self && owner->owner != 0 && owner->owner != self
+                               ? KeepPlay(*o, before, now_us)
+                               : std::nullopt;
+            if (!o->sampled && !o->received.empty() && !o->received_seed && entry_states.size() == states_before) {
                 o->first_cleared = true;  // design-sync-all-0152 S0: its wait goes on until the next sample
             }
             o->received.clear();
@@ -7666,6 +7708,13 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 continue;
             }
             o->newest_sample = {sample->epoch, sent};
+            if (entry_state && (own == owners_.end() || own->second.player == 0 || sample->epoch > own->second.epoch) &&
+                (early_samples_.size() < kEarlySamplesMax || early_samples_.contains(sample->id))) {
+                proto::ObjectSample& kept = early_samples_[sample->id] = *sample;
+                kept.state.strike.reset();  // (said once, and taken now)
+                kept.state.ask.reset();
+                kept.state.aim.reset();
+            }
             if (sample->state.state && (*sample->state.state & proto::object_state::in_event) != 0) {
                 o->owner_event_until = now_us + kEventKeepUs;  // S2: its owner's event binds it
             }
@@ -7780,6 +7829,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     while (o->received.size() > kKeepSamples) {
                         o->received.pop_front();
                     }
+                    o->kept_play.reset();
                     if (const auto& a = o->received.back().animation; o->play_frame && a) {
                         o->frame_loop.See(a->name, a->frame);  // coop_npc_anim.h
                     }
@@ -9495,6 +9545,45 @@ void Sync::Object::NotePlayStart(const Received& shown, std::uint64_t place_time
     }
 }
 
+std::size_t Sync::PlayedAt(const Object& o, std::uint8_t owner, std::uint64_t now_us) const {
+    // design-boss-copies-0152 P2, design-sync-all-0152 S2: a copy's animation is its owner's where its place is shown,
+    // not the newest (put on as it came, a move started ~80 ms before the body did, and the next sample set its
+    // frame back). Switched off (BossShownTimeOn, EnemyShownTimeOn): the newest, run back by the delay.
+    return OnShownTime(o) ? AnswerAt(o, owner, ShownAt(o, ShownTime(o, owner, now_us))) : o.received.size() - 1;
+}
+
+std::int64_t Sync::PlayAge(const Object& o, std::size_t at, std::uint8_t owner, std::uint64_t now_us) {
+    // Shown as late as the pose (its owner's delay); no further ahead than a pose is.
+    const auto behind = static_cast<std::int64_t>(ShownDelayUs(owner));
+    // (With a later sample here it runs on to the shown time, however far that sample is.)
+    const std::int64_t late = static_cast<std::int64_t>(now_us - o.received[at].time) - behind;
+    return at + 1 < o.received.size() ? late
+                                      : std::clamp<std::int64_t>(late, -behind, static_cast<std::int64_t>(kExtrapolateUs));
+}
+
+std::optional<Sync::KeptPlay> Sync::KeepPlay(const Object& o, std::uint8_t owner, std::uint64_t now_us) const {
+    if (o.received.empty() || now_us < o.received.back().time || now_us - o.received.back().time > kPoseStaleUs) {
+        return std::nullopt;  // (nothing of its owner's is shown)
+    }
+    const std::size_t at = PlayedAt(o, owner, now_us);
+    const Received& shown = o.received[at];
+    if (shown.seed) {
+        return o.kept_play;  // changed hands again before a sample came: what it shows runs on
+    }
+    KeptPlay kept;
+    kept.shown = shown;
+    if (at > 0) {
+        kept.before = o.received[at - 1];
+    }
+    kept.owner = owner;
+    kept.age = PlayAge(o, at, owner, now_us);
+    kept.since = now_us;
+    kept.loop = OnShownTime(o) ? shown.loop : o.frame_loop.Length();
+    kept.slot_loops = o.slot_loops;
+    kept.hurt_since = HurtSince(o, at);
+    return kept;
+}
+
 void Sync::Plays(std::uint64_t now_us, std::vector<PlayWish>& out) const {
     for (const auto& [address, e] : endings_) {
         // The Forest Temple's ice plays its own "Melt" once (from frame 0), as its AI does before it dies.
@@ -9541,15 +9630,16 @@ void Sync::Plays(std::uint64_t now_us, std::vector<PlayWish>& out) const {
         if (ActsInOurEvent(o)) {
             continue;
         }
-        // design-boss-copies-0152 P2, design-sync-all-0152 S2: a copy's animation is its owner's where its place is shown,
-        // not the newest (put on as it came, a move started ~80 ms before the body did, and the next sample set its
-        // frame back). Switched off (BossShownTimeOn, EnemyShownTimeOn): the newest, run back by the delay.
         const bool on_time = OnShownTime(o);
-        const std::size_t at = on_time ? AnswerAt(o, owner->second.player,
-                                                  ShownAt(o, ShownTime(o, owner->second.player, now_us)))
-                                       : o.received.size() - 1;
-        const Received& last = o.received[at];
-        const Received* const before = at > 0 ? &o.received[at - 1] : nullptr;
+        const std::size_t at = PlayedAt(o, owner->second.player, now_us);
+        // S5: only the hand-over's stand-in yet: the old owner's play runs on, as that owner's (its own sample's time and
+        // count: nothing is played or framed anew).
+        const KeptPlay* const kept = o.received[at].seed && o.kept_play ? &*o.kept_play : nullptr;
+        const Received& last = kept != nullptr ? kept->shown : o.received[at];
+        const Received* const before = kept != nullptr ? (kept->before ? &*kept->before : nullptr)
+                                       : at > 0        ? &o.received[at - 1]
+                                                       : nullptr;
+        const std::uint8_t whose = kept != nullptr ? kept->owner : owner->second.player;
         const auto& wanted = last.animation;
         if (!wanted || wanted->name.empty()) {
             continue;
@@ -9569,19 +9659,13 @@ void Sync::Plays(std::uint64_t now_us, std::vector<PlayWish>& out) const {
             continue;
         }
         const float rate = std::isfinite(wanted->rate) && wanted->rate > 0.0f ? wanted->rate : 1.0f;
-        // Shown as late as the pose (its owner's delay); no further ahead than a pose is.
-        const auto behind = static_cast<std::int64_t>(ShownDelayUs(owner->second.player));
-        // (With a later sample here it runs on to the shown time, however far that sample is.)
-        const std::int64_t late = static_cast<std::int64_t>(now_us - last.time) - behind;
-        const std::int64_t age =
-            at + 1 < o.received.size()
-                ? late
-                : std::clamp<std::int64_t>(late, -behind, static_cast<std::int64_t>(kExtrapolateUs));
+        const std::int64_t age = kept != nullptr ? kept->age + static_cast<std::int64_t>(now_us - kept->since)
+                                                 : PlayAge(o, at, owner->second.player, now_us);
         out.push_back({address, wanted->name, rate, FrameAfter(wanted->frame, rate, age),
                        last.time, 0, {}});
         if (!last.anim_plays.empty()) {  // design-boss-copy-smooth-0151 S1
             out.back().play_count = last.anim_plays[0];
-            out.back().owner = owner->second.player;
+            out.back().owner = whose;
         }
         if (o.play_frame) {
             // Townspeople and enemies (coop_npc_anim.h): the playing frame,
@@ -9597,7 +9681,7 @@ void Sync::Plays(std::uint64_t now_us, std::vector<PlayWish>& out) const {
             // to our Link is not lost: our Link's lift plays 'Lifted' in its slot over the alias (the game plays
             // a name the slot does not show), the walk reads it and the carry claim takes it (CoopSensorClaim).
             wish.alias = (o.npc && !o.guard) || o.name.starts_with("Animal_");
-            wish.loop = on_time ? last.loop : o.frame_loop.Length();
+            wish.loop = kept != nullptr ? kept->loop : on_time ? last.loop : o.frame_loop.Length();
             wish.run = rate;
             if (before != nullptr && before->animation && before->animation->name == wanted->name) {
                 wish.run = CoopNpcAnim::SeenRate(before->animation->frame, before->time, wanted->frame, last.time, rate);
@@ -9649,7 +9733,7 @@ void Sync::Plays(std::uint64_t now_us, std::vector<PlayWish>& out) const {
             if (const auto index = static_cast<std::size_t>(&s - last.slots.data()) + 1;
                 index < last.anim_plays.size()) {  // design-boss-copy-smooth-0151 S1
                 out.back().play_count = last.anim_plays[index];
-                out.back().owner = owner->second.player;
+                out.back().owner = whose;
             }
             if (o.play_frame) {
                 // design-boss-copy-smooth-0151 P1: every other slot by its playing frame too (the owner sends +0x10c
@@ -9659,7 +9743,7 @@ void Sync::Plays(std::uint64_t now_us, std::vector<PlayWish>& out) const {
                 wish.boss = true;
                 o.NotePlayStart(last, place_time, wish);
                 const auto n = static_cast<std::size_t>(&s - last.slots.data());
-                wish.loop = !on_time                    ? SlotLoop(o.slot_loops, s.slot)
+                wish.loop = !on_time                    ? SlotLoop(kept != nullptr ? kept->slot_loops : o.slot_loops, s.slot)
                             : n < last.slot_loop.size() ? last.slot_loop[n]
                                                         : 0.0f;
                 wish.run = r;
