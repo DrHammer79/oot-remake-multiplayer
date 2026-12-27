@@ -4091,6 +4091,7 @@ public:
                 sharing_ = false;
             }
             PiecesRestore(system);
+            ganon_fights_.Forget();
             if (!scene || scene->empty()) {
                 CoopBossNative::TheTable().DropReleased();  // meg-wipe-0153: a load: a released boss is gone
             }
@@ -6764,6 +6765,7 @@ private:
             extras_.Reset();  // difficulty: that run's extra enemies are gone with it
             horde_.Reset();
             ganon_turn_.Forget();
+            ganon_fights_.Forget();
             rogue_.Reset();  // Trial of Courage P0: the dev command's too
             CoopRoguePropGame::TheProps().Reset();
             CoopDrops::SetLocalPickups({});
@@ -10182,15 +10184,24 @@ private:
         }
         const P::Read read = [&r](u64 at, void* out, std::size_t n) { return ReaderGuest(r).Read(at, out, n); };
         const P::Write write = PiecesWrite();
-        std::set<u64> ganons;
+        const auto key = [](u64 id) { return CoopEnhance::Key{CoopEnhance::Kind::enemy, id}; };
+        const P::FightCalls fight{
+            // (kMaxPlayers: everyone in his scene counts, the server never takes more than are there)
+            [key](u64 id) { return CoopEnhance::ForFight(key(id), coop::protocol::kMaxPlayers, true).on; },
+            [key](u64 id) { CoopEnhance::Hurt(key(id)); },
+            [key](u64 id) { CoopEnhance::End(key(id)); }};
+        std::set<u64> ganons, alive;
         for (const Seen& s : seen) {
             const bool dead = s.life && s.life->life <= 0;
             if (!P::IsGanon(s.name) || dead) {
                 continue;
             }
             const auto id = sync_.IdOf(s.address);
-            const auto here = static_cast<unsigned>(1 + sync_.OthersHere(server_now_us).size());
-            if (!id || !CoopEnhance::ForFight({CoopEnhance::Kind::enemy, id->value}, here).on) {
+            if (!id) {
+                continue;
+            }
+            alive.insert(id->value);
+            if (!ganon_fights_.Step(id->value, s.life && s.life->life < s.life->max, fight)) {
                 continue;
             }
             ganons.insert(s.address);
@@ -10201,6 +10212,7 @@ private:
                          static_cast<int>(P::kGanonTurn * 100.0f + 0.5f), n);
             }
         }
+        ganon_fights_.Keep(alive, fight);
         for (const u64 address : ganon_turn_.Actors()) {
             if (!ganons.contains(address)) {
                 ganon_turn_.Restore(address, read, write);
@@ -13248,6 +13260,7 @@ private:
     bool extras_loaded_ = false;  // our game was without its Link since the last walk (Extras::Loaded)
     bool rogue_props_loaded_ = false;  // the same for the run's props (CoopRoguePropGame::Walk::loaded)
     CoopBossPieces::Tuner ganon_turn_;      // his turn speeds, put back after the fight
+    CoopBossPieces::OpenFights ganon_fights_;
     CoopDifficulty::Horde horde_;    // difficulty: the night horde we made beside our own rolls
     // Trial of Courage P0 (coop_rogue_spawn.h): only with LICHII_COOP_ROGUE_DEV=1; off, none of these is touched.
     const bool rogue_dev_ = CoopRogueEffectsGame::DevOn();

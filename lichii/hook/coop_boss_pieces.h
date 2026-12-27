@@ -12,6 +12,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string_view>
 #include <vector>
 
@@ -30,6 +31,26 @@ bool IsGanon(std::string_view actor);
 inline constexpr std::array<std::string_view, 4> kGanonTurnKeys{"BasicAttackMaxRotSpeed", "ClimaxBasicAttackMaxRotSpeed",
                                                                 "WalkRotateSpeed", "RunRotateSpeed"};
 inline constexpr float kGanonTurn = 1.15f;
+
+// Ganon's fight under Multiplayer fights, per body (by its shared id). Asked as an open fight: a game that loads his
+// scene first counts one player, and the next one in before his first lost life turns it on for both. Over when he is
+// dead or gone, so a retry asks anew.
+struct FightCalls {
+    std::function<bool(std::uint64_t id)> on;    // CoopEnhance::ForFight, open
+    std::function<void(std::uint64_t id)> hurt;  // CoopEnhance::Hurt
+    std::function<void(std::uint64_t id)> over;  // CoopEnhance::End
+};
+class OpenFights {
+public:
+    // One live body this walk; `lost_life`: under its full life. Whether the fight's changes are on.
+    bool Step(std::uint64_t id, bool lost_life, const FightCalls& calls);
+    // The bodies alive this walk: every other fight asked for is over.
+    void Keep(const std::set<std::uint64_t>& alive, const FightCalls& calls);
+    void Forget() { asked_.clear(); }
+
+private:
+    std::set<std::uint64_t> asked_;
+};
 
 // ---- floats on an actor's AI boards ----
 namespace board {

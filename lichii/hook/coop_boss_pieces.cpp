@@ -145,4 +145,24 @@ std::vector<std::uint64_t> Tuner::Actors() const {
     return out;
 }
 
+bool OpenFights::Step(std::uint64_t id, bool lost_life, const FightCalls& calls) {
+    asked_.insert(id);
+    const bool on = calls.on(id);
+    if (lost_life) {
+        calls.hurt(id);
+    }
+    return on;
+}
+
+void OpenFights::Keep(const std::set<std::uint64_t>& alive, const FightCalls& calls) {
+    for (auto it = asked_.begin(); it != asked_.end();) {
+        if (alive.contains(*it)) {
+            ++it;
+        } else {
+            calls.over(*it);
+            it = asked_.erase(it);
+        }
+    }
+}
+
 }  // namespace CoopBossPieces
