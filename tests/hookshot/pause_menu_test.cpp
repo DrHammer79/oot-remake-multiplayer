@@ -5026,6 +5026,45 @@ TEST_CASE("pause tab: a save puts in force only what this menu changed, a start 
                .party_bar = true, .come_back = true});
 }
 
+// The settings file is one for all games of a PC (local co-op). Another game saved "Enemy hearts On" after this one
+// started and before its menu first opened: the row read On while this game had them off, and stayed so until the row
+// was turned off and on again. What the game started with is the base, not what the first opening reads.
+TEST_CASE("pause tab: what another game saved before this menu first opened is put in force by the opening") {
+    using Live = CoopTitleMenu::Options::Live;
+    const CoopTitleMenu::Options start = CoopTitleMenu::Options::Read("name = Ann\n", "pvp = on\n");
+    Menu m;
+    m.StartedWith(start);   // (the module's start)
+    CoopTitleMenu::Options o = start;
+    o.voice = !o.voice;
+    o.voice_mic = "Desk";
+    o.chat_key = "Y";
+    o.map_players = !o.map_players;
+    o.name_tags = !o.name_tags;
+    o.aim_stick = CoopAimStick::FromKey("on");
+    o.enemy_hearts = !o.enemy_hearts;
+    o.party_bar = !o.party_bar;
+    o.come_back = !o.come_back;
+    o.dpad = CoopDpadSlots::Read("adult.l+up:Bow");
+    const Live all{.voice = true, .voice_mic = true, .chat_key = true, .map = true, .name_tags = true, .aim_stick = true,
+                   .enemy_hearts = true, .party_bar = true, .come_back = true, .dpad = true};
+    CoopTitleMenu::Options file = o;
+    file.name = "Bea";
+    m.Show(file);
+    CHECK(m.Follow() == all);          // the rows and the game say the same from here on
+    CHECK(m.Follow() == Live{});       // once
+    CHECK(m.in_force().name == "Ann"); // the name is Save's to put in force (it tells the session)
+    m.Show(file);                      // the next opening, nothing new
+    CHECK(m.Follow() == Live{});
+    m.Show(start);                     // the other game turned them all back
+    CHECK(m.Follow() == all);
+
+    // a start option the file has no line for (LICHII_COOP_PARTY_BAR=1) stays: the file did not change
+    Menu bars;
+    bars.StartedWith(start);
+    bars.Show(start);
+    CHECK(bars.Follow() == Live{});
+}
+
 TEST_CASE("pause tab: a setting changed back after a failed save is put in force again") {
     using Live = CoopTitleMenu::Options::Live;
     Menu m;
