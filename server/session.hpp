@@ -420,6 +420,17 @@ struct SessionConfig {
   // and its parts too (place, life and animation only). false (LICHII_COOP_ENTRY_STATE=0 in the host's environment): in
   // an OBJECT_SAMPLE of its own after it, none for a boss, as before.
   bool entry_state = true;
+  // A failed hand-over: the new owner lists a plain enemy and its game runs, not busy and in no cutscene, its Link
+  // within handover_chase_m of it (farther off a healthy game stops running it), but no sample of it came for this
+  // long. It goes to another fit game whose Link is within handover_chase_m too. A standing enemy is
+  // sampled every second (kStillEveryUs), so silence is not normal. The hook's logs count first samples up to 10 s after a copy is seen, so not sooner. 0: off.
+  std::uint64_t handover_failed_us = 10'000'000;
+  // The game that failed is not given that object again for this long, unless nobody else is fit and near or the
+  // owner's game failed too.
+  std::uint64_t handover_bar_us = 120'000'000;
+  // Listings of the owner further apart than this: its game stood still, the time above starts again (a list comes
+  // every 2 s, kPresentEveryUs).
+  std::uint64_t handover_list_gap_us = 5'000'000;
   // design-boss-softlocks-0144 4a: how long a boss row 303 gave to an unready finder stays there, its intro running
   // in that game, against the unready rule (which would hand her back to a ready game on the next tick). 0: off.
   std::uint64_t boss_finder_intro_us = 30'000'000;
@@ -944,6 +955,7 @@ struct Stats {
   std::uint64_t pvp_results_dropped = 0;  // no strike in flight with that attacker and seq
   std::uint64_t handover_chased = 0;      // asked because a copy chased its player
   std::uint64_t handover_back_held = 0;    // not handed back so soon (handover_back_us)
+  std::uint64_t handover_failed = 0;       // asked on: the new owner never sampled it (handover_failed_us)
   std::uint64_t fish_to_lure = 0;         // a fish asked over to the nearest lure (issue 151)
   std::uint64_t spawns_replayed = 0;      // OBJECT_SPAWN sent again to a player entering
   std::uint64_t samples_replayed = 0;     // an object's newest state given to a player who came to it (P6, S5)
@@ -1501,6 +1513,11 @@ class Session {
     // Every player who gave it up, and when (report 138: with 3 or 4 players
     // an enemy went round P2, P3, P4, P2 ... when only the last one was kept).
     std::map<ConnectionId, std::uint64_t> gave_up;
+    // Failed hand-overs: who was given it and never sampled it, and until when it is not given back (handover_bar_us).
+    // One that samples it later is taken out; one still in it is never tried again by the failed hand-over rule.
+    std::map<ConnectionId, std::uint64_t> barred;
+    std::uint64_t runs_since = 0;   // the owner's game lists it, is not busy and is near since; 0: not known (failed_handover)
+    std::uint64_t listed_at = 0;    // the owner's last OBJECT_PRESENT with it since the hand-over; 0: none
     // fix-lost-kill-split-0143: the last DAMAGE each player sent on it, passed on to its owner (kill_claim_us).
     std::map<ConnectionId, std::uint64_t> hit_by;
     std::uint64_t changed_at = 0;  // the last change of owner; 0: never
@@ -2127,6 +2144,10 @@ class Session {
   // owner that lately and its owner still stands within handover_chase_m of
   // it (the sticky target, report 138 / row 71).
   bool hands_back_soon(const Object& o, ConnectionId to, std::uint64_t now_us);
+  // `id` was given `o` lately and never sampled it (handover_bar_us). Not while the owner failed too: nobody runs it.
+  static bool barred(const Object& o, ConnectionId id, std::uint64_t now_us);
+  // Its owner got it by a hand-over, its game runs and lists it, and no sample came for handover_failed_us.
+  bool failed_handover(Object& o, const Connection& owner, std::uint64_t now_us) const;
   // The game that has said longest (at least handover_chased_us) that its
   // copy of `o`, or of one of its members, chases its Link; not the owner.
   // with_unready: a game whose intro has not played counts too (row 303's pre-battle wait only).
