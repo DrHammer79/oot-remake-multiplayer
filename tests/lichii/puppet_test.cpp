@@ -11848,3 +11848,30 @@ TEST_CASE("native player: the keep never gets the slide, only the true place (sy
     for (std::uint64_t now = 240; now < 400; now += 33) CHECK(Frame(d, g, now).empty());  // on its place: not moved
     CheckPosition(g.guest, kActor + addr::kActorPosition, 0, 0, 0);
 }
+
+TEST_CASE("carry-through-doors: a carrier at a door is shown as carrying, at a boss's intro held as in a cutscene") {
+    CoopPuppet::Planner p;
+    std::vector<CoopPuppet::Remote> remotes(1);
+    remotes[0].number = 2;
+    remotes[0].scene = "Kokiri";
+    remotes[0].adult = true;
+    remotes[0].status = coop::protocol::status::in_cutscene;
+    const auto show = [&](bool ours) {
+        const auto in = p.Plan(kBase, std::string("Kokiri"), std::nullopt, ours, remotes, 0);
+        REQUIRE(in.targets.size() == 1);
+        return in.targets[0].show;
+    };
+    CHECK(show(false) == CoopPuppet::Show::hold);
+    CoopPuppet::WatchGamePlaces(true);  // (a connected session: the carriers count only there)
+    CoopPuppet::SetOurCarrier(2);       // they carry our Link
+    CHECK(show(false) == CoopPuppet::Show::hold);  // a boss's intro: held, so their Player lets our Link go first
+    remotes[0].status = coop::protocol::status::in_cutscene | coop::protocol::status::passage;  // a door
+    CHECK(show(false) == CoopPuppet::Show::show);
+    CHECK(show(true) == CoopPuppet::Show::hide);  // our own event: hidden as ever
+    CoopPuppet::SetOurCarrier(0);
+    CoopPuppet::SetThirdCarries(1u << 2, 1u << 3);  // they carry player 3
+    CHECK(show(false) == CoopPuppet::Show::show);
+    CoopPuppet::SetThirdCarries(0, 0);
+    CHECK(show(false) == CoopPuppet::Show::hold);
+    CoopPuppet::WatchGamePlaces(false);
+}

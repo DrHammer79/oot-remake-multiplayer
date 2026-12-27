@@ -887,6 +887,8 @@ public:
     std::string ForceVar(std::string_view name, std::string_view key, std::int32_t value, std::uint32_t frames);
     // ... and the flag as the last Step read it (nothing: not read).
     std::optional<bool> LockRead(std::uint64_t actor) const;
+    // Ours: one of its rows (kKeys) as the last Step read it. Nothing: a copy, no row of its, not listed or not read.
+    std::optional<std::int32_t> OwnValue(std::uint64_t actor, std::string_view key) const;
     // build-twinrova-idle-2-0144 B2: "main=1 pre=0 interval=? start-anime=0 lock=1" as the last Step read them (?: not
     // read or not found); "not listed" for an actor not on the list.
     std::string SisterStateRead(std::uint64_t actor) const;
