@@ -8285,7 +8285,11 @@ TEST_CASE("pause tab: a refused join's reason and next step each fit one page of
     const auto whole = [](const std::string& en) {   // (every page of it ends a sentence)
         for (const char* code : {static_cast<const char*>(nullptr), "zh-Hans", "zh-Hant"}) {
             CoopI18n::ForceLanguage(code);
-            const std::string shown = CoopI18n::Tr(en);
+            std::string shown = CoopI18n::Tr(en);
+            // (the menu puts the stop after "Turned away: <reason>" itself, once it is translated: JoinedTr)
+            if (en.starts_with("Turned away: ") && !shown.empty()) {
+                shown += static_cast<unsigned char>(shown.back()) < 0x80 ? "." : "\xE3\x80\x82";
+            }
             CAPTURE(shown);
             for (const std::string& page : CoopModsTab::HelpPages(shown)) {
                 CAPTURE(page);
@@ -8308,9 +8312,7 @@ TEST_CASE("pause tab: a refused join's reason and next step each fit one page of
             if (kind == 3) e.world.emplace().mismatch = coop::protocol::WorldMismatch::enemies;
             CAPTURE(raw);
             CAPTURE(kind);
-            const std::string line = CoopTitleMenu::TurnedAwayLine(coop::net::refuse_text(e, false));
-            CHECK(line.ends_with("."));
-            whole(line);
+            whole(CoopTitleMenu::TurnedAwayLine(coop::net::refuse_text(e, false)));
             whole(coop::net::refuse_next_step(e, false));
         }
     }
