@@ -37,7 +37,9 @@ BUILT_FROM = "coop-built-from.txt"
 #   coop-mods.starting           hookshot/src/coop_mod_library.h kStartingFile: written before a code mod starts
 #   oot-remake-randomizer/last-build.txt   docs/mods.md "Randomizer" 2.: OOTRR's output of the last seed build
 # What a run plays (the mods, coop-mods.list, coop-mods.settings.json, a seed's folder) stays in.
-RUN_OUTPUTS = {"coop-mods.applied", "coop-mods.starting", "oot-remake-randomizer/last-build.txt"}
+#   oot-remake-randomizer/last-launcher.txt   hookshot/src/coop_rando_desk.cpp: the launcher's last seed, its log
+RUN_OUTPUTS = {"coop-mods.applied", "coop-mods.starting", "oot-remake-randomizer/last-build.txt",
+               "oot-remake-randomizer/last-launcher.txt"}
 REPO = os.path.dirname(os.path.dirname(HERE))
 SCENARIOS = os.path.join(HERE, "scenarios")
 SAVE = "autotest-save"   # hookshot.py restore_save: the baseline each run copies over the game's saves

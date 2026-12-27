@@ -180,6 +180,8 @@ std::string AnswerText(const Answer& a) {
     line("made_settings", a.made_settings);
     line("spoiler", a.spoiler);
     line("release", a.release);
+    line("ootrr", a.ootrr);
+    line("game", a.game);
     line("blocked", a.blocked);
     for (const auto& [value, name] : a.choices) line("choice", value + "\t" + name);
     return s;
@@ -261,7 +263,12 @@ Answer Read(const Request& r) {
     a.now = CoopRando::StateFrom(in);
     // Why no seed can be made now, first cause first.
     const auto ootrr = CoopRando::FindOotrr(ootrr_setting, r.home, p.mods, r.home);
-    if (ootrr) a.release = CoopRandoTool::ReleaseOf(*ootrr);
+    if (ootrr) {
+        a.release = CoopRandoTool::ReleaseOf(*ootrr);
+        a.ootrr = ToUtf8(*ootrr);
+    }
+    const auto game = CoopRando::FindGame(game_setting, r.home, CoopProfileMods::GameFile(p.profile));
+    if (game) a.game = ToUtf8(*game);
     std::error_code ec;
     if (!fs::is_regular_file(p.profile / CoopProfileMods::kFile, ec)) {
         a.blocked = "The game has not been set up on this PC yet. Press Play once, then make a seed here.";
@@ -269,7 +276,7 @@ Answer Read(const Request& r) {
         a.blocked = "The game's mods list (profile.json) cannot be read. Press Play once: the start repairs it or says why.";
     } else if (!ootrr) {
         a.blocked = CoopRando::NoOotrrLine(ootrr_setting, r.home, r.home);
-    } else if (!CoopRando::FindGame(game_setting, r.home, CoopProfileMods::GameFile(p.profile))) {
+    } else if (!game) {
         a.blocked = CoopRando::NoGameLine(game_setting, r.home);
     } else if (const std::string pin = fs::equivalent(ootrr->parent_path(), r.home / "tools" / "ootrr", ec)   // (not the player's own)
                                           ? NewerRelease(r.kit, r.home, a.release)
@@ -381,6 +388,10 @@ int Run(const Request& r, const Hooks& hooks) {
         std::error_code ec;
         const fs::space_info space = fs::space(p.mods, ec);
         if (!ec && space.available < 100ull * 1024 * 1024) why = "The drive is full. Free some space, then try again. (" + why + ")";
+        // (no chat here: the file's whole place instead)
+        if (const std::size_t at = why.find(" in the game's mods folder, "); at != std::string::npos) {
+            why = why.substr(0, at) + " in " + ToUtf8(p.control);
+        }
         log("not made: " + why + (back ? "" : " (and a settings file could not be put back)"));
         return finish("failed", why.empty() ? "The seed could not be made." : why);
     }
