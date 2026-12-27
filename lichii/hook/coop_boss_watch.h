@@ -385,6 +385,11 @@ inline constexpr std::array kAskScenes{
     AskScene{"Enemy_MiddleBoss_GerudoThief", "Death", "GerudoFortress_MiddleBossDefeat_Dream"},
     AskScene{"Enemy_MiddleBoss_IronKnuckle_Nabooru", "Die", "SageOfSpirit_MiddleBossEnd"},
 };
+// A scene of one Link alone: the Gerudo thief's catch ("Arrest": the caught player is thrown into the prison). It is the
+// ask of the game her blow landed in, copy or not, and says nothing about the other games.
+constexpr bool OneLinksOwn(const AskScene& s) { return s.key == "Arrest"; }
+// Whether this boss (its full name) asks such a scene: its IsRequestEvent flag then does not say which scene it asks.
+bool AsksOneLinksOwn(std::string_view actor);
 // A request name's setting: the part after its last '/' up to its first '.' ("Work/Event/EventSetting/X.engine__..." and
 // "X" both give "X").
 std::string_view SettingOf(std::string_view request);

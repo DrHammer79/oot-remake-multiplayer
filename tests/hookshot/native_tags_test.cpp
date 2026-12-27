@@ -13,6 +13,7 @@
 
 #include "coop_native_tags.h"
 #include "coop_native_ui.h"
+#include "coop_pane_alpha.h"
 
 namespace {
 
@@ -44,6 +45,8 @@ struct FakeGame final : T::Game {
     // frame where and as its last calc left it.
     int hidden_lit = 0;
 
+    std::uint64_t parent = 0;      // A277: every pane's parent (CoopPaneAlpha::kParent)
+
     std::uint64_t MainBase() const override { return kBase; }
     bool Read(std::uint64_t a, void* out, std::size_t n) override {
         auto* o = static_cast<std::uint8_t*>(out);
@@ -60,6 +63,7 @@ struct FakeGame final : T::Game {
     }
     std::optional<std::uint64_t> Call(std::uint64_t f, const std::array<std::uint64_t, 5>& x) override {
         calls.push_back({f, x});
+        if (f == kBase + CoopPaneAlpha::kParent) return parent;
         if (f == kBase + T::addr::kMalloc) return malloc_ok ? next_malloc : 0;
         if (f == kBase + T::addr::kPartRootPane) return x[0] - 0x40 + 0x1000;   // a part's root pane: part + 0x1000
         if (f == kBase + T::addr::kPaneByName) return own_boxes ? x[0] + 0x2000 : text_pane;
@@ -352,7 +356,8 @@ TEST_CASE("native tags: off the item box and every other piece of the game's HUD
     const std::vector<T::Box> hud = {item, box(1270, 886, 332, 180), box(-1140, 896, 1300, 212), box(-1560, 918, 1256, 155),
                                      box(-1743, 302, 354, 530), box(-1632, 294, 200, 200), box(1199, 926, 760, 120),
                                      box(1199, 738, 760, 120), box(0, -792, 1062, 177), box(0, 904, 990, 130),
-                                     box(0, 568, 3010, 136), box(1536, -690, 552, 552)};
+                                     box(0, 568, 3010, 136), box(1536, -690, 552, 552),
+                                     box(0, 900, 585, 150)};   // the enemy hearts
     for (const std::string& name : {std::string("B"), std::string(16, 'W')}) {
         const T::Box reach = T::TagReach(name);
         for (float x = -1920.0f; x <= 1920.0f; x += 60.0f) {
@@ -382,6 +387,21 @@ TEST_CASE("native tags: off the item box and every other piece of the game's HUD
     CHECK(part->right == doctest::Approx(-375.0f));
     CHECK(part->bottom == doctest::Approx(100.0f));
     CHECK(part->top == doctest::Approx(120.0f));
+}
+
+// A411: a player half out at the right edge, high up beside the item slot: the slot's keep-out once pushed the tag right,
+// past the picture ("Bor..."). It goes to a place where the whole balloon is on the picture and clear of the slot.
+TEST_CASE("native tags: beside the item slot at the right edge the balloon is not pushed off the picture") {
+    const float m[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 1620.0f, 840.0f, 0};
+    const T::Box slot = *T::PaneBox(m, 240.0f, 360.0f);
+    const std::string name = "Bombchu-3884";
+    const T::Box reach = T::TagReach(name);
+    const auto p = T::Avoid(name, {1900.0f, 880.0f}, {slot});
+    REQUIRE(p);
+    CHECK((*p)[0] + reach.right <= 1920.5f);
+    CHECK((*p)[1] + reach.top <= 1080.5f);
+    CHECK(((*p)[0] + reach.right <= slot.left + 0.5f || (*p)[0] + reach.left >= slot.right - 0.5f ||
+           (*p)[1] + reach.top <= slot.bottom + 0.5f || (*p)[1] + reach.bottom >= slot.top - 0.5f));
 }
 
 TEST_CASE("native tags: tag-hud-0130, PlanParts keeps every tag out of the HUD panels") {
@@ -677,6 +697,23 @@ TEST_CASE("native tags: a part with animations: opened by the game's call, its r
     b.HideAll(g);
     CHECK(g.Count(T::addr::kLayoutClose) == 1);
     CHECK((g.Get<std::uint32_t>(kLayout + 0x1000 + T::addr::kPaneFlags) & 1u) == 1u);   // not ours to hide
+}
+
+TEST_CASE("native tags: a part with animations left pale after a load is worked out again by the game") {
+    FakeGame g;
+    SetUp(g);
+    g.Put<std::uint64_t>(PartObj(15) + T::addr::kLayoutAnims, 0xe0000000);   // an in animation
+    const std::uint64_t root = PartObj(15) + 0x1000;
+    g.parent = 0xe1000000;
+    g.Put<std::uint32_t>(root + CoopPaneAlpha::kFlags, CoopPaneAlpha::kShown | CoopPaneAlpha::kOwnUsed);
+    g.Put<float>(root + CoopPaneAlpha::kOwn, 1.0f);
+    g.Put<float>(root + CoopPaneAlpha::kDrawn, 0.3f);
+    g.Put<float>(g.parent + CoopPaneAlpha::kDrawn, 1.0f);
+    T::Balloons balloons;
+    REQUIRE(balloons.Step(g, {{"Saria", 640, 300, 1.0f, 0xFF0000, ""}}, 1280, 720));
+    std::size_t marked = 0;
+    for (const auto& c : g.calls) marked += c.f == kBase + CoopPaneAlpha::kMarkAgain && c.x[0] == root;
+    CHECK(marked == 1);
 }
 
 TEST_CASE("native tags: no colour on a pane that is not a text pane, no memory: said, nothing shown") {
