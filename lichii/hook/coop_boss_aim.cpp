@@ -759,6 +759,10 @@ std::vector<std::size_t> RootsFirst(std::span<const std::string_view> actors) {
     return order;
 }
 
+std::optional<bool> AttackNow(std::string_view actor, std::optional<bool> sequence, std::optional<bool> own) {
+    return own && SistersFight(actor) ? own : sequence;
+}
+
 std::optional<bool> SistersAttack(std::span<const std::pair<std::string_view, std::optional<bool>>> read) {
     std::optional<bool> attack;
     for (const auto& [actor, attacking] : read) {
@@ -767,8 +771,8 @@ std::optional<bool> SistersAttack(std::span<const std::pair<std::string_view, st
     return attack;
 }
 
-std::uint8_t SistersShown(std::uint8_t pick, std::optional<std::uint8_t> held, bool held_fits) {
-    return held && held_fits ? *held : pick;
+std::uint8_t SistersShown(std::uint8_t pick, std::optional<std::uint8_t> held, bool held_fits, bool beam_stays) {
+    return held && (held_fits || beam_stays) ? *held : pick;
 }
 
 bool SistersKeep(std::optional<bool> attack, std::optional<std::uint8_t> held, bool held_fits) {

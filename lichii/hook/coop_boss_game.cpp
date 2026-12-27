@@ -1193,7 +1193,7 @@ void Watch(bool event_running, const std::optional<std::string>& scene) {
             }
             if (!r.copy && r.owner != 0 && !r.dead) {
                 ours.emplace_back(r.key, r.actor);
-                attacks[r.key] = r.attacking;
+                attacks[r.key] = CoopBossAim::AttackNow(r.actor, r.attacking, r.own_attack);
                 // phase 1b: any change of these is the boss acting (Keeper's idle test).
                 signs[r.key] = std::hash<std::string>{}(r.anim_ours.value_or("") + "|" +
                                                         std::to_string(r.verb_ours.value_or(-1)) + "|" +
@@ -2237,7 +2237,8 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         CoopBossAim::TheBoard().Own(r.key, pick ? std::optional(pick->player) : std::nullopt);
         if (pick) root.player = pick->player;
         if (pick && sisters) {
-            root.player = CoopBossAim::SistersShown(pick->player, held_now, held_fits);
+            root.player = CoopBossAim::SistersShown(pick->player, held_now, held_fits,
+                                                    attacks[r.key] == true && !slot_leaves(r));
             CoopBossAim::TheBoard().Own(r.key, root.player);
         }
         // design-boss-rally-0151 P-C: whom slot 0 holds now (the pick may wait at the gate): the ball shot next

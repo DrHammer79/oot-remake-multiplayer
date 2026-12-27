@@ -2323,9 +2323,17 @@ TEST_CASE("boss aim sisters: a beam of either sister holds all three at its play
     CHECK_FALSE(CoopBossAim::SistersKeep(true, std::nullopt, false));
     CHECK_FALSE(CoopBossAim::SistersKeep(std::nullopt, 2, true));
     // The others follow, and are told, whom she really goes at, not a pick that still waits at the gate.
-    CHECK(CoopBossAim::SistersShown(3, 2, true) == 2);
-    CHECK(CoopBossAim::SistersShown(3, 2, false) == 3);
-    CHECK(CoopBossAim::SistersShown(3, std::nullopt, false) == 3);
+    CHECK(CoopBossAim::SistersShown(3, 2, true, false) == 2);
+    CHECK(CoopBossAim::SistersShown(3, 2, false, false) == 3);
+    CHECK(CoopBossAim::SistersShown(3, std::nullopt, false, false) == 3);
+    // P2 went down in a beam: slot 0 keeps them until it ends, and the other games must not turn it before that.
+    CHECK(CoopBossAim::SistersShown(3, 2, false, true) == 2);
+    CHECK(CoopBossAim::SistersShown(3, std::nullopt, false, true) == 3);
+    // Hit by her own beam, the reaction over: her sequence runs on, but she may change player before her next beam.
+    CHECK(CoopBossAim::AttackNow(kKotake, true, false) == std::optional(false));
+    CHECK(CoopBossAim::AttackNow(kKotake, false, true) == std::optional(true));
+    CHECK(CoopBossAim::AttackNow(kKoume, true, std::nullopt) == std::optional(true));
+    CHECK(CoopBossAim::AttackNow("Enemy_DungeonBoss_Gohma", true, false) == std::optional(true));
 }
 
 TEST_CASE("boss aim sisters: between beams the nearest of three is picked, no player close by takes a beam") {

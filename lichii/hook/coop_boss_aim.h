@@ -726,13 +726,18 @@ bool LandOnly(std::string_view actor);
 // The root whose pick a part takes (Bongo Bongo's hands: his body; Koume: Kotake while she is in `actors`; the sisters'
 // manager: the sister who picks), none for every other actor.
 std::optional<std::string_view> FollowsRoot(std::string_view actor, std::span<const std::string_view> actors = {});
+// What the aim gate takes for "it attacks": the attack sequence (Read::attacking), which stays on after a reaction until
+// the next attack is over. A sister hit by her own beam would keep her player through one more, so for her: this frame's.
+std::optional<bool> AttackNow(std::string_view actor, std::optional<bool> sequence, std::optional<bool> own);
 // The sisters' fight (kSisters), this frame:
 // - SistersAttack: one of the two attacks (a beam, or a reaction). Nothing: neither was read.
-// - SistersShown: whom they go at: the player slot 0 of the sister who picks holds, while they may be the target; else
-//   the new pick. This is what the others follow and what the other games are told, so all agree before a pick is in.
+// - SistersShown: whom they go at: the player slot 0 of the sister who picks holds, while they may be the target, or
+//   (beam_stays) a beam is out and slot 0 is not taken off them before its end; else the new pick. A copy has no gate for
+//   attacks of its own, so a new pick told in a beam would turn it in the other games at once.
+//   This is what the others follow and what the other games are told, so all agree before a pick is in.
 // - SistersKeep: nobody of the three changes player now: a beam is out, and its player may still be the target.
 std::optional<bool> SistersAttack(std::span<const std::pair<std::string_view, std::optional<bool>>> read);
-std::uint8_t SistersShown(std::uint8_t pick, std::optional<std::uint8_t> held, bool held_fits);
+std::uint8_t SistersShown(std::uint8_t pick, std::optional<std::uint8_t> held, bool held_fits, bool beam_stays);
 bool SistersKeep(std::optional<bool> attack, std::optional<std::uint8_t> held, bool held_fits);
 // Every other player whose bit is not set in `known` (CoopBossShield::Table::Knows) is not ok. Our Link (0) stays.
 void FilterShieldUnknown(std::span<Candidate> candidates, std::uint32_t known);

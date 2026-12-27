@@ -984,7 +984,7 @@ Koume and Kotake (fix-twinrova-sisters-aim-guest-0152): both went only at the Li
 sister (Kotake, or Koume once Kotake is beaten) picks as every steered boss does: the nearest player who can fight, or who
 last hit her. The other sister and their battle manager go at the same player.
 - **No change in a beam.** While either sister attacks, all three keep their player. If that player goes down or leaves, the
-  next one is picked at once but aimed at after the beam. The other games are told whom she really goes at.
+  next one is picked at once but aimed at after the beam, on every screen: the other games are told whom she really goes at.
 - **One hit.** Every game makes the beam and it hits that game's own Link. So her hits on another player's copy are not
   sent (`OnlySplitShots`).
 - **The end of a beam.** 30 frames after the game sees its target hit; if a copy does not show that, at the beam's own
