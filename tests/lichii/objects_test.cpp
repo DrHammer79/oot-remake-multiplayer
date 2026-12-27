@@ -9648,6 +9648,26 @@ TEST_CASE("objects: King Dodongo's babies are listed for the share-out however f
     CHECK(a.BossHelperReads(300 * kMs)[0].attacking == std::optional(false));
 }
 
+TEST_CASE("objects: a boss's attack of this frame is read beside her boss turn's (fix-twinrova-sisters-aim-guest-0152)") {
+    for (const char* name : {"Enemy_DungeonBoss_Koume", "Enemy_DungeonBoss_Kotake", "Enemy_DungeonBoss_Gohma"}) {
+        Sync a;
+        const auto walk = [&](std::optional<bool> sequence, std::optional<bool> own) {
+            Seen boss = Enemy(0x100, 0, 12, 0.0f, name);
+            boss.attacking = sequence;
+            boss.own_attack = own;
+            return std::vector{boss};
+        };
+        Tick(a, 0, walk(false, false), 1);
+        Tick(a, 100 * kMs, walk(true, true), 1);
+        REQUIRE(a.BossWatchReads(100 * kMs).size() == 1);
+        CHECK(a.BossWatchReads(100 * kMs)[0].attacking == std::optional(true));
+        // Hit by her own beam, the reaction over: her turn runs on, but she may change player before her next beam.
+        Tick(a, 200 * kMs, walk(true, false), 1);
+        CHECK(a.BossWatchReads(200 * kMs)[0].own_attack == std::optional(false));
+        CHECK(a.BossWatchReads(200 * kMs)[0].attacking == std::optional(true));  // (the item rings read this one)
+    }
+}
+
 TEST_CASE("objects: the aim board keeps our steady clock, whatever the server's clock says (larvae-targets-2)") {
     auto& board = CoopBossAim::TheBoard();
     Sync a;
