@@ -273,6 +273,31 @@ TEST_CASE("carry door: the carried player's own target shut the door, and with i
     CHECK(k.Size() == 0);  // (the entry goes the frame after)
 }
 
+TEST_CASE("carry door: a body no list names, and one whose layer changed meanwhile, get their own masks back") {
+    CoopHeldBodies::Keeper k;
+    CoopHeldBodies::Body target{0xb1, 0x2884ec1, true}, other{0xb2, 0x7, false};
+    k.Begin({{0xf0, 9, true, {target}}});  // an enemy form's copy: only the PvP aim names it
+    REQUIRE(k.Next());
+    k.Done();
+    target.mask = 0;
+    k.FrameCut();
+    REQUIRE(k.Actors() == std::vector<std::uint64_t>{0xf0});  // the passenger ended: still known, so it is read again
+    CHECK(k.KeepsBody(0xf0, 0xb1));       // by the body, not by its layer now
+    CHECK_FALSE(k.KeepsBody(0xf0, 0xb2));  // (a sensor we never took, pending for good, holds nothing up)
+    CHECK_FALSE(k.KeepsBody(0xf1, 0xb1));
+    std::vector<CoopHeldBodies::Body> owed;
+    for (const auto& b : {target, other}) {
+        if (k.KeepsBody(0xf0, b.body)) owed.push_back(b);
+    }
+    k.Begin({{0xf0, 9, false, owed}});
+    REQUIRE(k.Next());
+    CHECK(*k.Next() == CoopHeldBodies::Set{0xb1, 0x2884ec1});
+    k.Done();
+    k.FrameCut();
+    k.Begin({{0xf0, 9, false, {}}});
+    CHECK(k.Actors().empty());
+}
+
 TEST_CASE("carry door: a locked or barred door stays shut with the passenger out of its way") {
     AiDoor d;
     d.may_open = false;
