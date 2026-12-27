@@ -183,6 +183,29 @@ except the split shots below.
 - **Change:** part targets for the tentacles' zaps (each player cuts one); the jellyfish ring spins toward its
   target, so turns every attack. Not tested yet (no save with Barinade's room before his fight).
 
+### Group hits and the limit per down (boss-group-hits)
+Only with the host's **Multiplayer fights** option on and another player up near the boss. Alone, co-op idle or the option
+off: the game's own fight. Not proven in game yet.
+- **What one down may take** (`coop_boss_down.h`). Life / most a down takes / downs: Phantom Ganon 42 / 14 / 3,
+  Ganondorf 70 / 14 / 5, Gohma 21 / 7 / 3, King Dodongo 24 / 8 / 3, Barinade 15 / 4 / 4, Volvagia 60 / 12 / 5, Morpha
+  48 / 10 / 5, Bongo Bongo 56 / 14 / 4, Twinrova 48 / 14 / 4, Ganon 36 / 14 / 3, his second half 18 / 14 / 2. A down
+  that starts at its share or less is the last one and may kill. No final volley decides it (the volley stays off).
+  A hit outside a down is the game's own, and a boss whose down is not read has no limit. The owner's game applies it in
+  its Life step, to every hit alike; the hit keeps its sum, so the boss flinches. Koume and Kotake have no limit.
+- **Half of the group hits** (`coop_boss_group.h`). At every opening half of the players up in the room (rounded up)
+  must hit the boss, at the last one everyone: Gohma, Barinade, Volvagia, Morpha, Bongo Bongo, Ganon (any hit while he
+  is down), King Dodongo (the bomb he ate; one that ends within 8 m of him counts for its thrower) and Ganondorf (any
+  hit from 0.5 s after he went down). Phantom Ganon and the fused Twinrova have the limit only. Too few: the next down
+  is the same opening again, the hits stay counted, and at the last opening the boss stays at 1 life at least.
+  Ganondorf's and Ganon's last opening is all in one down: one miss and all go again; the first Ganon has no last
+  opening. The banner says "King Dodongo: 1/2".
+- **Who is waited for:** players who are up in the room when the down begins. Down, gone or kicked: not waited for, so
+  no boss can become unkillable that way. There is no idle rule: the host kicks. **Known limit:** nobody can kick an
+  idle host. The owner sends the count in component 48, so a new owner goes on with it.
+- **Koume and Kotake** (`coop_boss_sisters_hold.h`): no sister falls before half of the players up (rounded up) have
+  each sent a beam back; until then she keeps 1 life and goes on attacking, and the server hands her on after each
+  attack to a player who has not done it (`group_wait`). After the first falls the count starts again for the other.
+
 ### Phantom Ganon (Forest Temple, adult)
 - **Stage 1, paintings:** he rides out of a painting toward his target; the others can shoot him. With turns each
   player gets a ride at them. Fun: yes.

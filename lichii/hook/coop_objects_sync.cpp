@@ -3,6 +3,9 @@
 #include "coop_boss_bones.h"  // design-boss-copies-0152 P5
 #include "coop_hit_window.h"  // P7
 #include "coop_boss_rally.h"  // fix-phantom-ganon-rally-0152: HasRally
+#include "coop_boss_fights.h"  // boss-group-hits: whether the boss's fight has the multiplayer changes
+#include "coop_boss_group.h"  // boss-group-hits: who hit our boss
+#include "coop_boss_sisters_hold.h"
 #include "coop_boss_ask.h"  // design-boss-event-flag-0142 P1
 #include "coop_every.h"     // (the boss asks' own clock)
 #include "coop_child_probe.h"  // IsEachGamesOwn
@@ -3672,6 +3675,9 @@ proto::ObjectState Sync::StateOf(Object& o, std::uint64_t now_us) {
     if (o.rally_done) {
         state.rally_done = o.rally_done;  // the final rally volley (component 44)
     }
+    if (o.boss_group) {
+        state.boss_group = o.boss_group;  // who has hit him at this opening (component 48)
+    }
     if (o.no_hit) {
         // design-boss-owner-model-0144 P2: closed and open both (a copy opens with its owner; an older build skips it)
         state.guard = *o.no_hit;  // (both bits: fix-boss-copy-nonleader-0151)
@@ -4632,6 +4638,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         o.look = s.look;  // row 344
         o.status = s.status;  // design-enemy-status-looks P1
         o.rally_done = s.rally_done;
+        o.boss_group = s.boss_group;
         o.no_hit = s.guard;  // design-boss-owner-model-0144 P2
         if (s.guard) {
             NoteOwnGuard(o.own_guard, now_us, (*s.guard & coop::protocol::object_guard::takes_no_hit) != 0);  // B-OPEN
@@ -4923,7 +4930,22 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 // bosses): with hit_ours alone only the other players' hits counted. (Board: our steady clock.)
                 CoopBossAim::TheBoard().HitBy(o.address, 0, CoopEvery::NowUs());
             }
-            if (s.own_hit && ours_hit && fell == 0 && stepped.value_or(0) == 0 && held == 0 && o.zero_hit_at == 0) {
+            // boss-group-hits: a hit on a boss copy that names nobody of ours (an eaten bomb's blast) is ours when a
+            // shot or bomb of ours ended at him within kUnreadHitUs of it: said to the owner as any other of ours.
+            if (IsBossOrPart(o.name)) {
+                if (s.own_shot_end) o.own_shot_end_at = std::max<std::uint64_t>(now_us, 1);
+                if (s.own_hit && !ours_hit && fell == 0 && held == 0) {
+                    o.unread_hit_at = std::max<std::uint64_t>(now_us, 1);
+                    o.unread_hit_record = s.hit_record;
+                    o.unread_hit_place = s.hit_at;
+                }
+            }
+            const bool late_ours = o.unread_hit_at != 0 && o.own_shot_end_at != 0 && now_us - o.unread_hit_at <= kUnreadHitUs &&
+                                   now_us - o.own_shot_end_at <= kUnreadHitUs &&
+                                   !(shot_hit_near_ && shot_hit_near_(s.position, now_us)) &&
+                                   CoopBossFights::TheFights().On(o.name);  // (option off: the old reading)
+            if (((s.own_hit && ours_hit) || late_ours) && fell == 0 && stepped.value_or(0) == 0 && held == 0 &&
+                o.zero_hit_at == 0) {
                 // design-enemy-sync phase 4 (step 1, N4): our game's own hit on a copy of another player's plain
                 // enemy (its Life's record id moved, our Link or one of our shots its attacker) and no fall: a stun
                 // (a nut, the boomerang, the hookshot). Its own reaction is refused or put back (the gate, the
@@ -4953,11 +4975,13 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 } else if (own != owners_.end() && own->second.player != 0 && own->second.player != self && o.reacts &&
                            !o.guard && !o.npc) {
                     o.zero_hit_at = std::max<std::uint64_t>(now_us, 1);
-                    o.zero_hit_record = s.hit_record;
+                    const bool read = s.own_hit && ours_hit;
+                    o.zero_hit_record = read ? s.hit_record : o.unread_hit_record;
                     // fix-owner-boss-guest-stun-0152: and where it landed (a boss's or part's: Seen::hit_at, read
                     // by NewOwnHitAt for a hit that took no life too), so the owner's replay hits the weak point.
-                    o.zero_hit_place = s.hit_at;
+                    o.zero_hit_place = read ? s.hit_at : o.unread_hit_place;
                 }
+                o.unread_hit_at = o.own_shot_end_at = 0;
             } else if (s.own_hit && !ours_hit && fell == 0 && held == 0 && IsBossOrPart(o.name) && !o.stun_due &&
                        !(shot_hit_near_ && shot_hit_near_(s.position, now_us)) &&
                        (o.not_ours_said_at == 0 || now_us - o.not_ours_said_at >= kStunEveryUs)) {
@@ -5295,6 +5319,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         o.look = s->look;  // row 344
         o.status = s->status;  // design-enemy-status-looks P1
         o.rally_done = s->rally_done;
+        o.boss_group = s->boss_group;
         o.no_hit = s->guard;  // design-boss-owner-model-0144 P2
         if (s->guard) {
             NoteOwnGuard(o.own_guard, now_us, (*s->guard & coop::protocol::object_guard::takes_no_hit) != 0);  // B-OPEN
@@ -7758,6 +7783,10 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 }
             }
             o->rally_done_in = sample->state.rally_done.value_or(0);  // (not in it: nobody has)
+            if (sample->state.boss_group) {
+                CoopBossGroup::TheCounter().In(o->name, *sample->state.boss_group);  // (kept for a hand-over)
+                CoopBossSistersHold::TheHold().In(o->name, *sample->state.boss_group);
+            }
             if (sample->state.brain) {
                 // Row 149: the owner's blackboard move state (a full list replaces ours, a delta changes it).
                 std::size_t dropped = 0;
@@ -8156,6 +8185,12 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     o->stun_in_place.reset();
                 }
                 continue;
+            }
+            if (damage->player_number != self) {  // boss-group-hits: that player has hit our boss
+                CoopBossGroup::TheCounter().Hit(o->name, damage->player_number, damage->amount > 0,
+                                                CoopEvery::NowUs() / 1000);
+                CoopBossSistersHold::TheHold().Hit(o->name, damage->player_number, damage->amount > 0,
+                                                   CoopEvery::NowUs() / 1000);
             }
             if (damage->player_number != self && IsBossOrPart(o->name)) {
                 // design-boss-weak-points-0153: one hit, not two. Their shot was judged by our boss already (JudgeShots):
