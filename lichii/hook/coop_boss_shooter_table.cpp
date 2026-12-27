@@ -576,6 +576,17 @@ std::uint64_t WayAt(const Reader& read, std::uint64_t params) {
     }
     return 0;
 }
+
+// The bullet of record `local` still lies within kHandM of its maker's place (`from`: where). Not read: false, and
+// AimShot says what it finds.
+bool AtHerBody(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint64_t shooter, std::uint32_t key,
+               std::int32_t local, std::array<float, 3>& from) {
+    std::array<float, 3> her{};
+    const std::uint64_t shot = CoopShotReflect::RecordShot(guest, shooter, key, local);
+    return shot != 0 && guest.Read(shot + addr::kActorPosition, from.data(), sizeof from) &&
+           guest.Read(actor + addr::kActorPosition, her.data(), sizeof her) &&
+           Length({from[0] - her[0], from[1] - her[1], from[2] - her[2]}) < Table::kHandM;
+}
 }  // namespace
 
 Aim AimShot(const Reader& read, const Writer& write, std::uint64_t shooter, std::uint64_t params, std::uint32_t key,
@@ -655,12 +666,12 @@ void Table::SetAim(std::uint64_t actor, std::uint64_t link, bool turn) {
 }
 
 void Table::AimAtOurs(const Entry& e, const Reader& read, const Writer& write, std::uint64_t shooter,
-                      std::uint64_t params, std::uint32_t key, std::int32_t asked) {
+                      std::uint64_t params, std::uint32_t key, std::int32_t asked, std::uint32_t waited, bool at_body) {
     if (e.aim_link == 0 || !write) {
         return;
     }
     AimSeen a;
-    const Aim aim = AimShot(read, write, shooter, params, key, asked, e.aim_link, e.aim_turn, aim_max_, &a);
+    const Aim aim = AimShot(read, write, shooter, params, key, asked, e.aim_link, e.aim_turn && !at_body, aim_max_, &a);
     const bool turned = aim == Aim::turned;
     ++counts_.aim_seen;
     counts_.aimed += turned ? 1 : 0;
@@ -669,6 +680,18 @@ void Table::AimAtOurs(const Entry& e, const Reader& read, const Writer& write, s
                        (e.member.role == Role::owner ? std::string("hers is ours")
                                                      : "our copy, player " + std::to_string(e.member.owner) + "'s") +
                        ", key " + Hex(key) + ") ";
+    if (at_body && aim == Aim::kept) {
+        char from[96];
+        std::snprintf(from, sizeof from, "from %.1f %.1f %.1f", a.from[0], a.from[1], a.from[2]);
+        Note(text + "not turned: still at her body after " + std::to_string(waited) + " frames, " + from);
+        return;
+    }
+    if (waited != 0 && turned) {
+        char from[96];
+        std::snprintf(from, sizeof from, "from %.1f %.1f %.1f", a.from[0], a.from[1], a.from[2]);
+        Note(e.member.name + ": shots: shot " + std::to_string(counts_.aim_seen) + " waited " + std::to_string(waited) +
+             " frames for her hand, " + from);
+    }
     if (aim == Aim::no_shot || aim == Aim::no_way || aim == Aim::no_link) {
         Note(text + "keeps its way: " +
              (aim == Aim::no_shot  ? "its bullet was not found"
@@ -897,6 +920,19 @@ Answer Table::OnCall(const Reader& read, Kind kind, std::uint64_t x0, std::uint6
                 }
             }
         }
+        if (from != nullptr && write && e.aim_turn && e.aim_link != 0) {
+            CallGuest guest(read, write);
+            std::array<float, 3> ball{};
+            if (AtHerBody(guest, actor, x0, s.key, *local, ball)) {
+                // Not carried: it waits in the queue for her hand (Step times it and makes it).
+                if (from == &e.parked) {  // (this call's block is kept, so our caller can make it)
+                    e.queue.insert(e.queue.begin() + (front_in_flight && !e.queue.empty() ? 1 : 0), e.parked[at]);
+                    e.parked.erase(e.parked.begin() + static_cast<std::ptrdiff_t>(at));
+                }
+                ++counts_.copy_skipped;
+                return OwnCall(Role::copy, kind, false);
+            }
+        }
         if (from != nullptr && write) {
             const Todo& f = (*from)[at];
             const std::int32_t index = *local;
@@ -913,7 +949,7 @@ Answer Table::OnCall(const Reader& read, Kind kind, std::uint64_t x0, std::uint6
                     s.carry_body = write(x1 + addr::kShootPlain, b->plain.data(), kHead) &&
                                    write(x1 + addr::kShootPlain + kRest, b->plain.data() + kRest, b->plain.size() - kRest);
                 }
-                AimAtOurs(e, read, write, x0, x1, s.key, index);
+                AimAtOurs(e, read, write, x0, x1, s.key, index, f.hand_frames);
                 s.carry = true;
                 s.owner = f.shot;
                 s.local = index;
@@ -1645,6 +1681,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         for (auto& [actor, e] : entries_) {
             for (Todo& t : e.queue) {
                 t.asked_now = false;
+                t.hand_frames += t.hand_since_ms ? 1 : 0;
             }
             Follow(guest, e, now_ms);
             EndOldShot(guest, e, now_ms);
@@ -1876,8 +1913,19 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 c.x[1] = t.shot.key;
                 c.x[2] = static_cast<std::uint64_t>(static_cast<std::uint32_t>(*local));
             } else {
+                bool at_body = false;
                 if (kind == Kind::shoot) {
                     t.local = *local;
+                    std::array<float, 3> ball{};
+                    if (e.aim_turn && e.aim_link != 0 && AtHerBody(guest, actor, shooter, t.shot.key, *local, ball)) {
+                        if (!t.hand_since_ms) {
+                            t.hand_since_ms = now_ms;
+                        }
+                        if (now_ms - *t.hand_since_ms < kHandWaitMs) {
+                            continue;  // at the front until the bullet is at her hand
+                        }
+                        at_body = true;
+                    }
                 }
                 const Body* const body = BodyOf(e, t.shot);  // the owner's: no block of our own AI's needed
                 const auto kept = e.templates.find({kind, t.shot.key});
@@ -1968,7 +2016,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                     AimAtOurs(
                         e, [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); },
                         [&guest](std::uint64_t a, const void* in, std::size_t n) { return guest.Write(a, in, n); },
-                        shooter, at, t.shot.key, *local);
+                        shooter, at, t.shot.key, *local, t.hand_frames, at_body);
                 }
                 c.function = main_base + (kind == Kind::prepare ? addr::kPrepare : addr::kShoot);
                 c.x[1] = at;

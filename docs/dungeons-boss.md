@@ -1271,12 +1271,15 @@ and main+0x49df468 (0x1998); any other class, or a list that is not laid out as 
 template path as before, as do shots of an older owner. A prepare's name lies in our own block (16 names, never changed:
 the game's record keeps the pointer). `LICHII_COOP_BOSS_SHOT_BODY=0` turns it off (nothing sent or used).
 
-**The fused Twinrova: a shot for every player** (`feat/twinrova-phase2-shots`, 2026-12-26; read from the game's data,
-not yet played). Her attack is one `shoot` of one bullet. The shoot's own vector (+0x1964) is 0 0 0; the bullet sets its
+**The fused Twinrova: a shot for every player** (`feat/twinrova-phase2-shots`, 2026-12-26; read from the game's data). Her attack is one `shoot` of one bullet. The shoot's own vector (+0x1964) is 0 0 0; the bullet sets its
 speed along the vec3 `Twinrova_FireBullet_InitDir` of the shoot params' overwrite list each frame and does not home, so
 turning the vector does nothing and turning that value steers it. `Table::SetAim` turns it from where the bullet is to
 our own Link (1 m up), its length kept, in all three ways a shoot is made here: the owner's own call, a copy's own AI's
-call, and ours from the owner's list. The owner's body for the copies is read first, so the wire carries her own way.
+call, and ours from the owner's list. Seen in two games (2026-12-26, before the wait below): shots 3 and 4 hit player A
+in A's game, shots 1 and 2 went over A. Those two were aimed from her body, 7 m under her hand, because the bullet had not
+moved there yet. So a copy's shot to be turned waits while its bullet is within 1 m of her actor's place, 250 ms at most,
+then flies the owner's way (`shot N waited F frames for her hand, from x y z`, or `not turned: still at her body`). The
+wait has unit tests and is not yet played in the game. The owner's own shoot call does not wait. The owner's body for the copies is read first, so the wire carries her own way.
 On when our Link is up and another living player is within 40 m of her (Heroes vs Villains: villains never count), by the
 place they send: she is not steered, so FIGHT KEEP does not keep their body in place while they hold the shield up. The
 log says `a shot for every player: yes` or `no` with each player's reason when it changes.
