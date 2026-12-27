@@ -5044,8 +5044,9 @@ TEST_CASE("pause tab: what another game saved before this menu first opened is p
     o.enemy_hearts = !o.enemy_hearts;
     o.party_bar = !o.party_bar;
     o.come_back = !o.come_back;
+    o.dpad = CoopDpadSlots::Read("adult.l+up:Bow");
     const Live all{.voice = true, .voice_mic = true, .chat_key = true, .map = true, .name_tags = true, .aim_stick = true,
-                   .enemy_hearts = true, .party_bar = true, .come_back = true};
+                   .enemy_hearts = true, .party_bar = true, .come_back = true, .dpad = true};
     CoopTitleMenu::Options file = o;
     file.name = "Bea";
     m.Show(file);
