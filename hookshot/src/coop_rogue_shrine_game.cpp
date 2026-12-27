@@ -263,7 +263,7 @@ void OnValue(const Now& n, std::uint8_t, std::span<const std::uint8_t> body) {
 void OnStep(const Now& n) {
     const std::uint64_t wall = WallMs();
     if (!std::exchange(g.begun, true) && n.owner) {
-        g.on = Option();
+        g.on = Option() || (n.run.flags & CoopRogue::kFlagWeekly) != 0;   // (This week's Trial: the same for all)
         Log(std::string("shrines ") + (g.on ? "on" : "off") + " in this run");
     }
     if (!g.on) return;
@@ -315,7 +315,7 @@ void OnRunEnd(const Now&) {
 void OnTakeOver(const Now& n) {
     // What we heard is ours to go on with. Nothing heard before the first shrine wave: our own choice; after it, the
     // run had none. (On already: a run that was ours before stays as it was.)
-    g.on = g.on || g.shrines.Heard() || (n.run.wave < sh::kEveryWaves && Option());
+    g.on = g.on || g.shrines.Heard() || (n.run.wave < sh::kEveryWaves && (Option() || (n.run.flags & CoopRogue::kFlagWeekly) != 0));
     Log(std::string("shrines: the run is ours now: ") + (g.on ? "on, " : "off, ") +
         std::to_string(g.shrines.Standing().size()) + " standing, " + std::to_string(g.shrines.Total()) + " blessings");
 }
