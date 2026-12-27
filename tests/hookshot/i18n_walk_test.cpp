@@ -517,6 +517,12 @@ TEST_CASE("coop i18n walk: the menu's note lines are in Chinese") {
         "Nothing to paste: copy the room name or address first. You can also type it.",
         "Applies at your next Host: stop hosting, then start again.",
     };
+    // shown in English until a translator adds them (then they move to the list above): the launcher's Trial request
+    const std::vector<std::string> untranslated{
+        "Trial of Courage: the title took too long. Start it from the menu.",
+        "Trial of Courage: in local co-op, start it from the menu.",
+        "Trial of Courage: Not on this version.",
+    };
     // names of files, tools and keys a note names
     static const std::set<std::string> more{"coop", "ini", "options", "txt", "wl", "clipboard", "Wayland", "xclip",
                                             "X11", "collect", "logs", "bugreport", "start", "squadala", "sh", "OoT",
@@ -550,8 +556,9 @@ TEST_CASE("coop i18n walk: the menu's note lines are in Chinese") {
             const std::string text = std::regex_replace(whole.substr(1, whole.size() - 2), std::regex("\"\\s*\""), "");
             if (text.size() < 8 || text.find(' ') == std::string::npos) continue;
             INFO("not in the list above: " << text);
-            CHECK(std::any_of(notes.begin(), notes.end(),
-                              [&](const std::string& n) { return n.find(text) != std::string::npos; }));
+            const auto has = [&](const std::string& n) { return n.find(text) != std::string::npos; };
+            CHECK((std::any_of(notes.begin(), notes.end(), has) ||
+                   std::any_of(untranslated.begin(), untranslated.end(), has)));
         }
     }
 }

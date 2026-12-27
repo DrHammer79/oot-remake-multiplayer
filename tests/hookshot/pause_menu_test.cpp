@@ -8725,3 +8725,19 @@ TEST_CASE("pause tab: the race clock's rows are the race host's, and Left and Ri
     m.Press(Input::kDecide);
     CHECK(m.TakeRequest()->kind == Request::Kind::kRaceStop);
 }
+
+TEST_CASE("the title's Trial page opened by its name comes through the Host page, B back to it (the launcher's request)") {
+    Session s;
+    s.state = State::kHosting;
+    s.hosting = true;
+    Menu m;
+    m.SetTitle(true);
+    m.Show(CoopTitleMenu::Options{});
+    m.SetSession(s);
+    m.Open(Page::kTrial);
+    CHECK(m.page() == Page::kTrial);
+    const auto names = Names(m);
+    CHECK(std::find(names.begin(), names.end(), "Start run") != names.end());
+    m.Press(Input::kBack);
+    CHECK(m.page() == Page::kHost);
+}
