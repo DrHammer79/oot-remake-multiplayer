@@ -2149,6 +2149,15 @@ void OpenRows(const Opening& o) {
     }
 }
 
+// Opens `page` from the session as it is now (g_mutex). The menu's own is refreshed only while a page shows, so the
+// first Join after co-op came or went showed the other page (title-join-first-list).
+void OpenNow(CoopPauseMenu::Page page) {
+    if (g_menu.Open(page, SessionNow())) {
+        LOG_INFO(Core, "coop: multiplayer tab: page {} opened from the session as it is now: the menu's last one was old",
+                 static_cast<int>(page));
+    }
+}
+
 // design-custom-models-0145 phase 2: the Model row's choice into the kit's coop-model.txt (LICHII_COOP_MODEL_FILE),
 // worn from the next start. A game started without the kit has no file to write: the note says so.
 std::vector<std::string> ChooseModel(const std::string& id) {
@@ -4170,7 +4179,7 @@ bool NativeOpen() {
 void NativeGo(CoopPauseMenu::Page page) {
     MenuLock lock(__func__);
     if (!g_native) return;
-    g_menu.Open(page);
+    OpenNow(page);
     Settle();
 }
 
@@ -4234,7 +4243,7 @@ void Open(CoopPauseMenu::Page page) {
     // (as the overlay's tab, ShowTab: the pause page's Settings and look opens Customize and Co-op settings here)
     OpenRows(o);
     g_menu.SetTitle(g_native && g_native_title);   // (the title's own buttons: its pages, docs/hookshot.md "The title menu")
-    g_menu.Open(page);
+    OpenNow(page);
     if (page == CoopPauseMenu::Page::kJoin) {
         const auto last = CoopTitleMenu::IniGet(o.coop, "last_invite");
         g_menu.SetRejoin(CoopTitleMenu::IniGet(o.coop, "last_host").value_or(""), last.value_or(""));

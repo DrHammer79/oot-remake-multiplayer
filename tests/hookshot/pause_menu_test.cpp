@@ -290,6 +290,20 @@ TEST_CASE("pause tab: Host page: Friends with the code is the default, Anyone (p
     CHECK(m.view().help.find("next Host") != std::string::npos);
 }
 
+TEST_CASE("pause tab: the title's first page opens from the session as it is now, not the one the menu saw last") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetTitle(true);
+    Session live = Joined();   // co-op that came with the game's start, connected since the menu last looked
+    live.by_launcher = true;
+    CHECK(m.Open(Page::kJoin, live));
+    CHECK(m.page() == Page::kJoin);
+    CHECK(Has(m, "Leave the game"));
+    CHECK_FALSE(m.Open(Page::kJoin, live));   // (nothing changed since)
+    CHECK(m.Open(Page::kJoin, Session{}));    // ended while no page showed: the list again
+    CHECK(m.page() == Page::kFind);
+}
+
 TEST_CASE("pause tab: Join: a room name or an address, its port and the password, then Join (no friend's code)") {
     Menu m;
     CoopTitleMenu::Options o;
