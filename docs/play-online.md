@@ -644,7 +644,7 @@ Some messages still name `Join.bat` or a server window. In the Longshot kit ther
 
 ### Join fails
 
-After a refusal the game says `Turned away: <reason>` (on the title screen: `Your friend's game turned this one away: <reason>.`). The reason can stop at the first colon of the message below.
+After a refusal the game says `Turned away: <reason>` (on the title screen: `Your friend's game turned this one away: <reason>.`). The reason can stop at the first colon of the message below. A kick or a ban is said as a sentence of its own: `The host took you out of the game.`, `The host banned you from this game.` When a vote, an admin or the server did it, it says so: `You were kicked by a vote.`
 
 | What you see | What to do |
 |---|---|
@@ -689,12 +689,12 @@ After a refusal the game says `Turned away: <reason>` (on the title screen: `You
 | What you see | What to do |
 |---|---|
 | `connection lost, reconnecting` | Wait: it tries to get back in. If co-op stops, the game tries the last game again up to 5 times (after 5 seconds, then every 15). After that, use **Join** yourself. |
-| `The connection to the host keeps dropping (...). Co-op stopped: choose Join again to retry.` | The game got in and was dropped 4 times in a row within 5 minutes, each time in under a minute, so it stopped trying. You play on alone (as a guest still [in the host's save](#does-shared-progress-stay-in-my-save-after-i-disconnect)). The words in brackets say how the last one ended. Use **Join** to try again: the same game's code, room or address keeps the game you are playing, as long as you did not go back to the title. If it keeps happening, send the logs. |
+| `The connection keeps dropping (...). Co-op stopped: choose Join again to retry.` | The game got in and was dropped 4 times in a row within 5 minutes, each time in under a minute, so it stopped trying. You play on alone (as a guest still [in the host's save](#does-shared-progress-stay-in-my-save-after-i-disconnect)). The words in brackets say how the last one ended. Use **Join** to try again: the same game's code, room or address keeps the game you are playing, as long as you did not go back to the title. If it keeps happening, send the logs. |
 | `The connection was lost and could not be made again. Co-op stopped: choose Join again to retry.` | The 5 tries after a drop all failed. Check that the host still plays, then use **Join**. |
 | `connection too slow for the game's traffic, reconnecting` | Close downloads and streams. It gets you back in by itself. |
 | `the server could not send this game a message, reconnecting` | Wait: you get everything again when you are back. |
 | `The host ended the session.` | The host left or closed the game. Go to the title screen for your own saves, or join again when they host. What you play on alone in the host's save is [not kept](#does-shared-progress-stay-in-my-save-after-i-disconnect). The game does not retry. |
-| `Turned away: the host took you out of the game` or `... banned you ...` | See the kick and ban rows above. |
+| `The host took you out of the game.` or `The host banned you from this game.` | See the kick and ban rows above. |
 | High ping (over about 150 ms), others jump around | Distance or a slow line. With a VPN, try port forwarding instead. |
 | Others show as a fairy, or only as a name, not as Link | Their Link models are not in this game: close it and start it again with `Start Squadala`. If the chat says a mod is in the way, turn that mod off. |
 

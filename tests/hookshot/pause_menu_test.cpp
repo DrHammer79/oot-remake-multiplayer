@@ -14,6 +14,8 @@
 #include <vector>
 
 #include "coop/protocol/join_password.hpp"
+#include "coop/net/client.hpp"
+#include "coop/net/link_end.hpp"
 #include "coop/protocol/difficulty.hpp"
 #include "coop_colors.h"
 #include "coop_difficulty.h"
@@ -2368,7 +2370,7 @@ TEST_CASE("pause tab: Settings: List my room and Auto-rejoin, under Room name, o
         CHECK(Fits(*r));
     }
     SelectRow(m, "List my room");
-    CHECK(m.view().help.find("public list") != std::string::npos);
+    CHECK(m.view().help.find("Browse games lists your named room") != std::string::npos);
     m.Press(Input::kDecide);   // A flips it
     CHECK(m.options().list_room);
     CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
@@ -2811,7 +2813,7 @@ TEST_CASE("pause tab: Settings: A, Left and Right on Original game (d501ce95: A 
     CHECK(RowNamed(m.view(), "Original game")->kind == RowKind::kToggle);
     CHECK_FALSE(RowNamed(m.view(), "Original game")->on);   // (off unless turned on)
     SelectRow(m, "Original game");
-    CHECK(m.view().help.find("as it came") != std::string::npos);
+    CHECK(m.view().help.find("no co-op, looks or mods") != std::string::npos);
     m.Press(Input::kDecide);   // A flips it, as Left and Right set it
     CHECK(m.options().original_game);
     CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
@@ -3196,8 +3198,8 @@ TEST_CASE("pause tab: Co-op settings' host rows while hosting: the rules in forc
     CHECK(chat(Input::kRight) == "/dbno hold 5.5");
     SelectRow(m, "Revive hearts");
     CHECK(chat(Input::kRight) == "/dbno hearts 3.5");
-    SelectRow(m, "Longer revives in boss fights");   // design-dbno-boss-revive-grow-0142: default On
-    CHECK(RowNamed(m.view(), "Longer revives in boss fights")->on);
+    SelectRow(m, "Longer boss revives");   // design-dbno-boss-revive-grow-0142: default On
+    CHECK(RowNamed(m.view(), "Longer boss revives")->on);
     CHECK(chat(Input::kDecide) == "/dbno boss off");
     s.dbno_boss = false;
     m.SetSession(s);
@@ -3441,7 +3443,7 @@ TEST_CASE("pause tab: Settings: Difficulty: the host changes it, the sliders und
     CHECK_FALSE(RowNamed(m.view(), "Level")->fixed);
     CHECK(RowNamed(m.view(), "Enemy life") == nullptr);   // (not Custom)
     SelectRow(m, "Level");
-    CHECK(m.view().help.find("life 100%, damage 100%, enemies 100%") != std::string::npos);
+    CHECK(m.view().help.find("Enemy life 100%, damage 100%, number 100%") != std::string::npos);
     m.Press(Input::kRight);   // Normal -> Hard
     auto r = m.TakeRequest();
     REQUIRE(r);
@@ -3534,9 +3536,10 @@ TEST_CASE("pause tab: Settings: Difficulty: the host changes it, the sliders und
     CHECK(RowNamed(g.view(), "Level")->value == "Custom");
     CHECK(RowNamed(g.view(), "Custom values") == nullptr);
     REQUIRE(RowNamed(g.view(), "In force: bosses") != nullptr);
+    REQUIRE(RowNamed(g.view(), "In force: enemies") != nullptr);
+    CHECK(RowNamed(g.view(), "In force: enemies")->value.rfind("200% / ", 0) == 0);   // (the values: their own rows)
     SelectRow(g, "Level");
     CHECK(g.view().help.find("Only the host can change it") != std::string::npos);
-    CHECK(g.view().help.find("life 200%") != std::string::npos);
     g.Press(Input::kRight);
     g.Press(Input::kDecide);
     CHECK_FALSE(g.TakeRequest());
@@ -3552,7 +3555,7 @@ TEST_CASE("pause tab: Settings: Difficulty: the host changes it, the sliders und
     CHECK(RowNamed(s.view(), "Scale with players")->value == "On");
     CHECK(Fits(*RowNamed(s.view(), "Scale with players")));
     SelectRow(s, "Level");
-    CHECK(s.view().help.find("For the game you host") != std::string::npos);
+    CHECK(s.view().help.find("Enemy life 100%, damage 100%, number 100%") != std::string::npos);   // (what the next game gets)
     s.Press(Input::kRight);
     r = s.TakeRequest();
     REQUIRE(r);
@@ -3743,8 +3746,7 @@ TEST_CASE("pause tab: Settings: World never pauses, on unless turned off, kept i
     CHECK(m.options().pause_world);
     m.Open(Page::kSettings);
     SelectRow(m, "World never pauses");
-    CHECK(m.view().help.rfind("On: in a game you host, the world keeps going in menus, talks and cutscenes", 0) == 0);
-    CHECK(m.view().help.find("not while you read") != std::string::npos);   // (design-pause-run-v2 owner question 1)
+    CHECK(m.view().help.rfind("On: the world goes on in menus; enemies can hit you there", 0) == 0);
     CHECK(m.view().help.size() <= 160);   // (the caption's room)
     m.Press(Input::kLeft);
     CHECK_FALSE(m.options().pause_world);
@@ -3850,12 +3852,12 @@ TEST_CASE("pause tab: Settings: Shared floor switches says race mode shares none
     m.Open(Page::kSettings);
     SelectRow(m, "Shared floor switches");
     CHECK(m.view().help.find("Race mode") == std::string::npos);
-    CHECK(m.view().help.rfind("On: another player", 0) == 0);
+    CHECK(m.view().help.rfind("On: one player on a floor switch holds it for everyone", 0) == 0);
     SelectRow(m, "Race mode");
     m.Press(Input::kRight);   // race mode chosen for the next Host
     REQUIRE(m.options().race);
     SelectRow(m, "Shared floor switches");
-    CHECK(m.view().help.rfind("Race mode is on, so floor switches are not shared", 0) == 0);
+    CHECK(m.view().help.rfind("Race mode never shares floor switches", 0) == 0);
     SelectRow(m, "Race mode");
     m.Press(Input::kLeft);
     // A host in a race session whose own next choice is no race: the session's mode decides, and no "stop
@@ -3866,7 +3868,7 @@ TEST_CASE("pause tab: Settings: Shared floor switches says race mode shares none
     s.floor_switches = true;
     m.SetSession(s);
     SelectRow(m, "Shared floor switches");
-    CHECK(m.view().help.rfind("Race mode is on, so floor switches are not shared", 0) == 0);
+    CHECK(m.view().help.rfind("Race mode never shares floor switches", 0) == 0);
     CHECK(m.view().help.find("stop hosting") == std::string::npos);
     CHECK(m.view().help.size() <= 160);   // (the caption's room: a longer help is cut)
     // A guest there reads the session's state.
@@ -3885,9 +3887,9 @@ TEST_CASE("pause tab: Settings: Shared floor switches says race mode shares none
     m.Press(Input::kRight);
     REQUIRE(m.options().race);
     SelectRow(m, "Shared floor switches");
-    CHECK(m.view().help.rfind("Race mode is on, so floor switches are not shared", 0) == 0);
+    CHECK(m.view().help.rfind("Race mode never shares floor switches", 0) == 0);
     CHECK(m.view().help.find("This game: On.") != std::string::npos);
-    CHECK(m.view().help.find("holds it down") == std::string::npos);
+    CHECK(m.view().help.find("holds it for everyone") == std::string::npos);
     CHECK(m.view().help.size() <= 160);
 }
 
@@ -3896,18 +3898,18 @@ TEST_CASE("pause tab: Settings: Gold Skulltulas says race mode shares none, chos
     m.Show(CoopTitleMenu::Options{});
     m.Open(Page::kSettings);
     SelectRow(m, "Gold Skulltulas");
-    CHECK(m.view().help.rfind("Shared: a kill drops the token", 0) == 0);
+    CHECK(m.view().help.rfind("Shared: one token pickup counts for everyone", 0) == 0);
     SelectRow(m, "Race mode");
     m.Press(Input::kRight);   // race mode chosen for the next Host
     REQUIRE(m.options().race);
     SelectRow(m, "Gold Skulltulas");
-    CHECK(m.view().help.rfind("Race mode is on, so Gold Skulltulas are not shared", 0) == 0);
+    CHECK(m.view().help.rfind("Race mode never shares Gold Skulltulas", 0) == 0);
     // Live in a session with no race, next Host a race: the note, and this game's own state.
     Session s = Hosting(2);
     s.rules = true;
     m.SetSession(s);
     SelectRow(m, "Gold Skulltulas");
-    CHECK(m.view().help.rfind("Race mode is on, so Gold Skulltulas are not shared", 0) == 0);
+    CHECK(m.view().help.rfind("Race mode never shares Gold Skulltulas", 0) == 0);
     CHECK(m.view().help.find("This game: Shared.") != std::string::npos);
     CHECK(m.view().help.size() <= 160);
     // A race session whose next choice is no race (and Gold Skulltulas set to differ): the session's race decides,
@@ -3920,7 +3922,7 @@ TEST_CASE("pause tab: Settings: Gold Skulltulas says race mode shares none, chos
     s.race = true;
     m.SetSession(s);
     SelectRow(m, "Gold Skulltulas");
-    CHECK(m.view().help.rfind("Race mode is on, so Gold Skulltulas are not shared", 0) == 0);
+    CHECK(m.view().help.rfind("Race mode never shares Gold Skulltulas", 0) == 0);
     CHECK(m.view().help.find("This game: Not shared (race mode).") != std::string::npos);
     CHECK(m.view().help.find("stop hosting") == std::string::npos);
     CHECK(m.view().help.size() <= 160);
@@ -3969,7 +3971,7 @@ TEST_CASE("pause tab: Settings: row 229, the Voice rows say when the microphone 
     m.SetVoiceStatus("(Off in Longshot)", "Voice chat: the others hear nothing.");
     CHECK(Selected(m) == "Proximity voice chat");   // the cursor stays
     CHECK(m.view().help.find("Voice chat: the others hear nothing.") != std::string::npos);
-    CHECK(m.view().help.find(plain) == 0);   // after the row's own help
+    CHECK(m.view().help.find(plain) == std::string::npos);   // the note alone: both do not fit the caption (A386)
     auto names = Names(m);
     const auto at = std::find(names.begin(), names.end(), "Microphone");
     REQUIRE(at != names.end());
@@ -4608,7 +4610,7 @@ TEST_CASE("pause tab: G2: Game rules in the design's order, Down but not out, Sh
     m.Press(Input::kDecide);
     CHECK(m.page() == Page::kDownButNotOut);
     CHECK(Names(m) == std::vector<std::string>{"Down but not out", "Bleed-out time", "Revive hold", "Revive hearts",
-                                               "Longer revives in boss fights"});
+                                               "Longer boss revives"});
     m.Press(Input::kBack);
     CHECK(Selected(m) == "Down but not out");
     SelectRow(m, "Difficulty");
@@ -5752,7 +5754,7 @@ const MapLine kMapMultiplayer[] = {
     // Customize Link
     {"Customize Link > Your name", MapSet::kNone, "D3 A U", "D3 A U", "D2 A U"},
     {"Customize Link > Kokiri Tunic", MapSet::kNone, "D3 A", "D3 A", "D2 A"},
-    {"Customize Link > All parts to the game's own", MapSet::kNone, "D3 A D31", "D3 A D31", "D2 A D31"},
+    {"Customize Link > All parts as in the game", MapSet::kNone, "D3 A D31", "D3 A D31", "D2 A D31"},
     // The title's Host and Join (their pages open straight from the title's buttons)
     {"Who can join", MapSet::kTitleHost, "U7", nullptr, nullptr},   // (Approve joins under Players: fix-public-join-guard-0144)
     {"Heroes vs Villains", MapSet::kTitleHost, "U2", nullptr, nullptr},   // (design-hv-setup-menu-0144)
@@ -6498,7 +6500,7 @@ TEST_CASE("pause tab: Shared items: Item pickups for a guest, in race mode and i
     s.pickups_shared = true;
     m.SetSession(s);
     SelectRow(m, "Item pickups");
-    CHECK(m.view().help.rfind("Race mode is on, so item pickups are not shared", 0) == 0);
+    CHECK(m.view().help.rfind("Race mode never shares item pickups", 0) == 0);
     CHECK(m.view().help.find("This game: Not shared (race mode).") != std::string::npos);
     CHECK(m.view().help.size() <= 160);
     // Heroes vs Villains: the same.
@@ -6506,7 +6508,7 @@ TEST_CASE("pause tab: Shared items: Item pickups for a guest, in race mode and i
     s.hv.on = true;
     m.SetSession(s);
     SelectRow(m, "Item pickups");
-    CHECK(m.view().help.rfind("Heroes vs Villains is on, so item pickups are not shared", 0) == 0);
+    CHECK(m.view().help.rfind("Heroes vs Villains never shares pickups", 0) == 0);
     CHECK(m.view().help.find("This game: Not shared (Heroes vs Villains).") != std::string::npos);
     CHECK(m.view().help.size() <= 160);
 }
@@ -8557,6 +8559,119 @@ TEST_CASE("pause menu: report: opened by its key, Back and Cancel close the menu
     (void)m.TakeRequest();
     m.Press(Input::kDecide);
     CHECK(m.TakeRequest()->text == "close");
+}
+
+TEST_CASE("pause tab: a kick, a ban or a refusal while the menu was shut is on the Join page when it opens") {
+    using Words = std::vector<std::string>;
+    for (const Words& why : {Words{"The host took you out of the game.", "You can Join again."},
+                             Words{"The host banned you from this game.", "You cannot join that game again."},
+                             Words{"Turned away: wrong join password", "Ask the host for it."}}) {
+        for (const char* code : {static_cast<const char*>(nullptr), "zh-Hans", "zh-Hant"}) {
+            CoopI18n::ForceLanguage(code);
+            CAPTURE(why[0]);
+            Menu m;
+            m.Show(CoopTitleMenu::Options{});
+            m.SetNote(why);
+            m.SetEnded(why);
+            m.Hide();
+            m.Show(CoopTitleMenu::Options{});   // (the player opens the menu: the note is gone)
+            m.SetSession(Session{});
+            m.Open(Page::kMain);
+            CHECK(m.view().help.find(CoopI18n::Tr(why[1])) == std::string::npos);
+            m.Open(Page::kJoin);
+            const View v = m.view();
+            REQUIRE_FALSE(v.rows.empty());
+            CHECK(v.rows[0].kind == RowKind::kNote);
+            CHECK(v.rows[0].name == why[0]);
+            CHECK(v.help.find(CoopI18n::Tr(why[1])) != std::string::npos);
+            if (why[0].starts_with("Turned away: ")) {   // (the row has no stop: the help's first sentence gets one)
+                CHECK(v.help.find(CoopI18n::Tr(why[0]) + (code == nullptr ? "." : "。") + " ") != std::string::npos);
+            }
+            CHECK(Selected(m) == "Paste code and join");
+            RowFit::NothingCut(v, why[0]);
+            m.Press(Input::kDown);   // (read: gone, one row down from where the cursor was)
+            CHECK(m.view().rows[0].name == "Paste code and join");
+            CHECK(Selected(m) == m.view().rows[1].name);
+            m.Open(Page::kJoin);
+            CHECK(m.view().rows[0].name == "Paste code and join");
+        }
+        CoopI18n::ForceLanguage(nullptr);
+    }
+    // On the title and on the Host page: the title keeps its own note, Host a game says it in its help.
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetEnded({"Co-op did not start."});
+    m.Open(Page::kHost);
+    CHECK(m.view().help == "Co-op did not start.");
+    m.SetTitle(true);
+    m.Open(Page::kJoin);
+    CHECK(m.view().rows[0].name != "Co-op did not start.");
+}
+
+TEST_CASE("pause tab: Your game: the row of who asks to join says what it does, over the host's own lines") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    Session s;
+    s.hosting = true;
+    s.state = State::kHosting;
+    s.lines = {"The router did not open the port."};
+    s.asking = {std::string(16, 'W')};
+    m.SetSession(s);
+    m.Open(Page::kYourGame);
+    m.Select(0);
+    const View v = m.view();
+    CHECK(v.help.find("asks to join your game.") != std::string::npos);
+    CHECK(v.rows[0].name_tail == " asks to join");
+}
+
+// (NEXT2-384: "Turned away: the host did not let you in (they said no, ...)" ran over the help box's page)
+TEST_CASE("pause tab: a refused join's reason and next step each fit one page of the help box, in every language") {
+    using coop::protocol::RefuseReason;
+    const auto whole = [](const std::string& en) {   // (every page of it ends a sentence)
+        for (const char* code : {static_cast<const char*>(nullptr), "zh-Hans", "zh-Hant"}) {
+            CoopI18n::ForceLanguage(code);
+            std::string shown = CoopI18n::Tr(en);
+            // (the menu puts the stop after "Turned away: <reason>" itself, once it is translated: JoinedTr)
+            if (en.starts_with("Turned away: ") && !shown.empty()) {
+                shown += static_cast<unsigned char>(shown.back()) < 0x80 ? "." : "\xE3\x80\x82";
+            }
+            CAPTURE(shown);
+            for (const std::string& page : CoopModsTab::HelpPages(shown)) {
+                CAPTURE(page);
+                CHECK((page.ends_with(".") || page.ends_with("\xE3\x80\x82")));
+            }
+        }
+    };
+    for (int raw = 0; raw < 256; ++raw) {   // (every byte: not_encrypted is 200)
+        const auto reason = static_cast<RefuseReason>(raw);
+        if (coop::net::refuse_reason_text(reason) == "unknown reason" || reason == RefuseReason::host_ended) continue;
+        for (int kind = 0; kind < 4; ++kind) {
+            if ((kind == 1 || kind == 2) && reason != RefuseReason::bad_password) continue;
+            if (kind == 3 && reason != RefuseReason::wrong_world) continue;
+            coop::net::Event e;
+            e.kind = coop::net::EventKind::refused;
+            e.refuse_reason = reason;
+            e.from_menu = true;
+            e.reconnecting = kind == 1;
+            e.same_network_key = kind == 2;
+            if (kind == 3) e.world.emplace().mismatch = coop::protocol::WorldMismatch::enemies;
+            CAPTURE(raw);
+            CAPTURE(kind);
+            whole(CoopTitleMenu::TurnedAwayLine(coop::net::refuse_text(e, false)));
+            whole(coop::net::refuse_next_step(e, false));
+        }
+    }
+    for (int d = 0; d < 7; ++d) {   // (link_end.cpp's line when co-op stops itself, with every cause)
+        for (const bool silent : {false, true}) {
+            coop::net::Event e;
+            e.drop_reason = static_cast<coop::net::DropReason>(d);
+            e.silent = silent;
+            if (e.drop_reason == coop::net::DropReason::none) continue;
+            CAPTURE(d);
+            whole(coop::net::link_loop_text(e) + ". Co-op stopped: choose Join again to retry.");
+        }
+    }
+    CoopI18n::ForceLanguage(nullptr);
 }
 
 TEST_CASE("pause tab: the race clock's rows are the race host's, and Left and Right never start one") {

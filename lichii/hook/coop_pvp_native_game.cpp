@@ -399,6 +399,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         g.made.Clear();
         g.casts.Clear();
         g.say_now = true;
+        CoopPvp::ForgetHurt();
         g.reset = true;  // review LOW 1: the seq gate (and the rings, mercy) start again on a new connection
         g.strikes.clear();
         g.results.clear();
@@ -1121,7 +1122,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                      : d->from == CoopPvpNative::CountFrom::weapon
                          ? "the game counted 0: the weapon's own BaseAttack (no count of this kind yet)"
                          : "today's sword amount: the game counted 0, a weapon our tables do not name",
-                     s.amount, d->result.life, CoopHitReplay::ReplayStrength(CoopPvpNative::KindStrength(s.kind)));
+                     s.amount, d->result.life, CoopHitReplay::ReplayStrength(CoopPvpNative::KindStrength(s.kind), CoopHitReplay::kStrengthByteEnd));
             send.emplace_back(d->result);
             if (d->replay && d->take > 0) {
                 // The chat line (PVP_HURT 243, docs 5.7).

@@ -211,6 +211,13 @@ struct Seen {
     // design-rogue-item-upgrades-0144 P2: with own_hit, the DamageCause of our item that made it, when a cond row of
     // ours covers that item (CoopRogueItemsGame::TakeHitCause; 0: none). Our DAMAGE carries it to the enemy's owner.
     std::uint8_t hit_cause = 0;
+    // fix-boss-guest-stun-0152: with own_hit, the DamageCause of our item that struck, by our own shots and the hit's
+    // words (0: not known). A stun's DAMAGE of 0 carries it.
+    std::uint8_t stun_cause = 0;
+    // guest-stun-2: with own_hit not read as ours, its attacker nobody or an enemy: the DamageCause of our item its damage
+    // type names (CoopStunStart::OursByType; 0: none). Only for a stun told to the owner, never for kill credit.
+    std::uint8_t type_cause = 0;
+    std::string hit_by{};  // guess E's line: the attacker of a boss's own_hit not read as ours
     std::string_view hit_of{};   // W3: a made actor of this weapon row of ours struck (cause 0; our own enemy only)
     // Protocol 14: with a hit taken, the hit record its damage step took (CoopObjects' ReadHitRecord).
     std::optional<coop::protocol::HitRecord> hit_record{};
@@ -291,6 +298,7 @@ struct PlayWish {
     // is not covered (CoversOwnReaction), so that stun has one writer.
     bool keep_own_death = false;
     bool keep_own_stun = false;
+    bool fall_is_move = false;  // its 'Fall' is its own move, no stun (anim::FallIsOwnMove: Twinrova, Dark Link)
     // enemy-sync phase 1 (reports/design-enemy-sync.md, coop_copy_gate.h): a plain enemy's copy (Enemy_, not a boss
     // or its part, not a guard or townsperson) shown from fresh owner samples, outside an event here, and not dying by
     // its own animation (`keep_own_death`): the Mover gates its slot 0, so its own AI's plays are refused at the game's
@@ -475,6 +483,9 @@ struct LifeWrite {
     // With a `direct` hurt: how much of it went to the Life step already in this wait (GiveOldHurts), so that part is
     // not added a second time where the step has not run since (LifeAsk::again).
     std::int32_t again = 0;
+    // fix-boss-guest-stun-0152, with `stun`: the game's bad condition the stunner's item starts (coop_stun_start.h; the
+    // record alone starts none).
+    std::optional<int> condition{};
 };
 
 // Shared: enemies, animals (a cucco is Animal_Cucco), townspeople (Npc_, but
@@ -531,8 +542,8 @@ bool IsGuardReaction(std::string_view name);
 // going away, so its actor stays; the room shows it done when it loads again
 // (issue 138).
 bool RemovedWhenTaken(std::string_view name);
-// fix-owner-deku-spider-web-0152: of those, an obstacle (a web, a cracked wall or floor, a rock, red ice): removed
-// even beside our Link and whenever it loads in the scene of its take (no item to take twice).
+// fix-owner-deku-spider-web-0152: of those, an obstacle (a web, a Deku Tree falling floor, a cracked wall or floor, a rock,
+// red ice): removed even beside our Link and whenever it loads in the scene of its take (no item to take twice).
 bool IsTakenObstacle(std::string_view name);
 
 // Issue 109: whether a boss is alive in one walk, from its body actors
@@ -926,7 +937,8 @@ bool IsStunAnimation(std::string_view name);
 // ganondorf-hang-0153: a sword hit now would hang this boss for good. Ganondorf's and Twinrova's small hit reaction
 // (action verb InterruptSmallHit) is the shared module Bokoblin.action.interruptsmallhit, which ends when the
 // animation 'SmallDamage' has played, and their animation tables have none: the verb never ends and the boss hangs in
-// its last pose. No sword reaches them there in a one-player game; their downs (IsStunAnimation) take it. The other
+// its last pose. No sword reaches them there in a one-player game; their downs (IsStunAnimation) take it, not
+// Twinrova's own 'Fall' (IsOwnFall). The other
 // bosses have that animation or a small hit module of their own. An empty (unread) animation: false.
 bool SwordHitHangs(std::string_view actor, std::string_view animation);
 // The same bosses, whatever they play: their InterruptSmallHit / InterruptMediumHit never ends once it runs.
@@ -937,11 +949,16 @@ bool ReactionNeverEnds(std::string_view actor);
 // Not 'Down', 'Fall', 'Chance' or 'Freeze': a plain enemy's own moves or a hit's reaction that takes life.
 bool IsPlainStunAnimation(std::string_view name);
 
-// The stun rule for an enemy of this name: IsStunAnimation for a boss or its part, else IsPlainStunAnimation.
 // design-sync-all-0152 S2: an animation a hit gives (a flinch, a stun, a death), of any actor.
 bool IsHitReaction(std::string_view name);
 // design-sync-all-0152 S4: a hit reaction that is neither a stun, a down nor a death.
 bool IsFlinch(std::string_view name);
+
+// This boss's 'Fall' is a move of its own, no knock-down (anim::FallIsOwnMove: Twinrova, Dark Link).
+bool IsOwnFall(std::string_view actor, std::string_view animation);
+
+// The stun rule for an enemy of this name: IsStunAnimation (without IsOwnFall) for a boss or its part, else
+// IsPlainStunAnimation.
 bool IsStunFor(std::string_view actor, std::string_view animation);
 
 // An animation name without its level-of-detail suffix ("Wait_ModelOnlyLOD"
@@ -2873,6 +2890,12 @@ private:
         std::optional<coop::protocol::HitRecord> stun_in_record;
         std::uint8_t stun_in_from = 0;
         std::optional<coop::protocol::Vec3> stun_in_place;  // fix-owner-boss-guest-stun-0152: its DAMAGE's hit_at
+        // fix-boss-guest-stun-0152: the item of each of the three (DamageCause; 0: not known). Owner side too: when we
+        // last started a stun's condition here.
+        std::uint8_t zero_hit_cause = 0;
+        std::uint8_t stun_cause = 0;
+        std::uint8_t stun_in_cause = 0;
+        std::uint64_t stun_started_at = 0;
         std::uint64_t asked_at = 0;
         // fix-boss-stun-0152 (3.7, 3.8): the cause-guess lines (StunGuessNotes). Owner side: a stun replayed here,
         // watched until stun_watch_until for our boss's own stun animation (from: the stunner). Copy side: when our

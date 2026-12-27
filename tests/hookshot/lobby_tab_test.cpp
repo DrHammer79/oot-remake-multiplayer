@@ -10,6 +10,7 @@
 #include "coop_i18n.h"
 #include "coop_lobby_tab.h"
 #include "coop_menu_nav.h"
+#include "coop_native_ui.h"
 #include "coop_pause_tab.h"
 #include "coop_tab_layout.h"
 #include "coop/protocol/messages.hpp"
@@ -1602,5 +1603,30 @@ TEST_CASE("lobby tab: every note and heading of the ban, unban and turned-away p
         wl.waiting = "Co-op is starting...";
         w.Set(wl);
         RowsFit(w.view(), "waiting");
+    }
+}
+
+TEST_CASE("lobby tab: a long name is cut before its marks: (you) and (host) stay whole") {
+    for (const char* code : {static_cast<const char*>(nullptr), "zh-Hans", "zh-Hant"}) {
+        CoopI18n::ForceLanguage(code);
+        Lobby l = Game(true);
+        for (auto& p : l.players) p.name = std::string(16, 'W');
+        Tab t;
+        t.Show();
+        t.Set(l);
+        t.Press(Input::kDecide);
+        const CoopPauseTab::MenuList list = CoopPauseTab::MenuLines(t.view(), 0, 0, false, 8);
+        int marked = 0;
+        for (const auto& line : list.lines) {
+            if (line.name.find("WWW") == std::string::npos || line.name_tail.empty()) continue;
+            ++marked;
+            const std::string shown = CoopTextFit::FitRow(line.name, line.name_tail, line.name_brief,
+                                                          CoopTextFit::RowRoom(true, true, false),
+                                                          [](const std::string& s) { return CoopNativeUi::Width(s); });
+            CAPTURE(shown);
+            CHECK(shown.ends_with("..." + line.name_tail));
+        }
+        CHECK(marked >= 1);
+        CoopI18n::ForceLanguage(nullptr);
     }
 }

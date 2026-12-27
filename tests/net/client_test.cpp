@@ -867,7 +867,7 @@ TEST_CASE("client: a refusal's next step follows how the player joined, and the 
             CHECK_FALSE(has(next, ".bat"));
           }
           if (!on_linux) CHECK_FALSE(has(text + next, ".sh"));
-          if (!(reason == R::bad_password && reconnecting)) CHECK(head(text) == head(refuse_reason_text(reason)));
+          if (!(reason == R::bad_password && reconnecting)) CHECK(refuse_reason_text(reason).starts_with(head(text)));   // (a menu's shorter words begin as the wire's)
           if (menu) CHECK(next.empty() == (reason == R::host_ended));
           // The Windows launcher keeps its words.
           if (!menu && !on_linux && !reconnecting) CHECK(text == refuse_reason_text(reason));
@@ -1272,6 +1272,15 @@ TEST_CASE("client: every refusal reason the protocol has is named") {
   CHECK(refuse_reason_text(proto::RefuseReason::not_let_in).starts_with("the host did not let you in"));
   CHECK(refuse_reason_text(proto::RefuseReason::wrong_coop_version).starts_with("another co-op version"));
   CHECK(refuse_reason_text(proto::RefuseReason::host_ended) == "the host ended the session");
+  // The chat's line: "refused" only for a join turned away, never for what the host did.
+  Event event;
+  event.refuse_reason = proto::RefuseReason::server_full;
+  CHECK(refuse_line(event) == "refused: server full");
+  for (const auto reason : {proto::RefuseReason::kicked, proto::RefuseReason::banned, proto::RefuseReason::not_let_in,
+                            proto::RefuseReason::host_ended}) {
+    event.refuse_reason = reason;
+    CHECK(refuse_line(event).starts_with("the host "));
+  }
   CHECK(refuse_reason_text(proto::RefuseReason::wrong_world).find("randomizer seed") != std::string_view::npos);
   CHECK(refuse_reason_text(proto::RefuseReason::world_not_ready).find("checking its randomizer seed") !=
         std::string_view::npos);
@@ -3700,7 +3709,7 @@ TEST_CASE("client enemy gate: a refusal for the enemy files says so, and no word
     }
   }
   e.world->mismatch = proto::WorldMismatch::missing;   // (a seed's stays as it was)
-  CHECK(refuse_text(e) == refuse_reason_text(proto::RefuseReason::wrong_world));
+  CHECK(refuse_text(e).starts_with("the host plays another randomizer seed than this game"));
 }
 
 TEST_CASE("client race mode: the host's setting stops world messages both ways, chat goes on") {
@@ -4039,7 +4048,7 @@ TEST_CASE("client: a server that welcomes and drops at once is left after the lo
   REQUIRE(events.count(EventKind::link_loop) == 1);
   const Event& loop = events.all[*events.find(EventKind::link_loop)];
   CHECK(loop.tries == static_cast<std::uint32_t>(kDrops));
-  CHECK(coop::net::link_loop_text(loop) == "The connection to the host keeps dropping (closed by the host's server)");
+  CHECK(coop::net::link_loop_text(loop) == "The connection keeps dropping (closed by the host's server)");
   CHECK(events.count(EventKind::refused) == 0);
   int last = 0;
   for (const Event& e : events.all) last += e.kind == EventKind::disconnected && e.last_try ? 1 : 0;
@@ -4287,4 +4296,32 @@ TEST_CASE("disconnect codes: a retry and the server's own drops are drops, a lea
   CHECK(coop::net::is_drop_code(coop::net::kDisconnectSmallDatagrams));
   CHECK_FALSE(coop::net::is_drop_code(coop::net::kDisconnectHostEnded));
   CHECK_FALSE(coop::net::is_drop_code(0));
+}
+
+TEST_CASE("a kick or a ban is told as one plain sentence, not as the server's chat line") {
+  Event event;
+  event.kind = EventKind::refused;
+  event.refuse_reason = proto::RefuseReason::kicked;
+  event.text = "you were kicked by the host";
+  CHECK(refuse_notice(event) == "The host took you out of the game: you can join again");
+  event.text = "you were kicked by a vote";
+  CHECK(refuse_notice(event) == "You were kicked by a vote");
+  CHECK(coop::net::removed_by_other(event));
+  event.text = "you were taken out: idle for 11 minutes, and the game is full";
+  CHECK(coop::net::removed_by_other(event));
+  event.text.clear();   // (an older server says nothing: the reason's own words)
+  CHECK_FALSE(coop::net::removed_by_other(event));
+  event.refuse_reason = proto::RefuseReason::banned;
+  event.text = "you were banned by the host";
+  CHECK(refuse_notice(event) == "The host banned you from this game");
+  event.text.clear();
+  CHECK(refuse_notice(event) == "The host banned you from this game");
+  event.refuse_reason = proto::RefuseReason::not_let_in;
+  CHECK(refuse_notice(event).starts_with("The host did not let you in"));
+  event.refuse_reason = proto::RefuseReason::host_ended;
+  CHECK(refuse_notice(event) == "The host ended the session");
+  event.refuse_reason = proto::RefuseReason::server_full;
+  CHECK(refuse_notice(event) == refuse_line(event));
+  CHECK(taken_out_words("you were taken out: idle for 11 minutes, and the game is full"));
+  CHECK_FALSE(taken_out_words("your mods differ from the host's, so this public game took you out:"));
 }

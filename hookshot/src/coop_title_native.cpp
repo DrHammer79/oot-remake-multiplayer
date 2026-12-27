@@ -43,6 +43,10 @@ std::string RowText(const CoopPauseMenu::Row& r) {
         if (r.kind == RowKind::kAction && r.right) tail += " >";
         break;
     }
+    // (the words after a player's or a room's name stay with the value: the name is cut before them)
+    if (r.own_name && !r.name_tail.empty() && name.size() > r.name_tail.size() && name.ends_with(r.name_tail)) {
+        return FitRow(name.substr(0, name.size() - r.name_tail.size()), r.name_tail + tail, kTextBytes);
+    }
     return FitRow(name, tail, kTextBytes);
 }
 

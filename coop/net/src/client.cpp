@@ -217,8 +217,8 @@ std::string_view refuse_reason_text(proto::RefuseReason reason) {
       return "the host did not let you in (they said no, did not answer in time, or left; the official game may let in "
              "only players who played there before, for a while): ask them, or try again later";
     case proto::RefuseReason::wrong_world:
-      return "the host plays another randomizer seed than this game (or none, or this game plays one the host "
-             "does not): only games on the host's seed join";
+      // (one page of the menu's help box; "or none": also when only one of the two has a seed, WorldMismatch::extra)
+      return "the host plays another randomizer seed than this game (or none): only games on the host's seed join";
     case proto::RefuseReason::mods_differ:
       return "your mods differ from the host's, and a public game needs the same ones: the chat names them. Your game "
              "switches what it can at the title (the Mods tab shows the rest); then join again";
@@ -284,7 +284,45 @@ std::string refuse_text(const Event& event, bool on_linux) {
            (event.from_menu ? ": ask the host for it, type it in the Password row and press Join again"
                             : ": ask the host for it, then join again in the Multiplayer tab");
   }
-  return std::string(refuse_reason_text(event.refuse_reason));
+  // These reasons' wire words run past a page of the menu's help box: shorter ones for a menu join (NEXT2-384).
+  if (!event.from_menu) return std::string(refuse_reason_text(event.refuse_reason));
+  switch (event.refuse_reason) {
+    case proto::RefuseReason::not_let_in: return "the host did not let you in: ask them, or try again later";
+    case proto::RefuseReason::no_player_key:
+      return "public games need this game's player key: it sent none, start the game again so it makes one, then "
+             "join again";
+    case proto::RefuseReason::not_encrypted:
+      return "the server did not ask for the join password: the host's server is older, or someone answered for it";
+    default: return std::string(refuse_reason_text(event.refuse_reason));
+  }
+}
+
+std::string refuse_line(const Event& event, bool on_linux) {
+  switch (event.refuse_reason) {
+    case proto::RefuseReason::kicked:
+    case proto::RefuseReason::banned:
+    case proto::RefuseReason::not_let_in:
+    case proto::RefuseReason::host_ended: return refuse_text(event, on_linux);
+    default: return "refused: " + refuse_text(event, on_linux);
+  }
+}
+
+bool taken_out_words(std::string_view text) {
+  return text.starts_with("you were kicked by ") || text.starts_with("you were banned by ") ||
+         text.starts_with("you were taken out: ");
+}
+
+bool removed_by_other(const Event& event) {
+  const bool removed =
+      event.refuse_reason == proto::RefuseReason::kicked || event.refuse_reason == proto::RefuseReason::banned;
+  return removed && taken_out_words(event.text) && !event.text.ends_with(" by the host");
+}
+
+std::string refuse_notice(const Event& event, bool on_linux) {
+  std::string line = removed_by_other(event) ? event.text : refuse_line(event, on_linux);
+  if (line.starts_with("refused: ")) return line;   // (every other line is a sentence of its own)
+  if (!line.empty() && line[0] >= 'a' && line[0] <= 'z') line[0] = static_cast<char>(line[0] - 'a' + 'A');
+  return line;
 }
 
 std::string refuse_next_step(const Event& event, bool on_linux) {
@@ -304,6 +342,10 @@ std::string refuse_next_step(const Event& event, bool on_linux) {
   switch (event.refuse_reason) {
     case proto::RefuseReason::wrong_protocol_version:
     case proto::RefuseReason::wrong_coop_version:
+      if (event.from_menu) {   // (one page of the help box)
+        return on_linux ? "Older one: run start-squadala.sh and say yes to the update."
+                        : "Older one: restart Squadala and say yes to the update.";
+      }
       return "The player with the older one: " + std::string(how_to_update(on_linux)) + ".";
     case proto::RefuseReason::wrong_game_build: return "Both games need the same version of the game.";
     case proto::RefuseReason::server_full: return "Join again when someone leaves.";
