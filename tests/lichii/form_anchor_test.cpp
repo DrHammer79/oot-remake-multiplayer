@@ -2296,7 +2296,7 @@ TEST_CASE("form world parity P3: the Anchor masks Link's Tgt, takes its no-hit o
     CHECK(a.TgtState() == TgtOpen::St::none);
 }
 
-TEST_CASE("form world parity P3: not allowed (no SetTgtOpen, a possession) or a ForArea-only sensor: today's no-hit, no mask") {
+TEST_CASE("form world parity P3: not allowed (no SetTgtOpen, a possession) or a ForArea-only sensor: no mask") {
     for (const bool allowed : {false, true}) {
         Mem g;
         LayTgt(g, allowed ? kForAreaMask : kTgtMask);
@@ -2304,10 +2304,11 @@ TEST_CASE("form world parity P3: not allowed (no SetTgtOpen, a possession) or a 
         for (int f = 0; f < 3; ++f) {
             const auto calls = TgtFrame(g, a, kForm, allowed);
             CHECK(CallsOn(calls, addr::kLayerMaskSetter, kSensor).empty());
-            CHECK(CallsOn(calls, addr::kNoHitSetter, kSensor).size() == (f == 0 ? 1u : 0u));
+            CHECK(CallsOn(calls, addr::kNoHitSetter, kSensor).size() == (f == 0 && !allowed ? 1u : 0u));
         }
         CHECK(a.TgtState() == TgtOpen::St::none);
-        CHECK((g.Get<std::uint32_t>(kValue) & CoopEnemyForms::NoHit::kOurBit) != 0u);
+        // (fix-form-exit: under an allowed live form the ForArea sensor is never made no-hit)
+        CHECK(((g.Get<std::uint32_t>(kValue) & CoopEnemyForms::NoHit::kOurBit) != 0u) == !allowed);
     }
 }
 
@@ -2610,4 +2611,34 @@ TEST_CASE("form swap camera 0144: with no live lock the hold faces nobody and st
     CHECK(a == b);
     // the form runs past the hold player: Link's rows stay the first ones (no live lock), so the view holds still
     CHECK(HoldRows(true, at, turning, first, HoldFaceTarget(false, std::array<float, 3>{0, 0, -0.1f})) == first);
+}
+
+TEST_CASE("form exit: Link's area sensor keeps its hit in a form, so exits see him: no-hit again while ZL stands him out") {
+    CHECK(IsAreaSensor(addr::kLayerPlayer, kForAreaMask));
+    CHECK_FALSE(IsAreaSensor(addr::kLayerPlayer, kTgtMask));  // hurt sensors stay no-hit
+    CHECK_FALSE(IsAreaSensor(addr::kLayerPlayer, 0));
+    CHECK_FALSE(IsAreaSensor(std::nullopt, kForAreaMask));
+    CHECK_FALSE(IsAreaSensor(addr::kLayerPlayerAttack, kForAreaMask));
+
+    Mem g;
+    LayTgt(g, kForAreaMask);
+    std::vector<std::string> said;
+    Anchor a([&](const std::string& s) { said.push_back(s); });
+    const auto ours = [&] { return (g.Get<std::uint32_t>(kValue) & CoopEnemyForms::NoHit::kOurBit) != 0u; };
+    CHECK(CallsOn(TgtFrame(g, a, kForm), addr::kNoHitSetter, kSensor).empty());
+    CHECK_FALSE(ours());
+    CHECK(std::count_if(said.begin(), said.end(), [](const std::string& s) {
+              return s.find("(fix-form-exit)") != std::string::npos;
+          }) == 1);
+    a.SetZl(true);  // ZL: Link stands out, no-hit the same frame
+    auto calls = TgtFrame(g, a, kForm);
+    REQUIRE(CallsOn(calls, addr::kNoHitSetter, kSensor).size() == 1);
+    CHECK(CallsOn(calls, addr::kNoHitSetter, kSensor)[0].x[1] == 1);
+    calls = TgtFrame(g, a, kForm);  // ZL up: he is only now set back, still no-hit this frame
+    CHECK(CallsOn(calls, addr::kNoHitSetter, kSensor).empty());
+    CHECK(ours());
+    calls = TgtFrame(g, a, kForm);
+    REQUIRE(CallsOn(calls, addr::kNoHitSetter, kSensor).size() == 1);
+    CHECK(CallsOn(calls, addr::kNoHitSetter, kSensor)[0].x[1] == 0);
+    CHECK_FALSE(ours());
 }

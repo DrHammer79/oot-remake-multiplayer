@@ -284,6 +284,7 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
     area_open_ = std::exchange(area_open_set_, false);  // (A402: BeginHidden's only)
     const bool form_no_hit = std::exchange(form_no_hit_set_, false);  // (phase 4: this Begin's only)
     const bool zl = std::exchange(zl_set_, false);           // (design-forms-known-issues-0141: this Begin's only)
+    zl_now_ = zl;
     target_at_ = std::exchange(target_set_, std::nullopt);
     std::vector<NearPlayer> near_players = std::exchange(near_set_, {});  // (fix-form-target-player-0142)
     std::optional<std::vector<NearPlayer>> enemies_now = std::exchange(enemies_set_, std::nullopt);  // (0143 phase 3)
@@ -351,6 +352,7 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
         form_entities_said_ = false;
         layers_said_ = false;  // another form (or none): its sensor layers are logged afresh (design-form-attack A1 step 4)
         link_layers_said_ = false;  // owner8 P3: Link's sensor layers line again for the next spell
+        area_said_ = false;
         switch_body_ = 0;      // design-fix-492 F1b: the new form's body is asked afresh (nothing given back: deleted)
         switch_wait_ = 0;
         // design-form-world-parity-0143 phase 4: the old form's bodies went with it (nothing given back: deleted).
@@ -716,9 +718,9 @@ std::string Anchor::HoldLine(const std::string& head) const {
                       static_cast<double>(hold_.near->flat_m));
         near = text;
     }
-    // design-form-lockon-enemies-0143 phase 2 (not proven 4, taken from code: Player_ForArea is on sensor layer Player,
-    // so SensorNoHit keeps it no-hit the whole spell and nothing fires while Link stands out). Its check: the worst
-    // frame out; 'not all set' = an area sensor could hit while out (phase 2's no-hit is owed: DESIGN QUESTION).
+    // design-form-lockon-enemies-0143 phase 2: Player_ForArea is on sensor layer Player and is made no-hit while Link
+    // stands out (fix-form-exit: only then), so nothing fires from there. Its check: the worst frame out; 'not all set'
+    // = a sensor we hold no-hit could still hit while out.
     if (hold_.area_nohit) {
         const auto [set, held] = *hold_.area_nohit;
         near += "; area sensors no-hit " + std::to_string(set) + "/" + std::to_string(held) + " while out" +
@@ -909,8 +911,8 @@ void Anchor::Hide(CoopPuppet::Guest& guest) {
     // otherwise the no-hit stays on it, and a step already made is left as it is for the next allowed frame).
     TgtOpen::Do tgt_do;
     if (form_ != 0 && tgt_open_) tgt_do = TgtStep(guest);
-    std::string area_masks;  // (A402: each Player-layer sensor's mask while the spirit flies)
-    std::size_t area_open = 0;
+        if (!tgt_do.no_hit && slot.body == tgt_.Body()) {
+            // design-form-world-parity-0143 phase 3: his Tgt read back without any attack layer: our no-hit off it
     for (const Slot& slot : slots) {
         if (slot.entity) {
             continue;  // (EntityNoHit below)
@@ -924,29 +926,23 @@ void Anchor::Hide(CoopPuppet::Guest& guest) {
             ++kept;
             continue;
         }
-        bool area = false;
-        if (area_open_) {
-            const auto b = BodyRead(guest, slot.body);
-            area = b && b->settled && IsAreaSensor(layer, b->mask);
-            area_masks += (area_masks.empty() ? "" : " ") + (b ? Hex(b->mask) : std::string("?"));
-            if (area) ++area_open;
-        }
-        if (area || (!tgt_do.no_hit && slot.body == tgt_.Body())) {
-            // design-form-world-parity-0143 phase 3: his Tgt read back without any attack layer, or (A402) a flying
-            // spirit's area sensor: our no-hit off it (the setter only when our bit was all that held it, as Show; a game requester's bit stays).
+        if (!tgt_do.no_hit && slot.body == tgt_.Body()) {
+            // design-form-world-parity-0143 phase 3: his Tgt read back without any attack layer: our no-hit off it
             ++kept;
-            std::uint32_t before = 0;
-            if (no_hit_.Ours(slot.body) && guest.Fetch32(slot.value_at, 0, ef::NoHit::kOurBit, &before)) {
-                no_hit_.Forget(slot.body);
-                if (ef::NoHit::Unmarked(before)) {
-                    CoopPuppet::Call c;
-                    c.function = main_ + addr::kNoHitSetter;
-                    c.x[0] = slot.body;
-                    c.x[1] = 0;
-                    calls_.push_back(c);
-                }
-            }
+            open_sensor(slot);
             continue;
+        }
+        if (areas_open && slot.body != tgt_.Body()) {
+            if (const auto b = BodyRead(guest, slot.body); b && IsAreaSensor(layer, b->mask)) {
+                ++kept;
+                open_sensor(slot);
+                if (!area_said_) {
+                    area_said_ = true;
+                    say_("anchor: Link's area sensor (mask " + Hex(b->mask) +
+                         ") keeps its hit in the form: exits and areas see him (fix-form-exit)");
+                }
+                continue;
+            }
         }
         ++held;
         // (design-form-lockon-enemies-0143 phase 2: the flag as it stands, for the hold line)
@@ -975,7 +971,7 @@ void Anchor::Hide(CoopPuppet::Guest& guest) {
         link_layers_said_ = true;
         say_("anchor: Link's sensor layers:" + layer_text + " (no-hit on " + std::to_string(held) +
              " on Player or unread, " + std::to_string(kept) +
-             " kept hitting: the attention receiver's, owner8 P3; its `all` field on the attn gate lines)");
+             " kept hitting: the attention receiver's, owner8 P3, or the area's / Tgt's; `all` on the attn gate lines)");
         say_(SensorsLine(layers));  // (design-form-lockon-enemies-0143 phase 1, not proven 4)
     }
     if (tgt_do.set) {
