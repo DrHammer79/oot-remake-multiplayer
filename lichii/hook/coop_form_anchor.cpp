@@ -281,6 +281,7 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
     lock_.reset();
     const std::optional<std::uint32_t> live_lock = std::exchange(live_lock_, std::nullopt);  // (this Begin's only)
     tgt_open_ = std::exchange(tgt_open_set_, false);  // (design-form-world-parity-0143 phase 3: this Begin's only)
+    area_open_ = std::exchange(area_open_set_, false);  // (A402: BeginHidden's only)
     const bool form_no_hit = std::exchange(form_no_hit_set_, false);  // (phase 4: this Begin's only)
     const bool zl = std::exchange(zl_set_, false);           // (design-forms-known-issues-0141: this Begin's only)
     target_at_ = std::exchange(target_set_, std::nullopt);
@@ -513,6 +514,7 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
 }
 
 void Anchor::BeginHidden(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t link, bool hide, bool free) {
+    area_open_set_ = hide && free;  // (A402: before Begin, whose Hide reads it)
     Begin(guest, main, link, 0, {}, std::nullopt, hide);  // (keep_hidden: a Link hidden last frame is hidden again)
     spirit_free_ = hide && free && link_ != 0;
     if (hide && link_ != 0 && !hidden_) {
@@ -582,6 +584,7 @@ std::optional<CoopPuppet::Call> Anchor::Next(CoopPuppet::Guest& guest) {
                 break;
             case MoveState::Do::back:
                 say_("anchor: our Link's controller back on the ground move state");
+                frees_ = 0;  // (the next spell says its Free asks again)
                 if (auto c = FreeCall(guest, addr::kFreeLeave)) {
                     return c;
                 }
@@ -906,6 +909,8 @@ void Anchor::Hide(CoopPuppet::Guest& guest) {
     // otherwise the no-hit stays on it, and a step already made is left as it is for the next allowed frame).
     TgtOpen::Do tgt_do;
     if (form_ != 0 && tgt_open_) tgt_do = TgtStep(guest);
+    std::string area_masks;  // (A402: each Player-layer sensor's mask while the spirit flies)
+    std::size_t area_open = 0;
     for (const Slot& slot : slots) {
         if (slot.entity) {
             continue;  // (EntityNoHit below)
@@ -919,9 +924,16 @@ void Anchor::Hide(CoopPuppet::Guest& guest) {
             ++kept;
             continue;
         }
-        if (!tgt_do.no_hit && slot.body == tgt_.Body()) {
-            // design-form-world-parity-0143 phase 3: his Tgt read back without any attack layer: our no-hit off it
-            // (the setter only when our bit was all that held it, as Show; a game requester's bit stays).
+        bool area = false;
+        if (area_open_) {
+            const auto b = BodyRead(guest, slot.body);
+            area = b && b->settled && IsAreaSensor(layer, b->mask);
+            area_masks += (area_masks.empty() ? "" : " ") + (b ? Hex(b->mask) : std::string("?"));
+            if (area) ++area_open;
+        }
+        if (area || (!tgt_do.no_hit && slot.body == tgt_.Body())) {
+            // design-form-world-parity-0143 phase 3: his Tgt read back without any attack layer, or (A402) a flying
+            // spirit's area sensor: our no-hit off it (the setter only when our bit was all that held it, as Show; a game requester's bit stays).
             ++kept;
             std::uint32_t before = 0;
             if (no_hit_.Ours(slot.body) && guest.Fetch32(slot.value_at, 0, ef::NoHit::kOurBit, &before)) {
@@ -950,6 +962,12 @@ void Anchor::Hide(CoopPuppet::Guest& guest) {
             c.x[1] = 1;
             calls_.push_back(c);
         }
+    }
+    if (area_open_ && !area_masks.empty()) {
+        const std::string line = "anchor: area sensors open for the spirit: " + std::to_string(area_open) +
+                                 " (masks of his sensors on Player or unread: " + area_masks + ")";
+        if (line != area_said_) say_(line);
+        area_said_ = line;
     }
     area_held_ = held;
     area_set_ = area_set;

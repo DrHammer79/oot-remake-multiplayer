@@ -247,6 +247,9 @@ struct Local {
     // unread (no reading against it). A pull round given up starts again only after kMovableUs of this with a scene,
     // a place and no event.
     std::optional<bool> movable;
+    // hv-spirit-all-doors: we are a Villain in this boss scene and no Hero is past the boss door: our Link counts as in
+    // no boss room (nothing said, no intro or fight of ours).
+    bool lone_villain = false;
     // fix-held-intro-asker-0153: the area's rules (CoopBossScenes) decide what is skipped, not this class: it asks no
     // skip of its own, and an intro counts as skipped only when they skip it (area_skip, Director::Skipping).
     bool area_rules = false;
@@ -571,6 +574,8 @@ void OwnSaveLoaded();
 // For /teleport (coop_teleport.h), present thread:
 // - our boss fight runs (its intro, fight or outro phase);
 bool Fighting();
+// - our Link's visits to boss rooms so far (Sync::Visits): another number, the last visit is over (also by a wipe);
+std::uint32_t Visits();
 // - design-unstuck-row-0143: the boss room of a fight (intro or fight phase, ours or a partner's) in that scene, or
 //   null (CoopBossScenes::Director::FightRoomIn);
 const Room* FightRoomIn(std::string_view scene);
