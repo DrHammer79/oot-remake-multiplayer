@@ -6143,6 +6143,7 @@ TEST_CASE("failed hand-over: an owner far from the enemy is no failure, the time
   CHECK(messages_to<HandoverAsk>(h, 2).empty());
   CHECK(h.session.stats().handover_failed == 0);
   CHECK(h.session.object_owner(placed(7)) == owned(2, 1));
+  h.stand(1, 14);  // (one near enough to take it)
   h.stand(2, 5);
   h.play(8 * kSecond, 0, 0);
   CHECK(h.session.stats().handover_failed == 0);
@@ -6179,19 +6180,20 @@ TEST_CASE("failed hand-over: a join or a leave inside the time") {
   }
 }
 
-TEST_CASE("failed hand-over: when every game failed, the last one keeps it") {
+TEST_CASE("failed hand-over: when every game failed, it stays with the nearest player") {
   FailedHandoverHarness h;
   h.stand(1, 15);
   h.stand(2, 5);
   h.stand(3, 18);
   h.give_to_2();
-  h.play(60 * kSecond, 0, 0);  // 2 -> 1 -> 3, then nobody is left that did not fail
+  // 2 -> 1 -> 3, then nobody is left that did not fail; no bar holds then, and the near rule gives it to 2.
+  h.play(60 * kSecond, 0, 0);
   CHECK(h.session.stats().handover_failed == 2);
-  CHECK(h.session.object_owner(placed(7)) == owned(3, 3));
+  CHECK(h.session.object_owner(placed(7)) == owned(2, 4));
   // The bars run out, but each game is tried once: no endless round.
   h.play(400 * kSecond, 0, 0);
   CHECK(h.session.stats().handover_failed == 2);
-  CHECK(h.session.object_owner(placed(7)) == owned(3, 3));
+  CHECK(h.session.object_owner(placed(7)) == owned(2, 4));
 }
 
 TEST_CASE("failed hand-over: not to a game far from the enemy, which would not run it either") {
@@ -6213,7 +6215,7 @@ TEST_CASE("failed hand-over: not to a game far from the enemy, which would not r
 TEST_CASE("failed hand-over: the bar ends when the new owner failed too, a chase gets the enemy at once") {
   FailedHandoverHarness h;
   h.stand(1, 18);
-  h.stand(2, 5);
+  h.stand(2, 12);  // (not so much nearer that the near rule acts)
   h.stand(3, 80);
   h.give_to_2();
   h.play(30 * kSecond, 0, 0);  // 2 -> 1, and 1 does not run it either
