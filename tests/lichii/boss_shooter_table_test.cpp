@@ -2599,18 +2599,32 @@ TEST_CASE("boss shooter table: twinrova: a shot still at her body waits, then tu
     CHECK(Noted(two.copy, "shot 1 waited 2 frames for her hand, from 0.0 2.0 0.0"));
 }
 
-TEST_CASE("boss shooter table: twinrova: a shot at her body after 250 ms flies the owner's way") {
+TEST_CASE("boss shooter table: twinrova: one long gap does not end the wait for her hand") {
     Two two;
     AtBodyCopy(two);
     CHECK_FALSE(two.copy.Step(two.cg, true, 5, kMain, 1020));
-    CHECK_FALSE(two.copy.Step(two.cg, false, 0, kMain, 1269));
-    const auto c = two.copy.Step(two.cg, false, 0, kMain, 1270);
+    CHECK_FALSE(two.copy.Step(two.cg, false, 0, kMain, 1920));  // held 900 ms: one frame
+    two.cg.Put<Vec>(kBall + addr::kActorPosition, {0.0f, 2.0f, 0.0f});  // her hand
+    const auto c = two.copy.Step(two.cg, false, 0, kMain, 1953);
+    REQUIRE(c);
+    Near(two.cg.Get<Vec>(c->x[1] + kWayValue), {-2.0f, 0.0f, 0.0f});
+    CHECK(two.copy.GetCounts().aimed == 1);
+}
+
+TEST_CASE("boss shooter table: twinrova: a shot at her body after 250 ms and 8 frames flies the owner's way") {
+    Two two;
+    AtBodyCopy(two);
+    CHECK_FALSE(two.copy.Step(two.cg, true, 5, kMain, 1020));
+    for (std::uint64_t frame = 1; frame < 8; ++frame) {  // the 7th is past 250 ms, but not the 8th frame
+        CHECK_FALSE(two.copy.Step(two.cg, false, 0, kMain, 1020 + 40 * frame));
+    }
+    const auto c = two.copy.Step(two.cg, false, 0, kMain, 1340);
     REQUIRE(c);
     CHECK(c->function == kMain + addr::kShoot);
     Near(two.cg.Get<Vec>(c->x[1] + kWayValue), {2.0f, 0.0f, 0.0f});
     CHECK(two.copy.GetCounts().aimed == 0);
     CHECK(two.copy.GetCounts().not_aimed == 1);
-    CHECK(Noted(two.copy, "not turned: still at her body after 2 frames, from 0.0 -4.5 0.0"));
+    CHECK(Noted(two.copy, "not turned: still at her body after 8 frames, from 0.0 -4.5 0.0"));
 }
 
 TEST_CASE("boss shooter table: twinrova: a copy's own AI's shoot does not carry a shot still at her body") {
