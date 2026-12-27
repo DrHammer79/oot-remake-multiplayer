@@ -1094,6 +1094,13 @@ foreach ($c in @(
     @('problem', '[hos host] coop: save: our game''s own gate refused the autosave the whole window: the test''s autosave is not asked')
 )) { Check ((Get-ProblemKind $c[1]) -eq $c[0]) "filter-45 '$($c[0])': $($c[1])" }
 
+# PR 543 (0152): an autosave our game took but has not made yet is context; a failed save counts.
+foreach ($c in @(
+    @('context', '[hos host] warning: coop: save: our game has held an autosave ask for 10 s: an event counts as running (the save step''s look) (phase 0, flags 0x3, mgr 0x0/0x0, event 0x1000/0x0 ''Demo'', bits 0x0)'),
+    @('', '[hos host] coop: save: the held autosave ask is used up (phase 2)'),
+    @('problem', '[hos host] warning: coop: save: our game''s save failed')
+)) { Check ((Get-ProblemKind $c[1]) -eq $c[0]) "PR 543 '$($c[0])': $($c[1])" }
+
 # tooling-problem-filter-steam-lobby-0152 (row 2224): a refused Steam lobby join is context; other Steam failures count.
 foreach ($said in @('[hos host] coop: host: Steam: ','[hos sead::MainThread] coop: multiplayer tab: Steam: ')) {
     Check ((Get-ProblemKind ($said + 'Steam did not let this game into that lobby (a wrong code, the host left, or not friends)')) -eq 'context') "steam lobby context: $said"
