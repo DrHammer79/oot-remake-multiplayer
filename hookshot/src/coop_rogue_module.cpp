@@ -2167,7 +2167,10 @@ MenuTrial MenuState() {
         g_problem = CoopRogue::StartProblem(a);
         g_week_problem = CoopRogue::StartProblem(Ask(g_state, true, look ? look.get() : &none));
         // (the head count a run's record is filed under: the players and everybody's split-screen seats, as PartyNow)
-        g_week_wave = WeekBest(RecordsPath(), WeekNow(), PartyCount().players + std::max(CoopDbno::SeatsInPlay(), 0));
+        // (the path is looked for only until it is known, as the feats' (Rows): finding it walks the folders above the game)
+        static fs::path records;
+        if (records.empty()) records = RecordsPath();
+        g_week_wave = WeekBest(records, WeekNow(), PartyCount().players + std::max(CoopDbno::SeatsInPlay(), 0));
     }
     t.problem = g_run.Idle() ? g_problem : std::string();
     t.weekly = !g_run.Idle() && (r.flags & CoopRogue::kFlagWeekly) != 0;
