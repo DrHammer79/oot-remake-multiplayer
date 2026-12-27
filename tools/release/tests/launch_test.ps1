@@ -166,6 +166,9 @@ try {
         [System.IO.File]::WriteAllText($opt, "$off`r`n")
         Check (-not (Read-KitServerAccess $opt).PartyWait) "'$off': Wait for the party is off"
     }
+    Check ((Read-KitServerAccess $opt).Enhance) 'no enhance line: Multiplayer fights is on'
+    [System.IO.File]::WriteAllText($opt, "enhance = off`r`n")
+    Check (-not (Read-KitServerAccess $opt).Enhance) 'enhance = off: Multiplayer fights is off'
     $ss = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\kit\scripts\start-server.ps1'))
     Check ($ss.Contains('@(''--pvp'', $(if ($kitAccess.Pvp) { ''on'' } else { ''off'' }))') -and $ss.Contains('@(''--party-wait'', $(if ($kitAccess.PartyWait) { ''on'' } else { ''off'' }))')) 'Host.bat names --pvp and --party-wait on or off for coop_server'
     [System.IO.File]::WriteAllText($opt, "# server_allow = 9.9.9.9`r`n")

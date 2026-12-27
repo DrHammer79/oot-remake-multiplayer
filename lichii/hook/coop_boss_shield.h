@@ -48,6 +48,11 @@ public:
         return e.state.load(std::memory_order_relaxed);
     }
 
+    // This player sends a shield state. One who does not (an older build) could send a beam back unseen by the manager.
+    bool Knows(std::uint8_t number) const {
+        return number != 0 && number < kNumbers && entries_[number].has.load(std::memory_order_acquire);
+    }
+
     // fix-twinrova-reenter-charge-0152: only a player who can finish a cycle is followed. The game's shield takes its
     // state back to 0 when its own move ends (main+0x2732fb0); a player who goes down, dies or loads in the middle of
     // one may never get there, and their last state then answered for the whole fight until they left the session: the

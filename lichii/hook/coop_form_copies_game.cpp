@@ -1935,9 +1935,10 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
                 pvp.insert(n);
             }
         }
+        const std::set<std::uint8_t> unseen = CoopHvSideGame::UnseenSpirits();  // hide and seek: not for a seeker
         {
             std::lock_guard lock(s.mutex);
-            wants = s.copies.Plan(scene, *f.pack, now_ms, &gave_up, pvp);
+            wants = s.copies.Plan(scene, *f.pack, now_ms, &gave_up, pvp, unseen);
         }
         for (const auto& g : gave_up) {
             Say("player " + std::to_string(g.player) + "'s " + g.actor + " was not made within " +

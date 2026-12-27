@@ -44,6 +44,9 @@ inline bool TrialArenaBoss() {
 // design-boss-owner-model-0144 phase 1b (key boss_steer_all): every boss whose N4 check passed is steered
 // (CoopBossAim::kSteeredAllBosses), not only the first six. "0"/"off": only the first six, as before.
 inline bool BossSteerAll() { return EnvOnUnlessOff("LICHII_COOP_BOSS_STEER_ALL"); }
+// fix-twinrova-sisters-aim-guest-0152: Koume, Kotake and their manager are steered too (with boss_steer_all).
+// "0"/"off": they go at the Link of the game that owns them, as before.
+inline bool BossSistersAim() { return EnvOnUnlessOff("LICHII_COOP_BOSS_SISTERS_AIM"); }
 // Trial of Courage (build-unhide-trial-0144: on in 0.15.0, like the switches above). "0"/"off" hides the mode: Game
 // modes has no Trial of Courage row, Start is refused and a guest never follows a host's run (coop_rogue_module.cpp).
 // Read once.

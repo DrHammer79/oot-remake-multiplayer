@@ -1564,7 +1564,9 @@ class BuildPackTest(unittest.TestCase):
             "Component/Physics/ExpandFireField.engine__component__PhysicsParam.bgyml": byml.dumps({}),
             "AI/AIInfo/ExpandFireField.engine__actor__AIInfo.bgyml": byml.dumps({}),
         }
-        self.assertEqual(build.FIELD_STAND_INS, (("CoopFx_DinFire", "ExpandFireField"),))  # CoopSpawn::CastFieldStandIn
+        self.assertEqual(build.FIELD_STAND_INS, (("CoopFx_DinFire", "ExpandFireField"),   # CoopSpawn::CastFieldStandIn
+                                                 ("CoopFx_FireRing", "Twinrova_Bullet_FireField"),  # kFireRingActor
+                                                 ("CoopFx_IceRing", "Twinrova_Bullet_IceField")))  # kIceRingActor
         pack, ap, names = build.build_field_stand_in(members, "ExpandFireField", "CoopFx_DinFire")
         comps = byml.loads(ap)["Components"]
         self.assertEqual(comps["ELinkRef"], field["Components"]["ELinkRef"])
@@ -1581,6 +1583,15 @@ class BuildPackTest(unittest.TestCase):
         self.assertEqual(row["ELinkUserName"], "ExpandFireField")
         self.assertNotIn("ActorName", row)
         self.assertEqual(row["__RowId"], "CoopFx_DinFire")
+        # The fire and ice rings keep their sound user too; Din's Fire (above, given one here) does not.
+        ring = {"Components": dict(field["Components"],
+                                   SLinkRef="?Component/SLink/F.engine__component__SLinkParam.bgyml")}
+        members["Actor/ExpandFireField.engine__actor__ActorParam.bgyml"] = byml.dumps(ring)
+        members["Component/SLink/F.engine__component__SLinkParam.bgyml"] = byml.dumps({"UserName": "F"})
+        for name, heard in (("CoopFx_FireRing", True), ("CoopFx_IceRing", True), ("CoopFx_DinFire", False)):
+            comps = byml.loads(build.build_field_stand_in(members, "ExpandFireField", name)[1])["Components"]
+            self.assertEqual("SLinkRef" in comps, heard)
+            self.assertNotIn("SensorHitRef", comps)
         with self.assertRaises(build.BuildError):
             build.build_field_stand_in({"Actor/X.engine__actor__ActorParam.bgyml": byml.dumps({"Components": {}})},
                                        "X", "CoopFx_X")
@@ -5136,8 +5147,17 @@ class FullBuildTest(unittest.TestCase):
         game_rows = rows(self.romfs)
         mod = os.path.join(mods, "pack")
         said = []
-        m = build.build(self.romfs, mod, log=said.append, tunics=["red"], look_copies=0,
-                        characters=build.find_characters(mod, log=lambda *_: None))
+        native = {}   # (this made-up romfs has no death table, so no real Player copy: what the copies are asked with)
+
+        def native_copies(*_a, **kw):
+            native.update(kw)
+            return [{"actor": "CoopNative_Adult", "sound_list": kw["sound_lists"]["Adult"]}] + [
+                {"actor": f"CoopNative_{v}_C{c['file']:03d}", "sound_list": c["sound_list"]}
+                for v, cs_ in kw["characters"].items() for c in cs_]
+
+        with mock.patch.object(build.native_copy, "add_native_copies", native_copies):
+            m = build.build(self.romfs, mod, log=said.append, tunics=["red"], look_copies=0,
+                            characters=build.find_characters(mod, log=lambda *_: None))
         out = byml.loads(d.decompress(build.read(os.path.join(mod, "romfs", rel_list))))["BarslistTable"]
         for k, v in theirs["BarslistTable"].items():
             if "_V" not in k:
@@ -5160,7 +5180,12 @@ class FullBuildTest(unittest.TestCase):
             self.assertEqual(ai[f"Player_{v}"].get("SLinkUserName"), game_rows[f"Player_{v}"].get("SLinkUserName"))
         self.assertEqual(m["sound_lists"]["CoopPuppet_Adult_C005"], "Player_Adult_V07")
         self.assertEqual(m["sound_lists"]["CoopPuppet_Child_Red"], "CoopPuppet_Child")
-        self.assertEqual(set(m["sound_lists"]), {a["actor"] for a in m["actors"]})
+        self.assertEqual(set(m["sound_lists"]), {a["actor"] for a in m["actors"]} | set(m["native_copies"]))
+        # fix-puppet-voices-0152: the real Player copies too (each names its puppet's list, never the player's own name).
+        self.assertEqual(native["sound_lists"], {"Child": "CoopPuppet_Child", "Adult": "CoopPuppet_Adult"})
+        self.assertEqual({a: m["sound_lists"][a] for a in m["native_copies"]},
+                         {"CoopNative_Adult": "CoopPuppet_Adult", "CoopNative_Adult_C005": "Player_Adult_V07",
+                          "CoopNative_Child_C009": "CoopPuppet_Child"})
         with open(mod_file, "rb") as f:
             sha = hashlib.sha256(f.read()).hexdigest()
         # (row 489: voices_made says whether the voice step made them; without numpy it did not, by design;
@@ -5191,7 +5216,7 @@ class FullBuildTest(unittest.TestCase):
             self.assertNotIn("sound_lists", m)
             for actor, row in rows(os.path.join(pack, "romfs")).items():
                 for v in build.VARIANTS:
-                    if actor.startswith(f"CoopPuppet_{v}"):
+                    if actor.startswith((f"CoopPuppet_{v}", f"CoopNative_{v}")):
                         self.assertEqual(row.get("SLinkUserName"), game_rows[f"Player_{v}"].get("SLinkUserName"),
                                          actor)
 
@@ -5770,15 +5795,16 @@ class NupTest(unittest.TestCase):
                                                                    build.ATTENTION_SOURCE)} |
                          {f"AS/Player_{asb_carry.CARRY_VARIANTS[0]}.root.asb.zs",    # build.py's carry_src
                           asb_carry.RUTO_MODEL + ".zs"} |   # (puppet-carry-0121: asb_carry.RUTO_SKELETON's source)
+                         {f"Pack/Actor/{src}.pack.zs" for _, src in build.FIELD_STAND_INS} |  # Din's Fire, the rings
                          {native_copy.PLAYER_DEATH_TABLE,     # 0.13.0 gate: the native copies' death table,
-                          f"Pack/Actor/{build.FIELD_STAND_INS[0][1]}.pack.zs",   # the Din's Fire dome's source,
                           tag_table.GLOB} |                    # the _Pvp players' tags (NupFilesCoverTest)
                          # design-native-copies-uses-0144 U2: the gear twins' items the looks do not extract, and
                          # the shields' shared collection (ResidentCommon)
                          {f"Pack/Actor/{i}.pack.zs" for i in native_copy.GEAR if i not in look_items.ITEMS} |
                          {native_copy.GEAR_SHARED_PACK} |
                          # design-trial-weapon-looks-0144 P1: the effect table the weapon looks go in + the static sets
-                         {"/".join(build.ELINK_GLOB), "/".join(build.STATIC_EFFECT_GLOB)},
+                         {"/".join(build.ELINK_GLOB), "/".join(build.STATIC_EFFECT_GLOB)} |
+                         {"/".join(g) for g in (build.EFFECT_LIST_GLOB, *build.ELEMENT_EFFECT_GLOBS)},
                          set(dumpcheck.OPTIONAL))
         seed = "Pack/Actor/Shootable_DekuSeed.pack.zs"
         nup.write_nup(self.path, [(self.TID, 0, nup.KIND_BASE, dict(self.base, **{seed: (b"seed", nup.CODEC_RAW)}))])

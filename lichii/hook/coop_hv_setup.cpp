@@ -79,6 +79,18 @@ std::string SetupLine(const SetupFacts& f) {
     return line;
 }
 
+std::string PlayerLine(proto::HvStage was, std::uint32_t was_number, const proto::HvSetup& now) {
+    if (now.stage == was && (now.stage != proto::HvStage::started || now.number == was_number)) return {};
+    switch (now.stage) {
+    case proto::HvStage::started: return "Heroes vs Villains has started.";
+    case proto::HvStage::staged:
+        return was == proto::HvStage::started ? "Heroes vs Villains has stopped."
+                                              : "Heroes vs Villains is ready for the host to start.";
+    case proto::HvStage::off: break;
+    }
+    return "Heroes vs Villains is off.";
+}
+
 std::optional<Command> ParseCommand(std::string_view text) {
     while (!text.empty() && text.front() == ' ') text.remove_prefix(1);
     while (!text.empty() && text.back() == ' ') text.remove_suffix(1);
@@ -135,6 +147,21 @@ std::vector<std::string> OwnLines(const proto::HvPreflight& p, std::uint8_t self
             std::string line = proto::hv_check_line(bit, "", true);
             if (std::find(out.begin(), out.end(), line) == out.end()) out.push_back(std::move(line));
         }
+    }
+    return out;
+}
+
+std::vector<std::string> LinesToTell(const proto::HvPreflight& p, std::uint8_t self, bool asked,
+                                     std::vector<std::string>& told) {
+    const std::vector<std::string> own = OwnLines(p, self);
+    std::erase_if(told, [&](const std::string& t) { return std::find(own.begin(), own.end(), t) == own.end(); });
+    std::vector<std::string> out;
+    if (!asked) return out;
+    for (const std::string& line : own) {
+        if (std::find(told.begin(), told.end(), line) != told.end()) continue;
+        if (out.empty()) out.push_back("Your game is not ready for Heroes vs Villains.");
+        out.push_back(line);
+        told.push_back(line);
     }
     return out;
 }

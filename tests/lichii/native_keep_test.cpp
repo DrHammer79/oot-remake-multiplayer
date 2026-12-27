@@ -449,3 +449,78 @@ TEST_CASE("native keep: FACING: the meter counts the turned frames") {
     REQUIRE(plain);
     CHECK(plain->find("turned toward their facing") == std::string::npos);
 }
+
+// design-sync-all2-0152 S9: a stick played 5 ms after it was made, samples every 16 ms and shown 90 ms late, 7 m/s for
+// 5 s, then a stop. The body moves by that stick; the keep's wanted place is the newest sample's or the delayed one.
+namespace {
+struct Walk {
+    int frames = 0, nudged = 0, snaps = 0;
+    float worst_back = 0.0f;  // the biggest step back while it ran
+    float off_after = 0.0f;   // off its player's place 300 ms after the stop
+};
+Walk RunWalk(bool newest_rule) {
+    static constexpr double kDt = 1000.0 / 60.0, kStop = 5000.0;
+    const auto place = [](double ms) {
+        return static_cast<float>(std::clamp(ms, 0.0, kStop) * 7.0 / 1000.0);
+    };
+    Vec3 body{0, 0, 0};
+    std::optional<Vec3> left;
+    double far_ms = 0.0;
+    Walk w;
+    for (double t = 0.0; t < kStop + 300.0; t += kDt) {
+        const Vec3 at = body;
+        const Vec3 delayed{place(t - 90.0), 0, 0};
+        const Vec3 sample{place(std::floor((t - 5.0) / 16.0) * 16.0), 0, 0};
+        const Vec3 want = newest_rule ? NewestPlace(delayed, sample).value_or(delayed) : delayed;
+        std::optional<Vec3> own;
+        if (newest_rule && left) own = Vec3{(at[0] - (*left)[0]) * 1000.0f / static_cast<float>(kDt), 0, 0};
+        const Keep k = Step(at, want, t > 0.0 ? kDt : 0.0, kFar, far_ms, own);
+        far_ms = k.far_ms;
+        ++w.frames;
+        if (k.kind == Kind::nudge) ++w.nudged;
+        if (k.kind == Kind::snap) ++w.snaps;
+        if (k.kind != Kind::none) body = k.to;
+        left = body;
+        body[0] += place(t + kDt - 5.0) - place(t - 5.0);  // the game's own move by the stick
+        if (t < kStop - kDt) w.worst_back = std::max(w.worst_back, at[0] - body[0]);
+    }
+    w.off_after = std::fabs(body[0] - place(kStop));
+    return w;
+}
+}  // namespace
+
+TEST_CASE("native keep: S9: a walking body is kept at the newest place, not pulled back to the delayed one") {
+    const Walk now = RunWalk(true);
+    CHECK(now.nudged * 4 < now.frames);  // under 25 % of its frames
+    CHECK(now.snaps == 0);
+    CHECK(now.worst_back <= 1e-4f);
+    CHECK(now.off_after < 0.3f);
+    const Walk before = RunWalk(false);  // the switch off: nudged in most frames
+    CHECK(before.nudged * 4 > before.frames * 3);
+}
+
+TEST_CASE("native keep: S9: a nudge slows a running body by at most half of its step, never moves it back") {
+    const double dt = 1000.0 / 60.0;
+    const float own_step = 2.0f * static_cast<float>(dt) / 1000.0f;  // it runs 2 m/s, its place is 1.4 m behind
+    const Vec3 at{0, 0, 0}, behind{-1.4f, 0, 0};
+    const Keep free = Step(at, behind, dt, kFar, 0.0);
+    CHECK(-free.to[0] > own_step);  // before: further back than it walks
+    const Keep held = Step(at, behind, dt, kFar, 0.0, Vec3{2.0f, 0, 0});
+    REQUIRE(held.kind == Kind::nudge);
+    CHECK(-held.to[0] == doctest::Approx(own_step * kSlowShare));
+    // Ahead of it and to its side: whole.
+    const Keep ahead = Step(at, {1.4f, 0, 0}, dt, kFar, 0.0, Vec3{2.0f, 0, 0});
+    CHECK(ahead.to[0] == doctest::Approx(-free.to[0]));
+    const Keep side = Step(at, {0, 0, 1.4f}, dt, kFar, 0.0, Vec3{2.0f, 0, 0});
+    CHECK(side.to[2] == doctest::Approx(-free.to[0]));
+    // Standing (under kOwnRunMps): whole.
+    const Keep stands = Step(at, behind, dt, kFar, 0.0, Vec3{0.5f, 0, 0});
+    CHECK(stands.to[0] == doctest::Approx(free.to[0]));
+}
+
+TEST_CASE("native keep: S9: the newest place is at most kNewestM past the delayed one, a jump is no walk") {
+    CHECK(NewestPlace({0, 0, 0}, {0.6f, 0, 0}).value()[0] == doctest::Approx(0.6f));
+    CHECK(NewestPlace({0, 0, 0}, {1.8f, 0, 0}).value()[0] == doctest::Approx(kNewestM));
+    CHECK_FALSE(NewestPlace({0, 0, 0}, {40.0f, 0, 0}).has_value());
+    CHECK_FALSE(NewestPlace({0, 0, 0}, {NAN, 0, 0}).has_value());
+}

@@ -281,3 +281,27 @@ TEST_CASE("F1/F6: the hold ends at once when the run is stopped or blocked, the 
     again.Start(10, true);
     CHECK(again.Next(Open(0), 14) == Step::kShowPlayers);
 }
+
+TEST_CASE("a player asks to join: the - menu opened on a game's tab goes to ours by itself") {
+    using CoopPlayersOpen::Knock;
+    using CoopPlayersOpen::KnockOnOpen;
+    CHECK(KnockOnOpen(true, true, -1, false, false) == Knock::kRun);    // (on the Map)
+    CHECK(KnockOnOpen(true, true, 1, false, false) == Knock::kWant);    // (one of our tabs shows already)
+    CHECK(KnockOnOpen(true, true, -1, false, true) == Knock::kWant);    // (typing, or the Characters hop: no taps)
+    CHECK(KnockOnOpen(true, true, -1, true, false) == Knock::kNone);    // (F6's or F1's run is on)
+    CHECK(KnockOnOpen(true, false, -1, false, false) == Knock::kNone);
+    CHECK(KnockOnOpen(false, true, -1, false, false) == Knock::kNone);  // (open for a while)
+
+    Run r;
+    r.Start(1000, true, CoopPlayersOpen::kTapGapMs);
+    CHECK(r.Next(Open(-1), 1000) == Step::kWait);   // (the strip settles first; Minus is never pressed)
+    CHECK(r.Next(Open(-1), 1000 + CoopPlayersOpen::kTapGapMs - 1) == Step::kWait);
+    CHECK(r.Next(Open(-1), 1000 + CoopPlayersOpen::kTapGapMs) == Step::kTapR);
+    CHECK(r.Next(Open(0), 1000 + CoopPlayersOpen::kTapGapMs + CoopPlayersOpen::kTapMs) == Step::kShowPlayers);
+    CHECK_FALSE(r.On());
+    CHECK(r.presses() == 0);
+    // The player shuts the menu before the tap: over, nothing pressed
+    r.Start(1000, true, CoopPlayersOpen::kTapGapMs);
+    CHECK(r.Next(Shut(), 1100) == Step::kGiveUp);
+    CHECK(r.presses() == 0);
+}
