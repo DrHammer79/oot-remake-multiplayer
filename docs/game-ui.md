@@ -227,6 +227,13 @@ even from a quarter in; its top 33 and bottom 31 rows are clear. So it is larger
 no band. Not usable for this: `PaImportantInfo_00`'s window `W_Bg_00` (`CtrlGuideBG_00`: full dark in its middle alone;
 sized to a list it showed as a dark block about 90 px wide), and the dialogue log's `PaMessageLogSplitBg_00` (a cream
 tint that darkens nothing).
+
+The top middle is shared (canvas, centre 0, y up, 3840 x 2160): the game's timer `Timer_00` (layout `MiniGameTimer_00`, class
+`UITimerScreen` `0x84c10348`; frame `W_Base_01` y 839..969), the shooting games' counter `NumDisplayMiniGame_00`
+(`UINumDisplayMiniGameScreen` `0x84c09da8`; `P_NumBaseArchery_00` y 694..814) and the Trial of Courage's HUD
+`CoopRogueHud_00` (y 261..969). The enemy hearts (y 857..1006) read those panes' boxes each frame and go under them, or
+right of the trial's HUD when under it would be the middle of the screen (`CoopPartyHud::PlaceFoe`). The banner
+`SimpleInfo_00` (y 500..636), the notes and the area titles are clear of both places, except the banner under a shooting game's counter.
 Three more copies, `Pa_CoopBar_0..2`, show `PaCoopBar_00`, the pack's copy of the game's magic gauge layout
 `PaMpGauge_00` made red: the players' health as a bar (Settings > Map > Party health). The gauge's pictures are green
 themselves, so the copy's materials get a red white colour and a red black colour (a multiply would only darken them);

@@ -39,6 +39,8 @@ inline constexpr int kPerRow = 10;
 // main+ offsets of build e0f3ccfaf50065ae (game 1.1.1).
 namespace addr {
 inline constexpr std::uint64_t kStatusVtable = 0x84c0b710 - 0x80020000;   // UIPlayerStatusScreen
+inline constexpr std::uint64_t kTimerVtable = 0x84c10348 - 0x80020000;    // UITimerScreen (Timer_00, MiniGameTimer_00)
+inline constexpr std::uint64_t kCounterVtable = 0x84c09da8 - 0x80020000;  // UINumDisplayMiniGameScreen (NumDisplayMiniGame_00)
 inline constexpr std::uint64_t kAnimFind = 0x43d870;       // (layout, "part/animation") -> animation, 0 none
 inline constexpr std::uint64_t kAnimPlayer = 0x20;         // animation+: its player
 inline constexpr std::uint64_t kAnimLastFrame = 0x2d1340;  // (player) -> s32 its last frame
@@ -319,6 +321,23 @@ std::string FoeText(int per);
 float FoeTop();
 float FoeLeft(int hearts, const ParentFrame& frame = {});
 
+// A box on the canvas (centre 0, y up, 3840 x 2160).
+struct CanvasBox {
+    float left = 0.0f, right = 0.0f, bottom = 0.0f, top = 0.0f;
+};
+// The foe's place with the game's (or the trial's) own things drawn at the top middle, `taken`: its usual one when free;
+// else under what covers it; when that would be past kFoeLowest (the trial's HUD: the middle of the screen), right of
+// it all, between it and the game's item button; no room there (a narrow picture): under it after all.
+struct FoePlace {
+    float left = 0.0f, top = 0.0f;   // as FoeLeft, FoeTop
+    int where = 0;                   // 0 usual, 1 under, 2 beside
+};
+inline constexpr float kFoeGap = 20.0f;         // between the hearts and what they keep clear of
+inline constexpr float kFoeLowest = 360.0f;     // canvas y the hearts stay above: the picture's upper third
+inline constexpr float kFoeBesideTop = 780.0f;  // under the item choices (PlayerStatus_00 P_SubItemBg_00, down to 796)
+inline constexpr float kFoeBesideRight = 1444.0f;   // left of the item button (Pa_SelectItem_00, from 1464)
+FoePlace PlaceFoe(int hearts, bool line, const ParentFrame& frame, const std::vector<CanvasBox>& taken);
+
 class Hud {
 public:
     // Each frame on the game's thread: the blocks shown on the game's HUD. False when the HUD has no copies of ours
@@ -441,7 +460,7 @@ private:
     // our own line), looked for once a layout at the first foe; shown, and hidden again when no foe comes.
     bool FindFoe(Game& game, std::vector<std::string>* log);
     void HideFoe(Game& game);
-    void StepFoe(Game& game, const Foe& foe, std::uint64_t now_ms);
+    void StepFoe(Game& game, const Foe& foe, std::uint64_t now_ms, std::vector<std::string>* log);
     bool foe_shown_ = false;
     bool foe_looked_ = false, foe_found_ = false, foe_lit_ = false;
     bool foe_left_ = false;   // lit when the layout was found again: put out by the next Step
@@ -471,6 +490,11 @@ private:
     std::string Pose(Game& game, std::uint64_t pane, const std::string& path);
     static void Alpha(Game& game, std::uint64_t pane, float& had, float alpha);
     std::uint64_t Name(Game& game, const std::string& text);
+
+    // What is drawn now where the foe's hearts go: the game's timer and mini-game counter, the trial's HUD (their panes'
+    // own boxes from the game's last calc).
+    std::vector<CanvasBox> TopMiddle(Game& game);
+    int foe_where_ = 0, foe_where_says_ = 0;   // the last FoePlace::where, and how often a change was logged
 
     std::optional<Covered> covered_;
     float cover_right_ = 0.0f;     // this Step: the right edge of what is shown, in the parent's units
