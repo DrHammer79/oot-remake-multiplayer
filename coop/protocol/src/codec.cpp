@@ -4740,6 +4740,39 @@ Error decode_body(Reader& r, EnhanceFight& m) {
   return check_enhance_fight(m);
 }
 
+// BOSS_RING: u8 player, u8 what (1 place, 2 touched, 3 cancelled, 4 ask), u8 kind (0 fire, 1 ice), u32 id, u8 boss, 3 f32 place.
+Error check_boss_ring(const BossRing& m) {
+  const bool what = m.what >= BossRingWhat::place && m.what <= BossRingWhat::ask;
+  const bool kind = m.kind <= BossRingKind::ice;
+  return m.player_number <= kMaxPlayers && what && kind && all_finite(m.at) ? Error::none : Error::bad_value;
+}
+
+Error encode_body(const BossRing& m, Writer& w) {
+  COOP_TRY(check_boss_ring(m));
+  w.u8(m.player_number);
+  w.u8(static_cast<std::uint8_t>(m.what));
+  w.u8(static_cast<std::uint8_t>(m.kind));
+  w.u32(m.id);
+  w.u8(m.boss);
+  for (const float f : m.at) w.f32(f);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, BossRing& m) {
+  m = BossRing{};
+  std::uint8_t what = 0;
+  std::uint8_t kind = 0;
+  COOP_READ(r.u8(m.player_number));
+  COOP_READ(r.u8(what));
+  COOP_READ(r.u8(kind));
+  COOP_READ(r.u32(m.id));
+  COOP_READ(r.u8(m.boss));
+  for (float& f : m.at) COOP_READ(r.f32(f));
+  m.what = static_cast<BossRingWhat>(what);
+  m.kind = static_cast<BossRingKind>(kind);
+  return check_boss_ring(m);
+}
+
 // PARTY_WAIT_MODE: u8 set by (0 server, else a player), u8 mode (0 off, 1 on).
 Error encode_body(const PartyWaitMode& m, Writer& w) {
   if (m.set_by > kMaxPlayers) return Error::bad_value;
@@ -6350,6 +6383,7 @@ MessageType type_of(const Message& message) {
       MessageType::report_offer,
       MessageType::rogue_wave, MessageType::object_pose,
       MessageType::enhance_mode, MessageType::enhance_fight,
+      MessageType::boss_ring,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
@@ -6475,6 +6509,7 @@ std::string type_name(std::uint16_t type) {
     case MessageType::party_wait_mode: return "PARTY_WAIT_MODE";
     case MessageType::enhance_mode: return "ENHANCE_MODE";
     case MessageType::enhance_fight: return "ENHANCE_FIGHT";
+    case MessageType::boss_ring: return "BOSS_RING";
     case MessageType::player_form: return "PLAYER_FORM";
     case MessageType::form_moves: return "FORM_MOVES";
     case MessageType::kill_credit: return "KILL_CREDIT";
@@ -6649,6 +6684,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::party_wait_mode:
     case MessageType::enhance_mode:
     case MessageType::enhance_fight:
+    case MessageType::boss_ring:
     case MessageType::difficulty:
     case MessageType::boss_difficulty:
     case MessageType::scene_enemies:
@@ -6876,6 +6912,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::party_wait_mode:
     case MessageType::enhance_mode:
     case MessageType::enhance_fight:
+    case MessageType::boss_ring:
     case MessageType::difficulty:
     case MessageType::boss_difficulty:
     case MessageType::mod_list:
@@ -6950,7 +6987,7 @@ auto* player_field(M& message) {
                       std::is_same_v<T, DungeonEvent> || std::is_same_v<T, SwitchState> || std::is_same_v<T, StoryEnd> ||
                       std::is_same_v<T, StoryRuns> ||
                       std::is_same_v<T, DoorPlay> ||
-                      std::is_same_v<T, PlayerRide> || std::is_same_v<T, NaviSample> || std::is_same_v<T, NaviState> || std::is_same_v<T, MirrorBody> ||
+                      std::is_same_v<T, PlayerRide> || std::is_same_v<T, NaviSample> || std::is_same_v<T, NaviState> || std::is_same_v<T, MirrorBody> || std::is_same_v<T, BossRing> ||
                       std::is_same_v<T, PlayerInput> ||
                       std::is_same_v<T, OcarinaNote> || std::is_same_v<T, OcarinaSound> || std::is_same_v<T, OcarinaBend> ||
                       std::is_same_v<T, PlatformClock> ||
@@ -7113,6 +7150,7 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::party_wait_mode: return decode_as<PartyWaitMode>(body, out);
     case MessageType::enhance_mode: return decode_as<EnhanceMode>(body, out);
     case MessageType::enhance_fight: return decode_as<EnhanceFight>(body, out);
+    case MessageType::boss_ring: return decode_as<BossRing>(body, out);
     case MessageType::difficulty: return decode_as<Difficulty>(body, out);
     case MessageType::boss_difficulty: return decode_as<BossDifficulty>(body, out);
     case MessageType::scene_enemies: return decode_as<SceneEnemies>(body, out);
