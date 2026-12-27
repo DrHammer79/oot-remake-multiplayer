@@ -913,11 +913,15 @@ void Anchor::Hide(CoopPuppet::Guest& guest) {
     // otherwise the no-hit stays on it, and a step already made is left as it is for the next allowed frame).
     TgtOpen::Do tgt_do;
     if (form_ != 0 && tgt_open_) tgt_do = TgtStep(guest);
-    // fix-form-exit: under a live form (never a possession or a spirit: they allow no open) his area sensor keeps its
-    // hit, so exits and areas see him. Not while ZL has him standing out, ahead of the form: an exit there would take him.
-    const bool areas_open = form_ != 0 && tgt_open_ && !zl_now_ && !out_;
+    // fix-form-exit: under a live form his area sensor keeps its hit, so exits and areas see him. Not while ZL has him
+    // standing out, ahead of the form: an exit there would take him. A402: a flying Villain's spirit (area_open_, never a
+    // possession) the same way: attack layers off and read back, then our no-hit off.
+    const bool spirit = form_ == 0 && area_open_;
+    const bool areas_step = spirit || (form_ != 0 && tgt_open_);
+    const bool areas_open = areas_step && (spirit || (!zl_now_ && !out_));
     TgtOpen::Do area_do;
-    if (form_ != 0 && tgt_open_) area_do = AreaStep(guest);
+    if (areas_step) area_do = AreaStep(guest);
+    int spirit_open = 0;
     // Our no-hit off a sensor (the setter only when our bit was all that held it, as Show; a game requester's bit stays).
     const auto open_sensor = [&](const Slot& slot) {
         std::uint32_t was_ours = 0;
@@ -953,6 +957,7 @@ void Anchor::Hide(CoopPuppet::Guest& guest) {
         }
         if (areas_open && !area_do.no_hit && slot.body == area_.Body()) {
             ++kept;
+            if (spirit) ++spirit_open;
             open_sensor(slot);
             continue;
         }
@@ -971,11 +976,13 @@ void Anchor::Hide(CoopPuppet::Guest& guest) {
             calls_.push_back(c);
         }
     }
-    if (area_open_ && !area_masks.empty()) {
-        const std::string line = "anchor: area sensors open for the spirit: " + std::to_string(area_open) +
-                                 " (masks of his sensors on Player or unread: " + area_masks + ")";
-        if (line != area_said_) say_(line);
-        area_said_ = line;
+    if (spirit) {
+        std::optional<EntityOff::Body> b;
+        if (area_.Body() != 0) b = BodyRead(guest, area_.Body());
+        const std::string line = "anchor: area sensors open for the spirit: " + std::to_string(spirit_open) +
+                                 " (his area sensor by name, mask " + (b ? Hex(b->mask) : std::string("?")) + ")";
+        if (line != spirit_area_said_) say_(line);
+        spirit_area_said_ = line;
     }
     area_held_ = held;
     area_set_ = area_set;
@@ -1693,7 +1700,7 @@ TgtOpen::Do Anchor::AreaStep(CoopPuppet::Guest& guest) {
         if (it == items.end()) {
             line += "no area sensor by name among Link's " + std::to_string(items.size()) + " sensors (names";
             for (const SensorItem& item : items) line += " " + Hex(item.name);
-            line += "): a form stops at exits as before";
+            line += "): he stops at exits as before";
         } else {
             const auto layer = SensorLayers(guest, {it->body});
             line += "Link's area sensor is sensor body " + std::to_string(it - items.begin() + 1) + " of " +
@@ -1709,10 +1716,10 @@ TgtOpen::Do Anchor::AreaStep(CoopPuppet::Guest& guest) {
     }
     if (was != now && now == St::open) {
         say_("anchor: exits: the area sensor's mask " + Hex(area_.Want()) + " read back, our no-hit off it: exits and "
-             "areas see Link in the form");
+             "areas see Link");
     } else if (was != now && now == St::failed) {
         say_("anchor: exits: the area sensor given up (now " + (area ? Hex(area->mask) : std::string("unread")) +
-             ", wanted " + Hex(area_.Want()) + "): no-hit until our Link is made anew, a form stops at exits");
+             ", wanted " + Hex(area_.Want()) + "): no-hit until our Link is made anew, he stops at exits");
     }
     return d;
 }
