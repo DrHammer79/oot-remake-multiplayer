@@ -337,6 +337,7 @@ TEST_CASE("coop i18n walk: the Lobby tab has no English left in Chinese") {
                 Lobby l;
                 l.connected = connected;
                 l.hosting = hosting;
+                l.public_game = true;   // (a public game's own row: Vote to kick)
                 l.max_players = 4;
                 Player me;
                 me.number = 1, me.name = "Saria", me.self = true, me.host = hosting;
@@ -422,7 +423,8 @@ TEST_CASE("coop i18n walk: the menu's note lines are in Chinese") {
         "Trial of Courage: back to your story file.",
         "Trial of Courage: saving, then the title screen.",
         "Randomizer settings: the Mods tab (R), OoT Remake Randomizer.",
-        "Unstuck: close the menu.",
+        "Close the menu to use Unstuck",
+        "Race: close this menu, then 3, 2, 1.",
         "Let them in or refuse them: the Lobby tab (L / R), Let in.",
         "Who is in your game: the Lobby tab (L / R).",
         "That room line has no password after it. Ask the host for the join password, then type the room and the password in Join a game.",

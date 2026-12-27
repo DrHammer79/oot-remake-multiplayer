@@ -258,6 +258,9 @@ std::array<float, 2> BarAt(float top);        // the part's place: under the nam
 float BarRight();                             // the body's right edge
 // Where the fill stops: full at 0, empty at `last`. No hearts known: empty.
 float BarFrame(const std::vector<int>& quarters, std::int32_t last);
+// As the game's pane mover (f_8022a3e0): the pane's own x, y, then its layout is told (also CoopRogueHud::Place).
+bool MovePane(CoopNativeUi::Game& game, std::uint64_t pane, const std::array<float, 2>& at);
+
 // The first block's top from the bottom of the game's own HUD (GameHudBottom: a fraction of the canvas's 2160 down
 // from its 16:9 top), in the parent's frame `frame` as it is now (row 326); kDefaultTop none or not on the picture.
 // `own`: our own line ("You" and our voice state) goes first, so the blocks start one line lower.
@@ -355,9 +358,14 @@ public:
         float left = 0.0f, right = 0.0f, bottom = 0.0f, top = 0.0f;
     };
     std::optional<Covered> covered() const { return covered_; }
+    // The same for the enemy hearts (the foe's rows and its xN line), a box of its own: they are at the top middle.
+    std::optional<Covered> foe_covered() const { return foe_covered_; }
     // A test's switch (COOP_TEST_PARTY_HUD_NO_PACK=1, scenario hs-party-hud-probe): the pack's panes are not looked
     // for, so a game with the pack shows what a game without it shows (run-time gauges, no name lines).
     void IgnorePack(bool ignore) { ignore_pack_ = ignore; }
+    // The game's own heart row (Pa_HeartGauge_00) put out or shown again at the next Step, by its alpha and visible
+    // flag: a Heroes vs Villains Villain in no enemy has no hearts.
+    void HideOwnHearts(bool hide) { hide_own_ = hide; }
     // Run-time gauges and name lines (MakeLive, MakeLiveName: the game's part clone f_80791f70 on the HUD's
     // Pa_HeartGauge_00 / a text part) for players past the pack's slots. OFF in the module (party-hud-crash-c126,
     // reports/party-hud-crash-c126-4.md): the game calls that clone only inside a screen's own set-up, while its
@@ -418,6 +426,10 @@ private:
     // Row 434: a pane lit at its own alpha `want` (0: put out), never shown while lit (Lit). `alpha` is the own alpha
     // last set.
     void Light(Game& game, std::uint64_t pane, Lit& lit, float& alpha, float want);
+    bool hide_own_ = false;            // (HideOwnHearts)
+    std::uint64_t own_hearts_ = 0;     // Pa_HeartGauge_00 on this layout
+    float own_hearts_alpha_ = 1.0f;    // its alpha as we last set it (1: never put out; -1: not known)
+    bool own_hearts_hidden_ = false;   // its visible flag put out by us
     int watch_lines_ = 0, watch_closes_ = 0, watch_state_ = -1;
     std::vector<std::string> watch_close_;   // our parts drawn during this pause close
     std::vector<float> watch_held_;          // each watched part's held alpha the frame before
@@ -433,14 +445,15 @@ private:
     // `centre`: the line's middle at that x instead (the foe's), and not counted in covered().
     void SetLabel(Game& game, std::size_t index, const std::string& text, float y, float alpha,
                   std::vector<std::string>* log, std::optional<float> centre = std::nullopt);
-    // The dark bands: behind the other players' set, and behind the foe's line. A pack without them: nothing.
+    // The dark band behind the foe's line. A pack without it: nothing. (The pack's Pa_CoopBack_0, behind the other
+    // players' set, is never lit: the owner wants no band there, 0.15.2.)
     struct Back {
         std::uint64_t pane = 0, picture = 0;   // the part, its W_Bg_00
         Lit lit;
         float alpha = -1.0f;
         std::optional<Backing> now;
     };
-    Back back_, foe_back_;
+    Back foe_back_;
     void FindBack(Game& game, Back& back, const char* part);
     void SetBack(Game& game, Back& back, const std::optional<Backing>& want);
     int ShowHearts(Game& game, int s, const std::vector<int>& quarters, const std::string& who, float top, float dx,
@@ -485,7 +498,7 @@ private:
     std::vector<CanvasBox> TopMiddle(Game& game);
     int foe_where_ = 0, foe_where_says_ = 0;   // the last FoePlace::where, and how often a change was logged
 
-    std::optional<Covered> covered_;
+    std::optional<Covered> covered_, foe_covered_;
     float cover_right_ = 0.0f;     // this Step: the right edge of what is shown, in the parent's units
     void CoverHearts(int hearts);
     int slots_ = 0;                // the pack's complete slots on this layout (an older pack: fewer than kSlots)

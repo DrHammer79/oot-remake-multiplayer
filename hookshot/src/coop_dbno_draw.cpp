@@ -22,11 +22,12 @@ std::string WhyLine(const CoopDbno::View& view) {
     std::string line = CoopI18n::Tr(view.why == Why::gave_up    ? "You gave up"
                                     : view.why == Why::bled_out ? "Time ran out"
                                                                 : "The fight is on");
-    if (view.name.empty() && view.back != Back::wave) {
+    if (view.name.empty() && view.back != Back::wave && view.back != Back::spent) {
         return line;   // (nobody to watch: beside someone or at the entrance at once, or the Game Over)
     }
     return line + ": " + CoopI18n::Tr(view.back == Back::boss   ? "back when the boss falls"
                                       : view.back == Back::wave ? "back at the next wave"
+                                      : view.back == Back::spent ? "no respawns left"
                                                                 : "back when no enemy is near");
 }
 

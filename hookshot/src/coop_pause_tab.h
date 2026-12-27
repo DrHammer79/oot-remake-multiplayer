@@ -308,6 +308,8 @@ public:
     // sends the menu its Back and gives the pad to the rows only once the menu is on its first page again:
     // MinusLeaveList), so B goes exactly one page back. Off: B gives the pad to the rows at once, as before.
     void SetMinusRawBackKeeps(bool keeps) { minus_raw_back_keeps_ = keeps; }
+    // The tree's button under the cursor opens no page: it acts at once (Title screen, Restart to wear it).
+    void SetMinusNoPage(bool none) { minus_no_page_ = none; }
     // The rows have the pad again (the module: the tree's menu is back on its first page, or Left left the list).
     void MinusLeaveList() { minus_list_ = false, minus_moves_ = 0; }
     // Another tab of ours shown as R / L would (the module: Your game's Players row opens the Lobby tab, G3a), with
@@ -319,6 +321,9 @@ public:
     // has a line.
     void MinusViewChanged(int row);
     void MinusEnterList();
+    // The module opened a page on the list itself (the Lobby's Players or Let in): the list has the pad, also before
+    // this tab's lines are read (MinusTabMoved: none yet, so MinusEnterList refused and the page was shut again).
+    void MinusHoldList() { minus_list_ = minus_tab_ >= 0; }
     int MinusLine() const { return minus_line_; }
     int TakeMinusLineDecide() { return std::exchange(minus_line_decide_, -1); }
     bool TakeMinusListBack() { return std::exchange(minus_list_back_, false); }
@@ -411,6 +416,7 @@ private:
     bool minus_list_ = false;           // MinusInList
     bool minus_raw_ = false;            // SetMinusLines' raw
     bool minus_raw_back_ = false;       // SetMinusRawBack
+    bool minus_no_page_ = false;        // SetMinusNoPage
     bool minus_raw_up_ = false, minus_raw_down_ = false;   // SetMinusRawEnds
     bool minus_raw_back_keeps_ = false;                    // SetMinusRawBackKeeps
     std::uint64_t minus_repeated_ = 0;   // this read's held Up / Down repeats (not presses): OnPad
@@ -762,7 +768,7 @@ struct SessionView {
     bool link_loop = false;               // (not by the host: the link kept dropping, CoopLobby::Seen::link_loop)
     std::string host_password;            // the host's Session view: the join password, once A asked for it
     std::string says;                     // the Session view: why the page's last Host or Join did not start
-                                          // (CoopPause::PageSays), while that view shows after it; "" none.
+                                          // (as Menu::SetEnded's), while that view shows after it; "" none.
                                           // kHostEndedSays: the host ended the session (no start failed)
     int typing = -1;                  // the field typed into (0 the room, 1 the password), -1 none
     // While any field is typed into (the Join view's, a game's view's, the host's new password): the list's rows as its
@@ -1034,7 +1040,8 @@ std::string HelpText(const std::string& utf8, std::size_t width_max = kHelpWidth
 // longer one, and a mod's About (its author's words), turns its pages at a sentence's or a clause's end.
 inline constexpr std::uint64_t kHelpPageMs = 6000;
 // A help as one-line pages (the title's hint line): each at most `letters` letters of width and `bytes` bytes
-// (CoopTextFit's measure), ending at a space where one is in its second half; line ends read as spaces.
+// (CoopTextFit's measure), ending at a sentence's end, else at a space, where one is in its
+// second half; line ends read as spaces.
 std::vector<std::string> LinePages(const std::string& utf8, std::size_t letters, std::size_t bytes);
 class HelpPager {
 public:
@@ -1149,24 +1156,19 @@ std::array<std::array<int, 2>, N> NoneSeen() {   // (LayoutOwnShown's slots, non
 // and our tabs. The width its word drew (tab-gap-0119) did not tell it: the owner's 0.11.9 kit still had the gap.
 // So slot 3 counts when it is visible and the game holds his code (SnailCodeBuiltIn: another mod's code fills no tab;
 // review-0119-b) (charsel-tab-0119).
-// A text pane's kept box of its words (docs/game-ui.md, checked on the strip's words; CoopTextFit::CentredBoxReads
-// checks each read): four f32 from +0x134, the left (-width/2 for centred words), +0x138, the drawn width, the height.
-// The game keeps them only for centred words (row 429).
-inline constexpr std::uint64_t kPaneTextBox = 0x134;
-inline constexpr std::uint64_t kPaneTextLeft = kPaneTextBox;            // f32
-inline constexpr std::uint64_t kPaneTextWidth = kPaneTextBox + 2 * 4;   // f32: the drawn width (0x13c)
-inline constexpr std::uint64_t kPaneTextHeight = kPaneTextBox + 3 * 4;  // f32
-static_assert(kPaneTextWidth == 0x13c && kPaneTextHeight == 0x140);
-// Row 429: the - menu lists' rows (PaOptionBtnLevel_00): the name (left-aligned, no width kept) is measured by the
-// font's scale learned on the value of the same rows (centred, its width kept; the same font and size: test_coop_menu).
+// A text pane's kept drawn width (docs/game-ui.md, checked on the strip's words): 0 for left-aligned words (row 429), and
+// not kept up to date for the words we set on a list row's value (A386).
+inline constexpr std::uint64_t kPaneTextWidth = 0x13c;   // f32
+// The - menu lists' rows (PaOptionBtnLevel_00): the name and the value, the same font and size (test_coop_menu). Both are
+// fitted by the font's own widths (FitPut, CoopTextFit::FitRow), never by the pane's kept width.
 inline constexpr std::string_view kRowNamePane = "/T_Option_00", kRowValuePane = "/T_Text_00", kRowPart = "/Pa_List_";
 inline bool PathEndsWith(std::string_view s, std::string_view end) {
     return s.size() >= end.size() && s.substr(s.size() - end.size()) == end;
 }
-inline bool RowNamePane(std::string_view path) {   // measured (FitPut)
+inline bool RowNamePane(std::string_view path) {
     return path.find(kRowPart) != std::string_view::npos && PathEndsWith(path, kRowNamePane);
 }
-inline bool RowValuePane(std::string_view path) {  // the scale learned on it (FitPut)
+inline bool RowValuePane(std::string_view path) {
     return path.find(kRowPart) != std::string_view::npos && PathEndsWith(path, kRowValuePane);
 }
 inline constexpr std::uint64_t kPaneBoxWidth = 0x58;     // f32: a pane's own size, its width (f_8154b220 sets it; docs/game-ui.md)

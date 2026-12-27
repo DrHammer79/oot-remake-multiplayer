@@ -274,6 +274,10 @@ TEST_CASE("pause tab (0.11.9): the five entries' words, in at most a row's width
     turned.s.in_one = true;
     turned.turned_away = "full";
     CHECK(RowTexts(turned)[kRowJoin] == "Turned away");
+    SessionView kicked = turned;
+    kicked.turned_away = "the host took you out of the game";
+    CHECK(RowTexts(kicked)[kRowJoin] == kHostEndedHeader);
+    CHECK(DetailLines(kicked)[0].name == kHostEndedHeader);
     turned.link_loop = true;   // (nobody turned it away: the link kept dropping)
     CHECK(RowTexts(turned)[kRowJoin] == "Connection lost");
 
@@ -386,8 +390,8 @@ TEST_CASE("pause tab: co-op ended in the friend's save: the note keeps its heade
     } ends[] = {{kHostEndedSays, kHostEndedHeader},
                 {kGaveUpSays, kLinkLostHeader},
                 {loop, kLinkLostHeader},
-                {"Turned away: the host took you out of the game Check the room and the join password, then Join again.",
-                 "Could not start"}};
+                {"The host took you out of the game. You can Join again.", kHostEndedHeader},
+                {"Turned away: server full Join again when someone leaves.", "Could not start"}};
     for (const auto& e : ends) {
         CAPTURE(e.note);
         SessionView v;
@@ -409,6 +413,28 @@ TEST_CASE("pause tab: co-op ended in the friend's save: the note keeps its heade
         v.says = e.note + " " + kStillInCoopSave;   // (SayOnPage: the note's lines, a space between)
         CHECK(DetailLines(v)[0].name == e.header);
         CHECK(text() == v.says);   // (all of it: nothing cut with "...")
+    }
+}
+
+TEST_CASE("pause tab: a kick's and a ban's note is in the menu's language, both sentences") {
+    for (const char* code : {"zh-Hans", "zh-Hant"}) {
+        CAPTURE(code);
+        CoopI18n::ForceLanguage(code);
+        for (const char* note : {"The host took you out of the game. You can Join again.",
+                                 "The host banned you from this game. You cannot join that game again."}) {
+            CAPTURE(note);
+            for (const bool in_save : {false, true}) {
+                SessionView v;
+                v.says = note;
+                if (in_save) v.says += std::string(" ") + kStillInCoopSave;
+                std::string all;
+                for (const ListLine& l : DetailLines(v)) all += l.name;
+                CHECK(all.find("The host") == std::string::npos);
+                CHECK(all.find("again") == std::string::npos);
+                CHECK(all.find(CoopI18n::Tr(kHostEndedHeader)) != std::string::npos);
+            }
+        }
+        CoopI18n::ForceLanguage(nullptr);
     }
 }
 
@@ -2678,7 +2704,7 @@ TEST_CASE("pause tab: Auto-rejoin's row shows Trying... while a drop is tried, w
     CHECK(DetailLines(idle)[3].value == "On");
 }
 
-TEST_CASE("pause tab: row 429: the lists' names are measured, their values teach the scale (coop_pause_tab_module FitPut)") {
+TEST_CASE("pause tab: row 429, A386: the lists' names and values are told from other panes (coop_pause_tab_module FitPut)") {
   // every list's row as the module names it (Pa_Coop_00 the browser, Pa_Settings_00, Pa_CoopMinus_00 the - page)
   for (const char* page : {"Pa_Coop_00", "Pa_Settings_00", "Pa_CoopMinus_00"}) {
     const std::string row = std::string(page) + "/Pa_List_03/";
@@ -2693,8 +2719,6 @@ TEST_CASE("pause tab: row 429: the lists' names are measured, their values teach
     CHECK_FALSE(RowValuePane(p));
   }
   CHECK(kPaneTextWidth == 0x13c);
-  CHECK(kPaneTextLeft == 0x134);
-  CHECK(kPaneTextHeight == 0x140);
 }
 
 // --- design-menu-ux G3a: the - menu's Multiplayer tab draws co-op's menu's tree (3.1, 3.2) ---
@@ -2790,6 +2814,56 @@ TEST_CASE("pause tab: every row of the Multiplayer tab's first page has a button
     plain.Open(CoopPauseMenu::Page::kCustomize);
     plain.Press(CoopPauseMenu::Input::kBack);
     CHECK(plain.page() == CoopPauseMenu::Page::kMain);
+}
+
+TEST_CASE("pause tab: A on a button with no page (Title screen, Restart to wear it) hands its press on") {
+    Page p = UsablePage();
+    p.SetMinusTabsUsable(true);
+    std::uint64_t now = 1000;
+    const auto press = [&](std::uint64_t b) {
+        p.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode), now);
+        p.OnPad(b, now + 2), p.OnPad(0, now + 4);
+        now += 10;
+    };
+    press(kPadR);
+    REQUIRE(p.MinusTab() == 0);
+    p.SetMinusRows(0b11111);
+    p.SetMinusLines(0, true);
+    p.SetMinusNoPage(true);     // (nothing on the list to pick: the button opens no page)
+    press(kPadRight);
+    CHECK_FALSE(p.MinusInList());   // (Right goes into a list only when there is one)
+    press(kPadA);
+    REQUIRE(p.TakeMinusDecide() == 0);
+    p.MinusEnterList();         // (MinusDecide)
+    CHECK(p.MinusInList());     // (TreeFollow presses the menu's row only while this says so)
+    p.MinusLeaveList();         // (TreeFollow, no page opened: the buttons keep the pad)
+    CHECK_FALSE(p.MinusInList());
+    press(kPadDown);
+    CHECK(p.MinusRow() == 1);
+    // A page of notes alone still does not take the pad.
+    p.SetMinusNoPage(false);
+    p.MinusEnterList();
+    CHECK_FALSE(p.MinusInList());
+}
+
+TEST_CASE("pause tab: a page the module opens keeps the pad before the tab's lines are read (Let in, Players)") {
+    Page p = UsablePage();
+    p.SetMinusTabsUsable(true);
+    p.MinusHoldList();
+    CHECK_FALSE(p.MinusInList());   // (a game's tab: no list of ours)
+    const std::uint64_t now = 1000;
+    p.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode), now);
+    p.OnPad(kPadR, now + 2), p.OnPad(0, now + 4);
+    REQUIRE(p.MinusTab() == 0);
+    p.MinusShowTab(1);
+    p.MinusEnterList();
+    CHECK_FALSE(p.MinusInList());   // (no lines yet)
+    p.MinusHoldList();
+    CHECK(p.MinusInList());
+    p.SetMinusRows(0b111), p.SetMinusLines(0b110, true);   // (the words come: the list keeps the pad)
+    CHECK(p.MinusInList());
+    p.MinusShowTab(0);
+    CHECK_FALSE(p.MinusInList());
 }
 
 TEST_CASE("pause tab (design-menu-ux G3a): the list is the page of the button under the cursor, the page A opens") {
@@ -3420,4 +3494,16 @@ TEST_CASE("pause tab: a stick click held under our - tab is kept over the close 
     CHECK(p.OnPad(kLS, now + 50) == 0);
     CHECK(p.OnPad(0, now + 60) == 0);                       // let go
     CHECK(p.OnPad(kLS, now + 70) == kLS);                   // a new press: the game's
+}
+
+TEST_CASE("pause tab: help: a Chinese stop never stands alone on the last line") {
+    const std::string letter = "\xE6\xB8\xB8", stop = "\xE3\x80\x82";
+    for (int n = 5; n < 40; ++n) {
+        std::string text;
+        for (int i = 0; i < n; ++i) text += letter;
+        const std::string shown = CoopPauseTab::HelpText(text + stop);
+        CAPTURE(n);
+        CHECK(shown.find("\n" + stop) == std::string::npos);
+        CHECK(shown.ends_with(letter + stop));
+    }
 }

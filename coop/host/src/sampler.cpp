@@ -74,7 +74,9 @@ std::uint8_t status_bits(std::uint8_t previous, const std::optional<PlayerReadin
     // G1 (event_owner.hpp): only an event our Link is in. Another player's event replayed here
     // and our free Ocarina (its take-out is a plain event, ~4 s: issue 86) do not hold our puppet
     // in the other games.
-    set(st::in_cutscene, our_link_in_event(*reading->event_running, reading->event_whose));
+    const bool in_event = our_link_in_event(*reading->event_running, reading->event_whose);
+    set(st::in_cutscene, in_event);
+    set(st::passage, in_event && reading->event_passage);
   }
   const bool menu = play && reading->in_menu.value_or(false) && !reading->menu_world_runs;
   set(st::in_menu, menu);
@@ -172,6 +174,12 @@ bool Sampler::should_send(const PlayerReading& reading, std::uint64_t now) const
   if (reading.status && (reading.status->kind != last_sent_->status->kind ||
                          reading.status->left_ms > last_sent_->status->left_ms + 100)) {
     return true;
+  }
+  // twinrova-beam-both: a beam our Mirror Shield sent back begins, ends or turns.
+  if (reading.shield_shots) {
+    const auto& sent = last_sent_->shield_shots;
+    if (reading.shield_shots->calls.seq != (sent ? sent->calls.seq : 0)) return true;
+    if (reading.shield_shots->aim != (sent ? sent->aim : std::nullopt)) return true;
   }
   return false;
 }
@@ -282,6 +290,8 @@ std::vector<Outgoing> Sampler::frame(const std::optional<PlayerReading>& reading
     sample.shield_state = reading->shield_state;
     sample.guard_state = reading->guard_state;
     sample.status = reading->status;
+    sample.shield_shots = reading->shield_shots;
+    sample.shield_shot_bodies = reading->shield_shot_bodies;
     ++sequence_;
     push(out, sample);
     last_sent_ = std::move(sample);

@@ -39,6 +39,22 @@ struct Command {
 // "/side ..." or "/round ..." (case and spaces as the other commands: "/sidex" is not ours, it goes as chat).
 std::optional<Command> Parse(std::string_view text);
 
+// The end of a match in Open world, as told (OnRound): banners that "Banners and fanfares" turns off.
+inline constexpr std::string_view kHeroesWon = "The Heroes beat the game!";
+inline constexpr std::string_view kVillainsWon = "The Villains stopped the Heroes!";
+// `line` is one of them.
+bool MatchLine(std::string_view line);
+// `line` tells who won: MatchLine, or a round's end. Its banner page waits its turn however long the lines before it
+// take (CoopNativeUi::ChatIn::keep): the others go stale after 20 s.
+bool EndLine(std::string_view line);
+
+// Our own side's lines (OnSides) and what a Villain's or a spirit's follow with. A new side makes the ones before it
+// wrong: `first` begins such a set, `more` follows it (CoopNativeUi::ChatIn::topic).
+enum class OwnSide : std::uint8_t { none, first, more };
+OwnSide OwnSideLine(std::string_view line);
+inline constexpr std::string_view kTakeLine = "Run into an enemy to take it over.";
+inline constexpr std::string_view kLeaveLine = "Left stick press: leave an enemy, or hop to the next Hero.";
+
 // The session's sides and round, as the server last said. One per game (the glue keeps it under its mutex).
 class Book {
 public:
@@ -52,7 +68,9 @@ public:
     std::vector<std::string> OnSides(const coop::protocol::SideState& s, std::uint8_t self, const Names& name,
                                      bool staged = false);
     // ROUND_STATE: the lines to show (a start, an end, a stop, and the last minute).
-    std::vector<std::string> OnRound(const coop::protocol::RoundState& r, std::uint8_t self);
+    // `rounds_on` off: Open world, an end is the match's news. `seek`: a hide and seek round.
+    std::vector<std::string> OnRound(const coop::protocol::RoundState& r, std::uint8_t self, bool rounds_on = true,
+                                     bool seek = false);
 
     // HV_SCORE: the lines under a round's end.
     static std::vector<std::string> OnScore(const coop::protocol::HvScore& s, const Names& name);
@@ -66,22 +84,35 @@ public:
     bool Possessing(std::uint8_t player) const;
     bool Revealed(std::uint8_t player) const;   // in an enemy a hit has landed on or from
     bool AnyVillain() const;   // (a round needs one to start)
-    // Of `players`, those who are not Villains (at least 1): what the automatic difficulty counts.
-    // Everyone while the mode is not in force.
-    std::size_t Heroes(std::size_t players, bool on = true) const;
+    // Of `players` (the numbers of those in now: a dropped Villain keeps its side here but is not in), those who are not
+    // Villains, at least 1: what the automatic difficulty counts. Everyone while the mode is not in force.
+    std::size_t Heroes(const std::vector<std::uint8_t>& players, bool on = true) const;
+    // The respawns (a Villain: the lives) the server says `player` has left; 0 for a player it has not told of.
+    std::uint8_t Left(std::uint8_t player) const;
     bool Running() const { return round_.phase == coop::protocol::RoundPhase::running; }
+    // The server has told this connection a ROUND_STATE.
+    bool RoundTold() const { return round_told_; }
 
     // The answer to "/side" and "/round" alone (`mode_on`: the host has Heroes vs Villains on).
     std::string SideLine(std::uint8_t self, bool mode_on) const;
     std::string RoundLine(bool rounds_on) const;
 
 private:
+    bool round_told_ = false;
     std::array<coop::protocol::HvSide, coop::protocol::kMaxPlayers + 1> sides_{};   // [player], 0 unused
     std::array<bool, coop::protocol::kMaxPlayers + 1> possessing_{};
     std::array<bool, coop::protocol::kMaxPlayers + 1> revealed_{};
     bool told_ = false;   // a SIDE_STATE came since the Reset
     coop::protocol::RoundState round_{};
 };
+
+// The player numbers of a list of players (the client's, or the pause menu's rows).
+template <class Players>
+std::vector<std::uint8_t> Numbers(const Players& players) {
+    std::vector<std::uint8_t> out;
+    for (const auto& p : players) out.push_back(p.number);
+    return out;
+}
 
 // Whether `viewer` sees the name tag of `other`. Tags are drawn over everything (no wall test), so a Villain who sees
 // Heroes' tags sees them through walls.

@@ -88,6 +88,11 @@ inline std::vector<Message> object_messages() {
   all.push_back(HandoverState{0, kPlacedId, 9, full_object_state()});
   all.push_back(ObjectSpawn{0, kMadeId, "NormalArrow", object_spawn::projectile, full_object_state()});
   all.push_back(ObjectSample{1, kPlacedId, 65535, full_object_state()});
+  {
+    PoseBone whole{0, 0x40, 0x20080200u, {{8192, -8192, 1}}, {{8192, 8192, 8192}}};
+    PoseBone lean{236, 0, 0u, {}, {}};
+    all.push_back(ObjectPose{1, kPlacedId, 65535, {123456789012ull, 7}, 0x1234u << 9 | 237u, 237, {whole, lean}});
+  }
   ObjectSample minimal;
   minimal.id = kMadeId;
   minimal.state.time = {1, 2};
@@ -118,6 +123,7 @@ inline std::vector<Message> object_messages() {
   all.push_back(FlagLoad{});
   all.push_back(FlagDelta{2, 0x0123456789abcdefull, 7, 3, FlagEntry{0x11223344u, 5, FlagKind::count_delta, 1}});
   all.push_back(FlagDelta{0, 1, 0xffffffffu, 0, FlagEntry{8, 0, FlagKind::count_delta, 0xffffffffu}});
+  all.push_back(FlagDelta{3, 9, 2, 1, FlagEntry{8, 0, FlagKind::count_back, 1}});
   all.push_back(FlagDeltaAck{16, 0x0123456789abcdefull, 7, FlagEntry{0x11223344u, 5, FlagKind::int32, 4}});
   all.push_back(FlagDeltaAck{1, 1, 1, FlagEntry{8, 0, FlagKind::count_delta, 0}});
   all.push_back(VoiceFrame{2, 65535, 0, {0xf8, 0xff, 0xfe}});
@@ -130,6 +136,8 @@ inline std::vector<Message> object_messages() {
   all.push_back(LinkEffect{2, 0, "RotationCut_ChargeFull"});
   all.push_back(LinkEffect{3, 0, "Blur_Default", 1});  // a held piece's key: slot 0's sword
   all.push_back(LinkEffect{0, kLinkEffectEnd, "DinFire"});
+  all.push_back(RogueWave{2, kWaveFrost, 7, {1.0f, 2.0f, 3.0f}, {4.0f, 5.0f, -6.0f}, 255});
+  all.push_back(RogueWave{0, 200, 0, {}, {}, 0});  // (an element of a later build)
   all.push_back(Emote{2, 5});
   all.push_back(Emote{0, 1});
   all.push_back(PlayerName{2, "Zelda"});
@@ -147,6 +155,11 @@ inline std::vector<Message> object_messages() {
   all.push_back(PvpMode{2, false});
   all.push_back(PartyWaitMode{0, true});
   all.push_back(PartyWaitMode{1, false});
+  all.push_back(EnhanceMode{0, true});
+  all.push_back(EnhanceMode{1, false});
+  all.push_back(EnhanceFight{EnhanceKind::boss_room, 7, EnhanceState::start, true, 3});
+  all.push_back(EnhanceFight{EnhanceKind::enemy, 0x1234567890abcdefull, EnhanceState::over, false, 0});
+  all.push_back(BossRing{3, BossRingWhat::touched, BossRingKind::ice, 123456, 9, {1.0f, 2.0f, 3.0f}});
   all.push_back(Difficulty{});
   all.push_back(Difficulty{3, false, DifficultyPreset::custom, {500, 25, 300}});
   all.push_back(Difficulty{1, true, DifficultyPreset::custom, {150, 125, 200}, {175, 150, 125, 200, 75}});

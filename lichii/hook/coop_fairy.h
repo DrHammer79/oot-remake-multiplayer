@@ -35,6 +35,7 @@
 #include <utility>
 #include <vector>
 
+#include "coop/presence/blend.hpp"
 #include "coop/protocol/messages/player.hpp"
 #include "coop_puppet.h"
 #include "coop_caller_orders.h"
@@ -131,7 +132,11 @@ public:
     static constexpr float kFarM = 40.0f;
     static constexpr std::uint64_t kMidEveryMs = 66;
     static constexpr std::uint64_t kFarEveryMs = 400;
-    static std::uint64_t EveryMs(bool moved, std::optional<float> nearest_m);
+    // design-sync-all-0152 S3 (`timed`): while she moves and a player is within kFarM, 66 ms at most between samples:
+    // the others show her at least 60 ms behind a sample's trip, so a wider step held her at the newest one, then she
+    // jumped. 62: four frames at 60 a second, also when one of them came a little early. Farther: eased (NaviSamples).
+    static constexpr std::uint64_t kTimedMidEveryMs = 62;
+    static std::uint64_t EveryMs(bool moved, std::optional<float> nearest_m, bool timed = false);
 
     // `link_rotation` unset: identity. Our Link's place unread: nothing sent
     // (her place would be a guess). Returns the message to send now, if any.
@@ -139,12 +144,18 @@ public:
     std::optional<coop::protocol::NaviSample> Tick(const NaviSeen& navi,
                                                    const std::optional<Vec3>& link_position,
                                                    const std::optional<CoopPuppet::Quat>& link_rotation,
-                                                   std::uint64_t now_ms, std::optional<float> nearest_m = 0.0f);
+                                                   std::uint64_t now_ms, std::optional<float> nearest_m = 0.0f,
+                                                   bool timed = false);
+    // S3: the time to send the message Tick gave with. Two readings of one game frame carry one time (to a few us, either
+    // way), and the receivers drop a sample no newer than the last (NaviSamples::Receive): the second is put just after.
+    std::uint64_t Stamp(std::uint64_t server_us);
+    static constexpr std::uint64_t kSameFrameUs = 50'000;
     void Reset() { *this = NaviSender{}; }
 
 private:
     bool sent_ = false;
     std::uint64_t last_ms_ = 0;
+    std::uint64_t stamp_us_ = 0;  // the last Stamp
     coop::protocol::NaviSample last_{};
     Vec3 link_at_{};
 };
@@ -173,10 +184,25 @@ public:
     static constexpr std::size_t kKeepMax = 64;  // 30 a second for kKeepMs, and room
     using DelayMs = std::function<std::uint64_t(std::uint8_t)>;
 
+    // Sent order-free (messages.hpp order_free): one stamped no later than the newest kept came late (or twice) and is
+    // dropped (late_stamp), at most for kStaleMs. Further back is the sender's clock set back: started afresh.
     void Receive(const coop::protocol::NaviSample& m, std::uint64_t now_ms);
     void Forget(std::uint8_t number);
     // No `delay`: the newest sample (as before).
-    std::map<std::uint8_t, coop::protocol::NaviSample> Fresh(std::uint64_t now_ms, const DelayMs& delay = {}) const;
+    // `past_newest` (design-sync-all-0152 S0, counting only): gets who is shown later than their newest sample (held).
+    std::map<std::uint8_t, coop::protocol::NaviSample> Fresh(std::uint64_t now_ms, const DelayMs& delay = {},
+                                                             std::set<std::uint8_t>* past_newest = nullptr) const;
+
+    // design-sync-all-0152 S3 (LICHII_COOP_NAVI_TIMED): Fresh by the samples' own times (time_us), so the trip and its
+    // jitter move nothing: each player's offset as of `server_now_us - delay`, the moment their puppet is drawn for
+    // (CoopShowDelay). One with no time counts as made when it came. Past the newest sample she stays there; what her
+    // samples do not explain when the next one comes (far away, or one lost) is eased (blend.hpp JumpBlend), in her
+    // Link's own frame. Once a frame. `past_newest`: gets who is shown later than their newest sample.
+    using DelayUs = std::function<std::uint64_t(std::uint8_t)>;
+    static constexpr float kEaseMaxM = coop::presence::blend::kBlendMaxBossM;  // she flies 3 m in 400 ms (kFarEveryMs)
+    std::map<std::uint8_t, coop::protocol::NaviSample> Shown(std::uint64_t now_ms, std::uint64_t server_now_us,
+                                                             const DelayUs& delay,
+                                                             std::set<std::uint8_t>* past_newest = nullptr);
 
 private:
     struct Kept {
@@ -185,6 +211,7 @@ private:
     };
     mutable std::mutex mutex_;
     std::map<std::uint8_t, std::deque<Kept>> kept_;  // guarded; by arrival, oldest first
+    std::map<std::uint8_t, coop::presence::blend::JumpBlend> eases_;  // guarded; Shown's, while she is out
 };
 
 // Turns the puppets' targets into fairy targets. The present thread only.
@@ -218,7 +245,8 @@ public:
                              std::uint32_t live = ~0u,
                              const std::optional<Vec3>& local = std::nullopt,
                              const std::map<std::uint8_t, coop::protocol::NaviSample>& navis = {},
-                             const OnPlayer& on_player = {});
+                             const OnPlayer& on_player = {},
+                             const std::set<std::uint8_t>& past_newest = {});  // Fresh's, for the jump count (S0)
 
     // carry-fable (owner rc14, game-out-A 12165-12202: P2's Navi copy jumped 18-27 m at every lift and at its end):
     // while our Link holds a player's copy, the director leaves that copy to the game (in our Link's hands), and the

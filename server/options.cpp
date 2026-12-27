@@ -196,6 +196,17 @@ std::optional<CommandLine> parse_command_line(const std::vector<std::string>& ar
         return std::nullopt;
       }
       ++i;
+    } else if (arg == "--enhance") {
+      const std::string value = has_value ? args[i + 1] : std::string();
+      if (value == "on" || value == "1" || value == "yes") {
+        line.enhance = true;
+      } else if (value == "off" || value == "0" || value == "no") {
+        line.enhance = false;
+      } else {
+        error = "--enhance needs on or off";
+        return std::nullopt;
+      }
+      ++i;
     } else if (arg == "--difficulty") {
       const auto choice = parse_difficulty(has_value ? args[i + 1] : std::string());
       if (!choice) {
@@ -432,6 +443,7 @@ const char* usage() {
          "                   [--pose-upload-kbps N] [--run-for-ms N]\n"
          "                   [--password TEXT | --password-env NAME] [--pvp on|off] [--party-wait on|off]\n"
          "                   [--difficulty WHICH] [--dbno on|off] [--approve-joins] [--open-joins]\n"
+         "                   [--enhance on|off]\n"
          "                   [--no-ask-new-players] [--same-network-open]\n"
          "                   [--boss-one-owner on|off] [--boss-parts-follow-root on|off]\n"
          "  --port N         UDP port to listen on (default 27510, 0 for any)\n"
@@ -495,6 +507,9 @@ const char* usage() {
          "                   code: the game connects to 127.0.0.1:N (27512)\n"
          "  --pvp on|off     players can hurt each other (default: on); the\n"
          "                   host can change it in the game with /pvp\n"
+         "  --enhance on|off  the fights' multiplayer changes, with two or more\n"
+         "                   players in a fight (default: on); the host can\n"
+         "                   change it in the game with /enhance\n"
          "  --party-wait on|off  wait for the party before a boss door, a locked\n"
          "                   room or a big chest (default: on); the host can\n"
          "                   change it in the game with /wait\n"
