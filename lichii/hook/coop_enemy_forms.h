@@ -75,6 +75,11 @@ constexpr bool SwitchOn(const char* env_value, bool tab_on, bool built = kBuilt)
 constexpr bool FormRuns(bool switch_on, bool possession, bool built = kBuilt, bool session_over = false) {
     return built && !session_over && (switch_on || possession);
 }
+// Leaving a session (docs/enemy-forms.md "Leaving a form"): the player's own form stays on. A possession ends, and so
+// does a form whose kind the player's own save has not unlocked (it was open by the host's "All open").
+constexpr bool EndsWithSession(bool possession, bool unlocked) {
+    return possession || !unlocked;
+}
 // The Mods tab's value as the module last read it (start, a change, the host's value coming or going): any thread.
 // False until the module sets it (the emulator's own runs, a test: off unless the variable says "1").
 void SetTabSwitch(bool on) noexcept;
