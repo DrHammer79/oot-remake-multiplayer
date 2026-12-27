@@ -583,6 +583,11 @@ const char* Menu::KindHelp(GameKind kind) const {
 void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
     const bool live = session_.rules;
     const char* const kYourNextHost = "Yours, for the next game you host.";
+    // (what this game has now is said once the host's rules are here; before that no space is left at the end: a help
+    // with one finds no Chinese line)
+    auto next_host_now = [&](const std::string& now) {
+        return now.empty() ? std::string(kYourNextHost) : std::string(kYourNextHost) + " " + now;
+    };
     const GameKind kind = NextKind();
     out.push_back({Choice("Game", kind == kKindSteam ? "Steam friends only" : kind == kKindPublic ? "Public game" : "Private game"),
                    Act::kGameKind,
@@ -605,7 +610,7 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
     // On/Off text): a help longer than the caption's 160 characters is cut.
     const bool race_rules = options_.race || (live && session_.race);
     auto ruled_help = [&](bool differs, const char* race_note, const std::string& now, const char* usual) {
-        if (guest) return std::string(kYourNextHost) + " " + now;
+        if (guest) return next_host_now(now);
         if (race_rules) return std::string(race_note) + (live ? " " + now : std::string());
         if (live && differs) return "Applies at your next Host: stop hosting, then start again. " + now;
         return std::string(usual);
@@ -633,7 +638,7 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                    trial_blocks_race ? std::string("Not during a Trial of Courage run.")
                    : hv_blocks_race ? std::string("Heroes vs Villains is on: turn it off first. The two cannot both be "
                                                 "on.")
-                   : guest ? std::string(kYourNextHost) + " " + race_now
+                   : guest ? next_host_now(race_now)
                    : live && options_.race != session_.race
                        ? "Applies at your next Host: stop hosting, then start again. " + race_now
                        : std::string(options_.race
@@ -698,7 +703,7 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
     const std::string pause_world_now =
         !live ? std::string() : std::string(session_.pause_world ? "This game: On." : "This game: Off.");
     out.push_back({Toggle("World never pauses", options_.pause_world), Act::kPauseWorld,
-                   guest ? std::string(kYourNextHost) + " " + pause_world_now
+                   guest ? next_host_now(pause_world_now)
                    : live && options_.pause_world != session_.pause_world
                        ? "Applies at your next Host: stop hosting, then start again. " + pause_world_now
                        : std::string(options_.pause_world
