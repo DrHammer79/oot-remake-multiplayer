@@ -1831,3 +1831,32 @@ TEST_CASE("drops: a drop back here while the line was down is not remembered as 
     CHECK(a.removes.empty());
     CHECK(Of<proto::DropSpawn>(a.send).size() == 1);
 }
+
+TEST_CASE("drops: a drop unloaded while the line was down is not made twice when it is told again (#40)") {
+    Game a(1);
+    const auto again = RolledThenToldAgain(a, 60.0f, kGreen);
+    a.sync.Reset(true);  // it still lies here
+    a.Gone(0x1000);      // our Link walked away before we joined again
+    a.Tick();
+    a.sync.Receive(again);
+    a.Tick();
+    CHECK(a.creates.empty());
+    a.seen = {Lying(0x1000, 60.0f)};
+    a.Tick();
+    CHECK(a.sync.IdOf(0x1000) == again.id);
+    CHECK(a.creates.empty());
+    CHECK(a.removes.empty());
+    CHECK(Of<proto::DropSpawn>(a.send).empty());
+}
+
+TEST_CASE("drops: a load forgets the drops that lay here when the line went down (#40)") {
+    Game a(1);
+    const auto again = RolledThenToldAgain(a, 60.0f, kGreen);
+    a.sync.Reset(true);
+    a.sync.ForgetUnloaded();
+    a.Gone(0x1000);
+    a.Tick();
+    a.sync.Receive(again);
+    a.Tick();
+    CHECK(a.creates.size() == 1);  // its actor is gone for good: made at any distance
+}
