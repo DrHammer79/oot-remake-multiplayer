@@ -716,8 +716,8 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
     const Row enhance = Toggle("Multiplayer fights", live ? session_.enhance : options_.enhance);
     out.push_back({guest ? Info(enhance) : enhance, Act::kEnhance,
                    guest ? std::string(session_.no_host ? kServerSetsThis : kHostSetsThis)
-                         : std::string("On: a boss or enemy that has changes made for a group uses them. Off: it "
-                                       "fights without them. Counts from the next fight."),
+                         : std::string("On: bosses and enemies use their changes for a group. Off: they do not. "
+                                       "Counts from the next fight."),
                    false, guest});
     const Row party_wait = Toggle("Wait for the party", live ? session_.party_wait : options_.party_wait);
     out.push_back({guest ? Info(party_wait) : party_wait, Act::kPartyWait,
@@ -962,8 +962,8 @@ void Menu::TrialLines(std::vector<Line>& out) const {
         week.own_value = true;
         out.push_back({week, Act::kTrialWeek,
                        t.week_problem.empty()
-                           ? "Starts it: the same waves for everybody until Monday, in " +
-                                 TrialArenaWords(t.week_arena) + ", shrines on. The best wave shown is for your party size."
+                           ? "The same waves for everybody until Monday, in " + TrialArenaWords(t.week_arena) +
+                                 ", shrines on. Best wave: for your party size."
                            : t.week_problem});
         return;
     }

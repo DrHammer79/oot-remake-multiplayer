@@ -217,8 +217,8 @@ std::string_view refuse_reason_text(proto::RefuseReason reason) {
       return "the host did not let you in (they said no, did not answer in time, or left; the official game may let in "
              "only players who played there before, for a while): ask them, or try again later";
     case proto::RefuseReason::wrong_world:
-      return "the host plays another randomizer seed than this game (or none, or this game plays one the host "
-             "does not): only games on the host's seed join";
+      // (one page of the menu's help box; "or none": also when only one of the two has a seed, WorldMismatch::extra)
+      return "the host plays another randomizer seed than this game (or none): only games on the host's seed join";
     case proto::RefuseReason::mods_differ:
       return "your mods differ from the host's, and a public game needs the same ones: the chat names them. Your game "
              "switches what it can at the title (the Mods tab shows the rest); then join again";
@@ -288,10 +288,6 @@ std::string refuse_text(const Event& event, bool on_linux) {
   if (!event.from_menu) return std::string(refuse_reason_text(event.refuse_reason));
   switch (event.refuse_reason) {
     case proto::RefuseReason::not_let_in: return "the host did not let you in: ask them, or try again later";
-    case proto::RefuseReason::wrong_world:
-      // (also when only one of the two has a seed: WorldMismatch::missing, extra)
-      return "the host plays another randomizer seed than this game (or one has none): only games on the host's seed "
-             "join";
     case proto::RefuseReason::no_player_key:
       return "public games need this game's player key: it sent none, start the game again so it makes one, then "
              "join again";
