@@ -141,6 +141,9 @@ Nothing of the game is in the kit. The built game and the puppet pack are made f
 
 **Another antivirus flags it** (Kaspersky, Malwarebytes and others, or a few of the scanners on VirusTotal): programs and scripts without a signature can be flagged by guesswork or machine learning, whatever the warning's name says. Do not take that on trust: check the file as in step 3 first. A match means it is the file we published, unchanged; only then restore or allow it in that antivirus.
 
+<a id="check-our-programs"></a>
+**The warning names one program of the kit** (`Squadala.exe`, `coop_server.exe`, `hookshot_coop.dll` or `squadala-steam-link.exe`): from 0.15.2 the release also has `Squadala-<version>-windows-programs.sha256`. Open it in Notepad: it has the SHA-256 of each of these files. Compare it with `Get-FileHash "<the file>"` in PowerShell. Right-click the file, **Properties > Details**, shows what it is, its licence and where its source is; for the last three also the commit it was built from. `Squadala.exe` can also be built again on any Windows 10 or 11 PC from the release's source: `powershell -NoProfile -ExecutionPolicy Bypass -File tools\release\launcher\build-launcher.ps1 -Out C:\Temp\Squadala.exe -Release v<version>` gives the same bytes when that PC has the same `csc.exe` of the .NET Framework as ours. The other three need a full build with Visual Studio, which does not give the same bytes twice (it writes the time into them).
+
 **Allow on device** lets that detection name through on the whole PC, not just this file: to undo it, remove it under **Virus & threat protection > Allowed threats**. Do not turn real-time protection off for this.
 
 The start window says what is wrong and what to do. What it checks:

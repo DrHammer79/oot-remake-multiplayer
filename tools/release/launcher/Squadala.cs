@@ -63,12 +63,16 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
 using System.Text;
 using System.Windows.Forms;
 
+// What the file's Properties > Details show (the version comes from build-launcher.ps1).
 [assembly: AssemblyTitle("Squadala")]
 [assembly: AssemblyProduct("Squadala")]
-[assembly: AssemblyDescription("Squadala launcher: starts the kit's Start Squadala.bat")]
+[assembly: AssemblyCompany("dauro")]
+[assembly: AssemblyCopyright("Copyright (C) 2026 dauro and the Squadala co-op authors. Free software: GPL-3.0")]
+[assembly: AssemblyDescription("Squadala's launcher window: its buttons run the kit's own start files. Source: https://github.com/daurosk/oot-remake-multiplayer (tools/release/launcher)")]
 
 namespace Squadala
 {
@@ -189,11 +193,6 @@ namespace Squadala
             return String.IsNullOrEmpty(d) ? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) : d;
         }
 
-        private static object Com(object o, string name, BindingFlags how, params object[] args)
-        {
-            return o.GetType().InvokeMember(name, how, null, o, args);
-        }
-
         // "Desktop shortcut": "Squadala.lnk" on the desktop -> this exe --play, its icon. One there already for another
         // kit stays; this kit's is then "Squadala (<kit folder>).lnk". Returns the .lnk's path; throws when it cannot.
         public static string DesktopShortcut(string top)
@@ -201,32 +200,66 @@ namespace Squadala
             string exe = Path.GetFullPath(Application.ExecutablePath);
             string desk = Desktop();
             Directory.CreateDirectory(desk);
-            object shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true));
+            string path = Path.Combine(desk, "Squadala.lnk");
+            if (File.Exists(path) && !String.Equals(ShortcutTarget(path), exe, StringComparison.OrdinalIgnoreCase))
+                path = Path.Combine(desk, "Squadala (" + Path.GetFileName(top) + ").lnk");
+            object link = new ShellLink();
             try
             {
-                string path = Path.Combine(desk, "Squadala.lnk");
-                if (File.Exists(path))
-                {
-                    object had = Com(shell, "CreateShortcut", BindingFlags.InvokeMethod, path);
-                    string target = Convert.ToString(Com(had, "TargetPath", BindingFlags.GetProperty));
-                    Marshal.FinalReleaseComObject(had);
-                    if (!String.Equals(target, exe, StringComparison.OrdinalIgnoreCase))
-                        path = Path.Combine(desk, "Squadala (" + Path.GetFileName(top) + ").lnk");
-                }
-                object lnk = Com(shell, "CreateShortcut", BindingFlags.InvokeMethod, path);
-                try
-                {
-                    Com(lnk, "TargetPath", BindingFlags.SetProperty, exe);
-                    Com(lnk, "Arguments", BindingFlags.SetProperty, "--play");
-                    Com(lnk, "WorkingDirectory", BindingFlags.SetProperty, top);
-                    Com(lnk, "IconLocation", BindingFlags.SetProperty, exe + ",0");
-                    Com(lnk, "Description", BindingFlags.SetProperty, "Start Squadala");
-                    Com(lnk, "Save", BindingFlags.InvokeMethod);
-                }
-                finally { Marshal.FinalReleaseComObject(lnk); }
-                return path;
+                IPersistFile file = (IPersistFile)link;
+                if (File.Exists(path)) { try { file.Load(path, 2); } catch (Exception) { } }    // (2: STGM_READWRITE; its hotkey stays)
+                IShellLinkW l = (IShellLinkW)link;
+                l.SetPath(exe);
+                l.SetArguments("--play");
+                l.SetWorkingDirectory(top);
+                l.SetIconLocation(exe, 0);
+                l.SetDescription("Start Squadala");
+                file.Save(path, true);
             }
-            finally { Marshal.FinalReleaseComObject(shell); }
+            finally { Marshal.FinalReleaseComObject(link); }
+            return path;
+        }
+
+        // The program a .lnk starts; "" when it cannot be read.
+        private static string ShortcutTarget(string path)
+        {
+            object link = new ShellLink();
+            try
+            {
+                ((IPersistFile)link).Load(path, 0);     // (0: STGM_READ)
+                StringBuilder target = new StringBuilder(1024);
+                ((IShellLinkW)link).GetPath(target, target.Capacity, IntPtr.Zero, 0);
+                return target.ToString();
+            }
+            catch (Exception) { return ""; }
+            finally { Marshal.FinalReleaseComObject(link); }
+        }
+
+        // Windows' own shortcut object (shobjidl_core.h: CLSID_ShellLink, IShellLinkW; every method in the header's order).
+        [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+        private class ShellLink { }
+
+        [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IShellLinkW
+        {
+            void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder file, int count, IntPtr findData, uint flags);
+            void GetIDList(out IntPtr idList);
+            void SetIDList(IntPtr idList);
+            void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder name, int count);
+            void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string name);
+            void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder dir, int count);
+            void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string dir);
+            void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder args, int count);
+            void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string args);
+            void GetHotkey(out short hotkey);
+            void SetHotkey(short hotkey);
+            void GetShowCmd(out int show);
+            void SetShowCmd(int show);
+            void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder icon, int count, out int index);
+            void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string icon, int index);
+            void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path, uint reserved);
+            void Resolve(IntPtr window, uint flags);
+            void SetPath([MarshalAs(UnmanagedType.LPWStr)] string file);
         }
 
         // A folder as the window shows it: the player's own folder without its name (it is often theirs; pictures get shared).

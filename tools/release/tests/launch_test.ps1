@@ -2315,6 +2315,14 @@ try {
     $lexe = Join-Path $lt 'Squadala.exe'
     & $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $release 'launcher\build-launcher.ps1') -Out $lexe -Release 'v0.15.0' | Out-Null
     Check ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $lexe) -and ([Diagnostics.FileVersionInfo]::GetVersionInfo($lexe).FileVersion -eq '0.15.0.0')) 'launcher: build-launcher.ps1 builds Squadala.exe (version from the tag)'
+    # fix-launcher-av-0152: anyone can build the published exe again (the same bytes, in another folder), and it says what it is.
+    $lagain = Join-Path $sk 'launcher-again\Squadala.exe'
+    # (two builds in one PowerShell: the second one must work as well)
+    & $ps -NoProfile -ExecutionPolicy Bypass -Command "& '$release\launcher\build-launcher.ps1' -Out '$lagain' -Release 'v0.15.0-test'; & '$release\launcher\build-launcher.ps1' -Out '$lagain' -Release 'v0.15.0'" | Out-Null
+    Check ($LASTEXITCODE -eq 0 -and (Get-FileHash -LiteralPath $lagain).Hash -eq (Get-FileHash -LiteralPath $lexe).Hash) 'launcher: built twice, Squadala.exe has the same bytes'
+    $lvi = [Diagnostics.FileVersionInfo]::GetVersionInfo($lexe)
+    Check ($lvi.CompanyName -eq 'dauro' -and $lvi.ProductName -eq 'Squadala' -and $lvi.LegalCopyright -match 'GPL-3\.0' -and $lvi.Comments -match 'github\.com/daurosk/oot-remake-multiplayer') "launcher: the exe's details name its maker, licence and source [$($lvi.CompanyName) | $($lvi.LegalCopyright) | $($lvi.Comments)]"
+    Remove-Item -LiteralPath (Split-Path -Parent $lagain) -Recurse -Force -ErrorAction SilentlyContinue
     function Invoke-Launcher([string]$Exe, [string]$Arguments) {
         $si = New-Object System.Diagnostics.ProcessStartInfo $Exe, $Arguments
         $si.UseShellExecute = $false; $si.RedirectStandardOutput = $true; $si.CreateNoWindow = $true
@@ -2641,7 +2649,7 @@ try {
         $lr = Invoke-Launcher $lexe '--desktop-shortcut'
         $ll = $lsh.CreateShortcut("$ldesk\Squadala.lnk")
         Check ($lr[0] -eq 0 -and $lr[1] -ieq "$ldesk\Squadala.lnk" -and $ll.TargetPath -ieq $lexe -and $ll.Arguments -eq '--play' -and $ll.IconLocation -ieq "$lexe,0" -and
-            $ll.WorkingDirectory -ieq $lt) "launcher P2: Desktop shortcut makes Squadala.lnk -> Squadala.exe --play, its icon [$($lr[1]) | $($ll.TargetPath) $($ll.Arguments) $($ll.IconLocation)]"
+            $ll.WorkingDirectory -ieq $lt -and $ll.Description -eq 'Start Squadala') "launcher P2: Desktop shortcut makes Squadala.lnk -> Squadala.exe --play, its icon [$($lr[1]) | $($ll.TargetPath) $($ll.Arguments) $($ll.IconLocation)]"
         $pcSha = [System.Security.Cryptography.SHA256]::Create()
         $pcId = (($pcSha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes([Environment]::MachineName.ToUpperInvariant()))[0..7] | ForEach-Object { $_.ToString('x2') }) -join ''); $pcSha.Dispose()
         Check ((Read-File $lok) -match "(?m)^pc: $pcId\r?$" -and (Read-File $lok) -notmatch [regex]::Escape([Environment]::MachineName)) "launcher P2: a start writes launcher-ok.txt with this PC's id, never its name [$(Read-File $lok)]"
@@ -2652,6 +2660,9 @@ try {
         $lr = Invoke-Launcher $lexe '--desktop-shortcut'
         Check ($lr[0] -eq 0 -and $lr[1] -ieq "$ldesk\Squadala ($(Split-Path -Leaf $lt)).lnk" -and $lsh.CreateShortcut("$ldesk\Squadala.lnk").TargetPath -ieq "$sk\elsewhere\Squadala.exe" -and
             $lsh.CreateShortcut($lr[1]).TargetPath -ieq $lexe) "launcher P2: another kit's Squadala.lnk stays; this kit's is ""Squadala (<kit folder>)"" [$($lr[1])]"
+        [System.IO.File]::WriteAllText("$ldesk\Squadala.lnk", 'not a shortcut')
+        $lr = Invoke-Launcher $lexe '--desktop-shortcut'
+        Check ($lr[0] -eq 0 -and $lr[1] -ieq "$ldesk\Squadala ($(Split-Path -Leaf $lt)).lnk" -and [System.IO.File]::ReadAllText("$ldesk\Squadala.lnk") -eq 'not a shortcut') "launcher P2: a Squadala.lnk Windows cannot read stays as it is [$($lr[1])]"
     } finally {
         Remove-Item env:OOT_COOP_DESKTOP -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $ldesk, $lok -Recurse -Force -ErrorAction SilentlyContinue

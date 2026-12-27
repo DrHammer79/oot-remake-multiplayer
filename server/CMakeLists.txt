@@ -35,6 +35,10 @@ target_link_libraries(coop_server_lib PUBLIC coop_protocol coop_net enet Threads
 
 add_executable(coop_server main.cpp)
 target_link_libraries(coop_server PRIVATE coop_server_lib coop_version coop_warnings)   # coop_version: --version
+if(COMMAND coop_program_info)
+  coop_program_info(coop_server coop_server.exe "Squadala co-op server"
+    "Copyright (C) 2026 dauro and the Squadala co-op authors. Free software: GPL-3.0")
+endif()
 # local_net.cpp: the network cards' addresses and routers (GetAdaptersAddresses).
 if(WIN32)
   target_link_libraries(coop_server_lib PUBLIC iphlpapi)
