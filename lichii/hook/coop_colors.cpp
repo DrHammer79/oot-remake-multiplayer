@@ -246,6 +246,9 @@ std::optional<Stun> ReadLook(CoopPuppet::Guest& guest, std::uint64_t actor, cons
 std::optional<Hurt> ReadLook(CoopPuppet::Guest& guest, std::uint64_t actor, const Hurt&) {
     return ReadHurt(guest, actor);
 }
+// The game's one-time red (ExecuteSetOneTimeEnemyDamageColor): the damage look with no flash colour.
+bool OneTimeRed(const Stun&) { return false; }
+bool OneTimeRed(const Hurt& look) { return look.colour == Rgba{}; }
 }  // namespace
 
 template <class T>
@@ -266,7 +269,8 @@ bool ModelLooks<T>::WatchOwn(CoopPuppet::Guest& guest, const Want& want, std::ui
         own = Own{*now, now_us, false, false};
     }
     bool wrote = false;
-    if (now_us >= own.since && now_us - own.since >= (own.again ? kOwnAgainUs : kOwnStuckUs)) {
+    const std::uint64_t stays = own.again ? kOwnAgainUs : OneTimeRed(own.look) ? kOneTimeCutUs : kOwnStuckUs;
+    if (now_us >= own.since && now_us - own.since >= stays) {
         wrote = ApplyLook(guest, want.actor, T{}) == Applied::written;
         char actor[24];
         std::snprintf(actor, sizeof actor, "%#llx", static_cast<unsigned long long>(want.actor));
