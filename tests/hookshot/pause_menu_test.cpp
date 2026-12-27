@@ -8237,6 +8237,9 @@ TEST_CASE("pause tab: a kick, a ban or a refusal while the menu was shut is on t
             CHECK(v.rows[0].kind == RowKind::kNote);
             CHECK(v.rows[0].name == why[0]);
             CHECK(v.help.find(CoopI18n::Tr(why[1])) != std::string::npos);
+            if (why[0].starts_with("Turned away: ")) {   // (the row has no stop: the help's first sentence gets one)
+                CHECK(v.help.find(CoopI18n::Tr(why[0]) + (code == nullptr ? "." : "。") + " ") != std::string::npos);
+            }
             CHECK(Selected(m) == "Paste code and join");
             RowFit::NothingCut(v, why[0]);
             m.Press(Input::kDown);   // (read: gone, one row down from where the cursor was)

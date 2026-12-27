@@ -486,7 +486,7 @@ bool taken_out_words(std::string_view text);
 
 // The chat's and the banner's line for a `refused` event: refuse_line, but a kick or ban as a sentence of its own ("The
 // host took you out of the game: you can join again"), by the server's words when somebody else than the host did it
-// ("You were kicked by a vote").
+// ("You were kicked by a vote"). Every line that is not a "refused: ..." one begins with a capital.
 std::string refuse_notice(const Event& event, bool on_linux = kOnLinux);
 
 // What the player does next after a `refused` event, one sentence for the menus' row under the reason; "" for none of
