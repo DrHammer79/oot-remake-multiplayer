@@ -952,3 +952,64 @@ time), `the session is over` or `the host loaded a save`. A repeat of an ask tha
 (its owner's last ask was used already)`; it is no wait of its own and gets no end line, unless the copy still asks
 10 s after that ask: a wait starts then. An owner who dies or leaves needs no reason of its own: the server gives the
 boss to another player's game (ours, or a new owner whose ask counts).
+
+## Fire rings (2026-12-22)
+
+A multiplayer change of the fights (`ENHANCE_FIGHT`): only with the option on and two or more players in the fight; solo
+and off are the game's own. A burning circle at a player's feet: 1.5 s warning that hurts nobody, 4.5 s of fire, then out.
+A player who touches the fire hurts the whole group, once a ring: King Dodongo 1 heart, Volvagia 2, Twinrova 3, Ganon 4.
+No other fight has one. Code: `lichii/hook/coop_boss_rings.{h,cpp}` (rules), `coop_boss_rings_game.{h,cpp}` (hook side).
+
+- **What is shown:** the game's own burning floor of Twinrova (`Twinrova_Bullet_FireField`: effects `FireField_Omen`,
+  `FireField_Start`, `FireField_End`, with the last two's sounds) on the pack's stand-in `CoopFx_FireRing`, which has its
+  effect and sound users only. A pack without the stand-in: that game starts no ring and does not judge its own touch.
+  The game's emit (main+0x440630) says nothing when it makes no effect (its user asleep, a file not loaded, no free event),
+  so the director looks whether the effect runs on the stand-in's user, asks again every 0.1 s while it does not, and logs
+  it (`CoopFx_FireRing: copy N: '<key>' found, emit n made its effect | made NO effect`, then at 0.5 s and 2 s, with where
+  the actor and the user's root matrix are). While a ring's effect does not run in a game, that game judges no touch of its
+  own and its Link is not hurt.
+  One emit alone runs and shows nothing (two runs, 2026-12-24). The game makes such a field of 19 emits, one in the middle, 6
+  round it at 2 m and 12 at 4 m, and after each writes size 1 (+0xd4), a matrix with the piece's own place (+0xe0) and the
+  flags for both (`+0x1ac |= 0x28`) on the event the emit's handle names. `Director::PlaceRingPiece` does the same, and the log
+  says `19 of 19 pieces placed`; a ring with no piece placed does not count as running. Not taken over: the node's ray to the
+  ground under each piece (ours all lie at the ring's height) and its random wait before each. In the game only this field
+  (main+0x2879fd0, +0x287a250), the foot effects (+0x5c3e50), the weather and area effects (+0x2658f80, +0x265c470) and one
+  function not named (+0x7f09c0) write those three on what they emit. Of these we emit one more: `FootEffect`, which
+  `LINK_EFFECT` plays on a player's copy with one bare emit; whether its dust is seen there has not been looked at.
+- **Ice rings (Twinrova only, 2026-12-23):** the same ring from the game's own frozen floor (`Twinrova_Bullet_IceField`:
+  `IceField_Omen`, `IceField_Start`, `IceField_End`) on the stand-in `CoopFx_IceRing`; same times, calm rule and hearts,
+  and it does not freeze. Koume sends fire and Kotake ice, each only while she lives: the game that owns a sister places
+  her rings, and a beaten sister's ring goes out with her. With both alive, and with the joined Twinrova, the kinds
+  take turns, fire first; each game remembers the last one it saw in `BOSS_RING`. A game that came in
+  later may not know it, so a turn that has not come after 5 s of calm (added up) is passed over and the other sister's
+  ring comes. The other bosses send fire only.
+- **When:** the game that owns the body which sends the ring's kind places it; the one that owns the first living body
+  leads: it calls a ring off and says whether a touch counts. Every living body must have been in a known quiet animation
+  (`MoodOf`: waiting, walking, flying about) for 0.5 s, not attacking, in no event. An animation not listed is not
+  quiet. First ring 12 s into the fight, then 15 s between two (5 s after one that was called off), one at a time.
+- **He attacks (changed 2026-12-25):** a ring that is up stays for its whole time and a touch costs the same as in a quiet
+  moment. Before, it was free while he attacked and for 1 s after, so most rings cost nothing.
+- **An opening starts:** a touch costs nobody anything until 1 s after it, so nobody pays for running in to hit him.
+  `MoodOf` tells an opening by the animation's name, also while the boss still reads as attacking (that stays on after a
+  hit he took): every boss down, stunned, hurt or in a chance time; King Dodongo breathing in (`Inhale*`, the moment for
+  the bomb); Volvagia's head out of a hole (`Wait`); a sister tired, confused or cowering. With two sisters, either one's
+  opening is enough. The sisters' beam is an attack, though it is sent back at them. An animation not listed, a boss not
+  read for 0.5 s and a cutscene are free too.
+- **Called off** in every game (`BOSS_RING` cancelled) only by a cutscene, the option off, or the boss or sister that
+  sends it gone; the end of the fight and a wipe forget it. The other games show the fire 0.2 s after the one that leads,
+  so a call-off at the end of the warning lets no fire start there.
+- **In the log** while a ring is up: `coop: ring N: touch costs|touch free: <boss> '<animation>' calm|busy|opening|not
+  listed`, at each change. A touch costs from 1 s after the last `touch free`.
+- **Heroes vs Villains:** a villain has no part: no ring is put at one, a villain is not hurt by one and cannot set one off.
+- **Ganon's combos (when they come; not on this branch or its base):** never together with a ring (`coop_boss_one_at_a_time.h`): no ring starts from a combo's first move until its
+  opening is over, and no combo starts while a ring is up. A touch in a combo would be free: its opening is his `Wait`.
+- **Where:** at a player who is up, in the boss room and at one height for 0.3 s. One round place of 4 m with 1.8 s to
+  walk out: any way out will do.
+- **The touch:** each game judges its own Link (4 m, 1 m up or down, from 0.3 s into the fire, no opening) and asks
+  (`BOSS_RING` ask); the game that owns the first living body has the last word by its own view of the boss (touched). Every
+  game then hurts its own Link through the game's own hit. Down, gone or in a cutscene: not hurt, not waited for.
+- **Hand-over, joiner, wipe:** the ring runs by itself in every game, so a new owner changes nothing; one who comes in
+  later has no part in it; leaving the fight forgets it.
+- **Try Again:** a wipe ends the option's fight in that game (`Attempt`): with our Link's visit to the boss room, and for
+  Ganon, who has none, with a new body of his. The next try asks the server again, so alone it is the game's own fight.
+- **Not seen in a game yet:** the drawn size of the fire and of the ice against the 4 m, and that the animation names read are the listed ones.
