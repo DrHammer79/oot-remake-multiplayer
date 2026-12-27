@@ -191,6 +191,8 @@
 #include "coop_local_probe.h"
 #include "coop_player_input.h"
 #include "coop_aim_stick.h"
+#include "coop_dpad_game.h"
+#include "coop_dpad_hud.h"
 #include "coop_png.h"
 #include "coop_window_brand.h"
 #include "coop_local_pace.h"
@@ -3094,6 +3096,16 @@ void NativeStep(void* ctx) {
                   now);
         for (const auto& l : swap.TakeLines()) LOG_INFO(Core, "coop: {}", l);
     }
+    {   // the HUD's D-pad shows the player's own choices (coop_dpad_hud.h)
+        static CoopDpadHud::Hud hud;
+        const auto dpad = CoopDpad::SeeNow();
+        // (nothing seen, a load: told as no HUD, so its panes are found again before the next call to one)
+        hud.Step(game, dpad ? CoopMapPage::StatusLayout() : 0,
+                 dpad ? CoopDpadHud::ShowsFor(dpad->choices, dpad->seen.age, dpad->with_l, dpad->seen.owned)
+                      : CoopDpadHud::Shows{},
+                 !dpad || dpad->seen.cross);
+        for (const auto& l : hud.TakeLines()) LOG_INFO(Core, "coop: {}", l);
+    }
     // design-trial-pictures-0145: the pack's made pick pictures, read once per start (coop_puppet.json "pick_icons",
     // tools/puppet_pack/pick_icons.py), as the talk marks' list is (TalkSuffix).
     static const bool pick_pack_read = [] {
@@ -4189,6 +4201,7 @@ bool Start(const HosCoopApi* api) {
     g_map_names.store(!EnvOff("LICHII_COOP_MAP_NAMES"));
     CoopHook::SetNameTags(!EnvOff("LICHII_COOP_NAME_TAGS"));   // (player-markers-toggle-0144: the same)
     CoopAimStick::Seats::SetAll(CoopAimStick::FromKey(Env("LICHII_COOP_AIM_STICK")));   // (design-n64-aim-stick-0152)
+    CoopDpad::SetChoices(CoopDpadSlots::Read(Env("LICHII_COOP_DPAD")));   // (the D-pad page)
     SetEnemyHearts(EnvOn("LICHII_COOP_ENEMY_HEARTS"));   // (design-enemy-health-display P3: off unless the line says 1)
     SetPartyBar(EnvOn("LICHII_COOP_PARTY_BAR"));   // (Party health: hearts unless the line says 1)
     CoopFiles::CheckName();  // never the PC's user or PC name as the co-op name (coop_name_privacy.h), before coop.ini is read
@@ -8900,8 +8913,9 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
                 // The "Look there" ping (coop_ping_game.h): ZL and the other stick's press.
                 pad.buttons = CoopPing::OnPad(pad.buttons, CoopPauseTab::GameMenuUp() || card_open);
                 pad.buttons = CoopEnemyFormsGame::OnPad(pad.buttons, s, SteadyMs());
-                return CoopLiftPlayerGame::DoorPad(pad.buttons, CoopPauseTab::kPadA,  // carry-doors-2
-                                                   CoopPauseTab::GameMenuUp() || card_open);
+                pad.buttons = CoopLiftPlayerGame::DoorPad(pad.buttons, CoopPauseTab::kPadA,  // carry-doors-2
+                                                          CoopPauseTab::GameMenuUp() || card_open);
+                return CoopDpad::OnPad(pad.buttons, SteadyMs());   // (the D-pad's own slots: last, on what is Link's)
             });
         // (a test's view, LICHII_COOP_TEST_STATE: the last pad that came with buttons, and what the game got of it)
         if (came != 0) CoopHookshot::g_test_pad_came = came, CoopHookshot::g_test_pad_got = got;

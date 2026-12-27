@@ -64,6 +64,7 @@ std::string SelectedValue(const Menu& m) {
 bool IsSettingsPage(Page p) {
     switch (p) {
     case Page::kSettings: case Page::kSetYou: case Page::kSetVoice: case Page::kSetControls: case Page::kSetMap:
+    case Page::kDpad:
     case Page::kSetHosting: case Page::kSetGame: case Page::kRules: case Page::kDownButNotOut: case Page::kSharedItems:
     case Page::kDifficulty: case Page::kCustomDifficulty: case Page::kGameModes: case Page::kHvSetup: case Page::kHvRules:
         return true;
@@ -1289,7 +1290,7 @@ TEST_CASE("pause tab: Settings: name, Link's look, players and voice chat (off b
     CHECK(Names(m) == std::vector<std::string>{"Show players on map", "Names on map", "Name tags", "Party health", "Enemy hearts"});
     CHECK_FALSE(m.view().rows[4].on);   // (Enemy hearts: off unless turned on, design-enemy-health-display)
     m.Open(Page::kSetControls);
-    CHECK(Names(m) == std::vector<std::string>{"Commands", "Aim with the left stick"});   // (no patch 0015: no input rows)
+    CHECK(Names(m) == std::vector<std::string>{"Commands", "D-pad", "Aim with the left stick"});   // (no patch 0015: no input rows)
     m.Open(Page::kSetYou);
     CHECK(Names(m) == std::vector<std::string>{"Your name", "Link's look", "Chat key"});
     v = m.view();
@@ -1469,6 +1470,44 @@ TEST_CASE("pause tab: Settings > Controls > Aim with the left stick (design-n64-
     for (const auto& r : m.view().rows) CHECK(r.name != "Aim with the left stick");
 }
 
+TEST_CASE("pause tab: Settings > Controls > D-pad: each direction's choice, saved, and the last Navi stays") {
+    namespace ds = CoopDpadSlots;
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetDpadSeen(ds::kAdult, 1ull << *ds::ItemIndex("Bow"));
+    m.Open(Page::kSetControls);
+    SelectRow(m, "D-pad");
+    CHECK(SelectedValue(m) == "Standard");
+    m.Press(Input::kDecide);
+    CHECK(Names(m) == std::vector<std::string>{"Age", "Buttons", "Up", "Down", "Left", "Right"});
+    CHECK(SelectedValue(m) == "Adult");   // (Link's age now)
+    SelectRow(m, "Up");
+    CHECK(SelectedValue(m) == "Mask or Lens");
+    m.Press(Input::kLeft);   // (round: the last choice is the one item owned)
+    CHECK(SelectedValue(m) == "Fairy Bow");
+    CHECK(m.TakeRequest()->kind == Request::Kind::kSave);
+    CHECK(m.options().dpad.at[ds::kAdult][ds::kPlain][ds::kUp] == ds::Item("Bow"));
+    // the one Navi stays, with the reason said
+    SelectRow(m, "Right");
+    m.Press(Input::kRight);
+    CHECK(SelectedValue(m) == "Navi");
+    CHECK_FALSE(m.TakeRequest().has_value());
+    CHECK(m.view().help.find("Navi must keep one direction") != std::string::npos);
+    // with L held: four more, empty until set
+    SelectRow(m, "Buttons");
+    m.Press(Input::kRight);
+    CHECK(SelectedValue(m) == "L + D-pad");
+    SelectRow(m, "Right");
+    CHECK(SelectedValue(m) == "Nothing");
+    m.Press(Input::kRight);
+    CHECK(m.options().dpad.at[ds::kAdult][ds::kWithL][ds::kRight] == ds::Item("Bow"));
+    CHECK(m.options().dpad.at[ds::kChild] == ds::Choices{}.at[ds::kChild]);
+    m.Press(Input::kBack);
+    CHECK(m.page() == Page::kSetControls);
+    SelectRow(m, "D-pad");
+    CHECK(SelectedValue(m) == "Custom");
+}
+
 TEST_CASE("pause tab: Settings > Controls: one left stick aim row per extra local player in play (design-n64-aim-stick-0152)") {
     using CoopAimStick::Mode;
     Menu m;
@@ -1486,6 +1525,9 @@ TEST_CASE("pause tab: Settings > Controls: one left stick aim row per extra loca
     m.SetAimSeats({false, true, false, true});
     CHECK(seats() == std::vector<std::string>{"Player 2: left stick aim", "Player 4: left stick aim"});
     m.SetAimSeats({false, true, true, true});
+    CHECK(Names(m) == std::vector<std::string>{"Page", "Controller", "Keyboard and mouse", "Commands", "D-pad"});   // (two pages)
+    SelectRow(m, "Page");
+    m.Press(Input::kRight);
     CHECK(seats().size() == 3);
     CHECK(m.view().rows.size() <= 7u);
     for (const auto& r : m.view().rows) CHECK(r.name.size() <= 24u);
@@ -1682,7 +1724,7 @@ TEST_CASE("pause tab: Settings: Controller and Keyboard rows when this Hookshot 
     SelectRow(m, "Commands");
     m.SetInputRows("Controller: all", "Keyboard + mouse: window in front");
     CHECK(Selected(m) == "Commands");   // (the rows came above it: the same row stays chosen)
-    CHECK(Names(m) == std::vector<std::string>{"Controller", "Keyboard and mouse", "Commands", "Aim with the left stick"});   // (Settings > Controls)
+    CHECK(Names(m) == std::vector<std::string>{"Controller", "Keyboard and mouse", "Commands", "D-pad", "Aim with the left stick"});   // (Settings > Controls)
     SelectRow(m, "Controller");
     View v = m.view();
     CHECK(v.rows[static_cast<std::size_t>(v.selected)].value == "all");
@@ -1707,7 +1749,7 @@ TEST_CASE("pause tab: Settings: Controller and Keyboard rows when this Hookshot 
     CHECK(r->kind == Request::Kind::kKeyboard);
     // gone again (the module found no patch 0015): the selection stays on a row there is
     m.SetInputRows({}, {});
-    CHECK(Names(m) == std::vector<std::string>{"Commands", "Aim with the left stick"});
+    CHECK(Names(m) == std::vector<std::string>{"Commands", "D-pad", "Aim with the left stick"});
     CHECK_FALSE(Selected(m).empty());
 }
 
@@ -3545,7 +3587,7 @@ TEST_CASE("pause menu: every page has the word the play-test bridge's coop_menu 
     CHECK(std::string(PageWord(Page::kFind)) == "find");
     CHECK(std::string(PageWord(Page::kSetYou)) == "set-you");   // (G2b: words with '-', as kMenuPages has them)
     // Every page has a word: the enum walked up to the first value PageWord does not name (no hand list to forget).
-    CHECK(AllPages().size() == static_cast<std::size_t>(Page::kReport) + 1);
+    CHECK(AllPages().size() == static_cast<std::size_t>(Page::kDpad) + 1);
     for (const Page p : AllPages()) CHECK(std::string(PageWord(p)) != "unknown");
 }
 
@@ -4062,7 +4104,7 @@ std::vector<Page> Reachable(bool in_game) {
     std::vector<Page> out{Page::kMain, Page::kLocal, Page::kSettings, Page::kSetYou, Page::kSetVoice,
                           Page::kSetControls, Page::kSetMap, Page::kSetHosting, Page::kSetGame, Page::kCommands,
                           Page::kRules, Page::kDownButNotOut, Page::kSharedItems, Page::kDifficulty,
-                          Page::kGameModes, Page::kHvSetup, Page::kHvRules};
+                          Page::kGameModes, Page::kHvSetup, Page::kHvRules, Page::kDpad};
     if (in_game) {
         for (const Page p : {Page::kYourGame, Page::kInvite, Page::kConnection, Page::kWhoCanJoin}) out.push_back(p);
     } else {
@@ -4999,14 +5041,15 @@ TEST_CASE("pause tab: a setting changed back after a failed save is put in force
     o.enemy_hearts = !o.enemy_hearts;
     o.party_bar = !o.party_bar;
     o.come_back = !o.come_back;
+    o.dpad = CoopDpadSlots::Read("adult.l+up:Bow");
     const Live all{.voice = true, .voice_mic = true, .chat_key = true, .map = true, .name_tags = true, .aim_stick = true,
-                   .enemy_hearts = true, .party_bar = true, .come_back = true};
+                   .enemy_hearts = true, .party_bar = true, .come_back = true, .dpad = true};
     m.Edit(o);
     CHECK(m.options().LiveChanges(m.in_force()) == all);
     m.PutInForce();   // (the file could not be written: no Saved)
     CHECK(m.options().LiveChanges(m.in_force()) == Live{});
     m.Edit(files);
-    CHECK(m.options().LiveChanges(m.in_force()) == all);   // changed back: all nine count
+    CHECK(m.options().LiveChanges(m.in_force()) == all);   // changed back: all ten count
     m.Show(files);   // or the menu opened again, with what the files still say
     CHECK(m.options().LiveChanges(m.in_force()) == all);
     m.PutInForce();
