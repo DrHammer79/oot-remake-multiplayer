@@ -187,7 +187,9 @@ PROBLEM_CONTEXT = re.compile(
     # tooling-problem-filter-steam-lobby-0152 (row 2224): a refused Steam lobby join is shown to the player
     r"coop: (?:host|multiplayer tab): Steam: Steam did not let this game into that lobby \(a wrong code, the host left, or not friends\)\s*$|"
     # tooling-problem-filter-denied-liveuse-0152 (row 2233): a puppet's designed fallback to its donor's live use
-    r"coop: puppet: live use: P\d+ family .* off until the scene changes \(\d+ mismatches in \d+ s\): their donor shows it\s*$")
+    r"coop: puppet: live use: P\d+ family .* off until the scene changes \(\d+ mismatches in \d+ s\): their donor shows it\s*$|"
+    # tooling-problem-filter-meg-bsa-0152 (rows 2181, 2705): the game's own AI asks this on Meg's doubles, which have no BSA
+    r"coop: bosses: brain verb -?\d+ set on no BSA, skipped [^\n]*the asking node's actor 'Enemy_MiddleBoss_Poe_Meg_Dummy', ")
 PROBLEM_PAIR = re.compile(r"coop: puppet: P\d+: request 0x\w+ in handle slot 0x\w+ timed out before it gave an actor")
 PROBLEM_PAIR_NEEDS = "its create timed out"
 # CENSUS lines (flag census, design-flag-census-0142): the flags the game wrote that no list of ours has. Never a problem

@@ -266,6 +266,10 @@ Check (Test-ProblemLine ($dlBody + 'dead): off said (epoch 3) (no session: not s
 Check (-not (Test-ProblemLine '[hos host] coop: cutscene: our game started the story cutscene spot00_demo01, which player 2 started here earlier (held for us): theirs, not sent')) 'cutscene theirs: the designed keep is routine'
 Check (Test-ProblemLine '[hos host] coop: cutscene: our game started the story cutscene spot00_demo01, which player 2 started here earlier (held for us): could not be sent') 'cutscene theirs: near miss stays a problem'
 Check (Test-ProblemLine '[hos host] coop: cutscene: our game started the story cutscene spot00_demo01, which player 2 started here earlier: theirs, not sent') 'cutscene theirs: a line without the designed keep words stays a problem'
+# tooling-problem-filter-meg-bsa-0152
+Check (-not (Test-ProblemLine '[hos host] warning: coop: bosses: brain verb 12 set on no BSA, skipped (the game''s set writes at 0x28); caller main+0x673380, the asking node''s actor ''Enemy_MiddleBoss_Poe_Meg_Dummy'', its component table set (once a run)')) 'no BSA on a Meg double is never a report alone'
+Check ($script:ProblemContextRx.IsMatch('[hos host] warning: coop: bosses: brain verb 12 set on no BSA, skipped (the game''s set writes at 0x28); caller main+0x673380, the asking node''s actor ''Enemy_MiddleBoss_Poe_Meg_Dummy'', its component table set (once a run)')) 'no BSA on a Meg double is kept as context'
+Check (Test-ProblemLine '[hos host] warning: coop: bosses: brain verb 12 set on no BSA, skipped (the game''s set writes at 0x28); caller main+0x673380, the asking node''s actor ''Enemy_MiddleBoss_Poe_Meg'', its component table set (once a run)') 'no BSA on any other actor stays a problem'
 Check (-not (Test-ProblemLine '[hos host] coop: guard: crash handler is on')) 'a note that mentions a crash is not a problem'
 Check (-not (Test-ProblemLine '[hos host] coop: actors: unfailing wrongness')) 'the words are whole words'
 Check (Test-ProblemLine '[hos host] coop: link: lost the server') 'lost, as the module writes it, is a problem'
