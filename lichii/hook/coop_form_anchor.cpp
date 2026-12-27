@@ -168,7 +168,7 @@ std::vector<EntityOff::Set> EntityOff::Back(const std::vector<Body>& now) {
     std::vector<Set> calls;
     for (const Set& k : kept_) {
         const auto it = std::find_if(now.begin(), now.end(), [&](const Body& b) { return b.body == k.first; });
-        if (it != now.end() && it->mask == (k.second & ~bit_)) {
+        if (it != now.end() && GiveBack(*it, k.second, k.second & ~bit_)) {
             calls.push_back(k);
         }
     }
@@ -218,7 +218,7 @@ TgtOpen::Do TgtOpen::Step(const std::optional<EntityOff::Body>& tgt) {
 
 std::optional<EntityOff::Set> TgtOpen::Back(const std::optional<EntityOff::Body>& tgt) {
     std::optional<EntityOff::Set> out;
-    if (body_ != 0 && tgt && tgt->body == body_ && tgt->mask == want_) {
+    if (body_ != 0 && tgt && tgt->body == body_ && GiveBack(*tgt, kept_, want_)) {
         out = EntityOff::Set{body_, kept_};  // (a mask the game set itself in between is the game's: kept)
     }
     const bool failed = st_ == St::failed;
@@ -352,6 +352,7 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
         layers_said_ = false;  // another form (or none): its sensor layers are logged afresh (design-form-attack A1 step 4)
         link_layers_said_ = false;  // owner8 P3: Link's sensor layers line again for the next spell
         area_said_ = false;
+        area_loss_said_ = false;
         area_open_frames_ = 0;
         switch_body_ = 0;      // design-fix-492 F1b: the new form's body is asked afresh (nothing given back: deleted)
         switch_wait_ = 0;
@@ -1693,7 +1694,7 @@ TgtOpen::Do Anchor::AreaStep(CoopPuppet::Guest& guest) {
             line += now == St::asked  ? "; attack layers off -> " + Hex(area_.Want()) + ", then its no-hit off"
                     : now == St::open ? "; already without attack layers, its no-hit off"
                     : now == St::none ? "; not changed (unread, pending or no attack layer in it): stays no-hit"
-                                      : "; given up earlier this session: stays no-hit";
+                                      : "; given up earlier on this Link: stays no-hit";
         }
         say_(line);
     }
@@ -1702,7 +1703,7 @@ TgtOpen::Do Anchor::AreaStep(CoopPuppet::Guest& guest) {
              "areas see Link in the form");
     } else if (was != now && now == St::failed) {
         say_("anchor: exits: the area sensor given up (now " + (area ? Hex(area->mask) : std::string("unread")) +
-             ", wanted " + Hex(area_.Want()) + "): no-hit for the session, a form stops at exits");
+             ", wanted " + Hex(area_.Want()) + "): no-hit until our Link is made anew, a form stops at exits");
     }
     return d;
 }
@@ -1731,11 +1732,13 @@ void Anchor::AreaCheck(CoopPuppet::Guest& guest) {
 
 bool Anchor::TgtLoss(std::int32_t lost) {
     if (!tgt_.Fail()) {
-        // (fix-form-exit: his Tgt was not open, so the area sensor is the only one of his that could have been hit)
-        if (!area_.Fail()) return false;
-        say_("anchor: exits: hidden Link lost " + std::to_string(lost) +
-             " with only his area sensor open: no-hit for the session, a form stops at exits");
-        return true;
+        // fix-form-exit: only the log. Life going down has no cause here (a fall reads the same as a hit), so it may not
+        // close his area sensor: a form would stop at exits after a fall.
+        if (area_.State() == TgtOpen::St::open && !std::exchange(area_loss_said_, true)) {
+            say_("anchor: exits: hidden Link lost " + std::to_string(lost) +
+                 " with only his area sensor open (a fall or a hit, not known which): it stays open");
+        }
+        return false;
     }
     TgtSay("anchor: hidden Link lost " + std::to_string(lost) +
            " while his Tgt sensor was open: no-hit again for the session (phase 3 fallback: an attack may have reached "
