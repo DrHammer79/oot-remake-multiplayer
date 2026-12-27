@@ -6527,6 +6527,13 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // x1 the ActionType mask, w2 / w3). For our downed child's receiver and (0, -1, -1) the dbno body answers the
         // list's Crawl entry (the CrawlAnchor's), so a target the game sorted before it no longer hides the game's
         // crawl offer (the do action) or the crawl's enter. Fast: one compare for every other receiver.
+        // carry-doors-2: while a door is opened with a carried player just set down, our Link's pick is the door.
+        if (const auto door = CoopLiftPlayerGame::PickDoor(
+                x[0], x[1], static_cast<std::uint32_t>(x[2]), static_cast<std::uint32_t>(x[3]),
+                [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); })) {
+            x[0] = *door;
+            return 1;
+        }
         if (x[0] == 0 || x[0] != CoopDbno::Body::TheCrawl().PickReceiver()) {
             return 0;
         }
@@ -8767,7 +8774,9 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
                 CoopPadClaims::SetCardOpen(CoopRogueLevels::PageOpen());   // (its presses never reach the swap strip)
                 // The "Look there" ping (coop_ping_game.h): ZL and the other stick's press.
                 pad.buttons = CoopPing::OnPad(pad.buttons, CoopPauseTab::GameMenuUp() || CoopRogueLevels::PageOpen());
-                return CoopEnemyFormsGame::OnPad(pad.buttons, s, SteadyMs());
+                pad.buttons = CoopEnemyFormsGame::OnPad(pad.buttons, s, SteadyMs());
+                return CoopLiftPlayerGame::DoorPad(pad.buttons, CoopPauseTab::kPadA,  // carry-doors-2
+                                                   CoopPauseTab::GameMenuUp() || CoopRogueLevels::PageOpen());
             });
         // (a test's view, LICHII_COOP_TEST_STATE: the last pad that came with buttons, and what the game got of it)
         if (came != 0) CoopHookshot::g_test_pad_came = came, CoopHookshot::g_test_pad_got = got;

@@ -90,6 +90,10 @@ inline constexpr std::uint8_t dead = 1u << 4;
 // tag, party HUD, Players page); never part of `away`. A 0.12.0 game or server keeps and relays the bit unread
 // (every reader masks the bits it names), so it just shows nothing there.
 inline constexpr std::uint8_t typing = 1u << 5;
+// carry-through-doors: with in_cutscene: that event is only a door or passage of the same map (its game's own door
+// event). A player carrying another is then shown carrying them through it, not held as in a cutscene. Never part of
+// `away`. An older game or server keeps and relays the bit unread: there the carried player is set down, as before.
+inline constexpr std::uint8_t passage = 1u << 6;
 // Not really here: a player who cannot fight or be fought now (PvP never hits them, and with the
 // puppets perceived no enemy picks their puppet: coop_pvp.cpp Guarded, coop_dbno_body.h UnseenWhy).
 inline constexpr std::uint8_t away = paused | loading | in_cutscene | in_menu | dead;
