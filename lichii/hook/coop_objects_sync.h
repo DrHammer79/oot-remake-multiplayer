@@ -2718,7 +2718,7 @@ private:
         std::uint64_t struck_at = 0;  // S2, a copy: our game's newest hit on it (AnswerAt; a new owner: 0)
         mutable std::uint64_t answer_shown = 0;  // S2: the time of the answer shown before its place (AnswerAt; a new owner: 0)
         std::uint64_t own_flinch_at = 0;  // S4, a copy: our newest hit its own flinch may be shown for (ours or nobody's: 0)
-        std::uint64_t own_flinch_before = 0;  // S4: the one before it, not answered longer than an answer takes (else 0)
+        std::uint64_t own_flinch_before = 0;  // S4: the first of its combo, each hit an answer's time after the last at most (else 0)
         bool owner_animates = false;  // design-sync-all-0152 S2: an owner's sample of it had an animation (OnShownTime)
         bool boss_native = false;  // a bsa came for it once: its AI runs (never held), across owners
         coop::protocol::Vec3 velocity{};
