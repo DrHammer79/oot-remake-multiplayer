@@ -45,7 +45,10 @@ TEST_CASE("race clock: countdown, splits, finish and standings on both games") {
     Step(guest, kT0 + 1, 2, Save(), &host, 1);
     CHECK(guest.On());
     CHECK(guest.Counting(kT0 + 1));
-    CHECK(Step(host, kT0 + 2'100'000, 1, Save(1)) == std::vector<std::string>{"3..."});
+    CHECK(host.LeftMs(kT0) == 5000);
+    CHECK(guest.LeftMs(kGo - 1500) == 2);
+    CHECK(host.LeftMs(kGo) == 0);
+    CHECK(Step(host, kT0 + 2'100'000, 1, Save(1)).empty());   // (the numbers are the module's timed lines, no notices)
     CHECK(Step(host, kGo, 1, Save(1)).front() == "Go! Race to six medallions.");
 
     // The medal held before the race is no split; the next one is, here and on the other screen.
@@ -155,8 +158,10 @@ TEST_CASE("race clock: a lost link holds nobody and a reconnect keeps my splits"
     const std::map<std::uint8_t, Value> others{{1, *host.Mine()}};
     FrameOnce(true, 500, kT0, 2, others, Save());
     CHECK(Now().counting);
+    CHECK(Now().left_ms == 5000);
     FrameOnce(false, 500, kT0 + 1, 2, {}, Save());
     CHECK_FALSE(Now().counting);
+    CHECK(Now().left_ms == 0);
     FrameOnce(true, 500, kGo, 2, others, Save());
     const auto before = FrameOnce(true, 500, kGo + 4'000'000, 2, others, Save(1));
     FrameOnce(false, 501, kGo + 5'000'000, 2, {}, Save(1));

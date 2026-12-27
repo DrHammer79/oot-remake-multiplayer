@@ -1551,11 +1551,16 @@ public:
     }
 
     // The race clock (coop_race_clock.h): this game's medallion flags and the others' values in, the lines to say and
-    // our own value out. Flags are read only with a Link in a scene (the title reads every Bool false).
+    // our own value out. Flags are read only with a Link in a scene (the title reads every Bool false), ten times a
+    // second (a flag table lookup each; the clock counts in tenths). No race mode: nothing is read or gathered.
+    std::uint64_t race_read_ms_ = 0;  // RaceClockFrame's last look at the flags
     void RaceClockFrame(Core::System& system, bool connected, bool hosting, std::uint64_t now_us, bool in_game) {
         namespace rc = CoopRaceClock;
         rc::Read read;
-        if (in_game && base_ != 0 && CoopRaceMode::InForce()) {
+        const bool race = connected && CoopRaceMode::InForce();
+        const std::uint64_t now_ms = SteadyMs();
+        if (race && in_game && base_ != 0 && now_ms >= race_read_ms_ + 100) {
+            race_read_ms_ = now_ms;
             EmulatorMemory memory(system.ApplicationMemory(), base_);
             coop::host::GameFlags flags(memory);
             for (int i = 0; i < rc::kMedals; ++i) read.medals[i] = flags.get_bool(rc::MedalFlag(i));
@@ -1565,7 +1570,8 @@ public:
         std::vector<rc::Player> players;
         std::map<std::uint8_t, rc::Value> others;
         const std::uint8_t me = CoopModData::MyNumber();
-        for (auto& [number, name] : CoopModData::Players()) {
+        auto here = race ? CoopModData::Players() : std::vector<std::pair<std::uint8_t, std::string>>{};
+        for (auto& [number, name] : here) {
             if (number != me) {
                 if (const auto bytes = CoopModData::Get(number, CoopModData::kCoopModId, rc::kModKey)) {
                     if (const auto value = rc::Decode(*bytes)) others[number] = *value;

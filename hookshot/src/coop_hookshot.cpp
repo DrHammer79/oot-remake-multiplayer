@@ -8705,7 +8705,8 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
                 const std::uint64_t raw = b;   // (the player's own read, for the pick)
                 const std::int32_t raw_x = s[0];
                 pad = CoopDbno::OnPad(pad, CoopPauseTab::GameMenuUp(),
-                                      CoopRogueLevels::PageOpen() || CoopDungeonCardGame::PageOpen());
+                                      CoopRogueLevels::PageOpen() || CoopDungeonCardGame::PageOpen() ||
+                                          CoopRaceClockGame::PageOpen());
                 if (b != 0) CoopHookshot::g_test_st_dbno = pad.buttons | (b << 32);   // (in high, out low)
                 for (int i = 0; i < 4; ++i) {
                     s[i] = pad.stick[i];
