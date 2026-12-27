@@ -420,11 +420,10 @@ struct SessionConfig {
   // and its parts too (place, life and animation only). false (LICHII_COOP_ENTRY_STATE=0 in the host's environment): in
   // an OBJECT_SAMPLE of its own after it, none for a boss, as before.
   bool entry_state = true;
-  // A failed hand-over : the new owner lists a plain enemy and its
-  // game runs, not busy and in no cutscene, its Link within handover_chase_m of it (farther off a healthy game stops
-  // running it), but no sample of it came for this long. It goes to another fit game whose Link is within handover_chase_m too. A
-  // standing enemy is sampled every second (kStillEveryUs), so silence is not normal. The hook's logs count first
-  // samples up to 10 s after a copy is seen, so not sooner. 0: off.
+  // A failed hand-over: the new owner lists a plain enemy and its game runs, not busy and in no cutscene, its Link
+  // within handover_chase_m of it (farther off a healthy game stops running it), but no sample of it came for this
+  // long. It goes to another fit game whose Link is within handover_chase_m too. A standing enemy is
+  // sampled every second (kStillEveryUs), so silence is not normal. The hook's logs count first samples up to 10 s after a copy is seen, so not sooner. 0: off.
   std::uint64_t handover_failed_us = 10'000'000;
   // The game that failed is not given that object again for this long, unless nobody else is fit and near or the
   // owner's game failed too.
