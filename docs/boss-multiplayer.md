@@ -380,7 +380,8 @@ off: the game's own fight. Not proven in game yet.
 ### Ganon (final battle)
 - **Stage 1:** he faces one player; the tail is the weak spot. With turns the player he faces is the bait and the
   others go for the tail: the most Four-Swords fight in the game as it is.
-- **Stage 2 (sword lost):** same; turns every swing.
+- **Stage 2 (sword lost):** same.
+- Who he goes at, both stages: "Ganon's target" below.
 - **Turns faster (multiplayer Enhancement option):** with the host's option on and two or more players there (an open fight: a game that
   loads first is alone until the next is in, up to his first lost life), his own
   turn speeds are 15% higher in both stages: `Enemy_DungeonBoss_Ganon.action.root`'s floats `BasicAttackMaxRotSpeed`,
@@ -438,7 +439,7 @@ for every row unless the row says otherwise:
 | Twinrova (fused) | fire, ice, mixed shots | turn rule (4 ends, 12 s) + perception; split, at the owner's place | boss_turns.hpp:33-34; coop_boss_shots.cpp:37 | she shoots at the turn's player on both screens | - |
 | Ganondorf | energy balls, multi-ball | light/charge balls shared (one ball, the owner's), other shots split | coop_enemy_shots.cpp IsSplitShot (IsRallyBall), design-boss-rally-0151 P-A | one ball; a non-owner's charge-ball return is P-C (IsReflect) | **not seen in a game** |
 | Ganondorf | dash, slam, shockwaves | turn rule + perception; shocks split | coop_enemy_shots.cpp:58-61 | at the turn's player | - |
-| Ganon | sword swings, tail | turn rule (2 ends, 6 s) + perception | boss_turns.hpp:39-41 | he faces the turn's player | - |
+| Ganon | sword swings, tail | the owner's score of who stands up to him ("Ganon's target" below); no turns | coop_boss_aim.h (Aggro) | he faces the player who blocks in front of him | **not seen in a game** |
 | Dead Hand | grab (hands), bite | the hands are plain enemies (the nearer player owns each); his body: turn rule + perception | "Mini-bosses" below (row 232) | a hand grabs the player near it | - |
 | Dark Link | every move | **mirror per game** (design-150-darklink-mirror-0141): every game's copy runs its own AI, body, animation and place, so his Player* keys read THAT game's Link; the owner only judges his one life (held life, hits sent whole), his death releases every copy; no turns, a stun moves nothing. Phase 2: a copy whose Link is downed or an enemy form is held in its own slot 0 by the copy gate (`LICHII_COOP_DARKLINK_UNFIT_GATE=0`: only the log) | coop_boss_native.cpp (Entry::mirror, UnfitWatch in coop_boss_mirror.h); "Mini-bosses" below | each player fights their own Dark Link copying them, on one life bar; at the last hit every game's Dark Link dies on its own screen, then its doors open (B1: his room's clear is each game's own, `OWN_CLEARS`); a player still outside when another starts the fight can walk in and meets his own (the room lock waits at the door, docs/dungeon.md "Dark Link's room"); other players' Links swing at air on your screen. He picks his target by perception, once: while he is here every other player's puppet AND real Player copy is unseen to him (fix-darklink-nonowner-idle-0152, `Crawl::StepReals`), so he takes that game's Link; `boss aim: Enemy_MiddleBoss_DarkLink slot0=` says whom in every game | `LICHII_COOP_DARKLINK_MIRROR=0`: the owner's mirror on every screen |
 | Big Octo | facing, spin, Shabom | turn rule + perception; Shaboms are owner-made minions | coop_objects_sync.cpp:465-466; "Mini-bosses" below | he turns to the turn's player | - |
@@ -863,6 +864,17 @@ Link back), the gate sets our pick again on the next frame between attacks, at m
 old put-back fought it 4 times a second). Lines: `boss aim: <boss>: the game wrote ... over our pick: <who> set again
 (n this fight)`, and `reasserts=n` on the fight's end line. Tests: `boss_aim_test.cpp` (T1b). **Not proven in a
 game:** that the boss keeps going at the close player after the re-set.
+
+Ganon's target (fair-aggro, both halves; `CoopBossAim::Scored`, `Aggro`): he goes at the player who stands up to him, so
+one can hold him while the others go for the tail. The owner's game keeps points per player: shield up and facing him,
+in front of him (60 degrees to either side) within 6 m: 3; only in front that near: 2; a hit from the front: 1 on top,
+not stacked; a hit from behind or being close: 0. Points fade to 0 over 6 s after the action stops. He changes target
+only between attacks (and after the gate's 4 s), to a player with at least 2 points more; with nobody ahead he keeps his
+target, then the nearest. This replaces the last-hitter and 3 m rules above for him; his stun rule stays. Left out while
+another player fits: downed, away (paused, loading, cutscene, menu, dead), carried, frozen, shocked or asleep, our own
+Link too. With one player who fits nothing changes. Nothing new is sent (the guard is component 12 of the player
+sample); a new owner starts at 0. Line, at each attack's start: `boss aim: <boss> attacks <who> (points: ...)`. Tests:
+`boss_aim_test.cpp` ("boss aim aggro"). **Not proven in a game**; the numbers are first guesses.
 
 Refill (design-boss-twinrova-ganondorf-0144 phase G1, with `boss_steer_all`): a steered boss whose slot 0 held an actor
 this fight and holds none for 3 s gets a player put back, again every 3 s while it lasts (never in an event or its

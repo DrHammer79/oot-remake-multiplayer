@@ -343,7 +343,7 @@ TEST_CASE("teleport: another scene changes scene, then asks again and moves") {
     CHECK(*a.scene == "KakarikoVillage_Child");
     CHECK(a.start == "Kakariko_WellSide");  // the entrance nearest Saria (-5.8 85.2 44.2)
     CHECK_FALSE(a.move);
-    CHECK(Has(a.lines, "going to Saria in KakarikoVillage_Child"));
+    CHECK(Has(a.lines, "going to Saria in Kakariko Village"));
     CHECK(Has(a.lines, "talk to someone or read a sign"));  // the player's own event carries it (#197)
     CHECK(trip.phase() == Trip::Phase::travelling);
     // Asked again every 0.5 s until the game takes it.
@@ -418,7 +418,7 @@ TEST_CASE("teleport: the game's map change event carries another scene at once (
     CHECK(a.start_event);  // the map change event, asked at once
     CHECK_FALSE(a.start.empty());
     CHECK_FALSE(Has(a.lines, "talk to someone or read a sign"));
-    CHECK(Has(a.lines, "going to Saria in Graveyard_Child"));
+    CHECK(Has(a.lines, "going to Saria in Graveyard"));
     // The event runs: nothing asked again meanwhile.
     Local busy = here;
     busy.event = true;
@@ -676,7 +676,7 @@ TEST_CASE("teleport: after the scene change, a busy or silent player still gives
     const auto a = trip.Accepted(2, Target("LonLonRanch", 1, 1, 1), arrived, 6 * kS);
     REQUIRE(a.move);
     CHECK(a.move->x == 10.0f);
-    CHECK(Has(a.lines, "has gone on to LonLonRanch"));
+    CHECK(Has(a.lines, "has gone on to Lon Lon Ranch"));
 }
 
 TEST_CASE("teleport: a scene for the other age is refused") {
@@ -746,8 +746,28 @@ TEST_CASE("teleport: leaving the scene while settling stops") {
     trip.Tick(At("HyruleField_Child", 0, 0, 0), 2 * kS);
     CHECK(trip.phase() == Trip::Phase::settling);
     const auto a = trip.Tick(At("LonLonRanch", 0, 0, 0), 3 * kS);
-    CHECK(Has(a.lines, "you left Hyrule"));
+    CHECK(Has(a.lines, "you left Hyrule Field"));
     CHECK(trip.phase() == Trip::Phase::idle);
+}
+
+TEST_CASE("teleport: the notices say the place's name and the player's, never the game's map name") {
+    const Local here = At("HyruleField_Child", 0, 0, 0);
+    Trip trip;   // (no names of the game had: the map name made readable)
+    trip.Start(1, "Saria", here, 0);
+    const auto plain = trip.Accepted(1, Target("KokiriForest_Child", 1, 1, 1), here, kS);
+    CHECK(Has(plain.lines, "teleport: going to Saria in Kokiri Forest"));
+    CHECK_FALSE(Has(plain.lines, "KokiriForest"));
+    // The game's own names, as the kit gives them.
+    Trip named(false, [](std::string_view) { return std::string("the Lost Woods"); });
+    named.Start(1, "Saria", here, 0);
+    CHECK(Has(named.Accepted(1, Target("KokiriForest_Child", 1, 1, 1), here, kS).lines, "going to Saria in the Lost Woods"));
+    // Someone in the other age's place.
+    Local child = here;
+    child.age = proto::Age::child;
+    trip.Left(0);
+    trip.Start(1, "Saria", child, 0);
+    CHECK(Has(trip.Accepted(1, Target("KakarikoVillage_Adult", 1, 1, 1), child, kS).lines,
+              "Saria is in Kakariko Village, a place for adult Link"));
 }
 
 TEST_CASE("teleport: another scene always names a start point of that scene") {

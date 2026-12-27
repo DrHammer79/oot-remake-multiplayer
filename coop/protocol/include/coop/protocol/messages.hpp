@@ -176,7 +176,7 @@ enum class MessageType : std::uint16_t {
   steam_path = 669,
   mirror_body = 670,  // 670 to 674: the other players' Dark Links (docs/protocol.md, "Mirror bodies"; 671 to 674 kept)
   report_offer = 675,  // 675 to 679: problem reports from the game (docs/protocol.md, "Problem reports together", protocol 31; 676 to 679 kept)
-  enhance_mode = 680,   // 680 to 684: the fights' multiplayer changes (docs/protocol.md, "Multiplayer fights"; protocol 33; 683 and 684 kept)
+  enhance_mode = 680,   // 680 to 684: the fights' multiplayer changes (docs/protocol.md, "Multiplayer fights"; 683 and 684 kept)
   enhance_fight = 681,
   boss_ring = 682,
 };

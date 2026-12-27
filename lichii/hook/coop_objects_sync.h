@@ -2299,6 +2299,7 @@ public:
     };
     std::vector<GoldDeath> TakeGoldDeaths() { return std::exchange(gold_deaths_, {}); }
     std::optional<coop::protocol::ObjectId> IdOf(std::uint64_t address) const;
+    std::uint64_t AddressOf(const coop::protocol::ObjectId& id) const;  // 0: not here
     // Trial of Courage P0 (coop_rogue_spawn.h, design-rogue-hordes section 3): the enemy our dev command made at
     // `address` is bound now: at its first walk it becomes a made id of ours at once (the run-time spawn rule's
     // body without its IsRunTimeSpawn wait or SpawnTwin), sent as OBJECT_SPAWN, then an ordinary shared enemy.

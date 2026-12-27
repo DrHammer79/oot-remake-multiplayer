@@ -84,6 +84,7 @@
 #include "coop_rogue_run.h"
 #include "coop_teleport_game.h"
 #include "coop_emote_game.h"
+#include "coop_ping_game.h"
 #include "coop_pvp_game.h"
 #include "coop_heroes_villains_game.h"
 #include "coop_hv_place_game.h"
@@ -2969,6 +2970,11 @@ public:
         CoopFrameTop::Here("boss-flags-and-drops");  // fix-396: the part that just ran (coop_frame_top.h)
         if (game_store) {  // a lock opened twice: our second key back (docs/dungeon.md)
             for (const std::uint32_t key : CoopObjects::TakeKeyRefunds()) {
+                // The group's count decides how much of it comes back (FlagWatcher::give_back).
+                if (session_->give_back(coop::protocol::FlagKey{key, 0})) {
+                    LOG_INFO(Core, "coop: doors: small key {:#x} asked back from the group", key);
+                    continue;
+                }
                 const auto now = game_store->read(coop::protocol::FlagKey{key, 0});
                 if (now && now->kind == coop::protocol::FlagKind::int32) {
                     auto back = *now;
@@ -3629,6 +3635,8 @@ public:
         // Mods (docs/mods.md "Mods in co-op"): our list, the host's shared settings, a warning when they differ.
         CoopModShare::Frame(report.connected ? session_.get() : nullptr);
         CoopModData::Frame(report.connected ? session_.get() : nullptr, SteadyMs());  // MOD_DATA (issue 250)
+        // The "Look there" ping (coop_ping_game.h), over MOD_DATA.
+        CoopPing::Frame(system, view.game ? base_ : 0, view.scene, view.position, event);
         for (auto& line : CoopModShare::TakeLines()) {
             chat_.Add(std::move(line), true);
         }

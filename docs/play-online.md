@@ -17,7 +17,7 @@ For players in different places. Every player has done [setup.md](setup.md) firs
 - [Lobby](#lobby)
 - [PvP: players hurting each other](#pvp-players-hurting-each-other)
 - [Heroes vs Villains (0.15.0)](#heroes-vs-villains-0150)
-- [Lifting a young player (0.13.0, row 317)](#lifting-a-young-player-0130-row-317)
+- [Lifting another player (0.13.0, row 317)](#lifting-another-player-0130-row-317)
 - [Down but not out](#down-but-not-out)
 - [Difficulty](#difficulty)
 - [Your name](#your-name)
@@ -395,7 +395,7 @@ If you load a save before Success, the chat says so: the host's save still comes
 
 ### Solo or multiplayer saves
 
-Contributed by Navi (outside pull request 236). Multiplayer tab, **Settings > Game > Saves**: *Solo* plays your own saves, *Multiplayer* a separate set beside them (`<account>-mp`) so co-op progress never mixes with your own. The first time, the multiplayer set is made as a copy of your solo saves: the copy goes to a temporary folder (`<account>-mp.part`) and is renamed only when it is complete, so a failed copy never leaves a half set (an earlier try's leftover is removed). Your solo saves are only read, never written. The switch happens on the title screen with no file loaded and no session, and the title shows the new set's saves at once (Continue and Load, the same save-list re-read as after the host's save, player report 124); the choice is kept in `coop-saves.ini`. Joining a session works the same with either set (Playing from the host's save, above): with multiplayer saves the host's save comes into `<account>-mp-coop`, and the Lobby tab's Resync from host uses that folder too. A host on multiplayer saves sends the slot its game plays from that set.
+Contributed by Navi (outside pull request 236). Multiplayer tab, **Settings > Game > Saves**: *Solo* plays your own saves, *Multiplayer* a separate set beside them (`<account>-mp`) so co-op progress never mixes with your own. The first time, the multiplayer set is made as a copy of your solo saves: the copy goes to a temporary folder (`<account>-mp.part`) and is renamed only when it is complete, so a failed copy never leaves a half set (an earlier try's leftover is removed). Your solo saves are only read, never written. The switch happens on the title screen with no file loaded and no session, and the title shows the new set's saves at once (Continue and Load, the same save-list re-read as after the host's save, player report 124); the choice is kept in `coop-saves.ini` (written whole, so a full disk or a crash leaves the earlier choice; the menu says so when it could not be kept). Joining a session works the same with either set (Playing from the host's save, above): with multiplayer saves the host's save comes into `<account>-mp-coop`, and the Lobby tab's Resync from host uses that folder too. A host on multiplayer saves sends the slot its game plays from that set.
 
 ## Lobby
 
@@ -454,15 +454,15 @@ Off unless the host turns it on. With PvP on, your sword, arrows, seeds and bomb
 ## Heroes vs Villains (0.15.0)
 
 The host sets it up on one page: the title's **Host a game > Heroes vs Villains** (before or after Start hosting), or **Game rules > Game modes > Heroes vs Villains** in a session. Pick the sides, the place and the rules, then **Start**: it stays grey, and says why, until every player's puppet pack, mods, randomizer seed and co-op release match the host's. A joiner sees the same page, fixed, with their own fix first ("Your mods differ: open the Mods tab"). With a dungeon as the place, a round starts only with the host inside it (the chat says so otherwise). **Copy setup** on the checklist copies the `hv setup:` line for a report. The rules: [heroes-villains.md](heroes-villains.md).
-## Lifting a young player (0.13.0, row 317)
+## Lifting another player (0.13.0, row 317)
 
-Any Link can pick up another player's **young** Link the way Link lifts Ruto: walk up to him and press **A** when
+Any Link can pick up any other player's Link, child or adult, the way Link lifts Ruto: walk up to him and press **A** when
 the game shows **Lift**. You carry him as you carry Ruto and can walk, set him down or throw him; on his screen his Link
-rises into your hands and follows you. He breaks free by mashing the stick and buttons, as from an enemy's grab. An
-adult Link is never lifted. **A downed teammate can be carried too** (to safety, or to the others): press A beside
+rises into your hands and follows you. He breaks free by mashing the stick and buttons, as from an enemy's grab.
+**A downed teammate can be carried too** (to safety, or to the others): press A beside
 him to lift him, B to revive him (no revive while you carry him; he can still break free by mashing, as any lifted player); set
-down or broken free, he crawls again where he lands. Nothing to set up: the kit's puppet pack makes the young copies liftable (with their own body), and the game has it
-on. While carried, his Link takes Ruto's own carried pose (should the game not make that pose's copy, it falls back to Link's own held pose for the session, one log line `carry twin ... -> the plain copies`). To turn it off on your PC, add `LICHII_COOP_LIFT_PLAYER=0` to the game's start
+down or broken free, he crawls again where he lands. Nothing to set up: the kit's puppet pack makes the copies, child and adult, liftable (with their own body), and the game has it
+on. While carried, a child Link takes Ruto's own carried pose (should the game not make that pose's copy, it falls back to Link's own held pose for the session, one log line `carry twin ... -> the plain copies`). To turn it off on your PC, add `LICHII_COOP_LIFT_PLAYER=0` to the game's start
 environment. Solo and co-op idle: there are no copies, so nothing of it runs.
 
 ## Down but not out
@@ -475,7 +475,7 @@ On by default in co-op (the Longshot kit, whose game build has patch 0007). The 
 - **Enemies ignore you.** Your Link's perception is switched off the game's own way (as its `OneShotPerceptionSetEnableOrDisable` does), so in your game no enemy or boss notices you, and your Link as the others see it is switched off the same way in their games; the enemies you were fighting are handed to the nearest player still standing, whose game they then chase. A PvP hit counts like any other: one that would take your last life downs you, and none goes past that (0.11.0 wrote the PvP hit's life directly after the game's own hit had downed you, which killed a downed Link: player report 34).
 
 - **Only with a teammate nearby (rows 318 + 334).** You are downed only while a teammate who is standing is nearby: one the game can show from where you are (your area and, in a dungeon, your room, the same rule the watching camera uses; one who walked out of view less than 1 s ago, or is passing through a door or loading zone from beside you, still counts). With teammates standing but none nearby, a hit that would take your last heart is not a Game Over and does not down you: you go straight to the entrance of your area (the game's own start point) and are up with 3 hearts, as after watching. The same when the last teammate nearby leaves while you are down (you do not wait for your clock), when your clock runs out with nobody nearby to watch, or when the one you watch leaves your area or room: no watching someone far away, straight to the entrance. With nobody else standing anywhere, the Game Over below is unchanged. The chat says "No teammate is near: you are back up" (log `coop: dbno: our Link: event 8`).
-- **Reviving.** Stand beside a downed teammate (within 2.5 m) and hold **B** (0.13.0, row 317; it was A before): the ring fills on both screens (5 s by default; letting go or walking away stops it, and their clock stands still while you hold). When it is full they get up with 3 hearts (by default, given through the game's own Life step as its heal) and nothing can hurt them for 2 s.
+- **Reviving.** Stand beside a downed teammate (within 2.5 m) and hold **B** (0.13.0, row 317; it was A before): a line of text on both screens shows their clock and how far you are in percent (5 s by default; letting go or walking away stops it, and their clock stands still while you hold). At the end they get up with 3 hearts (by default, given through the game's own Life step as its heal) and nothing can hurt them for 2 s.
 - **Longer in boss fights (0.14.3).** In a boss fight (from its intro to its outro; mini-boss rooms do not count), each time the same player goes down again their revive is held a quarter longer: 5 s, then 6.3, 7.5, 8.8 and at most 10 s (never more than three times the Revive hold). 10 s after the fight it is back to normal. The host turns it off with the **Revives take longer in boss fights** row (Your game > Game rules > Down but not out; on by default) or `/dbno boss off`.
 - **Watch until the boss falls (0.15.0).** In a boss fight (from its intro to its outro; mini-boss rooms do not count), a player who bled out or gave up watches the others until the boss falls, even while no enemy is near them: no coming back up mid-fight. The boss's death and its outro over (or its defeat heard from another game), they come back up beside the one they watch once no enemy is near, as anywhere else. Nobody left standing is still the Game Over for everyone. `LICHII_COOP_BOSS_DOWN_SPECTATE=0` in coop-options.ini turns this off (the usual rule: back up once no enemy is near).
 
@@ -535,14 +535,15 @@ The tunic colour is also the `color =` line in `coop-options.ini` in the kit's `
 
 ## Buttons
 
-Co-op adds no button to play itself except the enemy forms button, and binds no D-pad button: the game's buttons and
+Co-op adds no button to play itself except the enemy forms button (and, with ZL held, the other stick's press for the
+ping), and binds no D-pad button: the game's buttons and
 the randomizer's (OOTRR) stay as they are. Keys are Longshot's keyboard; the co-op keys are set in Settings.
 
 | Button or key | What it does | Whose |
 |---|---|---|
 | Left stick | Move | the game |
 | Right stick; pressed in | Rotate Camera; Reset Camera | the game |
-| A; B, X; Y; ZL; ZR | Actions (held: Dash; also lifts and throws another player: [Lifting](#lifting-a-young-player-0130-row-317)); Jump, Put Away and the like; Attack; Target; Use Item | the game |
+| A; B, X; Y; ZL; ZR | Actions (held: Dash; also lifts and throws another player: [Lifting](#lifting-another-player-0130-row-317)); Jump, Put Away and the like; Attack; Target; Use Item | the game |
 | L, R held | Quick Select Items | the game |
 | D-pad Up | tap: put a mask or the Lens on or off; **hold: the next mask or the Lens** | the game; the hold is OOTRR's |
 | D-pad Down | tap: Toggle Boots; **hold (adult): Iron and Hover Boots** | the game; the hold is OOTRR's |
@@ -550,12 +551,29 @@ the randomizer's (OOTRR) stay as they are. Keys are Longshot's keyboard; the co-
 | Both sticks in + D-pad Up or Down | Spawn enemies (OOTRR's Difficulty page, off by default) | OOTRR |
 | +, − | Open Menu, Open Map; − then **R** to the co-op tabs (Multiplayer, Lobby, Mods) | the game; co-op tabs |
 | Left stick held in 0.5 s (or the right stick: Mods > Enemy forms > Forms button) | the forms menu, only with a form unlocked or while in a form; a tap does nothing ([enemy-forms.md](enemy-forms.md)) | co-op |
+| ZL held, then the other stick pressed (the right stick by default) | [Ping](#ping-look-there): "look there" for the others | co-op |
 | B held beside a downed teammate | Revive ([Down but not out](#down-but-not-out)) | co-op |
 | **F1** | the Multiplayer tab | co-op |
 | **T** / **H** | open the chat / show the chat for a moment ([Chat](#chat-everyone-and-private-0143)) | co-op |
 | **F6** | the player list | co-op |
 | **V** held | talk, in Push to talk mode ([voice.md](voice.md)) | co-op |
 | **Insert** | Longshot's own menu | Longshot |
+
+## Ping (look there)
+
+Hold **ZL** and press the stick that is not your forms button (the right stick unless you moved the forms menu to it).
+Every player in your area sees a balloon in your colour for 5 seconds and hears Navi's "Hey!":
+
+- Z-targeting a chest, switch, person or other thing: "Name: here!" over it.
+- Z-targeting an enemy: "Name: danger!" over it.
+- Nothing targeted: "Name: here!" over your own Link.
+
+With the forms menu moved to the right stick, ZL and the left stick's press is the ping, also for who has Sprint there.
+
+One ping every 2 seconds. Only with another player in the session and in play (not in a menu or a cutscene); otherwise
+the press is the game's, as without co-op. The balloon is the game's own, the one the name tags use; it follows the
+target on screens where the target is a shared object, and marks its place on the others. Off your screen or behind
+your camera it is not drawn. A player in another area sees nothing.
 
 ## On Longshot
 

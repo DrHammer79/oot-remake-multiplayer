@@ -726,7 +726,9 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   Welcome welcome;
   welcome.player_number = free_number(preferred);
   end_seat_hold(welcome.player_number, now_us, "the game is full and a joiner needs it");
-  if (seat != 0 && seat != welcome.player_number) hv_send(hv_.leave(seat, now_us));  // (fewer places now)
+  // (what it shows now, before the token is spent and a shared key dropped)
+  const HvWho hv_who_joins = hv_who(player_key, c.rejoin_claim);
+  if (seat != 0 && seat != welcome.player_number) hv_send(hv_.leave(seat, now_us, hv_who_joins));  // (fewer places now)
   welcome.server_time_us = now_us;
   welcome.tick_rate = config_.tick_rate;
   for (const auto& entry : connections_) {
@@ -816,9 +818,9 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   if (enhance_) send(id, kChannelSession, EnhanceMode{enhance_set_by_, enhance_});
   // Down but not out: told at join, on or off (a game starts with it off).
   send(id, kChannelSession, dbno_);
-  // Heroes vs Villains: a Hero; the sides and the round, with the mode on.
+  // Heroes vs Villains: a Hero, or the Villain it was when it left this match; the sides and the round, with the mode on.
   // Back in its kept seat: the side and lives it had.
-  hv_send(seat == c.number ? hv_.back(c.number, now_us) : hv_.join(c.number, now_us));
+  hv_send(seat == c.number ? hv_.back(c.number, now_us, hv_who_joins) : hv_.join(c.number, now_us, hv_who_joins));
   // The setup (design-hv-setup-menu-0144): a started one's stage, and the check with this player in.
   if (hv_.stage() == HvStage::started) {
     send(id, kChannelSession, hv_setup_message());
@@ -2167,8 +2169,9 @@ void Session::on_mods(ConnectionId id, Connection& c, Message& message, std::uin
   if (const auto* settings = std::get_if<ModSettings>(&message)) {
     HvSettings hv = hv_settings_of(settings->settings);
     if (race_) hv.on = false;  // a race keeps no objects, so nothing could be taken
-    hv_send(hv_.set_settings(hv, now_us));
+    hv_send(hv_.set_settings(hv, now_us), false);
     hv_tell_stage();
+    hv_tell_count();
   }
   hv_recheck(now_us);
   // Seed gate: the host's list (or settings) came: the joiners who wait for its seed check are let in or refused now.
@@ -2718,7 +2721,7 @@ void Session::on_flag_set(ConnectionId id, Connection& c, Message& message, std:
     std::vector<FlagEntry> answer;
     std::size_t timed_out = 0;
     std::erase_if(entries, [&](const FlagEntry& e) {
-      if (e.kind == FlagKind::count_delta) return false;
+      if (is_count_change(e.kind)) return false;
       const auto it = reset_fence_.find(e.key);
       if (it == reset_fence_.end() || it->second.value == e.value || it->second.load <= acked) return false;
       if (received_us >= std::max(it->second.at_us, fence_from_us) + config_.reset_fence_us) {
@@ -3130,6 +3133,9 @@ void Session::on_flag_delta(ConnectionId id, Connection& c, FlagDelta delta) {
       it->second.value = static_cast<std::uint32_t>(static_cast<std::int32_t>(
           std::clamp<std::int64_t>(sum, 0, std::numeric_limits<std::int32_t>::max())));
       answer();
+      if (delta.entry.kind == FlagKind::count_back) {  // no find: the others are told before the total
+        send_to_others(id, kChannelProgress, FlagOrigin{c.number, {delta.entry}});
+      }
       send_to_others(id, kChannelProgress, FlagState{c.number, {it->second}});
       return;
     }
@@ -7513,6 +7519,15 @@ void Session::refuse(ConnectionId id, Connection& c, RefuseReason reason,
       (why.empty() ? std::string() : ": " + why));
 }
 
+HvWho Session::hv_who(const std::optional<PlayerKey>& key, const std::optional<RejoinTokenBytes>& token,
+                      const std::optional<RejoinTokenBytes>& shown) {
+  HvWho who;
+  if (key) who.push_back("k" + std::string(key->begin(), key->end()));
+  if (token) who.push_back("t" + std::string(token->begin(), token->end()));
+  if (shown) who.push_back("t" + std::string(shown->begin(), shown->end()));
+  return who;
+}
+
 void Session::refuse_version(ConnectionId id, Connection& c, RefuseReason reason, std::uint64_t now_us,
                              const std::string& why, const Hello& hello) {
   const std::string name = hello.nickname.empty() || blank_name(hello.nickname) || hidden_characters(hello.nickname)
@@ -7659,8 +7674,10 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
   // A local player's own game knows it left (it asked, or it left itself).
   send_to_others(game, kChannelSession, PlayerLeft{c.number, reason});
   // Heroes vs Villains: its possession released (the owner lock goes before its objects are handed on).
-  hv_send(seat_kept ? hv_.away(c.number, now_us) : hv_.leave(c.number, now_us));
-  hv_recheck(now_us);
+  // One the host put out keeps no side for later, nor does an extra local player.
+  const bool hv_kept = !c.parent && reason != LeaveReason::kicked;
+  hv_send(seat_kept ? hv_.away(c.number, now_us)
+                    : hv_.leave(c.number, now_us, hv_kept ? hv_who(c.player_key, c.rejoin_token, c.shown_token) : HvWho{}));
   // After PLAYER_LEFT, so the others learn the owner left before the new
   // owner is announced; the leaver is out of connections_ by now.
   drop_all_objects(id, c.number, c.present, now_us);
@@ -7767,6 +7784,7 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
   }
   if (player_count() > 0) {
     if (was_host) log_ngplus();   // (the next host's own level counts from here)
+    hv_recheck(now_us);           // (after the next host is set: the players are checked against it, never against none)
     tell_difficulty_change(id);
     tell_boss_difficulty();
   }
@@ -8235,11 +8253,14 @@ std::uint8_t Session::take_seat(const Connection& c, const std::string& nickname
 
 void Session::end_seat_hold(std::uint8_t number, std::uint64_t now_us, const char* why) {
   if (!seat_held(number)) return;
+  HvWho who;   // (it may still come back later: a Villain again)
   for (Departed& d : departed_) {
-    if (d.number == number) d.number = 0;
+    if (d.number != number) continue;
+    d.number = 0;
+    who = hv_who(d.player_key, d.token, d.shown_token);
   }
   log("player " + std::to_string(number) + "'s seat is free again: " + why);
-  hv_send(hv_.leave(number, now_us));
+  hv_send(hv_.leave(number, now_us, who));
 }
 
 void Session::end_seat_holds(std::uint64_t now_us) {
@@ -8416,7 +8437,7 @@ void Session::on_hv_setup(ConnectionId id, const HvSetup& m, std::uint64_t now_u
       send(id, kChannelSession, check);
       return;
     }
-    hv_send(hv_.start(m.flags, now_us));
+    hv_send(hv_.start(m.flags, now_us), false);
     log("hv setup: #" + std::to_string(hv_.setup_number()) + " started by player " +
         std::to_string(connections_.at(id).number) + " (" + std::to_string(player_count()) + " players, place " +
         (hv_.place().empty() ? std::string("world") : hv_.place()) +
@@ -8426,17 +8447,18 @@ void Session::on_hv_setup(ConnectionId id, const HvSetup& m, std::uint64_t now_u
       ++stats_.hv_dropped;
       return;
     }
-    hv_send(hv_.stop(now_us));
+    hv_send(hv_.stop(now_us), false);
     log("hv setup: #" + std::to_string(hv_.setup_number()) + " stopped");
   } else {
     ++stats_.hv_dropped;
     return;
   }
   hv_tell_stage();
+  hv_tell_count();
   hv_recheck(now_us);
 }
 
-void Session::hv_send(const HvResult& r) {
+void Session::hv_send(const HvResult& r, bool count) {
   for (const ObjectId& oid : r.unlock) {
     if (auto it = objects_.find(oid); it != objects_.end()) it->second.possessed_by.reset();
   }
@@ -8449,7 +8471,11 @@ void Session::hv_send(const HvResult& r) {
       if (c.state == State::joined) send(id, kChannelSession, o.message);
     }
   }
-  // A side changed: the automatic difficulty counts the Heroes (R7).
+  if (count) hv_tell_count();
+}
+
+// A side changed: the automatic difficulty counts the Heroes (R7).
+void Session::hv_tell_count() {
   const auto villains = static_cast<std::size_t>(std::count_if(connections_.begin(), connections_.end(), [this](const auto& e) {
     return e.second.state == State::joined && hv_.side(e.second.number) == protocol::HvSide::villain;
   }));

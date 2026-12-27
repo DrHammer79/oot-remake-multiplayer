@@ -85,6 +85,7 @@ add_executable(coop_tests
   host/flags_test.cpp
   host/flag_digest_test.cpp
   host/flag_watcher_test.cpp
+  host/key_door_twice_test.cpp
   host/game_flags_test.cpp
   host/flag_events_test.cpp
   host/flag_census_test.cpp
@@ -264,6 +265,7 @@ add_executable(coop_tests
   lichii/hv_malice_test.cpp
   lichii/hv_raise_test.cpp
   lichii/emote_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_emote.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_emote_body.cpp
+  lichii/ping_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_ping.cpp
   lichii/hallway_test.cpp
   lichii/pivot_test.cpp
   lichii/fight_count_test.cpp

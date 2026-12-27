@@ -77,6 +77,7 @@
 #include "coop_cheat_items.h"
 #include "coop_colors.h"
 #include "coop_status.h"  // design-enemy-status-looks P0
+#include "coop_enhance_game.h"
 #include "coop_fight_count.h"
 #include "coop_flags.h"
 #include "coop_hit_window.h"  // design-boss-copies-0152 P7
@@ -3795,6 +3796,14 @@ constexpr u64 kPvpHitWaitMs = CoopPvpStun::kPvpHitWaitMs;  // the game's own hit
 
 class Objects {
 public:
+    // Look there ping: the shared id of a synced actor here, and back (0: not here).
+    std::optional<coop::protocol::ObjectId> IdOfActor(std::uint64_t actor) const {
+        return sync_.IdOf(actor);
+    }
+    std::uint64_t ActorOfId(const coop::protocol::ObjectId& id) const {
+        return sync_.AddressOf(id);
+    }
+
     void Frame(Core::System& system) {
         const auto now_us = CoopEvery::NowUs();
         if (!scan_.Due(now_us) || !Ready(system)) {
@@ -4052,6 +4061,9 @@ public:
         }
         if (scene != fight_scene_) {
             // Another scene: 1 first, counted again from the next walk.
+            if (!fight_scene_.empty()) {
+                fight_option_.Reset();  // (empty: back from a load or a lost link, whose fight keeps its option)
+            }
             fight_scene_ = scene;
             fight_counter_.Reset();
             WriteFightCount(memory, 1);
@@ -4086,6 +4098,8 @@ public:
             }
         }
         in.in_boss_room = room != nullptr;
+        in.multiplayer = fight_option_.Keep(CoopEnhance::On(), in.self_up, in.in_boss_room || !in.fights.empty()) &&
+                         in.multiplayer;
         const std::map<u8, coop::protocol::Vec3> places = sync_.OtherPlacesHere(server_now_us);
         session->with_client([&](coop::net::Client& c) {
             for (const auto& p : c.players()) {
@@ -4120,6 +4134,7 @@ public:
     void FightCountEnd(Core::System& system, bool ended) {
         fight_scene_.clear();
         if (ended) {
+            fight_option_.Reset();
             fight_absent_said_ = false;
         }
         fight_counter_.Reset();
@@ -14277,6 +14292,7 @@ private:
     u64 capstan_ms_ = 0;                              // its next look
     u64 capstan_look_ms_ = 0;                         // its next search of the actor list
     CoopFightCount::Counter fight_counter_;           // FightCount
+    CoopFightCount::FightOption fight_option_;        // FightCount: "Multiplayer fights" as the fight began
     CoopFightCount::Writer fight_writer_;
     std::string fight_scene_;         // the scene it counts in (empty: no session, or no scene)
     bool fight_absent_said_ = false;  // "no such flag", said this session
@@ -15176,6 +15192,14 @@ void Share(Core::System& system, coop::host::Session* session,
     }
 }
 
+
+std::optional<coop::protocol::ObjectId> IdOfActor(std::uint64_t actor) {
+    return Instance().IdOfActor(actor);
+}
+
+std::uint64_t ActorOfId(const coop::protocol::ObjectId& id) {
+    return Instance().ActorOfId(id);
+}
 
 void OwnCountDrops(const std::vector<std::uint32_t>& key_flags) {
     if (key_flags.empty()) {
