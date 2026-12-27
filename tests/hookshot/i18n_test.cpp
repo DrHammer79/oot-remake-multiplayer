@@ -167,6 +167,8 @@ TEST_CASE("coop i18n: the chat's join and leave notices around a name") {
     // teleport's stop notice keeps its own sentence (coop_teleport.cpp).
     CHECK(CoopI18n::Tr(hans, "teleport: stopped: Saria left") == "传送：已停下：Saria 离开了");
     CHECK(CoopI18n::Tr(hant, "teleport: stopped: Saria left") == "傳送：已停下：Saria 離開了");
+    CHECK(CoopI18n::Tr(hans, "teleport: Saria is in Goron City now: not moved there") ==
+          "传送：Saria 现在在 哥隆城：没有过去");
     CHECK(CoopI18n::Tr(hans, "teleport: stopped: you left Hyrule Field") ==
           "传送：已停下：你离开了 海拉鲁平原");
     // The chat's own notices with a number or a note (the player saw "joined as
