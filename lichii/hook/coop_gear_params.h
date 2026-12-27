@@ -103,7 +103,7 @@ public:
     static constexpr std::size_t kCallsPerFrame = 48;
     static constexpr std::uint32_t kMostMaterials = 16;  // a unit's materials looked at
     std::size_t Frame(const CoopCharColours::Game& game, std::uint64_t cell, const std::vector<std::uint64_t>& actors,
-                      std::uint32_t rgb, std::uint64_t now_ms, const std::function<void(const std::string&)>& say);
+                      const std::array<float, 3>& linear, std::uint64_t now_ms, const std::function<void(const std::string&)>& say);
 
 private:
     struct Slot {

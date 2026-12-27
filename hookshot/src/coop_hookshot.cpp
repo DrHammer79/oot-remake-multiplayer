@@ -7705,7 +7705,16 @@ void DressEliteGold(const CoopCharColours::Game& g, const std::function<std::uin
     if (!ever) return;
     const std::uint64_t at = cell();
     if (at == 0) return;
-    tint.Frame(g, at, actors, CoopStoryElite::kGoldRgb, SteadyMs(),
+    // The parameter multiplies the texture, so a plain gold can only darken it. LICHII_COOP_ELITE_GOLD_X (1 to 32, the
+    // default 1) makes it stronger, to compare in the game.
+    static const float strength = [] {
+        const char* v = std::getenv("LICHII_COOP_ELITE_GOLD_X");
+        const float x = v != nullptr ? std::strtof(v, nullptr) : 1.0f;
+        return x >= 1.0f && x <= 32.0f ? x : 1.0f;
+    }();
+    auto gold = CoopGearParams::Linear(CoopStoryElite::kGoldRgb);
+    for (float& f : gold) f *= strength;
+    tint.Frame(g, at, actors, gold, SteadyMs(),
                [](const std::string& line) { LOG_INFO(Core, "coop: {}", line); });
 }
 

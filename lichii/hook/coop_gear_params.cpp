@@ -88,6 +88,18 @@ public:
         return base != 0 ? base + 0x80 * static_cast<std::uint64_t>(index) : 0;
     }
 
+    // The parameter's floats as the material's file has them (0s when it cannot be read). For the log.
+    std::array<float, 4> FileFloats(std::uint64_t unit, std::int16_t mat, std::int16_t param) {
+        std::array<float, 4> f{};
+        const std::uint64_t m = R64(MaterialObject(unit, mat));
+        const std::uint64_t info = R64(R64(R64(m + 0x10)) + 0x20);
+        const std::uint64_t values = R64(m + 0x58);
+        if (m == 0 || info == 0 || values == 0) return f;
+        const auto offset = Rv<std::uint16_t>(info + 0x18 * static_cast<std::uint64_t>(param) + 0x10);
+        if (!g_.read(values + offset, f.data(), sizeof f)) f = {};
+        return f;
+    }
+
     // The parameter's four floats: `rgb` (linear) in the first three, the file's own values otherwise.
     void SetFloats(std::uint64_t unit, std::int16_t mat, std::int16_t param, std::optional<std::array<float, 3>> rgb) {
         const std::uint64_t m = R64(MaterialObject(unit, mat));
@@ -267,7 +279,7 @@ std::size_t Dresser::Frame(const Game& game, std::uint64_t cell, const std::vect
 }
 
 std::size_t Tint::Frame(const Game& game, std::uint64_t cell, const std::vector<std::uint64_t>& actors,
-                        std::uint32_t rgb, std::uint64_t now_ms,
+                        const std::array<float, 3>& linear, std::uint64_t now_ms,
                         const std::function<void(const std::string&)>& say) {
     if (cell == 0 || !game.read || !game.write || !game.call || now_ms < retry_ms_) return 0;
     if (cell != cell_) {
@@ -316,13 +328,20 @@ std::size_t Tint::Frame(const Game& game, std::uint64_t cell, const std::vector<
                 if (say) {
                     say("elite: gold: " + c.Name(w.actor) + " has " + std::to_string(w.slots.size()) +
                         " material(s) with ns_param_color0 in " + std::to_string(units.size()) + " model unit(s)");
+                    const auto three = [](const auto& f) {
+                        return std::to_string(f[0]) + " " + std::to_string(f[1]) + " " + std::to_string(f[2]);
+                    };
+                    for (const Slot& s : w.slots) {
+                        say("elite: gold: material " + std::to_string(s.material) + " its own " +
+                            three(c.FileFloats(s.unit, s.material, s.param)) + ", now " + three(linear));
+                    }
                 }
             }
         }
         const bool due = wanted ? !w.on || now_ms - w.at_ms >= kAgainMs : w.on;
         if (w.looked_up && due && !c.Stopped()) {
             for (const Slot& s : w.slots) {
-                c.SetFloats(s.unit, s.material, s.param, wanted ? std::optional(Linear(rgb)) : std::nullopt);
+                c.SetFloats(s.unit, s.material, s.param, wanted ? std::optional(linear) : std::nullopt);
             }
             if (!c.failed) {
                 w.on = wanted;

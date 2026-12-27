@@ -4192,6 +4192,8 @@ public:
         CoopStoryElite::TheBoard().Set({});
         story_elite_deaths_.Reset();
         story_elite_hearts_.Reset();
+        story_elite_lives_.clear();
+        story_elite_lives_before_.clear();
         OweFightCount(system);
     }
 
@@ -4202,6 +4204,21 @@ public:
     std::map<u64, std::string> story_elite_names_;              // this walk's: actor -> short name (the Board)
     CoopStoryElite::Deaths story_elite_deaths_;
     CoopStoryElite::Hearts story_elite_hearts_;
+    std::map<u64, s32> story_elite_lives_, story_elite_lives_before_;  // placement -> life, this walk's and the last's
+    // One line when an elite is first seen alive, one when it is off the walk with life left (no heart is made then).
+    void StoryEliteLives() {
+        for (const auto& [hash, life] : story_elite_lives_) {
+            if (life > 0 && !story_elite_lives_before_.contains(hash)) {
+                LOG_INFO(Core, "coop: elite: {:016x} seen alive, life {}", hash, life);
+            }
+        }
+        for (const auto& [hash, life] : story_elite_lives_before_) {
+            if (life > 0 && !story_elite_lives_.contains(hash)) {
+                LOG_INFO(Core, "coop: elite: {:016x} off the walk with life {}, no death seen", hash, life);
+            }
+        }
+        story_elite_lives_before_ = std::exchange(story_elite_lives_, {});
+    }
     // An elite of ours died (seen alive, then no life): its heart, and the Captain's pack of its kind staggers.
     void StoryEliteDied(Reader& r, u64 actor, std::string_view name, u64 hash, const coop::protocol::Vec3& at,
                         u64 now) {
@@ -9639,6 +9656,7 @@ private:
                                 if (const auto elite = StoryElite(s.name, s.hash)) {
                                     CoopDifficulty::TheKinds().Mark(*component, CoopDifficulty::Kind::rogue_enemy_life,
                                                                     *elite);
+                                    story_elite_lives_[s.hash] = *life;
                                     if (story_elite_deaths_.Step(s.hash, *life)) {
                                         StoryEliteDied(r, a, s.name, s.hash, s.position, SteadyNowMs());
                                     }
@@ -9706,6 +9724,7 @@ private:
         CoopDifficulty::TheKinds().Sweep();
         CoopSpawn::TheDirector().SetTells(main_, story_elite_tells_);
         CoopStoryElite::TheBoard().Set(std::exchange(story_elite_names_, {}));
+        StoryEliteLives();
 #ifdef COOP_HOOKSHOT
         CoopActorEvents::TheLifeTable().Sweep([this](u64 component) {
             return life_components_.contains(component) ||
