@@ -740,7 +740,7 @@ CoopPauseMenu::Session SessionNow() {
         s.gold_own = CoopGoldMode::NotShared();
         s.race = CoopRaceMode::InForce();
         s.race_running = CoopRaceClock::Now().on;
-        s.race_goal = static_cast<int>(CoopRaceClock::GoalChoice());
+        s.race_goal = static_cast<int>(CoopRaceClock::RowGoal());
         s.floor_switches = CoopSwitchStandMode::InForce();
         s.pickups_shared = CoopPickupShare::Setting();
         s.pause_world = CoopPauseWorldMode::InForce();
