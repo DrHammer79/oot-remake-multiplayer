@@ -1788,7 +1788,8 @@ class Session {
                        std::optional<ConnectionId> parent, std::uint8_t seat) const;
   std::string lobby_id(const Connection& c) const;
   // Heroes vs Villains: what proves this player on a rejoin, as the rejoin itself does: its player key and `token` (its
-  // connection's rejoin token when it leaves, the one it claims when it joins). Nothing for an extra local player.
+  // connection's rejoin token when it leaves, with the one it showed if its game may still hold that; the one it claims
+  // when it joins).
   static HvWho hv_who(const std::optional<protocol::PlayerKey>& key,
                       const std::optional<protocol::RejoinTokenBytes>& token,
                       const std::optional<protocol::RejoinTokenBytes>& shown = {});
@@ -1980,6 +1981,7 @@ class Session {
   // owner is kept while fit (even out: not with 2+ while a fit player holds none); at the part's own attack end,
   // after its root's turn_rule count and time, it goes round; unfit or no owner: the fewest held, nearest, lowest
   // number; nobody fit: the root's owner. Never tied to the root's owner otherwise. to: none when no root.
+  bool group_wait(const Object& o) const;
   boss_parts::Pick part_owner(const Object& o, ConnectionId owner, std::uint64_t now_us) const;
   // Its probe line: `boss part: <root actor> part <member actor> -> player <n> (<why>)`, one per hand-over asked.
   void log_part_move(const Object& o, ConnectionId to, const std::string& why);

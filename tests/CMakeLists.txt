@@ -174,6 +174,7 @@ add_executable(coop_tests
   lichii/item_once_test.cpp
   lichii/colors_test.cpp
   lichii/status_test.cpp
+  lichii/form_freeze_test.cpp
   lichii/dungeon_test.cpp
   lichii/platforms_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_platforms.cpp
   lichii/counters_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_counters.cpp
@@ -231,6 +232,7 @@ add_executable(coop_tests
   lichii/mirror_bodies_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_mirror_bodies.cpp
   lichii/form_grab_test.cpp
   lichii/spectate_view_test.cpp
+  lichii/dpad_slots_test.cpp
   lichii/hold_view_test.cpp
   lichii/form_camera_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_form_camera.cpp
   lichii/form_drive_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_form_drive.cpp
@@ -241,6 +243,9 @@ add_executable(coop_tests
   lichii/boss_shooter_table_test.cpp
   lichii/boss_fights_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_fights.cpp
   lichii/shield_shots_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_shield_shots.cpp
+  lichii/boss_down_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_down.cpp
+  lichii/boss_group_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_group.cpp
+  lichii/boss_sisters_hold_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_sisters_hold.cpp
   lichii/boss_rally_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_rally.cpp
   lichii/boss_shooter_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_shooter.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_shooter_table.cpp
   lichii/shooter_probe_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_shooter_probe.cpp
@@ -272,6 +277,7 @@ add_executable(coop_tests
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_hallway.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_pivot.cpp
   lichii/enhance_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_enhance.cpp
+  lichii/boss_rings_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_rings.cpp
   lichii/gohma_brood_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_gohma_brood.cpp
   lichii/bongo_hands_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_bongo_hands.cpp
   lichii/boss_pieces_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_pieces.cpp
@@ -434,6 +440,7 @@ add_executable(coop_tests
   lichii/pickup_share_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_pickup_share.cpp
   lichii/hv_mode_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_hv_mode.cpp
   lichii/hv_side_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_hv_side.cpp
+  lichii/hv_seek_test.cpp
   lichii/hv_setup_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_hv_setup.cpp
   lichii/hv_place_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_hv_place.cpp
   lichii/hv_spirit_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_hv_spirit.cpp
@@ -480,6 +487,7 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   hookshot/native_ui_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_native_ui.cpp
   hookshot/form_swap_screen_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_form_swap_screen.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_native_icon.cpp
+  hookshot/dpad_hud_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_dpad_hud.cpp
   hookshot/rogue_pick_ui_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_rogue_pick_ui.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_rogue_screens.cpp
   hookshot/rogue_about_test.cpp

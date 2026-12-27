@@ -385,6 +385,53 @@ TEST_CASE("chat log: rows set, shown dark then lit, faded and the screen closed,
     ui::SetChatLogMark(0);
 }
 
+TEST_CASE("chat-row-stuck: a row up when a load begins is dark and its screen shut after it, with no line left") {
+    FakeGame g;
+    ui::SetChatLogMark(MarkIn(g));
+    cl::Log log;
+    std::vector<std::string> said;
+    const auto rows = cl::Plan(Lines({{"Saria: hi", 1000}}), 1200, {});
+    log.Step(g, rows, 1200, &said);
+    log.Step(g, rows, 1233, &said);
+    const std::uint64_t row0 = g.Pane(kChatLayout, "Pa_CoopChatText_0");
+    REQUIRE(g.alpha[row0] == 1.0f);
+    const std::uint64_t band = g.Pane(kChatLayout, "Pa_CoopChatBack_0");
+    REQUIRE(g.alpha[band] == 1.0f);
+    ui::SetSceneLoading(true);
+    log.Step(g, {}, 1266, &said);
+    CHECK(log.open());   // (still stepped: the game keeps the screen and its lit row over the load)
+    ui::SetSceneLoading(false);
+    ui::SetRunningScreens(std::vector<std::uint64_t>{}, true);
+    SUBCASE("the line has gone meanwhile") {
+        log.Step(g, {}, 20000, &said);
+        CHECK(g.alpha[row0] == 0.0f);
+        CHECK(g.alpha[band] == 0.0f);
+        CHECK(g.closes.empty());   // (dark for a step first)
+        log.Step(g, {}, 20033, &said);
+        CHECK(g.closes == std::vector<std::uint64_t>{kChat});
+        CHECK_FALSE(log.open());
+    }
+    SUBCASE("the game has it shut (a new screen after the title): not shut again") {
+        g.Put(kChat + ui::addr::kScreenState, std::uint8_t{0});
+        g.Put(kChat + ui::addr::kScreenRequest, std::int8_t{0});
+        log.Step(g, {}, 20000, &said);
+        log.Step(g, {}, 20033, &said);
+        CHECK(g.closes.empty());
+    }
+    SUBCASE("the line still lives: shown again, then ended as ever") {
+        log.Step(g, rows, 2000, &said);
+        CHECK(g.alpha[row0] == 0.0f);
+        log.Step(g, rows, 2033, &said);
+        CHECK(g.alpha[row0] == 1.0f);
+        log.Step(g, {}, 20000, &said);
+        log.Step(g, {}, 20033, &said);
+        CHECK(g.alpha[row0] == 0.0f);
+        CHECK(g.closes.size() == 1);
+        CHECK_FALSE(log.open());
+    }
+    ui::SetChatLogMark(0);
+}
+
 // ---------------------------------------------------------------- phase 4: the open box, the read view, the yield
 namespace {
 std::vector<cl::Line> History(int n, const char* who = "Saria") {
@@ -796,6 +843,13 @@ TEST_CASE("chat log P3: FLAG OFF = 0.14.2's routing: notices on the banner, ever
     const ui::ChatIn notice{"Saria joined", true, 0, 0};
     CHECK(cl::RouteOf(notice, true, false) == cl::Route{true, false, false});
     CHECK(cl::RouteOf(notice, false, false) == cl::Route{true, false, false});
+}
+
+TEST_CASE("heroes villains: with Banners and fanfares off a win is in the chat's history only") {
+    ui::ChatIn won{"The Heroes beat the game!", true, 0, 0};
+    CHECK(cl::RouteOf(won, true, true).banner);
+    won.quiet = true;
+    for (const bool log : {false, true}) CHECK(cl::RouteOf(won, true, log) == cl::Route{});
 }
 
 TEST_CASE("chat log P3: log on: the room's chat and ours in the log, a private line to us in the chat window only") {

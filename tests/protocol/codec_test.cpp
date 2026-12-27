@@ -3352,6 +3352,25 @@ TEST_CASE("multiplayer fights: types 680 and 681, the session channel, both side
   CHECK(encode(EnhanceFight{EnhanceKind::boss_room, 256, EnhanceState::start, false, 1}, out) == Error::bad_value);
 }
 
+TEST_CASE("boss ring: type 682, the session channel, both sides, bad values refused") {
+  CHECK(static_cast<int>(MessageType::boss_ring) == 682);
+  CHECK(channel_of(MessageType::boss_ring) == kChannelSession);
+  CHECK(may_send(Sender::client, MessageType::boss_ring));
+  CHECK(may_send(Sender::server, MessageType::boss_ring));
+  const Message ring = BossRing{2, BossRingWhat::place, BossRingKind::ice, 0x01020304u, 7, {1.5f, 142.0f, -157.0f}};
+  const Bytes b = must_encode(ring);
+  REQUIRE(b.size() == kHeaderSize + 20);
+  Message back;
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(back == ring);
+  for (const auto& [at, value] : std::vector<std::pair<std::size_t, int>>{{0, kMaxPlayers + 1}, {1, 0}, {1, 5}, {2, 2}}) {
+    CAPTURE(at);
+    Bytes bad = b;
+    bad[kHeaderSize + at] = static_cast<std::uint8_t>(value);
+    CHECK(decode(bad, back) != Error::none);
+  }
+}
+
 TEST_CASE("pvp messages: types 241 to 243, mode on the session channel, hits and hurts on ownership") {
   CHECK(static_cast<int>(MessageType::pvp_mode) == 241);
   CHECK(static_cast<int>(MessageType::pvp_hit) == 242);
@@ -6024,6 +6043,22 @@ TEST_CASE("object samples carry who has returned a ball in a boss's final volley
   CHECK(std::get<ObjectSample>(back) == s);
   REQUIRE(decode(plain, back) == Error::none);
   CHECK_FALSE(std::get<ObjectSample>(back).state.rally_done);
+}
+
+TEST_CASE("who has hit a boss at this opening rides component 52") {
+  CHECK(static_cast<int>(ObjectComponent::boss_group) == 52);
+  ObjectSample s{0, test::kPlacedId, 3, {}};
+  s.state.time = {100, 1};
+  const Bytes plain = must_encode(s);
+  s.state.boss_group = BossGroup{BossGroup::kLast, 3, 0x8001, 0xFFFF};
+  const Bytes wire = must_encode(s);
+  CHECK(wire.size() == plain.size() + 10);
+  Message back;
+  REQUIRE(decode(wire, back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == s);
+  CHECK(std::get<ObjectSample>(back).state.boss_group->last());
+  REQUIRE(decode(plain, back) == Error::none);
+  CHECK_FALSE(std::get<ObjectSample>(back).state.boss_group);
 }
 
 TEST_CASE("mirror body: type 670, samples channel (off on the session one too), both ways (design-boss-darklink-morpha-0144 B2)") {

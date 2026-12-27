@@ -495,6 +495,10 @@ void ChatFeed::Again(const std::vector<ChatIn>& lines, std::uint64_t now_ms) {
 
 void ChatFeed::Queue(const ChatIn& line, std::uint64_t came) {
     {
+        if (line.fresh && line.topic != 0) {
+            std::erase_if(waiting_, [&](const Shown& s) { return s.topic == line.topic; });
+            if (showing_ == line.topic) busy_until_ = 0;
+        }
         std::string speaker, text;
         if (line.notice) {
             text = Clean(line.text, kTextBytes);
@@ -514,13 +518,18 @@ void ChatFeed::Queue(const ChatIn& line, std::uint64_t came) {
             shown.colour = line.notice ? 0 : line.colour;
             shown.seconds = talk_ ? TalkSeconds(Columns(shown.text)) : Seconds(Columns(BannerText(shown)));
             shown.came_ms = came;
+            shown.keep = line.keep;
+            shown.hold = line.hold;
+            shown.topic = line.topic;
             waiting_.push_back(std::move(shown));
         }
         // Too many waiting: the oldest line goes, all of it (never half a line).
         while (waiting_.size() > kWaiting) {
-            if (waiting_.front().first && Unread(waiting_.front())) ++dropped_;
-            waiting_.pop_front();
-            while (!waiting_.empty() && !waiting_.front().first) waiting_.pop_front();
+            auto old = std::find_if(waiting_.begin(), waiting_.end(), [](const Shown& s) { return !s.keep; });
+            if (old == waiting_.end()) old = waiting_.begin();
+            if (old->first && Unread(*old)) ++dropped_;
+            old = waiting_.erase(old);
+            while (old != waiting_.end() && !old->first) old = waiting_.erase(old);
         }
     }
 }
@@ -530,18 +539,24 @@ void ChatFeed::PutBack(Shown line) {
     busy_until_ = 0;
 }
 
-std::optional<Shown> ChatFeed::Next(std::uint64_t now_ms) {
+std::optional<Shown> ChatFeed::Next(std::uint64_t now_ms, bool hold) {
     if (Busy(now_ms)) return std::nullopt;
-    while (!waiting_.empty()) {
-        Shown w = std::move(waiting_.front());
-        waiting_.pop_front();
-        if (w.first && now_ms > w.came_ms + kStaleMs) {
+    for (auto it = waiting_.begin(); it != waiting_.end();) {
+        const bool stale = it->first && now_ms > it->came_ms + (it->keep ? kKeepMs : kStaleMs);
+        if (hold && it->hold && !stale) {
+            ++it;
+            continue;
+        }
+        Shown w = std::move(*it);
+        it = waiting_.erase(it);
+        if (stale) {
             // Stale before it began: the whole line goes.
             if (Unread(w)) ++dropped_;
-            while (!waiting_.empty() && !waiting_.front().first) waiting_.pop_front();
+            while (it != waiting_.end() && !it->first) it = waiting_.erase(it);
             continue;
         }
         busy_until_ = now_ms + static_cast<std::uint64_t>(w.seconds * 1000.0f);
+        showing_ = w.topic;
         return w;
     }
     return std::nullopt;
@@ -805,8 +820,14 @@ bool TextTint::Set(Game& game, const TextRing& ring, std::uint64_t screen, std::
     return true;
 }
 
-bool TextTint::Restore(Game& game, const TextRing& ring) {
+bool TextTint::Restore(Game& game, const TextRing& ring, std::uint64_t screen, std::uint64_t pane_name) {
     if (!tinted_ || !saved_) return true;
+    if (screen == 0) return false;
+    if (PaneTextBox(game, screen, pane_name) != box_) {   // (another box now: the old one may be freed)
+        box_ = 0;
+        saved_ = tinted_ = false;
+        return true;
+    }
     if (!Colours(game, ring, game_)) return false;
     tinted_ = false;
     return true;
@@ -1175,7 +1196,7 @@ bool Banner::Show(Game& game, TextRing& ring, const Shown& page, std::uint64_t n
     if (screen == 0 || ref == 0 || !Set(game, screen, ref, reopen)) return false;
     // The speaker's colour on the line; a notice (or a text box not found) the game's own.
     if (page.notice || page.colour == 0 || !tint_.Set(game, ring, screen, addr::kNameT_Text_00, page.colour)) {
-        tint_.Restore(game, ring);
+        tint_.Restore(game, ring, screen, addr::kNameT_Text_00);
     }
     // Up with ours already (open, or opening): only the text changed. Shut: opened, with the game's in animation.
     if (reopen && !Raise(game, screen)) return false;
@@ -1190,7 +1211,7 @@ void Banner::End(Game& game, const TextRing& ring) {
     const std::uint64_t screen = BannerScreen(game);
     if (screen != 0 && Holding(game, ring) == Holds::kOurs) Close(game, screen);  // (never the game's own)
     ours_ = 0;
-    tint_.Restore(game, ring);
+    tint_.Restore(game, ring, screen, addr::kNameT_Text_00);
 }
 
 namespace {
@@ -1256,7 +1277,7 @@ bool Banner::Step(Game& game, TextRing& ring, const std::optional<std::string>& 
     if (holds == Holds::kOurs && (page_ || up_)) Widen(game, screen);
     else if (holds != Holds::kOurs) Narrow(game);
     if (holds != Holds::kOurs && tint_.tinted()) {
-        tint_.Restore(game, ring);   // (the game's own banner, or shut: its own colour)
+        tint_.Restore(game, ring, screen, addr::kNameT_Text_00);   // (the game's own banner, or shut: its own colour)
     }
     // revive-bar-0131-2: a page of ours in its time (a chat page, a notice, the typed line Show keeps up) that the game
     // closes, not for a line of its own: back up at once, nothing replayed (before, the typed line came back with its
@@ -1328,7 +1349,7 @@ bool Banner::Step(Game& game, TextRing& ring, const std::optional<std::string>& 
         const std::uint64_t ref = ring.PutFixed(game, next, text);
         if (ref == 0 || !Set(game, screen, ref, opening)) return true;
         fixed_.Shows(next, steps_, now_ms);   // (only once set: a failed set leaves the box on the slot it shows)
-        tint_.Restore(game, ring);   // (the held line in the game's own colour)
+        tint_.Restore(game, ring, screen, addr::kNameT_Text_00);   // (the held line in the game's own colour)
         if (opening && !Raise(game, screen)) return true;
         shown_ = text;
         up_ = true;
@@ -1432,10 +1453,13 @@ bool TalkWindow::Show(Game& game, TextRing& ring, const Shown& page, std::uint64
     const std::uint64_t box = PaneTextBox(game, screen, addr::kNameT_Message_00);
     std::uint64_t shown = 0;
     ours_ = box != 0 && ReadValue(game, box + addr::kBoxText, shown) ? shown : 0;
-    if (page.colour == 0 || !tint_.Set(game, ring, screen, addr::kNameT_Name_00, page.colour)) tint_.Restore(game, ring);
+    if (page.colour == 0 || !tint_.Set(game, ring, screen, addr::kNameT_Name_00, page.colour)) {
+        tint_.Restore(game, ring, screen, addr::kNameT_Name_00);
+    }
     if (!up && !Open(game, screen, addr::kInfoOpenMode)) return false;
     if (!up) since_ = now_ms;
     page_ = true;
+    left_open_ = false;
     until_ = now_ms + static_cast<std::uint64_t>(page.seconds * 1000.0f);
     return true;
 }
@@ -1444,21 +1468,30 @@ void TalkWindow::End(Game& game, const TextRing& ring) {
     if (!page_) return;
     page_ = false;
     const std::uint64_t screen = TalkScreen(game);
+    left_open_ = screen == 0;   // (a load: shut by Step once the window is back)
     if (screen != 0 && Holding(game, ring) == Holds::kOurs) CloseScreen(game, screen);   // (never a text not ours)
     ours_ = 0;
-    tint_.Restore(game, ring);
+    tint_.Restore(game, ring, TalkScreen(game), addr::kNameT_Name_00);
 }
 
 bool TalkWindow::Step(Game& game, TextRing& ring, std::uint64_t now_ms) {
+    if (left_open_ && !page_ && TalkScreen(game) != 0) {
+        // The game keeps the window open over a load: a page of ours that was up then is shut here.
+        left_open_ = false;
+        if (Holding(game, ring) == Holds::kOurs) CloseScreen(game, TalkScreen(game));
+        ours_ = 0;
+        tint_.Restore(game, ring, TalkScreen(game), addr::kNameT_Name_00);
+    }
     if (!page_) return false;
     if (TalkScreen(game) == 0) {   // (gone: the title, a load)
         page_ = false;
+        left_open_ = true;
         ours_ = 0;
         return false;
     }
     if (Holding(game, ring) != Holds::kOurs) {   // (shut without us, or showing a text not ours)
         page_ = false;
-        tint_.Restore(game, ring);
+        tint_.Restore(game, ring, TalkScreen(game), addr::kNameT_Name_00);
         return false;
     }
     if (now_ms >= until_) {
