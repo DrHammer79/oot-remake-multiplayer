@@ -56,6 +56,27 @@ std::vector<std::string> Panes() {
     return p;
 }
 
+std::vector<std::string> RacePanes() {
+    auto p = Panes();
+    p.back() = LinePane(kLines);
+    p.push_back(LinePane(kLines - 1));   // (never the race's: written empty, an older pack stores "New Record!" in it)
+    return p;
+}
+
+std::vector<std::string> RaceTexts(std::string clock, std::string goal, std::string second, std::string split) {
+    return {std::move(clock), std::move(goal), std::move(second), std::move(split), std::string{}};
+}
+
+std::vector<std::string> Backs(const std::vector<std::string>& panes) {
+    std::vector<std::string> b;
+    for (const auto& name : panes) {
+        const auto at = name.find("T_RogueHud_");   // (rogue_ui.HUD_BACK)
+        b.push_back(at == std::string::npos || name == LinePane(kLines - 1) ? std::string{}
+                                            : name.substr(0, at) + "P_RogueHudBack_" + name.substr(at + 11));
+    }
+    return b;
+}
+
 std::string Clock(std::uint32_t ms) {
     const std::uint32_t s = ms / 1000, h = s / 3600, m = (s / 60) % 60, sec = s % 60;
     char b[32];
@@ -619,6 +640,16 @@ bool TextScreen::Find(nui::Game& game, std::uint64_t screen) {
         } else {
             Say("no text pane " + n);
         }
+        back_[i] = 0;
+        const std::string& b = backs_[i];
+        if (b.empty() || b.size() + 1 > kNameBytes || !game.Write(block_, b.c_str(), b.size() + 1)) continue;
+        const auto k = game.Call(game.At(fsa::kFindPane), {layout, block_, 0, 0, 0});
+        if (k && *k != 0) {
+            back_[i] = *k;
+            Say("dark back " + b + " under " + n);
+        } else {
+            Say("no back pane " + b);
+        }
     }
     return true;
 }
@@ -640,6 +671,7 @@ bool TextScreen::Set(nui::Game& game, std::size_t i, const std::string& text, st
         return false;
     }
     rot_[i].Shows(*free, step_, now_ms);
+    if (back_[i] != 0) game.Call(game.At(addr::kPaneShow), {back_[i], clean.empty() ? 0ull : 1ull, 0, 0, 0});
     return true;
 }
 

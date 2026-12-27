@@ -118,6 +118,7 @@
 #include "coop_heroes_villains_game.h"
 #include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
+#include "coop_race_clock_game.h"
 #include "coop_rogue_levels.h"
 #include "coop_rogue_module.h"
 #include "coop_rogue_pick_ui.h"
@@ -180,6 +181,8 @@
 #include "coop_copy_awake.h"   // design-enemy-copy-awake-0145 phase 2 (patch 0101: the far-skip table)
 #include "coop_local_game.h"
 #include "coop_native_guard.h"
+#include "coop_wolfos_pack.h"
+#include "coop_friend_frees.h"
 #include "coop_native_player_game.h"
 #include "coop_native_look.h"
 #include "coop_local_layer.h"
@@ -3078,6 +3081,11 @@ void NativeStep(void* ctx) {
         static CoopOffFrame::Slot rogue_levels_heap_read;   // (made or unloaded: its screen heap line now, off the frame)
         rogue_levels_heap_read.Start([] { UiHeapLog(false); });
     }
+    // The race clock and its result card (coop_race_clock_game.h): Race mode's, never with a Trial run.
+    if (CoopRaceClockGame::Step(game, now, CoopRuntime::MainBuildHex(), !CoopSave::SessionLive())) {
+        static CoopOffFrame::Slot race_clock_heap_read;
+        race_clock_heap_read.Start([] { UiHeapLog(false); });
+    }
     // Dungeon report card (coop_dungeon_card_game.h): after a dungeon boss, in a session.
     if (CoopDungeonCardGame::Step(game, now, CoopRuntime::MainBuildHex(), !CoopSave::SessionLive())) {
         static CoopOffFrame::Slot card_heap_read;
@@ -3086,7 +3094,8 @@ void NativeStep(void* ctx) {
     {   // Behind an open result card nothing shows, as behind the game's Game Over (coop_card_cover.h).
         static CoopCardCover::Cover cover;
         std::vector<std::uint64_t> cards;
-        for (const std::uint64_t s : {CoopRogueLevels::ResultScreen(), CoopDungeonCardGame::OpenScreen()}) {
+        for (const std::uint64_t s : {CoopRogueLevels::ResultScreen(), CoopDungeonCardGame::OpenScreen(),
+                                      CoopRaceClockGame::OpenScreen()}) {
             if (s != 0) cards.push_back(s);
         }
         CoopCardCover::SetUp(!cards.empty());
@@ -5602,6 +5611,49 @@ static void SetTheirItem(std::uint64_t item_object, std::int32_t theirs) {
                             item_object, theirs);
 }
 
+// A Wolfos pack's howl and flank (coop_wolfos_pack.h): its AI's ask on the main slot, in the game that runs it. True: `r`
+// is now the ask for the pack's move, and `changed` (the request function's w2) says whether it starts.
+bool WolfosAsk(std::uint64_t bsa, CoopBossNative::Request& r, std::uint64_t& changed) {
+    namespace a = CoopBossNative::addr;
+    const auto ask = CoopBossNative::ActionFromRequest(r);
+    std::int32_t running = 0;
+    std::uint64_t bits = 0, record = 0;
+    std::uint32_t result = 0;
+    if (!ask || ask->slot != 0 || !CoopRuntime::Read(a::ActionVerbAt(bsa, 0), &running, sizeof running) ||
+        !CoopRuntime::Read(a::ActionAttributesAt(bsa, ask->verb), &bits, sizeof bits) ||
+        !CoopRuntime::Read(bsa + a::kBsaActionRecords, &record, sizeof record) || record == 0 ||
+        !CoopRuntime::Read(record + a::kRecordResult, &result, sizeof result)) {
+        return false;
+    }
+    const auto now_ms = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+    const auto got = CoopWolfosPack::ThePack().On(
+        bsa, ask->verb, (bits & a::kAttributeInterrupt) != 0 || ask->verb == CoopNativeGuard::kPreDieVerb, running,
+        result == 2 || result == 3, now_ms);
+    if (!got.play) {
+        return false;
+    }
+    std::uint64_t node = 0;
+    std::memcpy(&node, r.data() + a::kReqNode, sizeof node);
+    coop::protocol::BossAction move;
+    move.slot = 0;
+    move.verb = got.verb;
+    move.flags = got.start ? a::kReqStartOver : std::uint16_t{0};
+    move.places[0] = coop::protocol::Vec3{got.place[0], got.place[1], got.place[2]};
+    move.changed = got.start;
+    r = CoopBossNative::RequestFromAction(move, node);
+    changed = got.start ? 1 : 0;
+    return true;
+}
+
+// The clock of CoopFriendFrees::Rescue (steady ms, as the objects walk's SteadyNowMs).
+std::uint64_t FreesNowMs() {
+    return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+}
+
 int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
     if (!g_on || x == nullptr) {
         return 0;
@@ -6917,6 +6969,14 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             x[0] = CoopBossNative::addr::kActionTaken;
             return 1;
         }
+        // A friend's hit freed our Link (coop_friend_frees.h): no scream freezes him again for a while.
+        if (!t_own_call && crawl.IsOurs(x[0])) {
+            if (const auto freeze = CoopBossNative::ActionFromRequest(r);
+                freeze && CoopFriendFrees::TheRescue().Skips(freeze->verb, FreesNowMs())) {
+                x[0] = CoopBossNative::addr::kActionTaken;
+                return 1;
+            }
+        }
         // design-pvp-nut-stun: while a nut's stun holds our Link in the game's Paralyze, the game's other actions on its
         // slot are skipped (the world's and the body's reactions run). After the crawl's: a downed Link is never stunned.
         if (CoopPvpStunGame::Skip(x[0], r, t_own_call, crawl.IsOurs(x[0]))) {
@@ -6956,6 +7016,35 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         }
         if (!t.ActionsOn()) {
             return 0;
+        }
+        // A Wolfos pack's howl and flank (coop_wolfos_pack.h): before the ask is read on, so the copies get what is played.
+        if (!t_own_call && CoopWolfosPack::ThePack().Any()) {
+            if (std::uint64_t changed = 0; WolfosAsk(x[0], r, changed)) {
+                if (!CoopRuntime::Write(x[1], r.data(), r.size())) {
+                    return 0;
+                }
+                x[2] = changed;
+            }
+        }
+        // ... and none of ours grabs him; the one that holds him lets go (before the ask is read on, for the copies).
+        if (!t_own_call) {
+            const auto grab = CoopBossNative::ActionFromRequest(r);
+            std::int32_t running = 0;
+            if (grab && grab->slot == 0 && grab->verb == CoopFriendFrees::kGrab &&
+                CoopRuntime::Read(CoopBossNative::addr::ActionVerbAt(x[0], 0), &running, sizeof running)) {
+                const auto answer = CoopFriendFrees::TheRescue().On(x[0], grab->verb, running, FreesNowMs());
+                if (answer == CoopFriendFrees::Ask::busy) {
+                    x[0] = CoopBossNative::addr::kActionSlotBusy;
+                    return 1;
+                }
+                if (answer == CoopFriendFrees::Ask::wait) {
+                    CoopLiftPlayer::RequestToWait(r);
+                    if (!CoopRuntime::Write(x[1], r.data(), r.size())) {
+                        return 0;
+                    }
+                    x[2] = 1;
+                }
+            }
         }
         // Row 222 part 2: the plug's name, the move's variation ('Ice', a feint, ...), kept by an owner to send.
         std::optional<std::string> plug_name;
@@ -8698,7 +8787,8 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
                 const std::uint64_t raw = b;   // (the player's own read, for the pick)
                 const std::int32_t raw_x = s[0];
                 pad = CoopDbno::OnPad(pad, CoopPauseTab::GameMenuUp(),
-                                      CoopRogueLevels::PageOpen() || CoopDungeonCardGame::PageOpen());
+                                      CoopRogueLevels::PageOpen() || CoopDungeonCardGame::PageOpen() ||
+                                          CoopRaceClockGame::PageOpen());
                 if (b != 0) CoopHookshot::g_test_st_dbno = pad.buttons | (b << 32);   // (in high, out low)
                 for (int i = 0; i < 4; ++i) {
                     s[i] = pad.stick[i];
@@ -8716,7 +8806,9 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
                 pad.buttons = CoopRogueLevels::OnPad(pad.buttons, s, SteadyMs(), raw, raw_x);   // P1: a run's pick (no run: as it came)
                 pad.buttons = CoopRoguePickUi::OnPad(pad.buttons, s, SteadyMs());
                 pad.buttons = CoopDungeonCardGame::OnPad(pad.buttons, s, SteadyMs(), CoopPauseTab::GameMenuUp());
-                const bool card_open = CoopRogueLevels::PageOpen() || CoopDungeonCardGame::PageOpen();
+                pad.buttons = CoopRaceClockGame::OnPad(pad.buttons, s, SteadyMs(), CoopPauseTab::GameMenuUp());
+                const bool card_open = CoopRogueLevels::PageOpen() || CoopDungeonCardGame::PageOpen() ||
+                                       CoopRaceClockGame::PageOpen();
                 CoopPadClaims::SetCardOpen(card_open);   // (its presses never reach the swap strip)
                 // The "Look there" ping (coop_ping_game.h): ZL and the other stick's press.
                 pad.buttons = CoopPing::OnPad(pad.buttons, CoopPauseTab::GameMenuUp() || card_open);
