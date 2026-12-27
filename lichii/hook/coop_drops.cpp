@@ -128,7 +128,26 @@ void Sync::Receive(const proto::Message& message) {
     }
 }
 
-void Sync::Reset() {
+void Sync::Reset(bool keep_unloaded) {
+    // The next session's server clock starts at 0 again (as CoopBossScenes::Director::Reset).
+    last_now_ = 0;
+    rolls_.clear();  // stamped with the old clock
+    ForgetScene(keep_unloaded);
+}
+
+void Sync::ForgetScene(bool keep_unloaded) {
+    if (!keep_unloaded) {
+        ForgetUnloaded();
+    } else if (!scene_.empty()) {
+        unloaded_scene_ = scene_;
+        // The ones still lying here too: one that unloads while the line is down is that drop when it is listed again.
+        // (Not a copy the director still holds: it goes with the session.)
+        for (const auto& [id, d] : drops_) {
+            if (d.address != 0 && d.key == 0 && unloaded_.size() < kMaxUnloaded) {
+                unloaded_[d.address] = {id, d.name, d.position};
+            }
+        }
+    }
     scene_.clear();
     first_walk_ = true;
     old_.clear();
@@ -138,7 +157,6 @@ void Sync::Reset() {
     deleting_.clear();
     ghosts_.clear();
     gone_unknown_.clear();
-    unloaded_.clear();
     waiting_.clear();
     tell_at_ = 0;
     outbox_.clear();
@@ -149,6 +167,11 @@ void Sync::Reset() {
     placed_deleting_.clear();
     std::lock_guard lock(inbox_mutex_);
     inbox_.clear();
+}
+
+void Sync::ForgetUnloaded() {
+    unloaded_.clear();
+    unloaded_scene_.clear();
 }
 
 std::size_t Sync::Live() const {
@@ -584,7 +607,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
     now_us = std::max(now_us, last_now_);
     last_now_ = now_us;
     if (scene != scene_) {
-        Reset();
+        ForgetScene(scene == unloaded_scene_);  // back in a session in the scene we never left: still unloaded here
         scene_ = scene;
         tokens_ = kSendsPerSecond;
         tokens_at_ = now_us;
@@ -780,7 +803,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                     continue;
                 }
                 unloaded_.erase(u);
-                if (it->second.state == State::away) {
+                // (drops-own-unloaded-0153: live with no actor: forgotten here, then told again by a game that shows it)
+                if (it->second.state == State::away ||
+                    (it->second.state == State::live && it->second.address == 0 && it->second.key == 0)) {
                     Drop& d = it->second;
                     d.state = State::live;
                     d.done_us = 0;
@@ -937,6 +962,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                        Distance(s.position, d.position) < kMatchM;
             });
             if (lying != seen.end()) {
+                unloaded_.erase(lying->address);  // it is back
                 Bind(d, lying->address);
                 d.position = lying->position;
                 old_.erase(lying->address);
@@ -947,6 +973,12 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // fix-drops-own-number-rejoin-0153: one with our own number too: we made it, left and came back, and
             // another game still shows it (Learn). One of ours never told so has its actor from the start.
             if (now_us < d.got_us + d.wait_us || !player) {
+                continue;
+            }
+            // drops-own-unloaded-0153: its actor is only unloaded here and comes back (#40): no second one, unless
+            // our Link is near and it is not there.
+            if (Distance(*player, d.position) >= kNearM &&
+                std::any_of(unloaded_.begin(), unloaded_.end(), [&](const auto& u) { return u.second.id == id; })) {
                 continue;
             }
             d.key = next_key_++;
@@ -1148,11 +1180,14 @@ public:
                const std::optional<std::string>& scene, u64 now_us) {
         if (session == nullptr || !scene || scene->empty() || now_us == 0 || !Ready(system)) {
             if (active_) {
-                sync_.Reset();
+                sync_.Reset(session == nullptr);  // the line only: the scene and its actors are still there
                 picked_.clear();
                 CoopSpawn::TheDirector().SetDrops(0, {});
                 TheRemover().Want(0, {});
                 active_ = false;
+            }
+            if (!scene || scene->empty()) {
+                sync_.ForgetUnloaded();  // a load: the scene's actors are gone
             }
             return;
         }
