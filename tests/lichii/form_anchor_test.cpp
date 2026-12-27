@@ -2671,13 +2671,15 @@ TEST_CASE("form exit: Link's area sensor is found by name and opened after its a
     CHECK(ours(kAreaValue));
     TgtFrame(g, a, kForm);
     CHECK_FALSE(ours(kAreaValue));
-    // A loss of hidden Link's own closes his Tgt first, a second one the area sensor.
+    // Losses of hidden Link's own (falls): his Tgt closes as before, the area sensor never; said once.
     CHECK(a.TgtLoss(4));
-    TgtFrame(g, a, kForm);
-    CHECK_FALSE(ours(kAreaValue));
-    CHECK(a.TgtLoss(4));
-    TgtFrame(g, a, kForm);
-    CHECK(ours(kAreaValue));
+    for (int f = 0; f < 3; ++f) {
+        CHECK_FALSE(a.TgtLoss(4));
+        TgtFrame(g, a, kForm);
+        CHECK_FALSE(ours(kAreaValue));
+    }
+    CHECK(a.AreaState() == TgtOpen::St::open);
+    CHECK(lines("with only his area sensor open") == 1);
     // Leaving: its own mask back.
     calls = TgtFrame(g, a, 0, false);
     masks = CallsOn(calls, addr::kLayerMaskSetter, kArea);
@@ -2696,4 +2698,27 @@ TEST_CASE("form exit: no area sensor by name: nothing opened, said once with the
     CHECK(std::count_if(said.begin(), said.end(), [](const std::string& s) {
               return s.find("no area sensor by name among Link's 1 sensors (names 0x4c37a661)") != std::string::npos;
           }) == 1);
+}
+
+TEST_CASE("form exit: left the frame after the ask, the mask still waiting: the kept mask is asked for again") {
+    // The game reads the old mask with a change waiting until its physics step: our ask must not land after we left.
+    TgtOpen t;
+    REQUIRE(t.Step(EntityOff::Body{0xc0, kRealMask, true}).set);
+    const auto back = t.Back(EntityOff::Body{0xc0, kRealMask, false});
+    REQUIRE(back);
+    CHECK(*back == EntityOff::Set{0xc0, kRealMask});
+    // Settled on the kept mask: nothing of ours waits. Another mask waiting: the game's own.
+    REQUIRE(t.Step(EntityOff::Body{0xc0, kRealMask, true}).set);
+    CHECK_FALSE(t.Back(EntityOff::Body{0xc0, kRealMask, true}));
+    REQUIRE(t.Step(EntityOff::Body{0xc0, kRealMask, true}).set);
+    CHECK_FALSE(t.Back(EntityOff::Body{0xc0, 0x3, false}));
+}
+
+TEST_CASE("form exit: left the frame after the ask: Link's body layers are asked back too") {
+    EntityOff e;
+    const auto off = e.Off({EntityOff::Body{0xa0, kDefaultMask, true}});
+    REQUIRE(off.size() == 1);
+    const auto back = e.Back({EntityOff::Body{0xa0, kDefaultMask, false}});
+    REQUIRE(back.size() == 1);
+    CHECK(back[0] == EntityOff::Set{0xa0, kDefaultMask});
 }
