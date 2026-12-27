@@ -909,8 +909,10 @@ struct UnstuckPlan {
 // ground, 8 the target (a: the fight's arrival spot, b: the nearest start outside the room, c: refused, d: the nearest
 // start point; Spirit Temple and Ice Cavern only their front door).
 std::variant<UnstuckPlan, UnstuckNo> PlanUnstuck(const UnstuckIn& in);
-// The chat line of a refusal ("unstuck: ..."); the input gives the cooldown's seconds left.
+// The line a player sees of a refusal; the input gives the cooldown's seconds left.
 std::string UnstuckLine(UnstuckNo no, const UnstuckIn& in);
+// The same for the log ("unstuck: ..."): the problem report's filters read these words, keep them.
+std::string UnstuckLogText(UnstuckNo no, const UnstuckIn& in);
 // The chat line of a plan carried out.
 std::string UnstuckDoneLine(const UnstuckPlan& plan);
 
