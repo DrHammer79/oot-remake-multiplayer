@@ -23,7 +23,6 @@ struct Glue {
     std::atomic<bool> connected{false};   // no session: a fight asks nobody
     std::uint8_t set_by = 0;
     Fights fights;
-    std::string scene;
     std::vector<std::string> lines;
 
     void Line(std::string text) {
@@ -130,10 +129,7 @@ void Frame(const std::optional<std::string>& scene, coop::host::Session* session
     std::vector<proto::EnhanceFight> out;
     {
         std::lock_guard lock(g.mutex);
-        if (scene && *scene != g.scene) {
-            g.scene = *scene;
-            g.fights.Clear(true);
-        }
+        g.fights.Scene(scene);  // (no session: not reached, so a lost connection keeps them for Reconnected)
         out = g.fights.TakeOut();
     }
     if (out.empty()) return;
