@@ -4830,6 +4830,14 @@ void NoTeller() {
     }
 }
 
+void SoloTell(const std::optional<std::string>& scene, std::uint64_t link) {
+    if (On()) {
+        TheDirector().SetScene(scene.value_or(std::string{}));
+        TheDirector().SetInEvent(CoopObjects::LocalEvent());
+        TheDirector().SetOurLink(scene && !scene->empty() ? link : 0);
+    }
+}
+
 void OnEvent(const coop::net::Event& event) {
     if (On() && event.kind == coop::net::EventKind::message) {
         TheGlue().Receive(event.message);
