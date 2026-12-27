@@ -7002,7 +7002,6 @@ void AfterSessionRest(Core::System& system, const std::optional<coop::host::Play
 void SoloFormsFrame(u64 base, EmulatorMemory& memory, const std::optional<coop::host::PlayerReading>& reading) {
     Coop::UseLifeGaugeCaller(base);  // the form's hearts on the HUD
     const std::optional<std::string> scene = reading ? reading->scene : std::nullopt;
-    const u64 main = reading ? base : 0;
     const bool event = reading && reading->event_running.value_or(false);
     const bool menu = reading && reading->in_menu.value_or(false);
     const std::optional<bool> adult = reading && reading->age
@@ -7016,7 +7015,7 @@ void SoloFormsFrame(u64 base, EmulatorMemory& memory, const std::optional<coop::
     }
     if (!reading) CoopEnemyFormsUnlock::Loading();  // (a load: the next counter read is a baseline)
     for (const auto& line : CoopEnemyFormsUnlock::Frame(
-             CoopEnemyFormsGame::SwitchOn(), reading.has_value(), kinds,
+             CoopEnemyFormsGame::SwitchOn(), base != 0, kinds,
              [&memory](std::uint32_t h) -> std::optional<std::int32_t> {
                  return coop::host::GameFlags(memory).get_int(h);
              },
@@ -7032,7 +7031,9 @@ void SoloFormsFrame(u64 base, EmulatorMemory& memory, const std::optional<coop::
              reading && !event && !menu && !CoopEnemyFormsGame::StripOpen(), adult, now)) {
         LOG_INFO(Core, "coop: enemy form: {}", line);
     }
-    CoopEnemyFormsGame::Frame(main, scene, event, menu, adult, now,
+    // (base also in a load, as in a session: a load ends the form as a scene change, so it is taken again on arrival; 0
+    // would say "forms off" and drop it)
+    CoopEnemyFormsGame::Frame(base, scene, event, menu, adult, now,
                               reading && reading->equipment ? reading->equipment->armor : std::nullopt);
     // The copy director makes the form's body: told the scene and our Link here (no session, no object walk).
     CoopSpawn::SoloTell(scene, coop::host::PlayerReader(memory).find_player_actor().value_or(0));

@@ -3108,6 +3108,9 @@ TEST_CASE("hookshot: forms-solo-0153: Enemy forms run with no session") {
     const auto found = hook.find("            base_ = FindMain(system, process);\n");
     REQUIRE(found != std::string::npos);
     CHECK(hook.substr(found, 160).find("UseLifeGaugeCaller(base_);") != std::string::npos);
+    // A load alone is a load, not "no game" (main 0): the form ends as a scene change and is taken again on arrival.
+    CHECK(parts.find("CoopEnemyFormsGame::Frame(base, scene,") != std::string::npos);
+    CHECK(parts.find("CoopEnemyFormsGame::SwitchOn(), base != 0, kinds,") != std::string::npos);
     // The menu in front is filled in before the forms' frame reads it (alone nobody else does).
     CHECK(solo.rfind("FillMenuAlone(reading);", call) > gate);
     CHECK(call - solo.rfind("FillMenuAlone(reading);", call) < 200);
