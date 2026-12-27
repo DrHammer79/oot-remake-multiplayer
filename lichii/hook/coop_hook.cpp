@@ -6961,7 +6961,8 @@ void LocalFrameOff(Core::System& system, bool writes) {
     }
 #ifdef COOP_HOOKSHOT
     {   // A281: the D-pad's own slots alone. Nothing changed: only the age and the items owned, for the settings page.
-        const bool game = facts.position.has_value();
+        // (a code mod installed, `writes` false: the whole pad and the HUD stay the game's, nothing is written to it)
+        const bool game = writes && facts.position.has_value();
         std::optional<coop::host::PlayerReading> reading;
         if (game && CoopDpad::Changed()) reading = full ? full : reader.read();
         FillMenuAlone(reading);
