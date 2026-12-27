@@ -158,6 +158,8 @@ foreach ($l in @(
 # 0.14.1 filter-6: the frame-time lines end with a part name that can hold a problem word
 foreach ($l in @('[hos sead::MainThread] coop: frame: 1 of 290 calls of our frame work took over 25 ms in 5.0 s (the slowest 28.6 ms, site 1, part pick-guard-and-stuck-load 23.4 ms)', '[hos sead::MainThread] coop: boss kill frame: 40.1 ms ours=28.6 ms top=pick-guard-and-stuck-load 23.4 ms')) { Check (-not (Test-ProblemLine $l)) "routine: $l" }
 Check (Test-ProblemLine '[hos host] coop: stuck load: a scene load Kokiri Forest has run 120 s and not ended') 'the stuck load warning stays a problem'
+# quiet-stuck-load-nolink-0152 (row 2660): the logged-only line is quiet; the warning above stays a problem
+Check (-not (Test-ProblemLine '[hos Presentation Thread] coop: stuck load: no Link for 120 s, with no scene load and no title (a cutscene, a movie or the staff roll; a black screen here is not a load): logged only')) 'the no-Link note with no load and no title is routine'
 Check (Test-ProblemLine '[hos host] coop: net: lost the link, no packets from the server for 10 s') 'a problem line beside a frame line stays'
 Check (-not (Test-ProblemLine '[hos host] coop: scene: Lost Woods, entrance 3')) 'a scene named Lost Woods is not a problem'
 Check (-not (Test-ProblemLine '[hos sead::MainThread] coop: mods: 03-Lost Woods Ensemble Carry-over (03-lost-woods-ensemble-carry-over 0): off, game files')) 'filter-38: a mod named Lost in the start list line is routine'

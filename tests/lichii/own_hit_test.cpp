@@ -257,6 +257,22 @@ TEST_CASE("own hit: each hit of a combo has its flinch, no answer is one more") 
     CHECK(flinched[1].ms <= kHitMs + 450);
 }
 
+TEST_CASE("own hit: a longer combo under one unbroken flinch of its owner's: each hit still has its flinch") {
+    // (its owner's 'Damage' is hit again before it is over: its samples show one reaction, begun at the first answer)
+    Fight f;
+    f.flinch_ms = 250;
+    f.hits = {kHitMs, kHitMs + 400, kHitMs + 800, kHitMs + 1200};
+    f.hurts = {{kHitMs + 150, kHitMs + 1600}};
+    f.Run(kHitMs + 4000);
+    const auto flinched = f.Flinched();
+    REQUIRE(flinched.size() == 4);
+    for (std::size_t i = 0; i < 4; ++i) {
+        CHECK(flinched[i].own);
+        CHECK(flinched[i].ms <= kHitMs + 400 * i + 50);
+    }
+    CHECK(f.slot == "Walk");
+}
+
 TEST_CASE("own hit: another player's hit is shown") {
     SUBCASE("its owner shows it already: none of ours") {
         Fight f;
