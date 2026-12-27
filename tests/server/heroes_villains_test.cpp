@@ -1464,3 +1464,103 @@ TEST_CASE("heroes villains: a dropped Hero's time outside the round's area stand
   hv.tick(100 * kS);          // 30 s outside with the game in
   CHECK(hv.phase() == RoundPhase::ended);
 }
+
+TEST_CASE("heroes villains: hide and seek, a struck hider seeks, the last one found wins it, all hide again") {
+  HvSettings s = on(2);
+  s.rounds = true;
+  s.seek = true;
+  s.infection = true;  // ignored in a seek round
+  CHECK(hv_settings_of(hv_setting_entries(s)).seek);
+  HeroesVillains hv = with(4, s);
+  hv.pick(1, 1, 0);
+  hv.pick(2, 1, 0);
+  HvResult r;
+  REQUIRE(hv.round_from(true, 1, 0, r));
+  CHECK(hv.found(1, 3, kS).out.empty());  // a spirit cannot be found
+  hv.took(1, kEnemy, 5, kS);
+  CHECK(hv.found(1, 2, kS).out.empty());  // only a Hero finds
+  r = hv.found(1, 3, 2 * kS);
+  CHECK(hv.side(1) == HvSide::hero);
+  CHECK(entry(all_of<SideState>(r).back(), 1)->reason == SideReason::infected);
+  CHECK(all_of<PossessState>(r).front().status == PossessStatus::released);
+  CHECK(r.unlock.size() == 1);
+  CHECK(hv.phase() == RoundPhase::running);
+  hv.took(2, kEnemy, 6, 3 * kS);
+  hv.found(2, 1, 4 * kS);  // the found one seeks
+  CHECK(hv.phase() == RoundPhase::ended);
+  CHECK(hv.side(1) == HvSide::villain);
+  CHECK(hv.side(2) == HvSide::villain);
+  CHECK(hv.side(3) == HvSide::hero);
+}
+
+TEST_CASE("heroes villains: hide and seek, at time only a disguised hider wins, a Hero's kill of the form finds") {
+  HvSettings s = on(2);
+  s.rounds = true;
+  s.seek = true;
+  s.round_min = 3;
+  for (const bool disguised : {false, true}) {
+    HeroesVillains hv = with(4, s);
+    hv.pick(1, 1, 0);
+    hv.pick(2, 1, 0);
+    HvResult r;
+    REQUIRE(hv.round_from(true, 1, 0, r));
+    hv.took(1, kEnemy, 5, kS);
+    HvResult died;
+    CHECK(hv.from_owner(1, from_game(PossessStatus::died, 3), 2 * kS, died));
+    CHECK(hv.side(1) == HvSide::hero);
+    if (disguised) hv.took(2, kEnemy, 6, 3 * kS);
+    r = hv.tick(181 * kS);
+    CHECK(hv.phase() == RoundPhase::ended);
+    CHECK(all_of<RoundState>(r).back().winner == (disguised ? RoundWinner::villains : RoundWinner::heroes));
+  }
+}
+
+TEST_CASE("heroes villains: hide and seek, the found one's own pick, their place, and a leave and rejoin") {
+  HvSettings s = on(2);
+  s.rounds = true;
+  s.seek = true;
+  const auto started = [&] {
+    HeroesVillains hv = with(4, s);
+    hv.pick(1, 1, 0);
+    hv.pick(2, 1, 0);
+    HvResult r;
+    REQUIRE(hv.round_from(true, 1, 0, r));
+    hv.took(1, kEnemy, 5, kS);
+    return hv;
+  };
+  HvResult r;
+  {  // asked for Hero before the find, or after it: a Hero after the round too
+    HeroesVillains before = started();
+    before.pick(1, 0, kS);
+    before.found(1, 3, 2 * kS);
+    before.round_from(true, 0, 3 * kS, r);
+    CHECK(before.side(1) == HvSide::hero);
+    HeroesVillains after = started();
+    after.found(1, 3, 2 * kS);
+    after.pick(1, 0, 2 * kS);
+    after.round_from(true, 0, 3 * kS, r);
+    CHECK(after.side(1) == HvSide::hero);
+    CHECK(after.side(2) == HvSide::villain);
+  }
+  {  // their Villain place is kept: another Hero is told so, not "at the round's end"
+    HeroesVillains hv = started();
+    hv.found(1, 3, 2 * kS);
+    CHECK(entry(all_of<SideState>(hv.pick(3, 1, 2 * kS)).back(), 3)->reason == SideReason::villains_full);
+    CHECK(entry(all_of<SideState>(hv.pick(1, 1, 2 * kS)).back(), 1)->reason == SideReason::round_running);
+    hv.round_from(true, 0, 3 * kS, r);
+    CHECK(hv.side(1) == HvSide::villain);
+    CHECK(hv.side(3) == HvSide::hero);
+  }
+  for (const bool back_in_round : {true, false}) {
+    HeroesVillains hv = started();
+    hv.found(1, 3, 2 * kS);
+    hv.leave(1, 3 * kS, {"a"});
+    if (back_in_round) {
+      hv.join(1, 4 * kS, {"a"});
+      CHECK(hv.side(1) == HvSide::hero);
+    }
+    hv.round_from(true, 0, 5 * kS, r);
+    if (!back_in_round) hv.join(1, 6 * kS, {"a"});
+    CHECK(hv.side(1) == HvSide::villain);
+  }
+}

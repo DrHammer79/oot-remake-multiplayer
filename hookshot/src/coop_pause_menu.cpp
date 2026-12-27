@@ -1327,8 +1327,10 @@ void Menu::HvLines(std::vector<Line>& out, bool guest) const {
     }
     if (page == 3) {   // more of how a round goes
         if (s.rounds) {
-            toggle("Infection", s.infection, Act::kHvInfection,
-                   "A Hero taken out joins the Villains for the round. No Heroes left: the Villains win.");
+            if (!s.seek) {
+                toggle("Infection", s.infection, Act::kHvInfection,
+                       "A Hero taken out joins the Villains for the round. No Heroes left: the Villains win.");
+            }
             toggle("Bound to one area", s.round_area, Act::kHvArea,
                    "Bound to the area or dungeon the host starts in. A Hero away for 30 seconds is out.");
             toggle("Swap sides", s.swap_sides, Act::kHvSwap,
@@ -1365,8 +1367,12 @@ void Menu::HvLines(std::vector<Line>& out, bool guest) const {
         return;
     }
     // Rounds only: how a round is won, and the host's Start round
-    choice("Round goal", s.goal == proto::RoundGoal::banish ? "Banish" : "Survive", Act::kHvGoal,
-           "The Heroes win if: Survive, one is up at the end; Banish, no Villain has a life left.");
+    toggle("Hide and seek", s.seek, Act::kHvSeek,
+           "Villains hide as enemies, Heroes find them. A Hero's hit on a real enemy costs half a heart.");
+    if (!s.seek) {
+        choice("Round goal", s.goal == proto::RoundGoal::banish ? "Banish" : "Survive", Act::kHvGoal,
+               "The Heroes win if: Survive, one is up at the end; Banish, no Villain has a life left.");
+    }
     choice("Round length", std::to_string(s.round_min) + " min", Act::kHvRoundMin,
            "How long a round lasts (2 to 60 minutes).");
     if (InSession() && session_.hosting) {   // (the host only: as /round start and /round stop)
@@ -3890,6 +3896,7 @@ void Menu::Decide(Act act) {
     case Act::kHvFriendlyFire:
     case Act::kHvRounds:
     case Act::kHvGoal:
+    case Act::kHvSeek:
     case Act::kHvInfection:
     case Act::kHvAmbush:
     case Act::kHvProtect:
@@ -4273,7 +4280,7 @@ void Menu::Change(Act act, int step) {
     case Act::kHvFriendlyFire: case Act::kHvRounds: case Act::kHvGoal: case Act::kHvRoundMin: case Act::kHvEject:
     case Act::kHvLeave:
     case Act::kHvHop: case Act::kHvNear: case Act::kHvSeeHeroes: case Act::kHvShowNames:
-    case Act::kHvSides: case Act::kHvPlace: case Act::kHvInfection: case Act::kHvAmbush: case Act::kHvLock: case Act::kHvEngaged:
+    case Act::kHvSides: case Act::kHvPlace: case Act::kHvSeek: case Act::kHvInfection: case Act::kHvAmbush: case Act::kHvLock: case Act::kHvEngaged:
     case Act::kHvProtect: case Act::kHvGrace: case Act::kHvWarn: case Act::kHvWindup:
     case Act::kHvMalice: case Act::kHvMaliceStart: case Act::kHvMaliceTime: case Act::kHvMaliceLoss:
     case Act::kHvMaliceHit: {
@@ -4298,6 +4305,14 @@ void Menu::Change(Act act, int step) {
         case Act::kHvFriendlyFire: flip(s.friendly_fire); break;
         case Act::kHvRounds: s.rounds = !s.rounds; break;   // (a two-value choice: Left and Right both change it)
         case Act::kHvInfection: flip(s.infection); break;
+        case Act::kHvSeek:   // (its own length is 3 minutes; off again with that length kept: the usual one)
+            flip(s.seek);
+            if (s.seek) {
+                s.round_min = 3;
+            } else if (s.round_min == 3) {
+                s.round_min = coop::protocol::HvSettings{}.round_min;
+            }
+            break;
         case Act::kHvGoal:
             s.goal = s.goal == coop::protocol::RoundGoal::survive ? coop::protocol::RoundGoal::banish
                                                                   : coop::protocol::RoundGoal::survive;

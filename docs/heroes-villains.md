@@ -568,6 +568,7 @@ type** (key `hv_rounds`) says which of two:
 | Round goal | Survive | Survive / Banish |
 | Round length | 10 min | 2 to 60 min |
 | Infection (in a round, a Hero taken out joins the Villains) | off | on / off |
+| Hide and seek (rounds; "Hide and seek" below) | off | on / off |
 | Respawn time (the wait after a loss) | 10 s | 0 to 60 s |
 | Wait after leaving an enemy | 3 s | 0 to 30 s |
 | Wait between hops | 3 s | 0 to 30 s |
@@ -605,7 +606,7 @@ They go as `MOD_SETTINGS` keys under `coop` (`heroes_villains`, `hv_villains`, `
 `hv_engaged` (`noticed` / `chasing`), `hv_protect`, `hv_grace_s`, `hv_warn` (`off` / `sound` / `glow`),
 `hv_windup_s`, `hv_malice` (`off`, or `start,seconds,loss%,hit%` in one key: other mods share the list), `hv_more` (comma-separated
 words for the newer switches: `navi`, `area`, `swap`, `norefill`, `noscore`,
-`nofanfare`); the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
+`nofanfare`, `seek`); the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
 range is clamped, one that is not a number keeps the default; parsing in `coop/protocol/heroes_villains.hpp`), the
 same path race mode uses, so no message of their own. The
 server holds the session's values and resets them when the session empties. A change while a round runs takes effect
@@ -619,8 +620,8 @@ Villains toggle. While Heroes vs Villains is on the page has pages of rows, turn
 (Find a game's; Match type is the first row under it, on page 1; in Open world page 3 and the other Rounds rows are
 left out): page 1 Preset, Your side (in a game; every player's own pick, as `/side switch`), Villains, Villain
 lives; page 2 Hero respawns, Friendly fire, Bonus life, Respawn time, Wait after leaving, Wait between hops (each in seconds); page 3, with Match type
-Rounds only, Round goal, Round length and the host's Start round / Stop round (as `/round start` and `/round stop`); page 4
-with rounds on Infection, Bound to one area and Swap sides, then Hearts for a banish, Round score (Rounds only), Banners and fanfares; page 5 Spirit look, the name rows, Takeover warning and Takeover wind-up; page 6 Ambush protection, Fight lock time, Counts as engaged (the two
+Rounds only, Hide and seek, Round goal (not with Hide and seek), Round length and the host's Start round / Stop round (as `/round start` and `/round stop`); page 4
+with rounds on Infection (not with Hide and seek), Bound to one area and Swap sides, then Hearts for a banish, Round score (Rounds only), Banners and fanfares; page 5 Spirit look, the name rows, Takeover warning and Takeover wind-up; page 6 Ambush protection, Fight lock time, Counts as engaged (the two
 hidden while it is off), No takes near a Hero, Protect weak Heroes and Respawn grace; page 7 the Malice rows (only "Malice spawns" while it is
 off); page 8 Sides, and for a host who assigns them one Hero / Villain row per player,
 five a page (more players add pages). So no page passes 7 rows. Race mode moved from Game rules into Game modes (an existing
@@ -652,6 +653,23 @@ not take part yet.
   game. The only save change of the mode is `KILL_CREDIT` (already the forms' one), and only on a Hero's game. The
   kill gate of forms is skipped for possession and writes nothing.
 
+## Hide and seek
+
+Not yet played in a game. A host switch on the Rounds page (Match type Rounds), off by default; turning it on sets
+the round to 3 minutes (off again: the usual length). A change while a round runs counts from the next one. It is the `seek` word of `hv_more`, so no new message.
+
+- The Villains are the hiders: they take an enemy and act like it. The Heroes seek.
+- A Hero sees no Villain name, map mark or spirit fairy (`CoopHvSeek::Hides`). The Lens of Truth shows the disguised
+  hiders' names for 2 s, once a round.
+- A Hero's first hit on a disguised Villain finds them (`PVP_HIT` or a taken or guard-breaking `PVP_RESULT`, or a death
+  of the form by a Hero): the enemy is let go, the player seeks as a Hero (`SIDE_STATE` reason 7), and is a Villain again
+  when the round ends, their Villain place kept (also over a leave and rejoin), unless they asked for Hero.
+- A Hero's own hit on a real enemy a Villain could be in costs that Hero half a heart, by the game's own hit on Link:
+  no kind a Villain cannot take, none of a pack or a boss, none in a boss room, and none for 2 s after a find (the enemy
+  just let go stands under the same swing).
+- The Heroes win when every hider is found. At time the Villains win when at least one is still in an enemy (a spirit
+  does not count). Round goal and Infection do nothing and are hidden or ignored.
+
 ## Protocol
 
 Types **580 to 585 and 588 used, 586, 587 and 589 kept** for this mode (free on integrate-0140-v4: 575-579 horse hits, 615 emotes; claimed in this
@@ -660,7 +678,7 @@ design, renumber if another branch takes them first). 588 is the round score.
 | Type | Name | Channel | Sent by | Body |
 |---|---|---|---|---|
 | 580 | `SIDE_PICK` | 0 | client | `u8` side (0 Hero, 1 Villain, 2 the other side; others refused). A player's ask (the Side row or `/side`) |
-| 581 | `SIDE_STATE` | 0 | server | `u8` count (0 to 16), then per player `u8` player (1 to 16), `u8` side, `u8` reason (0 taken, 1 all Villain places taken, 2 mode off, 3 downed, 4 the host lowered the number, 5 a round runs: at its end, 6 the host assigns the sides, 7 Infection: taken out in a round). Sent to all on each change, and to a player at join. The session's truth |
+| 581 | `SIDE_STATE` | 0 | server | `u8` count (0 to 16), then per player `u8` player (1 to 16), `u8` side, `u8` reason (0 taken, 1 all Villain places taken, 2 mode off, 3 downed, 4 the host lowered the number, 5 a round runs: at its end, 6 the host assigns the sides, 7 Infection: taken out in a round; with side Hero: found in hide and seek). Sent to all on each change, and to a player at join. The session's truth |
 | 582 | `POSSESS_ASK` | 0 | client | `u8` player field, object id (10 bytes), kind (string 1 to 64, the enemy's actor name), 3 x `f32` the enemy's place (finite), `u16` the enemy's life at the take |
 | 583 | `POSSESS_STATE` | 0 | both | `u8` player field (the Villain), object id, `u16` epoch (the object's owner epoch after the take), `u8` state (0 released, 1 possessed, 2 died, 3 refused; others refused), `u8` reason (refused: 1 not a Villain, 2 mode off, 3 cooldown, 4 kind, 5 boss or group, 6 taken, 7 dead or gone, 8 range, 9 event or boss room, 10 too far from the take place (release), 11 no Villain life left; else 0), `u8` killer (died: the Hero, 1 to 16; else 0), `u16` cooldown left in tenths. From the server to all on take and refusal (refusal to the asker only); from the owner's game on release and death, relayed to all |
 | 584 | `ROUND_STATE` | 0 | both | `u8` state (0 none, 1 running, 2 ended; from a client: 1 start, 0 stop, the host only, others refused), `u8` winner (0 none, 1 Heroes, 2 Villains), `u8` goal (0 Survive, 1 Banish), `u16` seconds left (0 to 3600), `u8` count (0 to 16), then per player `u8` player (1 to 16), `u8` left (Hero respawns or Villain lives; 255 unlimited). From the server to all on start, on each count change, at the end and every 10 s while running; to a player at join |

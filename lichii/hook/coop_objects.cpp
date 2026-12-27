@@ -49,6 +49,8 @@
 // dropped, and an actor counts as gone only when two walks in a row miss it.
 
 #include "coop_objects.h"
+#include "coop_hv_side_game.h"
+#include "coop_hv_seek.h"
 #include "coop_smooth_stats.h"  // design-sync-smoothness-0152 P0
 #include "coop_boss_bones.h"  // design-boss-copies-0152 P5
 #include "coop_actor_live.h"  // fix-crash-gohma-fight-update-0152
@@ -4044,6 +4046,13 @@ public:
                  pick == CoopPivot::kActionGrab ? " (the grab prompt)"
                                                 : " (no grab prompt: another target is picked before the bars; ",
                  pick == CoopPivot::kActionGrab ? std::string() : CoopDbno::Body::DescribeAttention(*list) + ")");
+    }
+
+    // Our Link stands in a boss's room of this scene (as of the last walk).
+    bool InBossRoomHere() const {
+        const CoopBoss::Room* room = collect_scene_ != nullptr ? CoopBoss::RoomOfScene(*collect_scene_) : nullptr;
+        return room != nullptr && player_ &&
+               CoopBoss::StillInside(*room, CoopBoss::Vec{(*player_)[0], (*player_)[1], (*player_)[2]});
     }
 
     // coop_fight_count.h: the players in our game's fight, written to the game's own flag. Once per objects walk; a
@@ -9344,6 +9353,14 @@ private:
                 });
                 if (CoopObjects::IsBossOrPart(s.name)) {
                     NoteWeakPoint(r, a, s, weak_point_guard);  // log lines only (coop_weak_point_log.h)
+                }
+                // Hide and seek: our own hit on a real enemy (never one a Villain's disguise holds here) costs half a
+                // heart, through the game's own hit on our Link. Only one a Villain could be in: the server gives none
+                // of a pack or a boss, and none in a boss room.
+                if (own_hit_life && s.hit_ours.value_or(false) && sync_.Alone(a) && !InBossRoomHere() &&
+                    !CoopHvGame::HiddenHere(a) && CoopHvSideGame::WrongHit(s.name)) {
+                    CoopObjects::HurtOurLink(CoopHvSeek::kMistakeQuarters, s.position, s.position);
+                    LOG_INFO(Core, "coop: hv: seek: wrong hit on {} {:#x}: half a heart", s.name, a);
                 }
                 // design-enemy-status-looks P0a: its bad condition (frozen, burning, shocked ...), log only. Our
                 // form's actor is noted in the Link branch above (once a walk, one name), not here.
