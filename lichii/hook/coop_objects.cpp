@@ -91,12 +91,16 @@
 #include "coop_boss_look.h"
 #include "coop_burn_look_game.h"
 #include "coop_boss_sisters.h"
+#include "coop_boss_sisters_hold.h"
 #include "coop_painting_ride.h"
 #include "coop_brain_state.h"
 #include "coop_boss_orders.h"
 #include "coop_boss_shooter_table.h"
 #include "coop_boss_aim.h"  // design-boss-rally-0151 P-C: Board().Self()
+#include "coop_boss_down.h"
+#include "coop_boss_down_game.h"
 #include "coop_boss_fights.h"  // whether a fight has the multiplayer changes
+#include "coop_boss_group.h"
 #include "coop_boss_rally.h"  // design-boss-rally-0151 P-C
 #include "coop_enemy_shots.h"
 #include "coop_boss_shots.h"
@@ -9424,6 +9428,32 @@ private:
                     }
                     s.rally_done = CoopBossRally::TheRally().DoneMask(s.name, CoopBossAim::TheBoard().Self());
                     s.shots = CoopBossShots::TheTable().OwnerShots(a, CoopEvery::NowUs());  // PR #335: its shots, ours
+                    // boss-group-hits: who has hit him at this opening, our own Link too (his hit, or his shot's that
+                    // moved no hit id).
+                    s.boss_group = CoopBossGroup::TheCounter().Out(s.name);
+                    s.own_shot_end = CoopBossNative::TheTable().OwnShotNear(s.position);
+                    if (const auto* rule = CoopBossGroup::RuleOf(s.name);
+                        rule != nullptr && rule->counts == CoopBossGroup::Counts::no_life) {
+                        // King Dodongo: a bomb he ate is its thrower's, whoever his hit names (or nobody).
+                        const std::uint64_t now_ms = CoopEvery::NowUs() / 1000;
+                        for (const auto& end : CoopBossGroup::TheBombs().Take(s.position, now_ms)) {
+                            CoopBossGroup::TheCounter().Hit(s.name, end.player, false, now_ms);
+                            s.own_shot_end = s.own_shot_end || end.player == CoopBossAim::TheBoard().Self();
+                        }
+                    }
+                    if ((own_hit_life && s.boss_hit_ours.value_or(false)) ||
+                        (!own_hit_life && CoopBossGroup::RuleOf(s.name) != nullptr &&
+                         CoopBossNative::TheTable().OwnShotNear(s.position))) {
+                        CoopBossGroup::TheCounter().Hit(s.name, CoopBossAim::TheBoard().Self(), own_hit_took_life,
+                                                        CoopEvery::NowUs() / 1000);
+                    }
+                    if (CoopBossSistersHold::IndexOf(s.name)) {
+                        s.boss_group = CoopBossSistersHold::TheHold().Out(s.name);
+                        if (own_hit_life && s.boss_hit_ours.value_or(false)) {
+                            CoopBossSistersHold::TheHold().Hit(s.name, CoopBossAim::TheBoard().Self(),
+                                                               own_hit_took_life, CoopEvery::NowUs() / 1000);
+                        }
+                    }
                     if (own_hit_life) {
                         s.hit_at = NewOwnHitAt(r, a, *own_hit_life, s.position, own_hit_took_life);
                         NoteWeakBoneHit(r, a, *own_hit_life, s);  // log line only
@@ -15142,7 +15172,8 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
     }
     std::vector<CoopBossFights::Fights::Body> bodies;
     for (const Seen& s : g_bosses) {
-        if (!CoopBossRally::HasRally(s.name)) continue;
+        // (Koume and Kotake have no limit, but the fight with Twinrova starts with them)
+        if (CoopBossDown::LimitOf(s.name) == nullptr && !CoopBossSistersHold::IndexOf(s.name)) continue;
         // (Ganondorf's scene is the whole castle: his fight begins when our Link is in his area)
         const bool near = link && CoopBossAim::Distance({(*link)[0], (*link)[1], (*link)[2]}, s.position) <=
                                       CoopBossAim::kAreaM;
@@ -15152,6 +15183,35 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
     for (const Seen& s : g_bosses) {
         if (s.life && s.life->life < s.life->max) CoopBossFights::HurtFight(s.name);  // (fixed for the fight from here on)
         if (s.life && CoopBossRally::FinalVolleyOn()) CoopBossRally::TheRally().Life(s.name, s.life->life, s.life->max);  // (the final volley)
+        // boss-down-limit: what one down may take from him (every game follows it, the owner's Life step applies it)
+        if (s.life && CoopBossDown::LimitOf(s.name) != nullptr) {
+            const bool changes = CoopBossFights::TheFights().On(s.name);
+            const std::uint64_t now_ms = CoopEvery::NowUs() / 1000;
+            CoopBossDown::Budget::Look look;
+            look.actor = s.address;
+            look.life = s.life->life;
+            look.max = s.life->max;
+            look.down = s.animation && IsStunAnimation(s.animation->name);
+            look.ours = std::find(g_bosses_ours.begin(), g_bosses_ours.end(), s.address) != g_bosses_ours.end();
+            look.reaction = s.animation && CoopBossDown::IsHitReaction(s.animation->name);
+            look.too_few = !CoopBossGroup::TheCounter().Enough(s.name, now_ms);
+            look.others = changes && CoopBossDown::AnotherUpNear(s.position);
+            // boss-group-hits: a down after one that too few players hit in is the same one again.
+            look.again = CoopBossGroup::TheCounter().See(
+                s.name,
+                {look.actor, look.life, look.max, look.down, look.reaction, CoopBossDown::FinalAt(s.name, look.life),
+                 look.ours, changes},
+                now_ms);
+            CoopBossDown::TheBudget().See(s.name, look, now_ms);
+        }
+        if (s.life && CoopBossSistersHold::IndexOf(s.name)) {  // boss-group-hits: Koume and Kotake
+            CoopBossSistersHold::TheHold().See(
+                s.name,
+                {s.address, s.life->life, s.life->max,
+                 std::find(g_bosses_ours.begin(), g_bosses_ours.end(), s.address) != g_bosses_ours.end(),
+                 CoopBossFights::TheFights().On(s.name), CoopBossDown::PlayersUpNear(s.position, link)},
+                CoopEvery::NowUs() / 1000);
+        }
         // Every boss body's death as our walk reads it (the LANE1 checks look for this line in each game).
         // Once per body: by its own last reading (row 191: several eggs share the name).
         const BossLifeSeen* was = BossLifeOf(g_boss_lives, s.name, s.address);

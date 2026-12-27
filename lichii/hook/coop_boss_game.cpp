@@ -30,7 +30,11 @@
 #include "coop_target_hold.h"  // larvae-targets-2: the AI's own choice does not take a helper off its player
 #include "coop_boss_aim.h"  // design-boss-target-steer-0142 phase 1
 #include "coop_weak_point.h"  // fix-king-dodongo-bomb-eaten-0152: his bomb slot
+#include "coop_boss_down.h"
+#include "coop_boss_down_game.h"
 #include "coop_boss_fights.h"
+#include "coop_boss_group.h"
+#include "coop_boss_sisters_hold.h"
 #include "coop_enhance_game.h"
 #include "coop_boss_rally.h"  // design-boss-rally-0151 P-C
 #include "coop_hv_mode.h"  // a Villain is no target of a rally ball
@@ -1978,6 +1982,10 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
         if (CoopBossAim::TheBoard().MoodOf(r.key, now_us).stunned) CoopBossRally::TheRally().Down(r.actor);
         const auto rally = CoopBossRally::TheRally().See(r.actor, now_ms);
         CoopBossRally::TheRally().Fit(r.actor, up_and_here());
+        if (CoopBossGroup::RuleOf(r.actor) != nullptr) {  // boss-group-hits: who is waited for
+            const std::uint16_t players = CoopBossDown::PlayersUpNear(*boss_at, PlaceOf(guest, link));
+            CoopBossGroup::TheCounter().Fit(r.actor, players, now_ms);
+        }
         // fix-phantom-ganon-rally-0152: not while slot 0 names a copy that leaves, or nobody: he needs a player now.
         const bool slot_named = r.kind == CoopBossWatch::aim_addr::kKindActor && r.target != 0;
         if (rally.locked && slot_named && !slot_leaves(r)) {
@@ -2910,7 +2918,10 @@ void ForgetFights(bool guest) {
         aim_forget.store(true, std::memory_order_release);  // the calc thread's own (Steer): policy, first pick, ...
         g_forget_refill.store(true);  // fix-crash-gohma-fight-update-0152: G1's ask of the old save's boss
         CoopBossRally::TheRally().Forget();  // design-boss-rally-0151 P-C
+        CoopBossDown::TheBudget().Forget();   // the downs' starts are the old save's
         CoopBossFights::ForgetFights();
+        CoopBossGroup::TheCounter().Forget();
+        CoopBossSistersHold::TheHold().Forget();
         CoopBossAim::TheBoard().Forget();
         CoopBossAsk::TheBook().Forget("the host loaded a save");  // design-boss-event-flag-0142 P1
     }
@@ -3011,7 +3022,10 @@ CoopEnhance::Key KeyOf(std::string_view boss) {
 void WalkFights(std::vector<Fights::Body> here) {
     const bool fight_runs = CoopBoss::TheGlue().sync.phase() == CoopBoss::Sync::Phase::fight;
     for (Fights::Body& b : here) {
-        if (KeyOf(b.boss).kind == CoopEnhance::Kind::boss_room) b.begun = fight_runs;
+        if (const CoopEnhance::Key key = KeyOf(b.boss); key.kind == CoopEnhance::Kind::boss_room) {
+            b.begun = fight_runs;
+            b.group = key.id + 1;
+        }
     }
     for (const std::string& boss : TheFights().Walk(here)) CoopEnhance::End(KeyOf(boss));
     for (const Fights::Body& b : here) {
