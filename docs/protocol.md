@@ -620,7 +620,9 @@ The other players hear a player's Ocarina from that player's puppet (issue 152; 
 
 - 0: play it at once. What the server keeps and sends to a player who comes later (breaks, sign hits, grass) goes out with 0.
 - A time more than 5 s from the receiver's server time, either way, is read as 0 (`coop/net` `Client`, for a message from the server and from a guest link alike).
-- The server passes the time on unread. `NAVI_SAMPLE` is placed by it ("Navi" above); the others still play on arrival.
+- The server passes the time on unread. `NAVI_SAMPLE` is placed by it ("Navi" above); the others are shown by it:
+- Shown with the move (design-sync-all-0152 S6, `lichii/hook/coop_shown_queue.h`): a receiver keeps an event until it draws that player at the event's time (now minus that player's one show delay, [presence.md](presence.md)), at most 0.6 s and 64 events a player; then it plays at once, it is never dropped. `LICHII_COOP_EVENTS_TIMED=0` plays everything on arrival, as before.
+- On arrival all the same, because they decide the game: a break's place in our own list (nobody gets a second drop), a lock, a small key or token, a seed's one-time holder, an enemy's death (no world object), a Scrub Brother's hit, Din's Fire for PvP. A pot our own Link hits or holds while its break waits breaks at once.
 
 ### Link sounds (`LINK_SOUND`, protocol 11)
 
@@ -719,7 +721,7 @@ design-hv-setup-menu-0144 (protocol 27): the host's `heroes_villains = on` stage
 
 Trial of Courage: with an element sword power (Frost, Flame or Storm Blade), a sword swing while locked on an enemy 2.4 to 14 m away throws the element at it (`lichii/hook/coop_rogue_fx.{h,cpp}`, `coop_rogue_fx_game.cpp`).
 
-- The thrower's game sends start and end once, at most one every 340 ms. Every game flies the same five-point band from its own arrival time; the flight time follows from the distance and the element's speed (storm 30, frost 23, flame 20 m/s).
+- The thrower's game sends start and end once, at most one every 340 ms. Every game flies the same five-point band from the moment it shows the thrower's swing (Event times above); the flight time follows from the distance and the element's speed (storm 30, frost 23, flame 20 m/s).
 - The band leans as the blade did when the swing began: `lean` is the blade's angle from level, seen along the flight, 128 level, more with the side to the thrower's left up when seen from behind. 0: the blade pointed along the flight, so the band keeps its usual tilt.
 - A picture only. The power's condition is asked by the thrower's game when its band arrives, on the enemy's owner as any item power's; no damage is sent.
 - Lost or late: no band, or a band a little later; the condition is seen either way.

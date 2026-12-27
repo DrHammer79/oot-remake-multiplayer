@@ -843,6 +843,7 @@ struct Played {
 
 // Sends at kSendHz through the picker, timed (made = sent), shown every 16 ms frame.
 Played Play(bool eased, bool swing) {
+    CoopPose::SetLimbRunOnForTests(eased ? std::nullopt : std::optional<bool>(false));  // not eased: all as it was
     CoopPose::BonePicker picker;
     CoopPose::Track track;
     std::uint64_t next_send = 5000;
@@ -2792,6 +2793,7 @@ TEST_CASE("pose: a fast bone left out of poses is drawn between its own sends, n
         int held_then_jumped = 0;  // frames bone 2 moved after 3+ still frames
     };
     auto run = [&](bool tell_sent, std::uint64_t delay_ms) {
+        CoopPose::SetLimbRunOnForTests(tell_sent ? std::nullopt : std::optional<bool>(false));  // the old way: all of it
         CoopPose::Track t;
         const std::uint64_t interval = 66;
         const std::uint64_t start = 10'000;
@@ -2859,6 +2861,168 @@ TEST_CASE("pose: a fast bone left out of poses is drawn between its own sends, n
     CHECK(after.held_then_jumped == 0);
     CHECK(after.worst_step < before.worst_step);
     CHECK(after.worst_error < before.worst_error);
+}
+
+// design-sync-all2-0152 S10.
+namespace {
+Quat AboutZ(float a) { return Quat{0.0f, 0.0f, std::sin(a / 2), std::cos(a / 2)}; }
+float TurnZ(const Quat& q) { return 2.0f * std::atan2(q[2], q[3]); }
+CoopPose::Pose Arm(float angle, float x = 0.0f) { return OneBone(AboutZ(angle), x); }
+struct Frame {
+    std::uint64_t now = 0;
+    float angle = 0.0f;
+};
+// Bone 3 turned as `angle` says, a pose each time `made` names (it comes at once), drawn every 16 ms `delay` late.
+std::vector<Frame> DrawArm(const std::vector<std::uint64_t>& made, const std::function<float(std::uint64_t)>& angle,
+                           std::uint64_t delay, std::uint64_t until) {
+    CoopPose::Track t;
+    std::vector<Frame> out;
+    std::size_t next = 0;
+    for (std::uint64_t now = made.front(); now < until; now += 16) {
+        for (; next < made.size() && made[next] <= now; ++next) t.Add(Arm(angle(made[next])), made[next], made[next]);
+        out.push_back({now, TurnZ(*t.At(now, delay)->bones[0].rotation)});
+    }
+    return out;
+}
+}  // namespace
+
+TEST_CASE("limb run-on: a 150 ms hole in the poses neither freezes a turning arm nor makes it jump (S10)") {
+    const auto angle = [](std::uint64_t t) { return 0.004f * static_cast<float>(t) - 40.0f - 1.5f; };  // 4 rad/s
+    std::vector<std::uint64_t> made;
+    for (std::uint64_t t = 10'000; t <= 10'330; t += 33) made.push_back(t);
+    for (std::uint64_t t = 10'480; t <= 10'780; t += 33) made.push_back(t);  // 10'330 -> 10'480: the hole
+    struct Seen {
+        int frozen = 0;      // frames without movement in the first 60 ms past the newest pose
+        float worst = 0.0f;  // the biggest turn of a frame, of an even one
+    };
+    const auto run = [&](bool on) {
+        CoopPose::SetLimbRunOnForTests(on);
+        const auto f = DrawArm(made, angle, 60, 10'800);
+        Seen s;
+        for (std::size_t i = 1; i < f.size(); ++i) {
+            if (f[i].now < 10'150) continue;
+            const float step = f[i].angle - f[i - 1].angle;
+            if (f[i].now > 10'390 && f[i].now <= 10'450 && step < 1e-3f) ++s.frozen;
+            s.worst = std::max(s.worst, std::fabs(step) / (0.004f * 16.0f));
+        }
+        return s;
+    };
+    const Seen now = run(true), before = run(false);
+    MESSAGE("biggest frame turn, of an even one: " << before.worst << " -> " << now.worst);
+    CHECK(now.frozen == 0);
+    CHECK(now.worst <= 1.5f);
+    CHECK(before.frozen > 0);
+    CHECK(before.worst > 4.0f);
+}
+
+TEST_CASE("limb run-on: it stops after 100 ms and 20 degrees, and a resting bone or one the newest pose lacks stays (S10)") {
+    CoopPose::SetLimbRunOnForTests(true);
+    for (const float speed : {1.0f, 4.0f, 12.0f, 25.0f}) {
+        CoopPose::Track t;
+        for (int i = 0; i < 4; ++i) {
+            t.Add(Arm(speed * 0.033f * static_cast<float>(i)), 1000 + 33 * i, 1000 + 33 * i);
+        }
+        const float newest = speed * 0.099f;
+        const auto past = [&](std::uint64_t ms) { return TurnZ(*t.At(1099 + 60 + ms, 60)->bones[0].rotation) - newest; };
+        CHECK(Near(past(0), 0.0f));
+        CHECK(past(5) > 0.0f);
+        CHECK(past(100) <= CoopPose::kRunOnMaxRad + 1e-3f);
+        CHECK(Near(past(100), std::min(speed * 0.05f, CoopPose::kRunOnMaxRad), 2e-3f));
+        CHECK(Near(past(400), past(100), 1e-4f));
+    }
+    CoopPose::Track rest;
+    rest.Add(Arm(0.0f), 1000, 1000);
+    rest.Add(Arm(0.2f), 1033, 1033);
+    rest.Add(Arm(0.2f), 1066, 1066);
+    CHECK(Near(TurnZ(*rest.At(1170, 60)->bones[0].rotation), 0.2f, 1e-4f));
+    CoopPose::Track lacks;
+    lacks.Add(Arm(0.0f), 1000, 1000);
+    lacks.Add(Arm(0.2f), 1033, 1033);
+    CoopPose::Pose other = Arm(0.0f);
+    other.bones[0].bone = 4;
+    lacks.Add(other, 1066, 1066);
+    CHECK(Near(TurnZ(*lacks.At(1170, 60)->bones[0].rotation), 0.2f, 1e-4f));
+    CoopPose::Track slow;  // its last two sends are too far apart to say a speed
+    slow.Add(Arm(0.0f), 1000, 1000);
+    slow.Add(Arm(0.6f), 1160, 1160);
+    CHECK(Near(TurnZ(*slow.At(1260, 60)->bones[0].rotation), 0.6f, 1e-4f));
+}
+
+TEST_CASE("limb run-on: 15 poses a second bend with the swing, never past a pose (S10)") {
+    const auto angle = [](std::uint64_t t) { return 0.8f * std::sin(6.2831853f * static_cast<float>(t % 500) / 500.0f); };
+    std::vector<std::uint64_t> made;
+    for (std::uint64_t t = 10'000; t < 14'000; t += 66) made.push_back(t);
+    struct Error {
+        float mean = 0.0f, worst = 0.0f, step = 0.0f;  // step: the biggest turn of a frame
+    };
+    const auto error = [&](bool on, std::uint64_t delay) {
+        CoopPose::SetLimbRunOnForTests(on);
+        Error e;
+        int n = 0;
+        std::optional<float> last;
+        for (const Frame& f : DrawArm(made, angle, delay, 13'900)) {
+            if (f.now < 10'500) continue;
+            if (last) e.step = std::max(e.step, std::fabs(f.angle - *last));
+            last = f.angle;
+            const std::uint64_t show = f.now - delay;
+            const float off = std::fabs(f.angle - angle(show));
+            e.mean += off;
+            e.worst = std::max(e.worst, off);
+            ++n;
+            if (!on || delay < 150) continue;
+            const std::uint64_t a = 10'000 + (show - 10'000) / 66 * 66;
+            CHECK(f.angle >= std::min(angle(a), angle(a + 66)) - 2e-3f);
+            CHECK(f.angle <= std::max(angle(a), angle(a + 66)) + 2e-3f);
+        }
+        e.mean /= static_cast<float>(n);
+        return e;
+    };
+    // 150 ms: the pose after is always here. 90: it comes while the two before it are shown (a LAN's own delay).
+    for (const std::uint64_t delay : {150, 110, 100, 90}) {
+        const Error bent = error(true, delay), straight = error(false, delay);
+        MESSAGE("a 0.8 rad swing " << delay << " ms late: mean error straight " << straight.mean << " rad, bent "
+                                   << bent.mean << "; worst " << straight.worst << ", " << bent.worst
+                                   << "; biggest frame turn " << straight.step << ", " << bent.step);
+        CHECK(bent.mean < 0.5f * straight.mean);
+        CHECK(bent.worst < straight.worst);
+        CHECK(bent.step < 1.25f * 0.8f * 6.2831853f / 0.5f * 0.016f);  // of what the arm itself turns in a frame at most
+    }
+}
+
+TEST_CASE("limb run-on: a pose that comes moves nothing in one frame, unless it was not drawn (S10)") {
+    CoopPose::SetLimbRunOnForTests(true);
+    const auto run = [](std::uint64_t gap) {
+        CoopPose::Track t;
+        t.Add(Arm(0.0f), 1000, 1000);
+        t.Add(Arm(0.0f), 1033, 1033);
+        const float was = t.At(1150, 60)->bones[0].translation->at(0);
+        CHECK(Near(was, 0.0f));
+        t.Add(Arm(1.0f, 1.0f), 1150 + gap, 1060);
+        const auto at = [&](std::uint64_t ms) { return *t.At(1150 + gap + ms, 60); };
+        struct {
+            float turn0, move0, turn60, turn600, move600;
+        } r{TurnZ(*at(0).bones[0].rotation), at(0).bones[0].translation->at(0), TurnZ(*at(60).bones[0].rotation),
+            TurnZ(*at(600).bones[0].rotation), at(600).bones[0].translation->at(0)};
+        return r;
+    };
+    const auto drawn = run(0);
+    CHECK(drawn.move0 < 0.01f);  // the poses say 1 at once: from what is drawn, half of it gone each 60 ms
+    CHECK(drawn.turn0 < 0.01f);
+    CHECK(drawn.turn60 > 0.45f);
+    CHECK(Near(drawn.move600, 1.0f, 2e-3f));
+    CHECK(run(300).move0 == 1.0f);  // carried, out of view: where they are now, at once
+}
+
+TEST_CASE("limb run-on: the switch off is the pose held and the straight line, bit for bit (S10)") {
+    CoopPose::SetLimbRunOnForTests(false);
+    CoopPose::Track t;
+    for (int i = 0; i < 5; ++i) {
+        t.At(1000 + 66 * i, 60);
+        t.Add(Arm(0.1f * static_cast<float>(i * i), static_cast<float>(i * i)), 1000 + 66 * i, 1000 + 66 * i);
+    }
+    CHECK(t.At(1000 + 99 + 60, 60)->bones[0].translation->at(0) == 2.5f);
+    CHECK(Near(TurnZ(*t.At(1000 + 99 + 60, 60)->bones[0].rotation), 0.25f));
+    CHECK(*t.At(9000, 60)->bones[0].rotation == AboutZ(1.6f));
 }
 
 // fix-players-choppy-0144 (review): the delay Presence sets for the stream Link's own picker makes (BonePicker, PlanFor):

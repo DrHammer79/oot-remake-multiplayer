@@ -3479,6 +3479,9 @@ std::vector<Remote> CollectFrom(coop::presence::Presence& presence, std::uint64_
 void TakeSounds(std::vector<Remote>& remotes);
 // The receive path (OnEvent; any thread): one received sound or effect for player `number` (1..kMaxPlayers).
 void QueueSound(std::uint8_t number, CoopLinkSound::Sound sound);
+// The same with the server time it happened at (design-sync-all-0152 S6): TakeSounds hands it out once that player is
+// drawn at that time (coop_shown_queue.h). A held effect is noted (CoopLinkSound::NoteEffect) at the same moment.
+void QueueSoundAt(std::uint8_t number, CoopLinkSound::Sound sound, std::uint64_t time_us);
 
 // The present thread: fills `input`'s camera, drawn_since_ms and settle_ms
 // from the renderer's camera (coop_camera.h), so a create waits until the

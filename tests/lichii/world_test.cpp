@@ -19,6 +19,8 @@
 #include "coop/host/game_items.hpp"
 #include "coop/protocol/codec.hpp"
 #include "coop_dungeon.h"
+#include "coop_frame_clock.h"
+#include "coop_shown_queue.h"
 #include "coop_gold_mode.h"
 #include "coop_objects_sync.h"
 #include "coop_pickups.h"
@@ -503,6 +505,37 @@ TEST_CASE("grass: another game's cut is made through the game's call, and not se
     CHECK(grass.Look(g.Reader(), kMain, "HyruleField_Child", 3200).empty());
     GameCuts(g, 2, written);
     CHECK(grass.Look(g.Reader(), kMain, "HyruleField_Child", 70'000).size() == 1);
+}
+
+// design-sync-all-0152 S6
+TEST_CASE("grass: another game's cut waits for its swing to be drawn, a kept one does not") {
+    FakeGame g;
+    Setup(g);
+    CoopWorld::GrassSync grass;
+    (void)grass.Look(g.Reader(), kMain, "HyruleField_Child", 1000);
+    (void)grass.Look(g.Reader(), kMain, "HyruleField_Child", 3000);
+    CoopShownQueue::SetOn(true);
+    CoopShowDelay::Set(2, 200'000);
+    const std::uint64_t steady = CoopFrameClock::SteadyUs();
+    CoopShownQueue::SetClock(steady, steady);  // server time is our steady time
+    proto::GrassCut theirs = Sword();
+    theirs.player_number = 2;
+    theirs.time_us = steady;
+    grass.Receive(theirs);
+    const std::uint64_t ms = steady / 1000;
+    CHECK_FALSE(grass.Step(g, false, 0, ms + 150));
+    theirs.time_us = 0;
+    theirs.position[0] += 1.0f;
+    grass.Receive(theirs);  // the server's kept one: at once, past the one that waits
+    REQUIRE(grass.Step(g, false, 0, ms + 150));
+    REQUIRE(grass.Step(g, true, 0x2100009000, ms + 150));
+    CHECK_FALSE(grass.Step(g, true, 1, ms + 150));
+    CHECK(grass.Made() == 1);
+    REQUIRE(grass.Step(g, false, 0, ms + 201));
+    CHECK(grass.Made() == 2);
+    CoopShownQueue::SetClock(0, 0);
+    CoopShowDelay::Set(2, 0);
+    CoopShownQueue::SetOn(false);
 }
 
 // fix-grass-far-refused-0152: the game takes a slot back the same frame and gives it out again, so in one walk two
