@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "coop_boss_ask.h"
@@ -341,31 +342,6 @@ TEST_CASE("fix-boss-end-hold-0144: a dead copy's held end passes at 5 s, a live 
     CHECK(lines.TakeLines().size() <= 4);
 }
 
-TEST_CASE("a Gerudo thief's Arrest is one player's own: never held on a copy, no owner's ask for the others") {
-    constexpr std::uint64_t kThief = 0x5000;
-    for (const char* actor : {"Enemy_MiddleBoss_GerudoThief", "Enemy_MiddleBoss_GerudoThief_03"}) {
-        for (const char* lose : {"GerudoFortress_MiddleBossLose", "GerudoFortress_MiddleBossLose_02",
-                                 "GerudoFortress_MiddleBossLose_03"}) {
-            CAPTURE(actor);
-            CAPTURE(lose);
-            Book copy;  // she caught our Link in our game, another player owns her
-            copy.Publish(std::vector<Boss>{{kThief, actor, true}});
-            CHECK(copy.Gate(lose, 1 * kS) == Verdict::pass);
-            CHECK(copy.TakeLines().empty());
-
-            Book owner;  // ours caught our Link: the others are not caught
-            owner.Publish(std::vector<Boss>{{kThief, actor, false}});
-            owner.OwnerRose(kThief, 1 * kS);
-            CHECK(owner.Gate(lose, 1 * kS) == Verdict::pass);
-            CHECK_FALSE(owner.OutFor(kThief, 1 * kS, nullptr));
-            // Her death is still everybody's.
-            CHECK(owner.Gate("GerudoFortress_MiddleBossDefeat_01", 2 * kS) == Verdict::pass);
-            CHECK(owner.OutFor(kThief, 2 * kS, nullptr));
-            CHECK(copy.Gate("GerudoFortress_MiddleBossDefeat_01", 2 * kS) == Verdict::hold);
-        }
-    }
-}
-
 TEST_CASE("fix-twinrova-merge-0144: a dead copy's MiddleDemo passes at 5 s, a live copy's is still held at 60 s") {
     const char* kMerge = "SageOfSpirit_BossChange";
     Book dead;
@@ -473,4 +449,32 @@ TEST_CASE("hold-reasons-a347: a copy that came while another waited does not tak
     CHECK(ends[0].find("the boss is gone from our game") != std::string::npos);
     HeldUntil(b, kDie, 61 * kS, 61 * kS + CoopBossAsk::kHoldMaxUs);
     CHECK(b.Gate(kDie, 61 * kS + CoopBossAsk::kHoldMaxUs) == Verdict::held_too_long);
+}
+
+TEST_CASE("A272: a Gerudo thief's catch is one Link's own: never held, and no word to her copies") {
+    for (const auto& [actor, lose, defeat] :
+         {std::tuple{"Enemy_MiddleBoss_GerudoThief", "GerudoFortress_MiddleBossLose", "GerudoFortress_MiddleBossDefeat_01"},
+          std::tuple{"Enemy_MiddleBoss_GerudoThief_02", "GerudoFortress_MiddleBossLose_02",
+                     "GerudoFortress_MiddleBossDefeat_02"},
+          std::tuple{"Enemy_MiddleBoss_GerudoThief_03", "GerudoFortress_MiddleBossLose_03",
+                     "GerudoFortress_MiddleBossDefeat_03"}}) {
+        CAPTURE(actor);
+        Book copy;  // her copy catches our Link: at once; her defeat still waits for her owner's
+        copy.Publish(std::vector<Boss>{{0x5000, actor, true}});
+        CHECK(copy.Gate(lose, 1 * kS) == Verdict::pass);
+        CHECK(copy.Gate(defeat, 1 * kS) == Verdict::hold);
+
+        Book owner;  // she catches her owner's Link: the flag's rise and the request give no mark
+        owner.Publish(std::vector<Boss>{{0x5000, actor, false}});
+        owner.OwnerRose(0x5000, 1 * kS);
+        CHECK(owner.Gate(lose, 1 * kS) == Verdict::pass);
+        CHECK_FALSE(owner.OutFor(0x5000, 1 * kS, nullptr));
+        // Beaten 2 s later: her death's request gives it.
+        owner.OwnerRose(0x5000, 3 * kS);
+        CHECK(owner.Gate(defeat, 3 * kS) == Verdict::pass);
+        const auto mark = owner.OutFor(0x5000, 3 * kS, nullptr);
+        REQUIRE(mark);
+        copy.MarkIn(0x5000, *mark, 3 * kS, 1);
+        CHECK(copy.Gate(defeat, 3 * kS) == Verdict::owner_asked);
+    }
 }

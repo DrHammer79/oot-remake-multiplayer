@@ -32,7 +32,7 @@ inline constexpr std::uint64_t kOwnerAskUs = 10'000'000;   // an owner's ask let
 inline constexpr std::uint64_t kForceAfterUs = 1'500'000;  // its copy's flag is set when it has not risen by then
 inline constexpr std::uint64_t kHoldMaxUs = 90'000'000;    // a held copy request is let through after this (never stuck)
 // fix-boss-end-hold-0144: shorter backstops. A copy whose death is said (its owner's life 0 or dead remove: the owner's
-// boss IS dead) holds its own Die / Death ask at most kHoldDeadUs. An Appear or
+// boss IS dead) holds its own Die / Death ask at most kHoldDeadUs; a thief's Arrest is never held. An Appear or
 // MiddleDemo of a live copy (and a live copy's death) keeps kHoldMaxUs; a dead copy's MiddleDemo (the sisters' merge,
 // fix-twinrova-merge-0144) kHoldDeadUs.
 inline constexpr std::uint64_t kHoldDeadUs = 5'000'000;
@@ -52,7 +52,7 @@ struct Boss {
 };
 
 enum class Verdict : std::uint8_t {
-    pass,         // not a boss-asked scene, no copy of its boss here, ours, or a thief's Arrest: the game decides
+    pass,         // not a boss-asked scene, or no copy of its boss here, or ours: the game decides
     owner_asked,  // a copy's request, its owner asked within kOwnerAskUs: let through
     hold,         // a copy's request before its owner's ask: "not taken"
     held_too_long, // held its backstop (kHoldMaxUs, kHoldDeadUs): let through (the line says so)
@@ -74,7 +74,8 @@ public:
     // frame): our game's AI found our Link, so she is claimed for our game while her owner's still waits
     // (CoopObjects::Sync::NoteOwnFind). Also through the server's 15 s after a hand-over (handover_back_us).
     std::vector<std::uint64_t> TakeHeldAppears();
-    // The owner's side: our boss's flag rose. (A thief's is not taken: it may be her Arrest of our Link alone.)
+    // The owner's side: our boss's flag rose. Not counted for a boss that also asks one Link's own scene (a Gerudo
+    // thief's catch raises the same flag as her death): her death's mark comes from Gate, which has the scene's name.
     void OwnerRose(std::uint64_t key, std::uint64_t now_us);
     // The mark for its next sample (nothing: none within kMarkUs). fresh: another mark than the last asked.
     std::optional<std::uint32_t> OutFor(std::uint64_t key, std::uint64_t now_us, bool* fresh);
