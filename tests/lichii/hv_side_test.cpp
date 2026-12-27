@@ -123,9 +123,9 @@ TEST_CASE("hv side: a Villain picked before the Start is a Hero in the game unti
     CHECK(lines[0].find("You are a Villain once the host starts") == 0);
     CHECK(b.SideOf(2) == proto::HvSide::villain);  // the pick, for the setup page
     CHECK(b.SideInForce(2, false) == proto::HvSide::hero);  // staged: revived and counted as in plain co-op
-    CHECK(b.Heroes(2, false) == 2);
+    CHECK(b.Heroes({1, 2}, false) == 2);
     CHECK(b.SideInForce(2, true) == proto::HvSide::villain);  // started
-    CHECK(b.Heroes(2, true) == 1);
+    CHECK(b.Heroes({1, 2}, true) == 1);
 }
 
 TEST_CASE("hv side: Infection's lines, for the one taken out and the others") {
@@ -175,12 +175,13 @@ TEST_CASE("hv side: a round starts, nears its end, is won, and a stop") {
 
 TEST_CASE("heroes villains: the difficulty line counts the Heroes") {
     CoopHvSide::Book book;
-    CHECK(book.Heroes(3) == 3);
+    CHECK(book.Heroes({1, 2, 3}) == 3);
     coop::protocol::SideState s{};
     s.players = {{1, coop::protocol::HvSide::hero, {}}, {2, coop::protocol::HvSide::villain, {}}};
     book.OnSides(s, 1, [](std::uint8_t) { return std::string("x"); });
-    CHECK(book.Heroes(3) == 2);
-    CHECK(book.Heroes(1) == 1);
+    CHECK(book.Heroes({1, 2, 3}) == 2);
+    CHECK(book.Heroes({1, 3}) == 2);  // the Villain dropped, its seat kept: the two Heroes in
+    CHECK(book.Heroes({2}) == 1);     // never none
 }
 
 TEST_CASE("hv side: Row 4 2026-12-09: the mode is PvP between the sides, without PVP_MODE") {
