@@ -825,6 +825,39 @@ TEST_CASE("pause tab: co-op that came with the game's start: Your game works as 
     CHECK(m.page() == Page::kMain);
 }
 
+TEST_CASE("pause tab: on the title, co-op that came with the game's start has Leave the game on Host and Join") {
+    // (the title has no way to the Your game page: its rows open Host, Join, Local co-op and Settings)
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetTitle(true);
+    Session s;
+    s.by_launcher = true;
+    s.players = 3;
+    for (const State state : {State::kJoined, State::kJoining}) {
+        for (const bool host_now : {false, true}) {
+            s.state = state;
+            s.host_now = host_now;
+            m.SetSession(s);
+            for (const Page page : {Page::kHost, Page::kJoin}) {
+                m.Open(page);
+                CHECK(Has(m, "Leave the game"));
+                CHECK_FALSE(Has(m, "Leave this game first (Your game page)."));
+            }
+        }
+    }
+    s.state = State::kJoined;
+    s.host_now = false;
+    m.SetSession(s);
+    m.Open(Page::kJoin);
+    SelectRow(m, "Leave the game");
+    m.Press(Input::kDecide);   // a question first, No under the cursor
+    CHECK(m.page() == Page::kQuestion);
+    CHECK_FALSE(m.TakeRequest().has_value());
+    m.Press(Input::kDown);
+    m.Press(Input::kDecide);
+    CHECK(m.TakeRequest()->kind == Request::Kind::kLeave);
+}
+
 TEST_CASE("pause tab: Local co-op from the game: pick how many games, Start hosts them and starts the others") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});

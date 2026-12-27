@@ -2368,6 +2368,12 @@ void Menu::RefreshFound() {
 }
 
 void Menu::LauncherLines(std::vector<Line>& out) const {
+    // (the title has no way to the Your game page, its rows open Host, Join, Local co-op and Settings: there these
+    // pages have its rows, so Leave the game is in reach of a guest of a kit that starts co-op with the game)
+    if (title_ && InSession()) {
+        YourGameLines(out, RoleOf(session_) == Role::kHostNow);
+        return;
+    }
     // design-menu-ux 4.4: one NOTE; Your game works as a host's / guest's, and its Leave the game ends such co-op too
     out.push_back({Note("Leave this game first (Your game page)."), Act::kNone, {}});
 }

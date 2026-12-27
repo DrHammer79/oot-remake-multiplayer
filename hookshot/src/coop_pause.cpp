@@ -4250,6 +4250,11 @@ void Open(CoopPauseMenu::Page page) {
     }
     Settle();
     g_wanted = kMultiplayerTab;
+    if (g_native && g_native_title && LauncherLive() &&
+        (page == CoopPauseMenu::Page::kHost || page == CoopPauseMenu::Page::kJoin)) {
+        LOG_INFO(Core, "coop: multiplayer tab: title: co-op came with the game's start: the page has Your game's rows "
+                       "(Leave the game)");
+    }
     LOG_INFO(Core, "coop: multiplayer tab: opened on a page (the title's rows, or the pause menu's Multiplayer page)");
 }
 
