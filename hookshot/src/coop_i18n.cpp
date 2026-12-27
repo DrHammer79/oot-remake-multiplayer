@@ -1537,7 +1537,7 @@ constexpr Entry kzh_Hans[] = {
     {"Navi must keep one direction. Put her on another one first, then change this one.", "娜薇必须保留一个方向。请先把她放到别的方向，再改这一个。"},
     // the rows and shorter helps of 0.15.2 (Race goal, Multiplayer fights, Hide and seek, Heroes vs Villains)
     {"Hide and seek", "捉迷藏"},
-    {"Villains hide as enemies, Heroes find them. A Hero's hit on a real enemy costs half a heart.", "反派扮成敌人躲藏，英雄来找。英雄打到真正的敌人会失去半颗心。"},
+    {"Villains hide as enemies. A Hero's hit on a real enemy costs half a heart.", "反派扮成敌人躲藏，英雄来找。英雄打到真正的敌人会失去半颗心。"},
     {"Every value: match type, lives, respawns, ambush protection, Malice, names.", "所有数值：比赛类型、命数、重生、防伏击保护、恶意和名字。"},
     {"Everyone counts down 3, 2, 1, then one clock runs. Medallions are said as they are won.", "所有人一起倒数 3、2、1，然后共用一个计时。获得徽章时会通报。"},
     {"For one stick: with a ranged item out, the left stick aims. Inverted: up is down.", "给单摇杆手柄用：拿出远程道具时，左摇杆用来瞄准。反向：上下颠倒。"},
@@ -3369,7 +3369,7 @@ constexpr Entry kzh_Hant[] = {
     {"Navi must keep one direction. Put her on another one first, then change this one.", "娜薇必須保留一個方向。請先把她放到別的方向，再改這一個。"},
     // the rows and shorter helps of 0.15.2 (Race goal, Multiplayer fights, Hide and seek, Heroes vs Villains)
     {"Hide and seek", "捉迷藏"},
-    {"Villains hide as enemies, Heroes find them. A Hero's hit on a real enemy costs half a heart.", "反派扮成敵人躲藏，英雄來找。英雄打到真正的敵人會失去半顆心。"},
+    {"Villains hide as enemies. A Hero's hit on a real enemy costs half a heart.", "反派扮成敵人躲藏，英雄來找。英雄打到真正的敵人會失去半顆心。"},
     {"Every value: match type, lives, respawns, ambush protection, Malice, names.", "所有數值：比賽類型、命數、重生、防伏擊保護、惡意和名字。"},
     {"Everyone counts down 3, 2, 1, then one clock runs. Medallions are said as they are won.", "所有人一起倒數 3、2、1，然後共用一個計時。獲得徽章時會通報。"},
     {"For one stick: with a ranged item out, the left stick aims. Inverted: up is down.", "給單搖桿手柄用：拿出遠程道具時，左搖桿用來瞄準。反向：上下顛倒。"},
