@@ -717,6 +717,40 @@ void Director::WaitForCopy(std::uint8_t b, const Local& local, std::uint64_t now
     }
 }
 
+void Director::Lost(std::string_view name) {
+    const auto of = OfEvent(name);
+    if (!of || of->second != Kind::outro) {
+        return;
+    }
+    const Boss& boss = kBosses[of->first];
+    Fight& f = fights_[of->first];
+    if (boss.room >= 0 && name != boss.outro && f.asked_at != 0 && !f.death_played) {
+        f.ask_lost = true;
+    }
+}
+
+void Director::WaitForLost(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out) {
+    Fight& f = fights_[b];
+    if (!f.ask_lost) {
+        return;
+    }
+    if (f.phase != Phase::outro || f.death_played || !Here(b, local)) {
+        f.ask_lost = false;
+        return;
+    }
+    if (out.play || playing_ || local.event) {
+        return;  // asked by name, it would wait behind that event and could be dropped as well
+    }
+    f.ask_lost = false;
+    if (std::exchange(f.flow_fallback, true)) {
+        return;
+    }
+    f.asked_at = now_us;
+    out.play = std::string(kBosses[b].outro);
+    out.log.push_back(*out.play + ": our ask of the boss's own death was dropped: the death flow alone instead (no "
+                      "quest step, no warp here)");
+}
+
 void Director::WaitForOwnAsk(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out) {
     Fight& f = fights_[b];
     if (f.own_wait_since == 0) {
@@ -901,7 +935,7 @@ void Director::Settle(std::uint8_t b, const Local& local, Actions& out) {
     if (f.phase == Phase::outro && f.outro_left && StageParent(b) < 0 && !kBosses[b].own_intro) {
         // Whose death it was left during it, so their end never comes. Done (the death was real) once nobody is in the
         // fight and our game has none of it to play: the next start is a new fight's.
-        const bool ours = f.death_due || f.join_at != 0 || f.wait_copy_since != 0 || f.own_wait_since != 0 ||
+        const bool ours = f.death_due || f.join_at != 0 || f.wait_copy_since != 0 || f.own_wait_since != 0 || f.ask_lost ||
                           (!f.held.empty() && !f.held_done) ||
                           (f.asked_at != 0 && last_now_ - f.asked_at <= kJoinUs) ||
                           (playing_ && (playing_->boss == b || StageParent(playing_->boss) == b));
@@ -1912,6 +1946,7 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
         const auto b = static_cast<std::uint8_t>(i);
         WaitForCopy(b, local, now_us, out);
         WaitForOwnAsk(b, local, now_us, out);
+        WaitForLost(b, local, now_us, out);
         LetAsk(b, local, out);
         CatchUpStage(b, local, now_us, out);
         DueStep(b, local, now_us, out);
@@ -2214,6 +2249,9 @@ const char* Director::DeathHold(std::uint8_t boss) const {
         (f.join_at != 0 && f.join_kind == Kind::outro)) {
         return "the wait for its death's shared start";
     }
+    if (f.ask_lost) {
+        return "its dropped death ask, the flow alone not asked yet";
+    }
     if (f.death_due) {
         return "its death kept until our game is at its last stage";
     }
@@ -2242,6 +2280,20 @@ std::string_view StarterBody(std::string_view setting) {
     }
     if (setting == "InsideGanonCastle_Dungeon_BossDie_2" || setting == "InsideGanonCastle_Dungeon_BossBind0") {
         return "Enemy_DungeonBoss_Ganon_SecondHalfBattle";
+    }
+    // guest-black-0153: the room bosses' own death settings (their flows warp Link to the starter's anchor and wait).
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 8> kRoomDeaths{{
+        {"InsideTheDekuTree_BossDie", "Enemy_DungeonBoss_Gohma"},
+        {"Get_StoneOfFire_DefeatBoss", "Enemy_DungeonBoss_Dodongo"},
+        {"Get_StoneOfWater_DestroyBoss", "Enemy_DungeonBoss_Barinade"},
+        {"ForestTemple_SageOfForest_PhantomGanonDefeat", "Enemy_DungeonBoss_PhantomGanon"},
+        {"SageOfFire_DefeatBoss", "Enemy_DungeonBoss_Volvagia"},
+        {"Demo_SageOfWater_BossDefeat", "Enemy_DungeonBoss_Morpha"},
+        {"ShadowTemple_BossWin", "Enemy_DungeonBoss_BongoBongo"},
+        {"SageOfSpirit_BossEnd", "Enemy_DungeonBoss_Twinrova"},
+    }};
+    for (const auto& [name, body] : kRoomDeaths) {
+        if (setting == name) return body;
     }
     return {};
 }

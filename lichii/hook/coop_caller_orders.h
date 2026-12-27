@@ -81,10 +81,11 @@ inline constexpr int kSavedFights = 100;   // A256: a save's quest steps put rig
 inline constexpr int kBossFields = 106;     // fix-twinrova-field: the fields the owner's boss shots left (coop_boss_fields.h); 102 to 105 are other branches'
 inline constexpr int kArmCut = 102;         // NEXT2-215: Barinade's arm cut before we came (coop_arm_cut.h)
 inline constexpr int kPartItems = 103;      // NEXT2-342: which item of her holder each of Barinade's parts is (coop_arm_cut.h)
+inline constexpr int kShieldShooter = 107;  // twinrova-beam-both: the others' Mirror Shield beams (coop_shield_shots.h)
 inline constexpr int kTorchLook = 104;      // timed-torch-seen: another player's torch we may not hold, its flame shown (coop_torch_look.h)
 
 inline constexpr std::array kAll{kSpawn,     kShotReflect, kFairy,       kMover,     kDrops,   kGrass,        kTime,
-                                 kSwitchStand, kBrainState, kBossTable, kBossOrders, kLiftRide,    kDbnoBody,  kSwitchShare, kBossRooms, kBossShots, kBossShooter, kBossAim, kHorseLives, kEventResult, kEyeSwitch,
+                                 kSwitchStand, kBrainState, kBossTable, kBossOrders, kLiftRide,    kDbnoBody,  kSwitchShare, kBossRooms, kBossShots, kBossShooter, kShieldShooter, kBossAim, kHorseLives, kEventResult, kEyeSwitch,
                                  kLiveEvents, kTeleportEvent, kScrubs, kCounters, kStory,      kHorseCall, kOcarinaEquip, kPvpShield,
                                  kTestDress, kKeptShield, kLifeGauge, kEmote, kEnemyForms, kFormCopies, kPvpBlade,
                                  kHeldGravity, kLiftHeldStill, kPvpStun, kHookState, kFormScream, kHvProbe, kHvGame, kHvSpirit, kSwordEquip,

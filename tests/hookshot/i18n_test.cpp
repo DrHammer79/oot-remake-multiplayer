@@ -311,14 +311,14 @@ TEST_CASE("coop i18n: the pause menu's Multiplayer tab (the game's own page)") {
     CHECK(CoopI18n::Tr(hans, "Hosting") == "房间已开");
     CHECK(CoopI18n::Tr(hant, "Hosting") == "房間已開");
     CHECK(CoopI18n::Tr(hans, "Copy invite code") == "复制邀请码");
-    CHECK(CoopI18n::Tr(hans, "Players (just you)") == "人数：只有你");
+    CHECK(CoopI18n::Tr(hans, "Players (just you)") == "玩家：只有你");
     CHECK(CoopI18n::Tr(hans, "Stop hosting") == "停止房间");
     CHECK(CoopI18n::Tr(hans, "Host a game") == "创建房间");
     CHECK(CoopI18n::Tr(hans, "Join a game") == "加入房间");
     // The rows with a value: the whole row is the shape's line.
     CHECK(CoopI18n::Tr(hans, "Room: 7QK-2") == "房间：7QK-2");
     CHECK(CoopI18n::Tr(hans, "Copy room: 7QK-2") == "复制房间：7QK-2");
-    CHECK(CoopI18n::Tr(hans, "Players (3)") == "人数：3");
+    CHECK(CoopI18n::Tr(hans, "Players (3)") == "玩家：3");
     CHECK(CoopI18n::Tr(hans, "Let in Saria") == "放行 Saria");
     CHECK(CoopI18n::Tr(hans, "Let in Saria (+2)") == "放行 Saria（+2）");
     CHECK(CoopI18n::Tr(hant, "Let in Saria (+2)") == "放行 Saria（+2）");
@@ -358,6 +358,15 @@ TEST_CASE("coop i18n: the commands' help, the save notices and the teleport refu
           "传送：4090 正在打 BOSS；那里不能传送");
     CHECK(CoopI18n::Tr(hans, "teleport: 4090 is not in the game") == "传送：4090 不在游戏里");
     CHECK(CoopI18n::Tr(hans, "teleport: 4090 refused (reason 3)") == "传送：4090 拒绝了（原因 3）");
+}
+
+TEST_CASE("coop i18n: Unstuck's and Come back's lines") {
+    const CoopI18n::Lang* hans = ByCode("zh-Hans");
+    const CoopI18n::Lang* hant = ByCode("zh-Hant");
+    CHECK(CoopI18n::Tr(hans, "You kept falling: back at the entrance") == "你一直掉下去：已回到入口");
+    CHECK(CoopI18n::Tr(hant, "You kept falling: now beside Saria") == "你一直掉下去：已到 Saria 身邊");
+    CHECK(CoopI18n::Tr(hans, "Unstuck is ready again in 12 s") == "12 秒后才能再次脱困");
+    CHECK(CoopI18n::Tr(hant, "You are back where you left off") == "你回到了上次離開的地方");
 }
 
 TEST_CASE("coop i18n: the saves that switch folders, and the settings' own labels") {
