@@ -3080,6 +3080,69 @@ TEST_CASE("hookshot: A281: a menu in front is known with no session too") {
               .find("hud.Step(game, dpad ? CoopMapPage::StatusLayout() : 0,") != std::string::npos);
 }
 
+TEST_CASE("hookshot: forms-solo-0153: Enemy forms run with no session") {
+    // docs/enemy-forms.md: "Solo and in a session alike". The forms' frame steps were only called by the session's
+    // frame, so with no server set nothing made the form, counted the unlocks or filled the form's hearts.
+    const std::string hook = ReadFile(kRepo / "lichii" / "hook" / "coop_hook.cpp");
+    const auto body = [&](const char* head) {
+        const auto at = hook.find(head);
+        REQUIRE(at != std::string::npos);
+        return hook.substr(at, hook.find("\n}\n", at) - at);
+    };
+    const std::string solo = body("void LocalFrameOff(Core::System& system, bool writes) {");
+    const auto gate = solo.find("const bool forms = CoopEnemyFormsGame::SwitchOn() || forms_until != 0;");
+    REQUIRE(gate != std::string::npos);
+    const auto call = solo.find("SoloFormsFrame(base, memory, reading);", gate);
+    REQUIRE(call != std::string::npos);
+    CHECK(gate > solo.find("if (!writes) {"));  // (a code mod's read-only frame: never)
+    CHECK(call < solo.find("if (!step.Publish(CoopLocalGame::HasSeats())) return;"));
+    // With forms on, the director is told by their part alone: no "nobody tells our Link" first (a load).
+    const auto idle = solo.find("RogueSoloIdle();", gate);
+    REQUIRE(idle != std::string::npos);
+    CHECK(solo.rfind("if (!forms) ", idle) != std::string::npos);
+    const std::string parts = body("void SoloFormsFrame(u64 base, EmulatorMemory& memory,");
+    for (const char* part : {"Coop::UseLifeGaugeCaller(base);", "CoopEnemyFormsUnlock::Frame(",
+                             "CoopFormUnlockNotice::Frame(", "CoopEnemyFormsGame::Frame(", "CoopSpawn::SoloTell("}) {
+        CAPTURE(part);
+        CHECK(parts.find(part) != std::string::npos);
+    }
+    // A form the own save has unlocked stays over a session's end: the forms' frame judges it, after the own unlocks are
+    // read, and the clean-up after a session does not step the frame a second time.
+    CHECK(parts.find("CoopEnemyFormsUnlock::Frame(") < parts.find("CoopEnemyFormsGame::Frame("));
+    CHECK(hook.find("if (!forms) CoopEnemyFormsGame::Frame(base,") != std::string::npos);
+    // The heart gauge's caller: registered once a game run, whoever asks first (the callers' list only grows).
+    const auto gauge = hook.find("static void UseLifeGaugeCaller(u64 base) {");
+    REQUIRE(gauge != std::string::npos);
+    CHECK(hook.find("if (registered.exchange(true)) return;", gauge) <
+          hook.find("CoopCallerOrders::kLifeGauge", gauge));
+    // A session registers it before the game is known (main 0), so it tells main again where it finds it: without
+    // that no session's heart write reached the HUD.
+    const auto found = hook.find("            base_ = FindMain(system, process);\n");
+    REQUIRE(found != std::string::npos);
+    CHECK(hook.substr(found, 160).find("UseLifeGaugeCaller(base_);") != std::string::npos);
+    // A load alone is a load, not "no game" (main 0): the form ends as a scene change and is taken again on arrival.
+    CHECK(parts.find("CoopEnemyFormsGame::Frame(base, scene,") != std::string::npos);
+    CHECK(parts.find("CoopEnemyFormsGame::SwitchOn(), base != 0, kinds,") != std::string::npos);
+    // The menu in front is filled in before the forms' frame reads it (alone nobody else does).
+    CHECK(solo.rfind("FillMenuAlone(reading);", call) > gate);
+    CHECK(call - solo.rfind("FillMenuAlone(reading);", call) < 200);
+
+    // A form that dies downs Link by a queued hit only where a walk gives queued hits (GivePvp). A Trial run played
+    // alone notes our Link's actor and gives nothing, so asking for the actor would leave him standing.
+    const std::string forms = ReadFile(kRepo / "lichii" / "hook" / "coop_enemy_forms_game.cpp");
+    const auto loss = forms.find("void GiveLethalLoss(");
+    REQUIRE(loss != std::string::npos);
+    const std::string lethal = forms.substr(loss, forms.find("\n    }\n", loss) - loss);
+    CHECK(lethal.find("if (CoopObjects::OurLinkTakesHits()) {") != std::string::npos);
+    const std::string objects = ReadFile(kRepo / "lichii" / "hook" / "coop_objects.cpp");
+    const auto give = objects.find("void GivePvp(Reader& r,");
+    REQUIRE(give != std::string::npos);
+    CHECK(objects.substr(give, 400).find("TheHitGiverAt().Set(") != std::string::npos);
+    const auto alone = objects.find("void RogueOurLink(");
+    REQUIRE(alone != std::string::npos);
+    CHECK(objects.substr(alone, objects.find("\n    }\n", alone) - alone).find("TheHitGiverAt") == std::string::npos);
+}
+
 TEST_CASE("hookshot: chat-box-340 (B #185): the unread notice counts only the lines H shows again") {
     const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
     CHECK(module.find("const std::size_t shown = std::min<std::size_t>(g_native.missed, kReplay);") != std::string::npos);
