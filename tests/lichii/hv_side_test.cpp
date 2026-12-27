@@ -149,6 +149,27 @@ TEST_CASE("hv side: Infection's lines, for the one taken out and the others") {
     CHECK(CoopHvSide::OwnSideLine("Ann was taken out and joins the Villains.") == CoopHvSide::OwnSide::none);
 }
 
+TEST_CASE("hv side: hide and seek, one found is told so, and the round's own start lines") {
+    Book b;
+    b.Reset();
+    const auto name = [](std::uint8_t) { return std::string("Ann"); };
+    using E = proto::SideEntry;
+    const E mine{1, proto::HvSide::villain}, hers{2, proto::HvSide::villain};
+    b.OnSides({{mine, hers}}, 1, name);
+    CHECK(b.OnSides({{mine, E{2, proto::HvSide::hero, proto::SideReason::infected}}}, 1, name) ==
+          std::vector<std::string>{"Ann was found and seeks now."});
+    const auto lines = b.OnSides({{E{1, proto::HvSide::hero, proto::SideReason::infected},
+                                   E{2, proto::HvSide::hero, proto::SideReason::infected}}}, 1, name);
+    CHECK(lines == std::vector<std::string>{"You were found: you seek now."});
+    CHECK(CoopHvSide::OwnSideLine(lines.at(0)) == CoopHvSide::OwnSide::first);
+    proto::RoundState r;
+    r.phase = proto::RoundPhase::running;
+    r.seconds_left = 180;
+    CHECK(b.OnRound(r, 1, true, true) ==
+          std::vector<std::string>{"Hide and seek, 3:00: the Villains hide as enemies.",
+                                   "Heroes: a hit on a real enemy costs half a heart."});
+}
+
 TEST_CASE("hv side: a round starts, nears its end, is won, and a stop") {
     Book b;
     b.Reset();
