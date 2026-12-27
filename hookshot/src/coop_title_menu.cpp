@@ -988,6 +988,16 @@ std::optional<std::string> LocalSeatJoinLine(std::string_view coop_ini) {
     return line;
 }
 
+std::string StartJoinLine(std::string_view host, std::uint16_t port, std::string_view password) {
+    host = Trim(host);
+    if (host.empty() || host.find(':') != std::string_view::npos || !AddressOk(host)) return {};
+    std::string line(host);
+    if (port != 0 && port != kDefaultPort) line += ":" + std::to_string(port);
+    password = Trim(password);
+    if (!password.empty() && PasswordOk(password)) line += " " + std::string(password);
+    return line;
+}
+
 JoinTarget ReadJoin(std::string_view typed, const CodeResult& code) {
     const std::string_view t = Trim(typed);
     if (t.empty()) {

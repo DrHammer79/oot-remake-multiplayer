@@ -372,6 +372,10 @@ std::vector<std::string> PlainStatus(const HostView& v);
 // Write-KitLocalPlayer): "server:port password" as ReadJoin reads a typed line; nothing when its server line is unset.
 // Player 1's game hosts on 127.0.0.1 only (OOT_COOP_LOCAL_HOST), so a code or address from its Host page never reaches it.
 std::optional<std::string> LocalSeatJoinLine(std::string_view coop_ini);
+// The join line of the game that co-op's start settings named, as the Join page writes one typed there: "host[:port]
+// [password]", the port only when it is not the default. "" when the host is no address Join takes. A password Join
+// cannot take (a space in it) is left out.
+std::string StartJoinLine(std::string_view host, std::uint16_t port, std::string_view password);
 // The HOS_COOP_* state the menus show: a join told to connect is still joining until the session took it in, so
 // the Multiplayer tab and the Lobby tab agree.
 int ShownState(int state, bool host, bool in_session);
