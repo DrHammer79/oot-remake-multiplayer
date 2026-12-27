@@ -289,7 +289,9 @@ std::string refuse_text(const Event& event, bool on_linux) {
   switch (event.refuse_reason) {
     case proto::RefuseReason::not_let_in: return "the host did not let you in: ask them, or try again later";
     case proto::RefuseReason::wrong_world:
-      return "the host plays another randomizer seed than this game: only games on the host's seed join";
+      // (also when only one of the two has a seed: WorldMismatch::missing, extra)
+      return "the host plays another randomizer seed than this game (or one has none): only games on the host's seed "
+             "join";
     case proto::RefuseReason::no_player_key:
       return "public games need this game's player key: it sent none, start the game again so it makes one, then "
              "join again";
@@ -314,11 +316,14 @@ bool taken_out_words(std::string_view text) {
          text.starts_with("you were taken out: ");
 }
 
-std::string refuse_notice(const Event& event, bool on_linux) {
+bool removed_by_other(const Event& event) {
   const bool removed =
       event.refuse_reason == proto::RefuseReason::kicked || event.refuse_reason == proto::RefuseReason::banned;
-  const bool other = removed && taken_out_words(event.text) && !event.text.ends_with(" by the host");
-  std::string line = other ? event.text : refuse_line(event, on_linux);
+  return removed && taken_out_words(event.text) && !event.text.ends_with(" by the host");
+}
+
+std::string refuse_notice(const Event& event, bool on_linux) {
+  std::string line = removed_by_other(event) ? event.text : refuse_line(event, on_linux);
   if (line.starts_with("refused: ")) return line;   // (every other line is a sentence of its own)
   if (!line.empty() && line[0] >= 'a' && line[0] <= 'z') line[0] = static_cast<char>(line[0] - 'a' + 'A');
   return line;

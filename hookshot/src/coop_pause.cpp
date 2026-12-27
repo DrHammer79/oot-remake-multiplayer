@@ -4278,7 +4278,8 @@ void SayOnPage(const char* otherwise) {
     std::string t;
     for (const std::string& line : lines) t += (t.empty() ? "" : " ") + line;
     g_menu.SetEnded(std::move(lines));
-    LOG_INFO(Core, "coop: multiplayer tab: the Join and Host pages say until a press there: {}", t);
+    // (these words stay: the problem report's filters know a harmless refusal by them, tools/release/kit)
+    LOG_INFO(Core, "coop: multiplayer tab: the pause menu's Multiplayer page says: {}", t);
 }
 
 constexpr const char* kSayLauncher = "Leave this game first (Your game page).";

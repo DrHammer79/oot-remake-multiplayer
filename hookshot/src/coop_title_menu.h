@@ -379,7 +379,8 @@ int ShownState(int state, bool host, bool in_session);
 int LauncherState(int state, bool launcher_live);
 // A refusal reason for one menu row: the part before its first ':' (the full text is in the chat and the log).
 std::string ShortReason(const std::string& reason);
-// What the host did to this player, as a sentence of its own ("The host took you out of the game."): kicked or banned.
+// What was done to this player, as a sentence of its own ("The host took you out of the game.", "You were kicked by a
+// vote."): kicked or banned.
 // "" for every other reason, which turned a join away.
 std::string HostSentence(const std::string& reason);
 bool IsHostSentence(const std::string& line);   // (one of HostSentence's)
