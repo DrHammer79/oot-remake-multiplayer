@@ -343,19 +343,24 @@ std::optional<HeroesVillains::Gone> HeroesVillains::take_gone(const HvWho& who) 
   return g;
 }
 
+// To a newer Villain, or with a number the host lowered. The automatic number falling as players leave puts nobody out
+// (villain_cap).
+bool HeroesVillains::place_taken(const Gone& g, std::size_t villains) const {
+  if (settings_.host_sides || villains < villain_cap()) return false;
+  return settings_.villains != 0 || std::any_of(players_.begin(), players_.end(), [&](const auto& e) {
+    return e.second.side == HvSide::villain && e.second.villain_since > g.order;
+  });
+}
+
 HvResult HeroesVillains::join(std::uint8_t player, std::uint64_t now_us, const HvWho& who) {
   HvResult r;
   Player p;
   p.hero_left = hv_hero_respawns(rules());
   p.villain_left = rules().villain_lives;
   if (const auto gone = take_gone(who); gone && on()) {
-    // Its place may have gone meanwhile, in free play only (no side is picked in a round): to a newer Villain, or
-    // with a number the host lowered. The automatic number falling as players leave puts nobody out (villain_cap).
-    const bool newer = std::any_of(players_.begin(), players_.end(), [&](const auto& e) {
-      return e.second.side == HvSide::villain && e.second.villain_since > gone->order;
-    });
-    const bool full = phase_ != RoundPhase::running && !settings_.host_sides && villains() >= villain_cap() &&
-                      (newer || settings_.villains != 0);
+    // Its place may have gone meanwhile, in free play only (no side is picked in a round; round_from() drops those
+    // whose place was gone at its start).
+    const bool full = phase_ != RoundPhase::running && place_taken(*gone, villains());
     const Player& was = gone->player;
     if (full) {
       p.reason = SideReason::villains_full;
@@ -773,6 +778,13 @@ bool HeroesVillains::round_from(bool host, std::uint8_t phase, std::uint64_t now
       start_malice(p, now_us);
       p.banished = p.taken_out = 0;
     }
+    // One away whose place went to another in free play is no Villain more in this round either.
+    std::size_t places = villains();
+    std::erase_if(gone_, [&](const Gone& g) {
+      if (place_taken(g, places)) return true;
+      ++places;
+      return false;
+    });
     for (Gone& g : gone_) {
       start_malice(g.player, now_us);
       g.player.banished = g.player.taken_out = 0;
