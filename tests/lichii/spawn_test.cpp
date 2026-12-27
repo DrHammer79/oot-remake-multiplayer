@@ -1968,6 +1968,58 @@ TEST_CASE("spawn: the game's own seed made where a copy landed plays its hit eff
     CHECK(c->x[0] == R::actor);
 }
 
+TEST_CASE("spawn: a story elite's tell is asked once per body, whatever the walk names in between") {
+    using R = EffectRig;
+    using D = CoopSpawn::Director;
+    EffectRig rig;
+    rig.guest.Map(R::block + D::kSlots * D::kSlotSize + D::kNameCells * D::kNameCell, D::kSlotSize);
+    D d;
+    std::uint64_t vtable = rig.guest.Get<std::uint64_t>(R::actor);
+    const auto named = [&] { return std::vector<D::Tell>{{0x1234, R::actor, vtable, "EyeLight_Omen"}}; };
+    std::uint64_t ms = 0;
+    // One frame: whether the tell was searched and played in it.
+    const auto lit = [&] {
+        auto c = d.Step(rig.guest, false, 0, ms += 16);
+        if (!c) {
+            return false;
+        }
+        REQUIRE(c->function == R::base + R::kSearch);
+        rig.guest.Set(c->x[1], R::found);
+        c = d.Step(rig.guest, true, 1, ms);
+        REQUIRE(c);
+        REQUIRE(c->function == R::base + R::kEmit);
+        CHECK(c->x[0] == R::user);
+        CHECK_FALSE(d.Step(rig.guest, true, 0, ms));
+        return true;
+    };
+    d.SetScene("Market_Adult");
+    d.SetInput(R::base, {});  // (a session's walk: the base stays with no tell named)
+    d.SetTells(R::base, named());
+    REQUIRE(d.Step(rig.guest, false, 0, ms));  // malloc; then the search in the same frame, not made by the cave
+    REQUIRE(d.Step(rig.guest, true, R::block, ms));
+    CHECK(lit());  // so it is asked again
+    CHECK_FALSE(lit());
+    // Not named for a while (the other player left and came back): the same body has its light still.
+    d.SetTells(R::base, {});
+    CHECK_FALSE(lit());
+    d.SetTells(R::base, named());
+    CHECK_FALSE(lit());
+    // Its body gone, another one at the same address: again.
+    rig.guest.Set(R::actor, std::uint64_t{0});
+    CHECK_FALSE(lit());
+    rig.guest.Set(R::actor, vtable);
+    CHECK(lit());
+    CHECK_FALSE(lit());
+    // A load into the same scene, a body at the same address: again.
+    d.SetScene("");
+    d.SetTells(R::base, {});
+    CHECK_FALSE(lit());
+    d.SetScene("Market_Adult");
+    d.SetTells(R::base, named());
+    CHECK(lit());
+    CHECK_FALSE(lit());
+}
+
 TEST_CASE("spawn: no emit when the game's search does not know the key, or the actor has no effect user") {
     using R = EffectRig;
     {
