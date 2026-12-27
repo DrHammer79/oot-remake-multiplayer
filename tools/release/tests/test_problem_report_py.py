@@ -3046,5 +3046,13 @@ class StuckLoadNoLinkLine(unittest.TestCase):
         self.assertEqual(pr.line_kind("[hos host] coop: stuck load: a scene load Kokiri Forest has run 120 s and not ended"), "problem")
 
 
+class MegDummyNoBsaLine(unittest.TestCase):  # tooling-problem-filter-meg-bsa-0152 (rows 2181, 2705)
+    def test_only_the_meg_double_is_context(self):
+        line = ("[hos host] warning: coop: bosses: brain verb 12 set on no BSA, skipped (the game's set writes at 0x28); "
+                "caller main+0x673380, the asking node's actor '{}', its component table set (once a run)")
+        self.assertEqual(pr.line_kind(line.format("Enemy_MiddleBoss_Poe_Meg_Dummy")), "context")
+        self.assertEqual(pr.line_kind(line.format("Enemy_MiddleBoss_Poe_Meg")), "problem")
+
+
 if __name__ == "__main__":
     unittest.main()
