@@ -2,6 +2,7 @@
 #include "coop_boss_native.h"
 #include "coop/protocol/animation_words.hpp"
 #include "coop_brain_state.h"
+#include "coop_enemy_base.h"
 #include "coop_hit_window.h"  // design-boss-copies-0152 P7
 #include "coop_objects_sync.h"
 
@@ -569,7 +570,8 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                     const bool finished = b.owner_dead || b.own_death || (b.life && *b.life <= 0) ||
                                           coop::protocol::anim::IsDeath(b.animation);
                     from_hit = !e.own_late.empty() || b.plain || finished ||
-                               CoopObjects::IsStunAnimation(b.animation);
+                               (CoopObjects::IsStunAnimation(b.animation) &&
+                                !CoopObjects::IsOwnFall(b.name, b.animation));
                     const std::string after = b.name + ": made ours " + std::to_string(steps_ - *e.own_hit_last) +
                                               " steps after our own hit or stun on it: ";
                     if (from_hit) {
@@ -630,7 +632,8 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 const bool in_ride = RideStartsInOwnGame(b.name, b.animation);
                 const bool in_roll = RollsOnToItsWall(b.name, b.animation);
                 const bool roll_done = RollIsDone(b.name, b.animation, e.owner_animation);
-                const bool in_stun = coop::protocol::anim::IsStun(b.animation);  // (fix-kd-down-stall-0144)
+                // (fix-kd-down-stall-0144; not Twinrova's own 'Fall')
+                const bool in_stun = coop::protocol::anim::IsStun(CoopEnemyBase::Of(b.name), b.animation);
                 const MadeOurs plan = PlanMadeOurs(turns_, b.attacking, actions_on_ && e.put_action.has_value(),
                                                    own_ask_same, e.own_node != 0, own_ask_other, in_ride, in_roll,
                                                    in_stun, roll_done);
@@ -1245,7 +1248,8 @@ void Table::StillWatch(Entry& e, const Boss& b, bool member_waits, bool standby)
     // over before anyone came near: 'Wait', brain 1) is not stuck. One that has found a player: OldTargetWatch.
     const bool unfound = IsMidBoss(b.name) && !e.fought && !e.hit && e.read_brain && IsWaitBrain(*e.read_brain);
     const bool judged = b.position && !e.event_held && !e.dying && !(NotBegun(b.name) && !e.hit) && !unfound &&
-                        StallJudged(b.animation, b.life) && !coop::protocol::anim::IsStun(b.animation) &&
+                        StallJudged(b.animation, b.life) &&
+                        !coop::protocol::anim::IsStun(CoopEnemyBase::Of(b.name), b.animation) &&
                         !coop::protocol::anim::IsPreBattle(b.animation) && !member_waits && (takeover || b.own_attack.value_or(false) || IdleWaitJudged(b.name)) &&
                         (takeover ? e.takeover_rechoices < kMaxTakeoverRechoices : e.idle_rechoices < kMaxIdleRechoices);
     if (!same) {
@@ -1317,8 +1321,8 @@ void Table::CopiedMoveWatch(Entry& e, const Boss& b) {
         e.copied_move.clear();  // (an attack of hers starts as ours: her own, never cut)
         return;
     }
-    if (e.event_held || coop::protocol::anim::IsStun(b.animation) || e.rechoose || steps_ < e.unlock_until ||
-        b.attacking == true) {
+    if (e.event_held || coop::protocol::anim::IsStun(CoopEnemyBase::Of(b.name), b.animation) || e.rechoose ||
+        steps_ < e.unlock_until || b.attacking == true) {
         e.copied_since = steps_;
         return;
     }
@@ -2740,7 +2744,7 @@ std::vector<std::uint64_t> Table::EndSession() {
         const bool in_roll = RollsOnToItsWall(e.name, e.seen_animation);
         const MadeOurs plan = PlanMadeOurs(turns_, e.seen_attacking, actions_on_ && e.put_action.has_value(),
                                            own_ask_same, e.own_node != 0, own_ask_other, in_ride, in_roll,
-                                           coop::protocol::anim::IsStun(e.seen_animation),
+                                           coop::protocol::anim::IsStun(CoopEnemyBase::Of(e.name), e.seen_animation),
                                            RollIsDone(e.name, e.seen_animation, e.owner_animation));
         std::string what;
         const bool brain_elsewhere =
