@@ -60,6 +60,9 @@
 #include "coop_dungeon.h"
 #include "coop_life_gauge.h"
 #include "coop_strike.h"
+#include "coop_enhance_game.h"
+#include "coop_bongo_hands.h"
+#include "coop_gohma_brood.h"
 #include "coop_gold_mode.h"
 #include "coop_gs_item.h"
 #include "coop_caller_orders.h"
@@ -98,6 +101,7 @@
 #include "coop_enemy_shots.h"
 #include "coop_boss_shots.h"
 #include "coop_difficulty.h"
+#include "coop_rogue_run.h"            // RunOn: a Trial's fights are the game's own (FightCount)
 #include "coop_rogue_effects_game.h"  // Trial of Courage: DevOn (LICHII_COOP_ROGUE_DEV)
 #include "coop_rogue_items.h"         // ShotCauseOfWord: which shot of ours a hit record names (PvP's copy hits)
 #include "coop_rogue_items_game.h"    // design-rogue-item-upgrades-0144 P2: our item hit's cause (TakeHitCause)
@@ -204,6 +208,7 @@
 #include "coop/protocol/spawn_guard.hpp"
 #include "coop_race_mode.h"
 #include "coop_switch_stand_mode.h"
+#include "coop_held_bodies.h"
 #include "coop_form_drive.h"
 #include "coop_lift_player.h"
 #include "coop_lift_player_game.h"
@@ -255,6 +260,7 @@ std::optional<CoopPuppet::Call> HeldGravityStep(CoopPuppet::Guest& guest, bool a
 std::optional<CoopPuppet::Call> HookStateCaller(CoopPuppet::Guest& guest, bool after_call,
                                                 std::uint64_t result);  // fix-carry-hookshot-pull
 std::optional<CoopPuppet::Call> HeldGravityCaller(CoopPuppet::Guest& guest, bool after_call);  // + held copies
+std::optional<CoopPuppet::Call> HeldBodiesCaller(CoopPuppet::Guest& guest, bool after_call);  // A289
 void NoteHeldCopyStilled(u64 actor);  // rows 435/436 (CoopLiftPlayer::HeldCopyGravity)
 // Boss bodies whose intro this game has not played (SetUnreadyBosses, below).
 std::mutex g_unready_mutex;
@@ -401,6 +407,21 @@ static_assert(IsRogueEnemyKey(kRoguePropKey | 5) && IsRoguePropKey(kRoguePropKey
                   !IsRaiseEnemyKey(kRoguePropKey | 5) && !IsRoguePropKey(kRaiseEnemyKey | 5) &&
                   !IsRoguePropKey(kRogueEnemyKey | 5),
               "a prop's key is a rogue key and nobody else's");
+// Queen Gohma's extra eggs (coop_gohma_brood.h): bit 53 under a rogue key, out of the others' tests in the same way.
+constexpr u64 kBroodEnemyKey = kRogueEnemyKey | u64{1} << 53;
+constexpr bool IsBroodEnemyKey(u64 key) { return (key >> 53) == (kBroodEnemyKey >> 53); }
+static_assert(IsRogueEnemyKey(kBroodEnemyKey | 5) && !IsRaiseEnemyKey(kBroodEnemyKey | 5) &&
+                  !IsBroodEnemyKey(kRaiseEnemyKey | 5) && !IsRoguePropKey(kBroodEnemyKey | 5) &&
+                  !IsBroodEnemyKey(kRoguePropKey | 5) && !IsBroodEnemyKey(kRogueEnemyKey | 5),
+              "a brood key is out of the others' tests, theirs are no brood's");
+// Bongo Bongo's small hands (coop_bongo_hands.h): bit 52 under a rogue key, out of the others' tests in the same way.
+constexpr u64 kHandEnemyKey = kRogueEnemyKey | u64{1} << 52;
+constexpr bool IsHandEnemyKey(u64 key) { return (key >> 52) == (kHandEnemyKey >> 52); }
+static_assert(IsRogueEnemyKey(kHandEnemyKey | 5) && !IsRaiseEnemyKey(kHandEnemyKey | 5) &&
+                  !IsBroodEnemyKey(kHandEnemyKey | 5) && !IsRoguePropKey(kHandEnemyKey | 5) &&
+                  !IsHandEnemyKey(kRoguePropKey | 5) && !IsHandEnemyKey(kRaiseEnemyKey | 5) &&
+                  !IsHandEnemyKey(kBroodEnemyKey | 5) && !IsHandEnemyKey(kRogueEnemyKey | 5),
+              "a small hand's key is out of the others' tests, theirs are no hand's");
 static_assert((CoopSpawn::Director::kRogueKeyBit & kRogueEnemyBit) == 0 &&
                   (CoopSpawn::Director::kFormKeyBit & kRogueEnemyBit) == 0 &&
                   (CoopSpawn::Director::kFormCopyKeyBit & kRogueEnemyBit) == 0,
@@ -4073,7 +4094,7 @@ public:
         }
         in.in_boss_room = room != nullptr;
         in.multiplayer = fight_option_.Keep(CoopEnhance::On(), in.self_up, in.in_boss_room || !in.fights.empty()) &&
-                         in.multiplayer;
+                         in.multiplayer && CoopFightCount::GroupFights(CoopRaceMode::InForce(), CoopRogue::RunOn());
         const std::map<u8, coop::protocol::Vec3> places = sync_.OtherPlacesHere(server_now_us);
         session->with_client([&](coop::net::Client& c) {
             for (const auto& p : c.players()) {
@@ -4245,6 +4266,7 @@ public:
                 CoopBossNative::TheTable().DropReleased();  // meg-wipe-0153: a load: a released boss is gone
                 CoopBrainState::TheTable().KeepAlone([](u64, std::string_view) { return false; });  // (and one kept alone)
             }
+            BroodRestore(system);  // Queen Gohma's larvae: no session, the game's own values
             // (No scene check: SoloWorld does not use it, and a scene the reader cannot name, as in the adult field, must not
             // stop the play-test's world, BSA and ride reads.)
             if (CoopWorldSnapshot::TheStore().Enabled() && Ready(system)) {
@@ -4568,6 +4590,12 @@ public:
                                    [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t,
                                       std::uint64_t) -> std::optional<CoopPuppet::Call> {
                                        return HeldGravityCaller(guest, after_call);
+                                   });
+                // A289: a lifted player's bodies touch nothing while held, so its carrier passes a door.
+                CoopSvc::AddCaller(CoopCallerOrders::kHeldBodies,
+                                   [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t,
+                                      std::uint64_t) -> std::optional<CoopPuppet::Call> {
+                                       return HeldBodiesCaller(guest, after_call);
                                    });
                 // fix-carry-hookshot-pull: while carried with the hookshot out, the hook's state by the game's own
                 // query (CoopLiftPlayer::hook_state); the lift frame frees the carry when the hook pulls our Link.
@@ -5648,6 +5676,8 @@ public:
             PlanRogue(system, r, *scene, self, seen, enemies);  // Trial of Courage P0: returns at once, dev switch off
             PlanTokens(enemies);
             PlanRaised(enemies);
+            PlanBrood(r, self, server_now_us, seen, enemies);
+            PlanHands(r, *scene, self, server_now_us, seen, enemies);
             CoopSpawn::TheDirector().SetEnemies(main_, std::move(enemies));
         }
         for (const auto& note : sync_.TakeNotes()) {
@@ -5742,6 +5772,8 @@ public:
             }
             writes.insert(writes.end(), world.lives.begin(), world.lives.end());
             TestKills(r, seen, writes, self);
+            writes.insert(writes.end(), hands_go_.begin(), hands_go_.end());
+            hands_go_.clear();
             if (!world.key_lends.empty() || !world.lend_returns.empty()) {
                 std::lock_guard lock(KeyRefundMutex());
                 auto& lends = KeyLendQueue();
@@ -7085,6 +7117,11 @@ private:
             CoopBossShots::TheTable().Reset();   // its block and bosses were the old game's
             extras_.Reset();  // difficulty: that run's extra enemies are gone with it
             horde_.Reset();
+            brood_.Reset();
+            brood_params_.Forget();
+            hands_.Reset();
+            hands_go_.clear();
+            hands_fight_ = hands_over_ = false;
             rogue_.Reset();  // Trial of Courage P0: the dev command's too
             CoopRoguePropGame::TheProps().Reset();
             CoopDrops::SetLocalPickups({});
@@ -8645,6 +8682,7 @@ private:
         std::unordered_map<u64, std::pair<std::string, u64>> names;
         std::unordered_map<u64, ActorStamp> stamps;
         std::unordered_map<u64, u64> life_components;
+        std::vector<u64> hands_now;  // coop_bongo_hands.h: bound in this walk
         std::vector<std::string> raises_waiting;  // coop_heroes_villains_game.h RaiseWalk
         std::vector<u64> raised_now;
         {
@@ -8676,6 +8714,26 @@ private:
             }
             horde_.Keep(actors);
             horde_.Bind(horde);
+            std::map<u64, u64> brood;
+            for (const auto& [key, actor] : CoopSpawn::TheDirector().Live()) {
+                if (IsBroodEnemyKey(key)) {
+                    brood[key & ~kBroodEnemyKey] = actor;
+                }
+            }
+            // (Keep first, as the horde: one made after this walk's list was read is in the next one, not gone.)
+            brood_.Keep(actors);
+            brood_.Bind(brood);
+            std::map<u64, u64> hands;
+            for (const auto& [key, actor] : CoopSpawn::TheDirector().Live()) {
+                if (IsHandEnemyKey(key)) {
+                    hands[key & ~kHandEnemyKey] = actor;
+                }
+            }
+            hands_.Keep(actors);
+            for (const u64 a : hands_.Bind(hands)) {
+                sync_.ShareFight(a, std::string(CoopBongoHands::kHand));  // shared as ours on its first walk
+                hands_now.push_back(a);
+            }
             if (RogueOn()) {
                 rogue_actors_ = actors;  // Trial of Courage P0: the whole walk, for PlanRogue's Keep
             }
@@ -8766,6 +8824,10 @@ private:
                                         (RogueOn() && !rogue_.Ours(a) && rogue_.Holds(known.first, now_ms)) ||
                                         // (a run's prop: the same, and a local one stays out for good)
                                         (RogueOn() && CoopRoguePropGame::TheProps().KeepsFromSync(a, known.first)) ||
+                                        // (a small hand of Bongo Bongo's fight still being made)
+                                        (known.first == CoopBongoHands::kHand && hands_.Waiting() &&
+                                         !sync_.IdOf(a) &&
+                                         std::ranges::find(hands_now, a) == hands_now.end()) ||
                                         // (a Malice raise still being made: not one already shared, nor one known now)
                                         (!raises_waiting.empty() && !sync_.IdOf(a) &&
                                          std::ranges::find(raised_now, a) == raised_now.end() &&
@@ -10603,6 +10665,219 @@ private:
         }
     }
 
+    // Queen Gohma's brood in a multiplayer fight (coop_gohma_brood.h): the extra eggs of the game that runs her, and in
+    // every game of the fight her larvae's speeds and rests (whoever a larva is handed to runs it the same).
+    void PlanBrood(Reader& r, std::uint8_t self, u64 server_now_us, const std::vector<Seen>& seen,
+                   std::vector<CoopSpawn::Copy>& enemies) {
+        namespace B = CoopGohmaBrood;
+        const Seen* gohma = nullptr;
+        std::vector<B::Brood::Seen> brood;
+        for (const Seen& s : seen) {
+            const bool dead = s.life && s.life->life <= 0;
+            if (s.name == B::kGohma && !dead) {
+                gohma = &s;
+            }
+            const bool egg = s.name == B::kEgg;
+            if (!egg && s.name != B::kLarva) {
+                continue;
+            }
+            const auto id = sync_.IdOf(s.address);
+            brood.push_back({s.address,
+                             {s.position[0], s.position[1], s.position[2]},
+                             egg,
+                             r.Get<u32>(s.address + kActorState).value_or(0) == kStateAlive,
+                             dead,
+                             id && id->kind == coop::protocol::ObjectKind::made && id->maker == self});
+        }
+        const CoopEnhance::Key fight{CoopEnhance::Kind::boss_room, B::kRoom};
+        B::Rules rules;
+        if (gohma != nullptr) {
+            const CoopEnhance::Fight f = CoopEnhance::ForFight(fight);
+            rules = B::For(f.on, f.players);
+            brood_fight_ = true;
+        } else if (std::exchange(brood_fight_, false)) {
+            CoopEnhance::End(fight);
+        }
+        std::vector<B::Point> players;
+        if (player_) {
+            players.push_back({(*player_)[0], (*player_)[1], (*player_)[2]});
+        }
+        for (const auto& p : sync_.OthersHere(server_now_us)) {
+            players.push_back({p[0], p[1], p[2]});
+        }
+        const bool ours = gohma != nullptr && sync_.OwnerOf(gohma->address) == self;
+        if (const unsigned added = brood_.Plan(rules, ours, brood, players, SteadyNowMs())) {
+            LOG_INFO(Core, "coop: gohma: {} more eggs ({} a drop, at most {} alive)", added, rules.eggs,
+                     rules.most_alive);
+        }
+        for (const auto& m : brood_.All()) {
+            if (m.gone) {
+                continue;
+            }
+            CoopSpawn::Copy c;
+            c.key = kBroodEnemyKey | m.key;
+            c.actor = std::string(B::kEgg);
+            c.position = {m.at[0], m.at[1], m.at[2]};
+            c.act = m.address != 0 ? CoopSpawn::Act::release : CoopSpawn::Act::show;
+            c.place = false;  // it falls and hatches by itself; the minion sync shares it as one of hers
+            c.remakes = 0;
+            c.real = true;
+            enemies.push_back(std::move(c));
+        }
+        if (memory_ == nullptr) {
+            return;
+        }
+        const B::Read read = [&r](u64 at, void* out, std::size_t n) { return ReaderGuest(r).Read(at, out, n); };
+        const B::Write write = BroodWrite();
+        // (a rest she shares with them stays: hers is not for this to change)
+        const u64 her_rest = gohma != nullptr ? B::IntervalOf(gohma->address, main_, read) : 0;
+        if (rules == B::Rules{}) {
+            if (brood_params_.Any()) {
+                brood_params_.Restore(read, write);
+            }
+            return;
+        }
+        for (const auto& s : brood) {
+            if (s.egg || !s.awake || s.dead) {
+                continue;
+            }
+            const bool speed = brood_params_.Scale(B::MovementOf(s.address, main_, read), B::kSpeedFields.data(),
+                                                   B::kSpeedFields.size(), rules.speed_pct, read, write);
+            const u64 their_rest = B::IntervalOf(s.address, main_, read);
+            const bool rest = their_rest != her_rest &&
+                              brood_params_.Scale(their_rest, B::kRestFields.data(), B::kRestFields.size(),
+                                                  rules.rest_pct, read, write);
+            if (speed || rest) {
+                LOG_INFO(Core, "coop: gohma: larvae: speed {}% ({}), rest {}% ({})", rules.speed_pct,
+                         speed ? "set" : "as it was", rules.rest_pct,
+                         rest ? "set" : their_rest != 0 && their_rest == her_rest ? "left: it is hers too" : "as it was");
+            }
+        }
+    }
+    // Bongo Bongo's small hands in a multiplayer fight (coop_bongo_hands.h): the game that runs him makes them; every
+    // game takes off those it runs that held a player too long, and all it runs once he is dead or gone.
+    void PlanHands(Reader& r, const std::string& scene, std::uint8_t self, u64 server_now_us,
+                   const std::vector<Seen>& seen, std::vector<CoopSpawn::Copy>& enemies) {
+        namespace H = CoopBongoHands;
+        // (the game's start place is the drum's middle; the room table's centre is 15 m off it, towards him)
+        const CoopBoss::Vec& start = CoopBoss::Rooms()[H::kRoom].arrive;
+        const H::Point drum{start.x, start.y, start.z};
+        const auto inside = [&drum](const H::Point& p) { return H::Near(p, drum); };
+        const Seen* bongo = nullptr;
+        for (const Seen& s : seen) {
+            if (s.name == H::kBongo && !(s.life && s.life->life <= 0)) {
+                bongo = &s;
+            }
+        }
+        const CoopEnhance::Key fight{CoopEnhance::Kind::boss_room, H::kRoom};
+        if (bongo != nullptr) {
+            const CoopEnhance::Fight f = CoopEnhance::ForFight(fight);
+            hands_fight_ = f.on;
+            hands_seen_boss_ = true;
+            hands_over_ = false;
+        } else if (std::exchange(hands_seen_boss_, false)) {
+            CoopEnhance::End(fight);
+            hands_over_ = std::exchange(hands_fight_, false);
+            hands_.Reset();
+        }
+        if (scene != std::exchange(hands_scene_, scene) && bongo == nullptr) {
+            hands_over_ = false;  // another scene: a small hand there is none of his
+        }
+        if (!hands_fight_ && !hands_over_) {
+            return;
+        }
+        std::vector<H::Hands::Seen> small;
+        std::map<u64, s32> life;
+        for (const Seen& s : seen) {
+            const H::Point at{s.position[0], s.position[1], s.position[2]};
+            if (s.name != H::kHand || !inside(at)) {
+                continue;
+            }
+            const bool ours = sync_.OwnerOf(s.address) == self;
+            const CoopBossNative::HitGuard guard = ours ? ReadHitGuard(r, s.address) : CoopBossNative::HitGuard{};
+            small.push_back({s.address, at, s.life && s.life->life <= 0, ours, guard.read && guard.TakesNoHit()});
+            life[s.address] = s.life ? s.life->life : 0;
+        }
+        const u64 now = SteadyNowMs();
+        for (const u64 a : hands_.LetGo(small, hands_over_, now)) {
+            if (life[a] <= 0) {
+                continue;
+            }
+            LifeWrite w;
+            w.address = a;
+            w.life = 0;
+            w.hurt = life[a];
+            w.through = true;
+            hands_go_.push_back(std::move(w));
+            LOG_INFO(Core, "coop: bongo: small hand {:#x} goes ({})", a, hands_over_ ? "he is gone" : "held too long");
+        }
+        if (bongo == nullptr) {
+            return;
+        }
+        // Those standing in his room now: a player who is down, out or left neither counts nor is gone for.
+        std::vector<H::Point> players;
+        if (player_ && CoopDbno::OurState() == CoopDbno::State::up) {
+            players.push_back({(*player_)[0], (*player_)[1], (*player_)[2]});
+        }
+        for (const auto& [number, p] : sync_.OtherPlacesHere(server_now_us)) {
+            if (CoopDbno::StateOfPlayer(number) == CoopDbno::State::up) {
+                players.push_back({p[0], p[1], p[2]});
+            }
+        }
+        std::erase_if(players, [&inside](const H::Point& p) { return !inside(p); });
+        const H::Rules rules = H::For(hands_fight_, static_cast<unsigned>(players.size()));
+        const bool ours = sync_.OwnerOf(bongo->address) == self;
+        // (not read yet, right after a hand-over: taken as open, so none is made on a guess. No row of his any more: it
+        // would read as open for good, and no hand would ever come.)
+        static constexpr std::string_view kEyeOpen = "Enemy_DungeonBoss_BongoBongo_IsWeakpointEnable";
+        static_assert(std::ranges::any_of(CoopBrainState::kKeys, [](const auto& k) {
+            return k.boss == H::kBongo && k.name == kEyeOpen;
+        }));
+        const bool open = ours && CoopBrainState::TheTable()
+                                          .OwnValue(bongo->address, kEyeOpen)
+                                          .value_or(1) != 0;
+        if (const unsigned added = hands_.Plan(rules, ours, open, small, players, drum, now)) {
+            LOG_INFO(Core, "coop: bongo: {} small hands sent out ({} there, at most {})", added, small.size(),
+                     rules.most_alive);
+        }
+        for (const auto& m : hands_.All()) {
+            if (m.gone) {
+                continue;
+            }
+            CoopSpawn::Copy c;
+            c.key = kHandEnemyKey | m.key;
+            c.actor = std::string(H::kHand);
+            c.position = {m.at[0], m.at[1], m.at[2]};
+            c.act = m.address != 0 ? CoopSpawn::Act::release : CoopSpawn::Act::show;
+            c.place = false;
+            c.remakes = 0;
+            c.real = true;
+            enemies.push_back(std::move(c));
+        }
+    }
+    void BroodRestore(Core::System& system) {
+        if (!brood_params_.Any()) {
+            return;
+        }
+        if (!Ready(system)) {
+            return;  // (a new game process forgets them)
+        }
+        Reader r(system.ApplicationMemory());
+        memory_ = &system.ApplicationMemory();
+        const std::size_t n = brood_params_.Restore(
+            [&r](u64 at, void* out, std::size_t size) { return ReaderGuest(r).Read(at, out, size); }, BroodWrite());
+        LOG_INFO(Core, "coop: gohma: no session: the larvae's own speed and rest again ({} put back)", n);
+    }
+    CoopGohmaBrood::Write BroodWrite() {
+        return [this](u64 at, float v) {
+            if (!memory_->IsValidVirtualAddressRange(at, 4)) {
+                return false;
+            }
+            memory_->Write32(at, std::bit_cast<u32>(v));
+            return true;
+        };
+    }
+
     // Difficulty (coop_difficulty.h Horde): more night Stalchild beside the
     // rolls this game keeps and shares, the more players stand near each.
     void PlanHorde(const std::string& scene, std::uint8_t self, u64 server_now_us, const std::vector<Seen>& seen,
@@ -11973,6 +12248,13 @@ private:
                 guard = ReadHitGuard(r, w.address);  // only a boss keeps a guard history: no read for the rest
                 through_guard = guard.read && guard.TakesNoHit();
             }
+        }
+        // Bongo Bongo's small hands: one that holds a player takes no hit in the game; a friend's hit frees them.
+        if (w.hurt > 0 && !w.direct &&
+            (w.through || (w.hitter != 0 && hands_fight_ && guard.read && guard.TakesNoHit() &&
+                           NameOf(w.address) == CoopBongoHands::kHand))) {
+            ask.out_of_reach = false;
+            through_guard = true;
         }
         std::optional<u64> life;
 #ifdef COOP_HOOKSHOT
@@ -13767,6 +14049,15 @@ private:
     CoopDifficulty::Extras extras_{CoopDifficulty::AreaOf, SpecialForExtras};
     bool extras_loaded_ = false;  // our game was without its Link since the last walk (Extras::Loaded)
     bool rogue_props_loaded_ = false;  // the same for the run's props (CoopRoguePropGame::Walk::loaded)
+    CoopGohmaBrood::Brood brood_;           // Queen Gohma's extra eggs in a multiplayer fight
+    bool brood_fight_ = false;
+    CoopBongoHands::Hands hands_;           // Bongo Bongo's small hands in a multiplayer fight
+    std::vector<LifeWrite> hands_go_;       // those to take off, for this walk's life writes
+    bool hands_seen_boss_ = false;
+    bool hands_fight_ = false;              // the fight has them
+    bool hands_over_ = false;               // he is dead or gone: those left go, while we are in his scene
+    std::string hands_scene_;
+    CoopGohmaBrood::Scaler brood_params_;   // her larvae's speeds and rests, put back after the fight
     CoopDifficulty::Horde horde_;    // difficulty: the night horde we made beside our own rolls
     // Trial of Courage P0 (coop_rogue_spawn.h): only with LICHII_COOP_ROGUE_DEV=1; off, none of these is touched.
     const bool rogue_dev_ = CoopRogueEffectsGame::DevOn();
@@ -14306,6 +14597,72 @@ std::optional<CoopPuppet::Call> HeldGravityStep(CoopPuppet::Guest& guest, bool a
     c.function = function;
     c.x[0] = p;
     c.s0 = *want;
+    return c;
+}
+
+// A289 (coop_held_bodies.h): each frame the setter calls that take a held player's entity bodies off every layer, or
+// give the masks back once no Lifter holds it: our Link and each copy here. Only an actor the game has present is read.
+std::optional<CoopPuppet::Call> HeldBodiesCaller(CoopPuppet::Guest& guest, bool after_call) {
+    static CoopHeldBodies::Keeper keeper;
+    // carry-doors-2: the one set down at a door blocks nobody until the carrier's door is done: off the players' layers
+    // only. It stands on its own feet, so the ground stays (off every layer a real Player falls through the floor).
+    static CoopHeldBodies::Keeper at_door_keeper{CoopHvPossess::kCarriedOffBits};
+    static u64 seen_main = 0;
+    const u64 main = TheBossMain().load();
+    if (main == 0) return std::nullopt;
+    if (after_call) {
+        (keeper.Next() ? keeper : at_door_keeper).Done();
+    } else {
+        if (main != seen_main) {  // a new game process
+            seen_main = main;
+            keeper.Reset();
+            at_door_keeper.Reset();
+        }
+        keeper.FrameCut();  // (the last frame's calls the cap cut off)
+        at_door_keeper.FrameCut();
+        CoopLiftPlayerGame::ReadDoor(guest, OurLinkActor().value_or(0));  // carry-doors-2
+        std::vector<CoopHeldBodies::Seen> now, now_at_door;
+        const auto see = [&](u64 actor, bool held, bool at_door) {
+            // One keeper at a time has an actor: the other waits until its masks are given back.
+            const bool kept = keeper.Keeps(actor), kept_at_door = at_door_keeper.Keeps(actor);
+            held = held && !kept_at_door;
+            at_door = at_door && !held && !kept;
+            if (!held && !at_door && !kept && !kept_at_door) return;
+            CoopHeldBodies::Seen s{actor, 0, held, {}};
+            std::uint32_t state = 0;
+            if (actor == 0 || !guest.Read(actor + CoopPuppet::addr::kActorState, &state, sizeof state) ||
+                state != CoopPuppet::addr::kStatePresent ||
+                !guest.Read(actor + CoopLiftPlayer::held::kActorId, &s.id, sizeof s.id)) {
+                return;
+            }
+            s.bodies = CoopFormAnchor::Anchor::BodiesWithControllerOf(guest, actor, nullptr, nullptr);
+            if (at_door || kept_at_door) {
+                s.held = at_door;
+                now_at_door.push_back(std::move(s));
+            } else {
+                now.push_back(std::move(s));
+            }
+        };
+        const auto copies = CoopPuppet::TakeLiftCopies();
+        const bool our_held = CoopPuppet::OurLinkLifterHeld();
+        if (our_held || keeper.Size() != 0) see(OurLinkActor().value_or(0), our_held, false);
+        const std::uint8_t partner = CoopLiftPlayerGame::DoorPartner();
+        for (const auto& c : copies) see(c.actor, c.held, partner != 0 && c.player == partner && !c.held);
+        const std::size_t players = keeper.Size();
+        keeper.Begin(now);
+        at_door_keeper.Begin(now_at_door);
+        if (keeper.Size() != players) {
+            LOG_INFO(Core, "coop: lift: {} lifted player(s) here with their bodies off every layer (was {})",
+                     keeper.Size(), players);
+        }
+    }
+    auto set = keeper.Next();
+    if (!set) set = at_door_keeper.Next();
+    if (!set) return std::nullopt;
+    CoopPuppet::Call c;
+    c.function = main + CoopFormAnchor::addr::kLayerMaskSetter;
+    c.x[0] = set->first;
+    c.x[1] = set->second;
     return c;
 }
 

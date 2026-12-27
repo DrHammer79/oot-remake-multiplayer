@@ -439,6 +439,8 @@ struct LifeWrite {
     // Life step (Hookshot, patch 0007), so the game still runs its own death. For the test kill: a boss takes no
     // plain hit outside its weak point (Gohma on the ceiling). Never written directly: not taken, nothing happens.
     bool direct = false;
+    // With a hurt on our own enemy: replayed through its invincibility (coop_bongo_hands.h: a hand that holds a player).
+    bool through = false;
     // Raise its life to `life` through the game's own Life step (a negative sum the hook writes as life:
     // CoopActorEvents::HealInStep), never a write:
     // a boss copy that becomes ours with less life than its old owner's had (held at 1 by HeldLifeStep, or
@@ -2306,6 +2308,10 @@ public:
     void ShareRaised(std::uint64_t address, std::string name) {
         share_made_[address] = {std::move(name), false, true};
     }
+    // The same for an enemy a multiplayer boss fight adds (coop_bongo_hands.h): no run's, an ordinary shared enemy.
+    void ShareFight(std::uint64_t address, std::string name) {
+        share_made_[address] = {std::move(name), false, false, CoopRogueProp::Kind::none, true};
+    }
     // A made id's value is its maker's counter (under 2^32); this bit above it marks a run's elite.
     static constexpr std::uint64_t kRogueEliteBit = std::uint64_t{1} << 40;
     // The next bit: a Malice raise.
@@ -3447,6 +3453,7 @@ private:
         bool elite = false;
         bool raised = false;
         CoopRogueProp::Kind prop = CoopRogueProp::Kind::none;  // ShareProp
+        bool fight = false;
     };
     std::map<std::uint64_t, MadeHere> share_made_;         // ShareMade, ShareRaised: actor to its name, until its first walk
     std::set<coop::protocol::ObjectId> rogue_ids_;         // IsRogue

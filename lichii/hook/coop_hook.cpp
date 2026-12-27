@@ -864,6 +864,7 @@ void ApplyEventOwner(coop::host::PlayerReading& reading) {
     reading.event_whose = ClassifyEvent(
         reading.event_running.value_or(false), reading.link_bound,
         coop::host::name_of(reading.animation), &reading.free_play);
+    reading.event_passage = CoopEventOwner::Passage();
 }
 
 void SoloNotice(std::string line);   // (below: g_solo_chat)
@@ -3633,6 +3634,10 @@ public:
         // LICHII_COOP_LIFT_PLAYER=0 (then nothing runs here); not connected, it only resets.
         CoopLiftPlayerGame::Frame(view.scene, reading, report.connected ? session_.get() : nullptr,
                                   report.server_now_us);
+        if (const auto to = CoopLiftPlayerGame::TakeFollow()) {  // carry-doors-2: after our carrier, past the door
+            const bool ok = CoopBoss::MoveLink(system, base_, CoopBoss::Vec{(*to)[0], (*to)[1], (*to)[2]});
+            LOG_INFO(Core, "coop: carry door: the move past the door: {}", ok ? "asked" : "NOT asked");
+        }
         CoopFrameTop::Here("lift");  // fix-283: the part that just ran (coop_frame_top.h)
         // Row 11, the real second Player (docs/native-player.md): only with the input wraps (Hookshot patch 0017);
         // sends our Link's input while connected, says which actor is each player's real Player.
