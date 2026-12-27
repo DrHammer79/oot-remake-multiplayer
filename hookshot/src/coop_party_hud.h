@@ -358,6 +358,8 @@ public:
         float left = 0.0f, right = 0.0f, bottom = 0.0f, top = 0.0f;
     };
     std::optional<Covered> covered() const { return covered_; }
+    // The same for the enemy hearts (the foe's rows and its xN line), a box of its own: they are at the top middle.
+    std::optional<Covered> foe_covered() const { return foe_covered_; }
     // A test's switch (COOP_TEST_PARTY_HUD_NO_PACK=1, scenario hs-party-hud-probe): the pack's panes are not looked
     // for, so a game with the pack shows what a game without it shows (run-time gauges, no name lines).
     void IgnorePack(bool ignore) { ignore_pack_ = ignore; }
@@ -496,7 +498,7 @@ private:
     std::vector<CanvasBox> TopMiddle(Game& game);
     int foe_where_ = 0, foe_where_says_ = 0;   // the last FoePlace::where, and how often a change was logged
 
-    std::optional<Covered> covered_;
+    std::optional<Covered> covered_, foe_covered_;
     float cover_right_ = 0.0f;     // this Step: the right edge of what is shown, in the parent's units
     void CoverHearts(int hearts);
     int slots_ = 0;                // the pack's complete slots on this layout (an older pack: fewer than kSlots)
