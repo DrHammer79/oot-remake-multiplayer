@@ -66,6 +66,18 @@ Gate::Clock::time_point IdleNow() { return Gate::Clock::time_point(std::chrono::
 
 }  // namespace
 
+TEST_CASE("playtest: a web page's request ends the connection at its first line, a tester's mistake does not") {
+    CHECK(NotOurs("POST / HTTP/1.1"));
+    CHECK(NotOurs("GET /?q={\"cmd\":\"resume\"} HTTP/1.1"));
+    CHECK(NotOurs("Host: 127.0.0.1:5001"));
+    CHECK(NotOurs("[{\"cmd\":\"resume\"}]"));
+    CHECK(NotOurs("{\"cmd\":\"resume\"} x"));
+    CHECK(NotOurs("{\"cmd\":\"" + std::string(kMaxLine, 'a') + "\"}"));
+    CHECK_FALSE(NotOurs("{\"cmd\":\"resume\"}"));
+    CHECK_FALSE(NotOurs("{\"cmd\":\"no such command\"}"));
+    CHECK_FALSE(NotOurs("{\"id\":1}"));
+}
+
 TEST_CASE("playtest: the port and idle switches: off unless a real port is given") {
     CHECK_FALSE(PortFrom(""));
     CHECK_FALSE(PortFrom("0"));

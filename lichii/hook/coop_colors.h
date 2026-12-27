@@ -144,6 +144,15 @@ Applied ApplyHurt(CoopPuppet::Guest& guest, std::uint64_t actor, const Hurt& hur
 // A look is written only while it is not 0, and the 0 that ends it only to a copy we wrote one to: a copy's own
 // stun or flash in our game (a hit of ours; a stun hands it to us) is left as its game draws it, and so is every
 // enemy of an older owner (it sends no look). An enemy that became ours gets its 0 once, so no colour stays on it.
+// fix-hit-flash-stays-0152 (Phantom Ganon's horse red for minutes on player 2's screen): the AI node
+// ExecuteSetOneTimeEnemyDamageColor (enter main+0x284bfd0, update 0x284c010) fades the damage look from 1 to 0 and
+// writes the last 0 only when it runs to its end: its leave (0x260ca30) is empty. The horse runs it while its rider
+// asks for SmallDamage; the rider copy's own flinch (our hit, in its own time after our intro) was cut by its owner's
+// moves, so the red stayed as it was. (The colour, damage ratio and stun nodes write the 0 in their leave.) So, with a
+// clock given, a copy's own look is watched while the owner's shows none: a damage look alone that has not changed for
+// kOneTimeCutUs was cut (its fade changes every frame) and gets the 0 its node never wrote; any other look, as a net,
+// after kOwnStuckUs. A watch goes on when the copy becomes ours or its owner goes silent. Set again by its game in
+// the very next frame, it is really on there: left for kOwnAgainUs.
 template <class T>
 class ModelLooks {
 public:
@@ -153,8 +162,15 @@ public:
     };
     // Returns how many writes were made. Actors not in `wants` (gone from the walk) and actors `alive` says are
     // gone are forgotten unwritten (their memory may hold another thing now).
+    // `now_us`: a steady clock, for the copies' own looks that stay (above); none: they are left alone.
     std::size_t Show(CoopPuppet::Guest& guest, const std::vector<Want>& wants,
-                     const std::function<bool(std::uint64_t)>& alive = {});
+                     const std::function<bool(std::uint64_t)>& alive = {},
+                     std::optional<std::uint64_t> now_us = std::nullopt);
+    static constexpr std::uint64_t kOneTimeCutUs = 300'000;
+    static constexpr std::uint64_t kOwnStuckUs = 1'000'000;
+    static constexpr std::uint64_t kOwnAgainUs = 10'000'000;
+    // One line for each look of a copy's own game that Show ended since the last call.
+    std::vector<std::string> TakeEnded() { return std::exchange(ended_lines_, {}); }
     // Sharing stopped (left, dropped): the 0 to each look we wrote, on an actor still alive; then none kept.
     std::size_t EndAll(CoopPuppet::Guest& guest, const std::function<bool(std::uint64_t)>& alive = {});
     std::size_t Shown() const { return written_.size(); }
@@ -164,6 +180,17 @@ public:
     std::optional<std::string> Say(std::uint64_t now_us);
 
 private:
+    struct Own {
+        T look{};                 // as last read
+        std::uint64_t since = 0;  // unchanged since
+        bool ended = false;       // our 0 was written at `since`
+        bool again = false;       // ... and its game set it again at once
+    };
+    // One frame of a copy's own look; true: the 0 was written.
+    bool WatchOwn(CoopPuppet::Guest& guest, const Want& want, std::uint64_t now_us, std::map<std::uint64_t, Own>& kept);
+
+    std::map<std::uint64_t, Own> own_;    // looks of the copies' own game, watched
+    std::vector<std::string> ended_lines_;
     std::map<std::uint64_t, T> written_;  // copies whose model holds a look we wrote (not 0)
     std::optional<std::pair<std::uint64_t, T>> put_;  // the newest look (not 0) Show wrote since the last Say line
     std::size_t puts_ = 0;                            // ... and how many

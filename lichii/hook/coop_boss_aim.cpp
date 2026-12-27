@@ -437,6 +437,7 @@ std::string_view WhyName(Why why) {
         case Why::hitter: return "last hitter";
         case Why::stunned: return "stunned: nearest";
         case Why::volley: return "random, for its ball";
+        case Why::points: return "stands up to it";
         case Why::nearest: break;
     }
     return "nearest";
@@ -506,6 +507,26 @@ std::optional<Pick> Policy::Choose(std::uint64_t boss, const proto::Vec3& boss_a
         s.player = p.who->player;
         return Pick{p.who->player, p.m, changed, w, at_once};
     };
+    if (mood.points && !mood.stunned && volley.who == nullptr) {  // fair-aggro
+        const auto points = [&mood](const Candidate& c) {
+            return c.player < mood.points->size() ? (*mood.points)[c.player] : 0.0f;
+        };
+        if (hold && kept.who != nullptr) return take(kept, Why::points);
+        Seen most;
+        for (const Candidate& c : candidates) {
+            if (!c.ok || c.player >= 32) continue;
+            const float m = Distance(c.at, boss_at);
+            if (!std::isfinite(m) || m > kAreaM) continue;
+            if (most.who == nullptr || points(c) > points(*most.who) ||
+                (points(c) == points(*most.who) && m < most.m)) {
+                most = {&c, m};
+            }
+        }
+        if (kept.who != nullptr && points(*most.who) < points(*kept.who) + kPointsMargin) {
+            return take(kept, Why::points);
+        }
+        return take(most, points(*most.who) > 0.0f ? Why::points : Why::nearest);
+    }
     // fix-boss-target-t1b-0151: a close player beats the attack hold, the hitter and the hysteresis. While a hit leads,
     // only one who came close this frame: those who were there already lost the pick to that hit.
     const Seen& closest = hitter.who != nullptr && s.hit_leads ? came : near;
@@ -519,6 +540,49 @@ std::optional<Pick> Policy::Choose(std::uint64_t boss, const proto::Vec3& boss_a
     if (hitter.who != nullptr && (!is_close(kept) || s.hit_leads)) return take(hitter, Why::hitter);
     if (kept.who != nullptr && kept.m <= nearest.m + margin) return take(kept, why);
     return take(nearest, why);
+}
+
+bool Scored(std::string_view actor) {
+    actor = CoopEnemyBase::Of(actor);
+    return actor == "Enemy_DungeonBoss_Ganon" || actor == "Enemy_DungeonBoss_Ganon_SecondHalfBattle";
+}
+
+bool Ahead(const std::optional<Facing>& facing, const proto::Vec3& from, const proto::Vec3& to, float half_deg) {
+    if (!facing) return false;
+    const float dx = to[0] - from[0], dz = to[2] - from[2];
+    const float len = std::sqrt(dx * dx + dz * dz) *
+                      std::sqrt((*facing)[0] * (*facing)[0] + (*facing)[1] * (*facing)[1]);
+    if (!std::isfinite(len) || len < 1e-4f) return false;
+    return ((*facing)[0] * dx + (*facing)[1] * dz) / len > std::cos(half_deg * 3.14159265f / 180.0f);
+}
+
+float Aggro::Earned::Now(std::uint64_t now_us) const {
+    if (now_us <= at) return points;
+    const std::uint64_t since = now_us - at;
+    if (since >= kPointsFadeUs) return 0.0f;
+    return points * (1.0f - static_cast<float>(since) / static_cast<float>(kPointsFadeUs));
+}
+
+Aggro::Points Aggro::See(std::uint64_t boss, std::uint64_t now_us, const proto::Vec3& boss_at,
+                         const std::optional<Facing>& boss_facing, std::span<const Player> players,
+                         const Mood& mood) {
+    State& s = state_[boss];
+    const bool new_hit = mood.hitter && mood.hit_at != s.hit_at;
+    for (const Player& p : players) {
+        if (p.player >= s.stand.size() || !Ahead(boss_facing, boss_at, p.at, kFrontHalfDeg)) continue;
+        if (new_hit && *mood.hitter == p.player) s.hit[p.player] = {kHitPoints, now_us};
+        if (!(Distance(p.at, boss_at) <= kFrontM)) continue;
+        const float earned = p.guarding && Ahead(p.facing, p.at, boss_at, kGuardFaceDeg) ? kBlockPoints : kFrontPoints;
+        if (earned >= s.stand[p.player].Now(now_us)) s.stand[p.player] = {earned, now_us};
+    }
+    if (new_hit) s.hit_at = mood.hit_at;
+    Points out{};
+    for (std::size_t i = 0; i < out.size(); ++i) out[i] = s.stand[i].Now(now_us) + s.hit[i].Now(now_us);
+    return out;
+}
+
+void Aggro::Keep(std::span<const std::uint64_t> bosses) {
+    std::erase_if(state_, [&](const auto& e) { return std::find(bosses.begin(), bosses.end(), e.first) == bosses.end(); });
 }
 
 PickTurns::Now PickTurns::See(std::uint64_t boss, std::uint64_t now_us, std::optional<bool> attacking, const Wait& wait) {

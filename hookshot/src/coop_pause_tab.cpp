@@ -238,7 +238,9 @@ void Page::MinusShowTab(int tab) {
 }
 
 void Page::MinusEnterList() {
-    if (minus_lines_ == 0 || minus_tab_ < 0) return;
+    // (a button that opens no page (Title screen, Restart to wear it) has nothing to pick either, but its press must
+    // reach TreeFollow, which presses the menu's row: only the decide sound came. A page of notes alone stays out)
+    if ((minus_lines_ == 0 && !minus_no_page_) || minus_tab_ < 0) return;
     minus_list_ = true;
     if (!minus_raw_) SetMinusLines(minus_lines_, false);
 }
@@ -260,6 +262,7 @@ void Page::MinusTabMoved() {
     minus_row_tab_ = minus_tab_;
     minus_rows_ = 0;
     minus_list_ = false, minus_line_ = -1, minus_lines_ = 0, minus_raw_ = false, minus_raw_back_ = false;
+    minus_no_page_ = false;
     minus_raw_back_keeps_ = false;
     minus_list_back_ = false, minus_moves_ = 0, minus_line_decide_ = -1;
     minus_decide_ = -1;

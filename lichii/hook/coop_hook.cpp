@@ -70,17 +70,20 @@
 #include "coop_boss.h"
 #include "coop_gold_mode.h"
 #include "coop_own_record.h"
+#include "coop_race_clock.h"
 #include "coop_race_mode.h"
 #include "coop_own_file.h"
 #include "coop_boss_beaten.h"
 #include "coop_end_stage.h"
 #include "coop_frame_clock.h"
 #include "coop_show_delay.h"  // interactions-smooth P6: the show delay's floor
+#include "coop_shown_queue.h"  // design-sync-all-0152 S6
 #include "coop_boss_scenes.h"
 #include "coop_rush_end.h"  // build-rush-end-p1-0144: CoopRushEnd::kMaxAgeUs
 #include "coop_rogue_run.h"
 #include "coop_teleport_game.h"
 #include "coop_emote_game.h"
+#include "coop_ping_game.h"
 #include "coop_pvp_game.h"
 #include "coop_heroes_villains_game.h"
 #include "coop_hv_place_game.h"
@@ -88,11 +91,15 @@
 #include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
 #include "coop_party_wait_game.h"
+#include "coop_boss_rings_game.h"
+#include "coop_enhance_game.h"
 #include "coop_lift_player_game.h"
 #include "coop_native_player_game.h"
 #include "coop_pvp_native_game.h"
 #include "coop_lobby_game.h"
 #include "coop_dbno_game.h"
+#include "coop_deeds.h"
+#include "coop_dungeon_card.h"
 #include "coop_hallway.h"
 #include "coop_horse_call.h"  // row 294: the game's horse manager asked for Epona co-op registered mid-area
 #include "coop_mod_share.h"
@@ -115,6 +122,7 @@
 #include "coop_flags.h"
 #ifdef COOP_HOOKSHOT
 #include "coop_flag_native.h"
+#include "coop_dpad_game.h"  // the D-pad's own slots
 #include "coop_map_page.h"  // patch 0018's menu state: PLAYER_STATUS in_menu/paused (Read)
 #include "coop_pause_world.h"  // row 299: the world runs under the menu (CoopPauseWorld::WorldRuns)
 #include "coop_pause_files.h"   // CoopFiles::BugReports: the bug-reports folder (StuckLoadFrame's record)
@@ -164,6 +172,7 @@
 #include "coop_ocarina_sound.h"
 #include "coop_pose.h"
 #include "coop_puppet.h"
+#include "coop_boss_bones.h"  // design-boss-copies-0152 P5
 #include "coop_puppet_own.h"
 #include "coop_ride.h"
 #include "coop_ride_start.h"
@@ -172,6 +181,7 @@
 #include "coop_enemy_forms.h"
 #include "coop_enemy_forms_game.h"
 #include "coop_rogue_effects_game.h"
+#include "coop_rogue_fx_game.h"
 #include "coop_rogue_spawn.h"  // Trial of Courage P0: /rogue make, /rogue clear
 #include "coop_kill_gate.h"  // design-form-unlock-counts 2a: our scene for the hall rule
 #include "coop_enemy_forms_unlock.h"
@@ -857,6 +867,7 @@ void ApplyEventOwner(coop::host::PlayerReading& reading) {
     reading.event_whose = ClassifyEvent(
         reading.event_running.value_or(false), reading.link_bound,
         coop::host::name_of(reading.animation), &reading.free_play);
+    reading.event_passage = CoopEventOwner::Passage();
 }
 
 void SoloNotice(std::string line);   // (below: g_solo_chat)
@@ -876,6 +887,43 @@ coop::host::LentKeys& TheLentKeys() {
     static coop::host::LentKeys keys;
     return keys;
 }
+
+#ifdef COOP_HOOKSHOT
+// A menu in front (PLAYER_STATUS's in_menu; the reader does not know it): a menu screen, or the quick-switch item menu,
+// which has no focused button, so menu_open never names it (CoopMapPage::QuickSwitchOpen). Nothing: not known.
+struct FrontMenu {
+    bool open = false, quick = false;   // quick: it is the quick-switch menu
+};
+std::optional<FrontMenu> FrontMenuNow() {
+    const auto menu = CoopMapPage::MenuState();
+    if (!menu) return std::nullopt;
+    const bool quick = !menu->menu_open && CoopMapPage::QuickSwitchOpen(*menu).value_or(false);
+    return FrontMenu{menu->menu_open || quick, quick};
+}
+#endif
+
+// The same for a reading made with no session (a session's: Coop's Read).
+void FillMenuAlone([[maybe_unused]] std::optional<coop::host::PlayerReading>& reading) {
+#ifdef COOP_HOOKSHOT
+    if (!reading) return;
+    if (const auto front = FrontMenuNow()) reading->in_menu = front->open;
+#endif
+}
+
+#ifdef COOP_HOOKSHOT
+// The D-pad's own slots, in a session (Coop's frame) and alone (LocalFrameOff): free play only (no event, menu, item
+// choice, ocarina notes or forms strip). `reading`: none while not in the game, or not needed (nothing changed).
+void DpadFrame(EmulatorMemory* memory, const std::optional<coop::host::PlayerReading>& reading,
+               std::optional<bool> adult) {
+    const auto screens = CoopMapPage::MenuState();
+    const bool ocarina = screens && screens->screens_known &&
+                         CoopPauseWorld::OcarinaOpen(screens->screens.data(), screens->screen_count);
+    CoopDpad::Frame(memory,
+                    reading && !reading->event_running.value_or(false) && !reading->in_menu.value_or(false) &&
+                        !ocarina && !CoopEnemyFormsGame::StripOpen(),
+                    adult, SteadyMs());
+}
+#endif
 
 class Coop {
 public:
@@ -947,6 +995,17 @@ public:
         // interactions-smooth P6: the show delay's floor (60 ms; LICHII_COOP_SHOW_DELAY_MS=100: the old delay).
         session.presence.show_delay_us = coop::presence::floor_from_ms(std::getenv("LICHII_COOP_SHOW_DELAY_MS"));
         CoopShowDelay::SetFloor(session.presence.show_delay_us);
+        // design-sync-all-0152 S1: a player's body, held things, shots, moved things and enemies with one delay.
+        const char* one = std::getenv("LICHII_COOP_ONE_DELAY");
+        session.presence.one_delay = one == nullptr || std::string_view(one) != "0";
+        CoopShowDelay::SetOne(session.presence.one_delay);
+        LOG_INFO(Core, "coop: one show delay per player {} (LICHII_COOP_ONE_DELAY=0: each thing its own floor)",
+                 session.presence.one_delay ? "on" : "off");
+        // design-sync-all-0152 S6: their sounds, effects, breaks and doors with the move that made them.
+        const char* timed = std::getenv("LICHII_COOP_EVENTS_TIMED");
+        CoopShownQueue::SetOn(timed == nullptr || std::string_view(timed) != "0");
+        LOG_INFO(Core, "coop: sounds, effects, breaks and doors at their own time {} (LICHII_COOP_EVENTS_TIMED=0: on "
+                       "arrival)", CoopShownQueue::On() ? "on" : "off");
         LOG_INFO(Core, "coop: show delay floor {} ms (LICHII_COOP_SHOW_DELAY_MS=100: the old 100 ms)",
                  session.presence.show_delay_us / 1000);
         // The player's colour goes out in PLAYER_EQUIP (docs/puppet.md, "Colour").
@@ -1370,10 +1429,19 @@ public:
         CoopPuppet::OnEvent(event);
         if (!left) {
             CoopEmote::OnEvent(event, client);  // a call (/here) is read in the chat too (coop_emote_game.h)
+            if (const auto* wave = std::get_if<coop::protocol::RogueWave>(&event.message);
+                event.kind == coop::net::EventKind::message && wave != nullptr) {
+                CoopRogueFxGame::OnWave(*wave);
+            }
         }
         CoopPose::OnEvent(event, SteadyMs());
         if (!left) {
             Chat(event, client);
+        }
+        if (const auto* bones = event.kind == coop::net::EventKind::message
+                                    ? std::get_if<coop::protocol::ObjectPose>(&event.message)
+                                    : nullptr) {
+            CoopBossBones::Receive(*bones, client.server_now_us());  // design-boss-copies-0152 P5
         }
         CoopObjects::OnEvent(event);
         CoopSpawn::OnEvent(event);
@@ -1395,6 +1463,8 @@ public:
         CoopHvSetupGame::OnEvent(event, client);  // its setup page: HV_READY, HV_PREFLIGHT, HV_SETUP (design-hv-setup-menu-0144)
         CoopHvGame::OnEvent(event, client);  // Heroes vs Villains possession (step 3)
         CoopPartyWait::OnEvent(event, client);  // wait for the party (docs/party-wait.md)
+        CoopEnhance::OnEvent(event, client);  // the fights' multiplayer changes (docs/protocol.md)
+        CoopBossRings::OnEvent(event);  // their fire rings
         CoopLiftPlayerGame::OnEvent(event, client);  // native puppets phase 3 (on unless LICHII_COOP_LIFT_PLAYER=0)
         CoopNativePlayerGame::OnEvent(event);  // row 11: the real second Player's input (PLAYER_INPUT)
         CoopPvpNativeGame::OnEvent(event, client);  // native puppets phase 4 (LICHII_COOP_PVP_NATIVE=1)
@@ -1517,6 +1587,111 @@ public:
         }
         if (thread_.joinable()) {
             thread_.join();
+        }
+    }
+
+    // The race clock (coop_race_clock.h): this game's medallion flags and the others' values in, the lines to say and
+    // our own value out. Flags are read only with a Link in a scene (the title reads every Bool false), ten times a
+    // second (a flag table lookup each; the clock counts in tenths). No race mode: nothing is read or gathered.
+    std::uint64_t race_read_ms_ = 0;  // RaceClockFrame's last look at the flags
+    void RaceClockFrame(Core::System& system, bool connected, bool hosting, std::uint64_t now_us, bool in_game) {
+        namespace rc = CoopRaceClock;
+        rc::Read read;
+        const bool race = connected && CoopRaceMode::InForce();
+        const std::uint64_t now_ms = SteadyMs();
+        if (race && in_game && base_ != 0 && now_ms >= race_read_ms_ + 100) {
+            race_read_ms_ = now_ms;
+            EmulatorMemory memory(system.ApplicationMemory(), base_);
+            coop::host::GameFlags flags(memory);
+            for (int i = 0; i < rc::kMedals; ++i) read.medals[i] = flags.get_bool(rc::MedalFlag(i));
+            // Quest Defeat_Ganon at Complete (coop_boss_beaten.inc row 9).
+            if (const auto step = flags.get_enum(0x746f47c0u)) read.ganon = *step == 0x4c0a63f4u;
+        }
+        std::vector<rc::Player> players;
+        std::map<std::uint8_t, rc::Value> others;
+        const std::uint8_t me = CoopModData::MyNumber();
+        auto here = race ? CoopModData::Players() : std::vector<std::pair<std::uint8_t, std::string>>{};
+        for (auto& [number, name] : here) {
+            if (number != me) {
+                if (const auto bytes = CoopModData::Get(number, CoopModData::kCoopModId, rc::kModKey)) {
+                    if (const auto value = rc::Decode(*bytes)) others[number] = *value;
+                }
+            }
+            players.push_back({number, std::move(name)});
+        }
+        std::vector<std::uint8_t> mine;
+        for (auto& line : rc::Frame(connected, CoopRaceMode::InForce(), hosting, CoopRaceMode::Epoch(), now_us, me,
+                                    CoopModData::HostNumber(), players, others, read, mine)) {
+            LOG_INFO(Core, "coop: race clock: {}", line);
+            CoopHook::LocalNotice("Race: " + line);
+        }
+        if (connected) CoopModData::Set(CoopModData::kCoopModId, rc::kModKey, mine);
+    }
+
+    // The dungeon report card (coop_dungeon_card.h): our dungeon and our deeds in, our value out, everybody's read
+    // back for the native step. In a session only: alone there is no card. A lost link keeps the counts.
+    std::uint64_t card_chests_ms_ = 0;  // DungeonCardFrame's last look at the chests
+    void DungeonCardFrame(bool connected, bool playing, const std::optional<std::string>& scene,
+                          const std::optional<std::array<float, 3>>& position,
+                          std::optional<EmulatorMemory>& memory) {
+        namespace Card = CoopDungeonCard;
+        auto& tally = CoopDeeds::Tally();
+        Card::In in;
+        in.hits = tally.hits.exchange(0);
+        in.revives = tally.revives.exchange(0);
+        in.pots = tally.pots.exchange(0);
+        in.enemies = tally.enemies.exchange(0);
+        Card::State& card = Card::TheState();
+        std::lock_guard lock(card.mutex);
+        if (CoopSave::OnTitle()) {
+            card.card.Clear();
+            card.players.clear();
+            return;
+        }
+        if (!connected) {
+            card.card.Away();
+            return;
+        }
+        in.now_ms = SteadyMs();
+        in.trial = CoopRogue::RunOn();
+        const CoopBoss::Room* room = playing && scene ? CoopBoss::RoomOfScene(*scene) : nullptr;
+        if (room != nullptr && memory) {
+            in.room = room->index;
+            // (a flag table lookup per chest: four times a second; the card keeps the most it was told)
+            if (in.now_ms >= card_chests_ms_ + 250) {
+                card_chests_ms_ = in.now_ms;
+                coop::host::GameFlags flags(*memory);
+                for (const CoopChests::Opened& chest : CoopChests::OpenedFlags()) {
+                    if (chest.area == *scene && flags.get_bool(chest.flag).value_or(false)) {
+                        ++in.chests;
+                    }
+                }
+            }
+            if (position) {
+                for (const CoopBossScenes::Boss& boss : CoopBossScenes::Bosses()) {
+                    if (boss.room == room->index) {
+                        const CoopBossScenes::Vec at{(*position)[0], (*position)[1], (*position)[2]};
+                        in.at_boss = CoopBossScenes::InArea(boss, *scene, std::nullopt, *scene, at);
+                        break;
+                    }
+                }
+            }
+        }
+        const std::vector<std::uint8_t> beaten = CoopBossBeaten::TheRecord().Rooms();
+        in.beaten = beaten;
+        card.card.Frame(in);
+        if (const auto ours = card.card.Ours()) {
+            const auto value = Card::Encode(*ours);
+            if (CoopModData::Get(0, Card::kModId, Card::kKey) != value) {
+                CoopModData::Set(Card::kModId, Card::kKey, value);
+            }
+        }
+        card.players.clear();
+        if (card.card.Due()) {
+            for (const auto& [number, name] : CoopModData::Players()) {
+                const auto bytes = CoopModData::Get(number, Card::kModId, Card::kKey);
+                card.players.push_back({name, bytes ? Card::Decode(*bytes) : std::nullopt});
+            }
         }
     }
 
@@ -1906,7 +2081,8 @@ public:
                                                        event_result_.GivenUp(result_held_events_, SteadyMs(),
                                                                              OurLinkInEvent(reading),
                                                                              CoopEventResult::AllDead(hold_scene_),
-                                                                             link_at),
+                                                                             link_at,
+                                                                             CoopEventResult::DeadCopiesOf(hold_scene_)),
                                                        fight);
                 const std::pair<std::size_t, std::size_t> waits{result_hold.waiting_keys.size(),
                                                                 result_hold.waiting.size()};
@@ -1932,9 +2108,31 @@ public:
             const std::function<bool(std::uint32_t)> own_flag = [&memory](std::uint32_t h) {
                 return coop::host::GameFlags(*memory).get_bool(h).value_or(false);
             };
+            // Another player's turn of a Forest Temple hallway waits only while our Link is in it or in an event
+            // (coop_hallway.h TurnWaits).
+            const bool hallway_event = OurLinkInEvent(reading);
+            const std::optional<CoopHallway::Vec> hallway_at =
+                reading ? std::optional<CoopHallway::Vec>(
+                              CoopHallway::Vec{reading->position[0], reading->position[1], reading->position[2]})
+                        : std::nullopt;
+            const bool hallway_world_runs =
+                !reading || !reading->in_menu.value_or(false) || reading->menu_world_runs;
+            for (const auto& line : CoopHallway::AnswersFrame(hallway_world_runs)) {
+                LOG_INFO(Core, "coop: hallway: {}", line);
+            }
+            if (scene && *scene == CoopHallway::kScene) {
+                coop::host::GameFlags flags(*memory);
+                for (const auto& line : hallway_turns_.Frame(
+                         {.scene = *scene, .at = hallway_at, .in_event = hallway_event},
+                         {flags.get_bool(CoopHallway::kTurnFlags[0]), flags.get_bool(CoopHallway::kTurnFlags[1])})) {
+                    LOG_INFO(Core, "coop: hallway: {}", line);
+                }
+            } else {
+                hallway_turns_ = {};
+            }
             hold.emplace(*shop_view, [link, scene, talk, near, sale_here, sale_scene, sale_on, shop_on, gift_on,
                                    seed_on, seed_here, seed_unready, rewards_on, result_hold, gifts_held, quest_held,
-                                   our_room, own_flag](coop::protocol::FlagKey key) {
+                                   our_room, own_flag, hallway_at, hallway_event](coop::protocol::FlagKey key) {
                 if (key.kind == coop::protocol::FlagKeyKind::key64) {
                     // Row 98(2) trigger guards: a shared key that would raise our asker's trigger (a silver rupee
                     // counter's key, its last token, an ice block) waits until our game has played the event.
@@ -1987,6 +2185,10 @@ public:
                 }
                 if (result_hold.Waits(key.hash)) {
                     return true;  // row 98(2): it would delete our asker before our result is set
+                }
+                if (const auto hallway = CoopHallway::HallwayOfFlag(key.hash)) {
+                    return CoopHallway::TurnWaits(*hallway,
+                                                  {.scene = *scene, .at = hallway_at, .in_event = hallway_event});
                 }
                 return CoopDungeon::HoldsHere(key.hash, *scene, our_room, own_flag);
             });
@@ -2913,6 +3115,11 @@ public:
         CoopFrameTop::Here("boss-flags-and-drops");  // fix-396: the part that just ran (coop_frame_top.h)
         if (game_store) {  // a lock opened twice: our second key back (docs/dungeon.md)
             for (const std::uint32_t key : CoopObjects::TakeKeyRefunds()) {
+                // The group's count decides how much of it comes back (FlagWatcher::give_back).
+                if (session_->give_back(coop::protocol::FlagKey{key, 0})) {
+                    LOG_INFO(Core, "coop: doors: small key {:#x} asked back from the group", key);
+                    continue;
+                }
                 const auto now = game_store->read(coop::protocol::FlagKey{key, 0});
                 if (now && now->kind == coop::protocol::FlagKind::int32) {
                     auto back = *now;
@@ -3117,6 +3324,11 @@ public:
         CoopPuppet::Publish(view.game ? base_ : 0, view.scene, view.position, event,
                             report.connected ? session_.get() : nullptr, report.server_now_us);
         CoopFrameTop::Here("puppets");  // fix-283: the part that just ran (coop_frame_top.h)
+        DungeonCardFrame(report.connected, view.game && view.scene.has_value(), view.scene, view.position, memory);
+        CoopFrameTop::Here("dungeon-card");
+        RaceClockFrame(system, report.connected, report.hosting, report.server_now_us,
+                       view.game && view.scene.has_value() && !CoopSave::OnTitle());
+        CoopFrameTop::Here("race-clock");
         // Proximity voice (docs/voice.md): our microphone out, theirs at their Links.
         CoopVoice::SetHostMuted(CoopLobby::OwnVoiceMuted());
         CoopVoice::Frame(view.game ? view.position : std::nullopt, view.others, view.unheard,
@@ -3313,6 +3525,12 @@ public:
                                                                  std::chrono::steady_clock::now().time_since_epoch())
                                                                  .count()),
                                   reading && reading->equipment ? reading->equipment->armor : std::nullopt);
+#ifdef COOP_HOOKSHOT
+        // The D-pad's own slots (alone: LocalFrameOff).
+        DpadFrame(memory ? &*memory : nullptr, view.game ? reading : std::nullopt,
+                  reading && reading->age ? std::optional<bool>(*reading->age == coop::protocol::Age::adult)
+                                          : std::nullopt);
+#endif
         // Trial of Courage P0a (coop_rogue_effects_game.h): the dev command's Effect Runner, solo too; returns at once
         // while nothing is armed (LICHII_COOP_ROGUE_DEV=1 and /rogue effect only).
         const auto rogue_magic_most = memory ? RogueMagicMost(*memory) : std::nullopt;
@@ -3320,6 +3538,13 @@ public:
                                     reading && reading->event_running.value_or(false),
                                     reading && reading->in_menu.value_or(false), 1 + view.others.size(),
                                     report.connected ? report.server_now_us : 0, rogue_magic_most);
+        if (const auto waves = CoopRogueFxGame::TakeWaves(); !waves.empty() && report.connected) {
+            session_->with_client([&](coop::net::Client& c) {   // (our element sword's waves, coop_rogue_fx_game.h)
+                const std::uint64_t at_us =
+                    coop::host::frame_aligned_us(c.server_now_us(), CoopFrameClock::PresentAgeUs());
+                for (const auto& wave : waves) c.send(coop::protocol::stamped(wave, at_us));
+            });
+        }
         // Heroes vs Villains step 3: a Villain in no enemy is a spirit (after the forms: its fairy's SetOurs wins).
         CoopHvSpiritGame::Frame(system, view.game ? base_ : 0, view.scene, view.position, view.age,
                                 view.game && reading && !reading->event_running.value_or(false) &&
@@ -3447,6 +3672,13 @@ public:
             chat_.Add(std::move(line), true);
         }
         CoopFrameTop::Here("teleport");  // fix-283: the part that just ran (coop_frame_top.h)
+        // The fights' multiplayer changes: what the fights asked for goes to the server, notices to our banner.
+        CoopBossRings::Frame(view.scene, view.position, reading && reading->event_running.value_or(false),
+                             report.connected ? session_.get() : nullptr, report.server_now_us);
+        CoopEnhance::Frame(view.scene, report.connected ? session_.get() : nullptr);
+        for (auto& line : CoopEnhance::TakeLines()) {
+            chat_.Add(std::move(line), true);
+        }
         // Wait for the party (docs/party-wait.md), after the boss rooms (it reads whether a fight runs): notices on
         // our banner, and one line to the others when a wait starts. Off or no session: returns before any read.
         CoopPartyWait::Frame(view.scene, view.position, report.connected ? session_.get() : nullptr,
@@ -3492,6 +3724,10 @@ public:
         // LICHII_COOP_LIFT_PLAYER=0 (then nothing runs here); not connected, it only resets.
         CoopLiftPlayerGame::Frame(view.scene, reading, report.connected ? session_.get() : nullptr,
                                   report.server_now_us);
+        if (const auto to = CoopLiftPlayerGame::TakeFollow()) {  // carry-doors-2: after our carrier, past the door
+            const bool ok = CoopBoss::MoveLink(system, base_, CoopBoss::Vec{(*to)[0], (*to)[1], (*to)[2]});
+            LOG_INFO(Core, "coop: carry door: the move past the door: {}", ok ? "asked" : "NOT asked");
+        }
         CoopFrameTop::Here("lift");  // fix-283: the part that just ran (coop_frame_top.h)
         // Row 11, the real second Player (docs/native-player.md): only with the input wraps (Hookshot patch 0017);
         // sends our Link's input while connected, says which actor is each player's real Player.
@@ -3546,6 +3782,10 @@ public:
             CoopNgPlus::Frame(*memory, reading.has_value(), !report.connected || report.hosting,  // host or alone
                               CoopSave::OnTitle(), report.connected ? session_.get() : nullptr);
         }
+        const bool beaten = CoopNgPlus::TakeBeaten();
+        if (report.connected && (beaten || CoopHvSideGame::TestBeat())) {  // Heroes vs Villains, Open world: the Heroes' win
+            CoopHvSideGame::GameBeaten(*session_);
+        }
         for (auto& line : CoopNgPlus::TakeLines()) {
             chat_.Add(std::move(line), true);
         }
@@ -3553,6 +3793,8 @@ public:
         // Mods (docs/mods.md "Mods in co-op"): our list, the host's shared settings, a warning when they differ.
         CoopModShare::Frame(report.connected ? session_.get() : nullptr);
         CoopModData::Frame(report.connected ? session_.get() : nullptr, SteadyMs());  // MOD_DATA (issue 250)
+        // The "Look there" ping (coop_ping_game.h), over MOD_DATA.
+        CoopPing::Frame(system, view.game ? base_ : 0, view.scene, view.position, event);
         for (auto& line : CoopModShare::TakeLines()) {
             chat_.Add(std::move(line), true);
         }
@@ -3696,6 +3938,9 @@ public:
         }
         if (CoopHvSetupGame::OnChat(text, *session_)) {
             return true;  // /hv start, /hv stop: the setup page's Start (design-hv-setup-menu-0144)
+        }
+        if (CoopEnhance::OnChat(text, *session_)) {
+            return true;  // /enhance: the fights' multiplayer changes
         }
         if (CoopPartyWait::OnChat(text, *session_)) {
             return true;  // /wait: the same (docs/party-wait.md)
@@ -3866,10 +4111,10 @@ public:
         });
     }
 
-    std::vector<ChatLine> ChatLines(bool history = false) const {
+    std::vector<ChatLine> ChatLines(std::size_t most) const {
         std::vector<ChatLine> out;
         const auto now = CoopChat::Clock::now();
-        for (auto& l : history ? chat_.History() : chat_.Lines()) {
+        for (auto& l : chat_.Lines(most)) {
             const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(now - l.at);
             out.push_back({std::move(l.text), l.notice, static_cast<std::uint64_t>(age.count()), l.channel, l.sender,
                            l.peer});
@@ -3961,6 +4206,7 @@ private:
             std::int32_t max_before = -1;  // the heart gauge's max before the first start of this run
             int state_start = -1;          // the magic gauge's state byte after the last start (-1: no magic gauge)
             bool form_find = false;        // design-form-damage D1: this frame's HUD lookup is FormGauge's own
+            int form_look = 0;             // frames this form's gauge was read (A314: its words logged once, settled)
             CoopLifeGauge::FormGaugeSteps form_steps;  // design-fix-496 G2 + owner8: refreshes asked for a stuck gauge
             int magic_asks = 0;            // owner5b U5: refreshes asked with the magic half (a co-op MP / MPMax write)
         };
@@ -4013,6 +4259,7 @@ private:
                     }
                 };
                 if (!pair) {
+                    s.form_look = 0;
                     if (!CoopLifeGauge::TheFormGauge().TakeEnd()) {
                         if (read && s.form_steps.DecideEnd(now) == CoopLifeGauge::FormGaugeSteps::Write::kRefresh) {
                             stuck_refresh();
@@ -4028,6 +4275,12 @@ private:
                     return;
                 }
                 if (!read) return;
+                // A314 (lane NEXT2-233: a form of 4 life drew 1 red and 19 white hearts, no "stuck" line): which word it is.
+                if (++s.form_look == 120) {
+                    LOG_INFO(Core, "coop: enemy form: form gauge: after 120 frames: form {} of {}, gauge {} of {}, shown "
+                                   "{:.0f} of {:.0f}, container timer {:.0f}", pair->life, pair->max, now.life, now.max,
+                             now.shown_life, now.shown_max, now.container_timer);
+                }
                 if (s.form_steps.Decide(now, *pair) == CoopLifeGauge::FormGaugeSteps::Write::kNone) return;
                 if (CoopLifeGauge::Holds(now, *pair)) {
                     stuck_refresh();
@@ -4412,7 +4665,6 @@ private:
             // front, f_802f1380's screens).
 #ifdef COOP_HOOKSHOT
             if (const auto menu = CoopMapPage::MenuState()) {
-                reading->in_menu = menu->menu_open;
                 // A253: Game Over is dead for the others while its screen is up, whatever Life reads.
                 reading->game_over = CoopMapPage::GameOverOpen(*menu).value_or(false);
                 if (reading->game_over != game_over_) {
@@ -4420,14 +4672,13 @@ private:
                     LOG_INFO(Core, "coop: status: the Game Over screen {}",
                              game_over_ ? "is up: dead for the others, our enemies go to them" : "is gone");
                 }
+            }
+            if (const auto front = FrontMenuNow()) {
+                reading->in_menu = front->open;
                 // Row 164 follow-up (PR #316, pr-navi-01112): the quick-switch item menu (UIShortCutScreen) stops the
-                // world as the pause menu does but has no focused button, so menu_open never names it: read from
-                // the running screens (CoopMapPage::QuickSwitchOpen). A menu in front: in_menu, and paused out of
-                // our events (status_bits).
-                const bool quick = !menu->menu_open && CoopMapPage::QuickSwitchOpen(*menu).value_or(false);
-                if (quick) {
-                    reading->in_menu = true;
-                }
+                // world as the pause menu does (FrontMenuNow). A menu in front: in_menu, and paused out of our
+                // events (status_bits).
+                const bool quick = front->quick;
                 // Row 299: the world runs under the menu (the host's "World runs in menus", CoopPauseWorld): not away.
                 reading->menu_world_runs = reading->in_menu.value_or(false) && CoopPauseWorld::WorldRuns();
                 menu_world_runs_ = reading->menu_world_runs;
@@ -5303,6 +5554,7 @@ private:
     Notices notifier_;
     static constexpr std::chrono::milliseconds kHoldRelease{500};
     std::optional<Clock::time_point> no_link_since_;  // the first frame without our Link (the hold's debounce)
+    CoopHallway::TurnWatch hallway_turns_;  // A368: whose turn a Forest Temple hallway followed, for the log
     CoopQuests::StepLatch quest_latch_;  // design-boss-softlocks-0144 P2: shared quest steps wait from a dungeon to free
     std::string hold_scene_;       // the last scene read, for the hold
     bool title_visit_left_ = false;  // this title stay ended the visit (event_result_, live_decider_)
@@ -6851,6 +7103,18 @@ void LocalFrameOff(Core::System& system, bool writes) {
     if (CoopTeleport::WantsSoloFrame()) {
         CoopTeleport::Frame(system, base, full ? full : reader.read(), nullptr);
     }
+#ifdef COOP_HOOKSHOT
+    {   // A281: the D-pad's own slots alone. Nothing changed: only the age and the items owned, for the settings page.
+        // (a code mod installed, `writes` false: the whole pad and the HUD stay the game's, nothing is written to it)
+        const bool game = writes && facts.position.has_value();
+        std::optional<coop::host::PlayerReading> reading;
+        if (game && CoopDpad::Changed()) reading = full ? full : reader.read();
+        FillMenuAlone(reading);
+        const auto age = !game ? std::nullopt : reading ? reading->age : reader.read_age();
+        DpadFrame(game ? &memory : nullptr, reading,
+                  age ? std::optional<bool>(*age == coop::protocol::Age::adult) : std::nullopt);
+    }
+#endif
     // rca-trial-no-enemies-0144: a Trial of Courage run played alone. No run: these loads only.
     static u64 rogue_until = 0;  // 0: no run lately
     const bool after_session = g_after_session.On();
@@ -6868,6 +7132,7 @@ void LocalFrameOff(Core::System& system, bool writes) {
         else if (now >= rogue_until) rogue_until = 0;
         auto reading = full ? full : reader.read();
         if (reading) reading->event_whose = solo_whose;
+        FillMenuAlone(reading);
         RogueSoloFrame(system, base, memory, reading, after_session);
     } else if (after_session) {
         AfterSessionRest(system, after);
@@ -7469,6 +7734,7 @@ void OnFrameBody(Core::System& system) {
             g_keeper_reset.store(true);
             g_solo_view.Clear();  // row 112: the session's frame from now, and a fresh reading after it
             if (change.started) g_after_session.Stop();
+            CoopHallway::ResetAnswers();
         }
         // Left from the menu (End): every part forgets the session on a frame that is not connected (the objects'
         // owners and copies, bosses held for their owner, spawns, drops, the time, the HUD, ...), as on a drop,
@@ -7722,7 +7988,11 @@ bool CurrentMapView(MapView& out) {
     // A session's frame, but never one stopped for a code mod (issue 136: its Coop stays until Shutdown).
     if (!g_mod_refused) {
         if (auto* coop = Get()) {
-            return coop->CurrentMapView(out);
+            if (!coop->CurrentMapView(out)) {
+                return false;
+            }
+            out.solo = false;
+            return true;
         }
     }
     // Row 112 (#74): co-op idle is not "no Link": our own Link as LocalFrameOff read it, no other players. Also with
@@ -7736,6 +8006,7 @@ bool CurrentMapView(MapView& out) {
     out.adult = solo.adult;
     out.event = solo.event;
     out.link = solo.link;
+    out.solo = true;
     out.others.clear();
     return true;
 }
@@ -7863,18 +8134,18 @@ std::vector<ChatLine> ChatHistory() {
         return {};
     }
     if (auto* coop = Get()) {
-        return coop->ChatLines(true);
+        return coop->ChatLines(CoopChat::kHistory);
     }
     return {};
 }
 
-std::vector<ChatLine> ChatLines() {
+std::vector<ChatLine> ChatLines(std::size_t most) {
     if (auto* coop = g_mod_refused ? nullptr : Get()) {
-        return coop->ChatLines();
+        return coop->ChatLines(most);
     }
     std::vector<ChatLine> out;   // no session: SendTypedChat's notices (Solo, co-op off)
     const auto now = CoopChat::Clock::now();
-    for (auto& l : g_solo_chat.Lines()) {
+    for (auto& l : g_solo_chat.Lines(most)) {
         const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(now - l.at);
         out.push_back({std::move(l.text), l.notice, static_cast<std::uint64_t>(age.count())});
     }

@@ -398,6 +398,27 @@ TEST_CASE("native tags: tag-hud-0130, PlanParts keeps every tag out of the HUD p
     CHECK(T::PlanParts(spots, 1280, 720, {T::Box{-1920.0f, 1920.0f, -1080.0f, 1080.0f}}).empty());
 }
 
+TEST_CASE("native tags: a ping's balloon lies on no tag and on no other ping") {
+    // the sender's tag and, a little over it, their own-spot ping; then two pings on one target
+    const std::vector<T::Spot> tags{{"Saria", 640.0f, 360.0f, 1.0f, 0xFFFFFF, ""}};
+    const std::vector<T::Spot> pings{{"Saria: here!", 640.0f, 356.0f, 1.0f, 0xFFFFFF, ""},
+                                     {"Malon: here!", 640.0f, 356.0f, 1.0f, 0xFFFFFF, ""}};
+    const auto plan = T::PlanParts(tags, 1280, 720, {}, pings, nullptr, {0, 1});
+    REQUIRE(plan.size() == 3);
+    for (std::size_t a = 0; a < plan.size(); ++a) {
+        for (std::size_t b = a + 1; b < plan.size(); ++b) {
+            // (a balloon starts right of its point and grows to the right: kTagLeft, TagWidth)
+            const bool across = plan[a].at[0] < plan[b].at[0] + T::TagWidth(plan[b].name) &&
+                                plan[b].at[0] < plan[a].at[0] + T::TagWidth(plan[a].name);
+            CHECK_FALSE((across && std::abs(plan[a].at[1] - plan[b].at[1]) < T::kTagHeight));
+        }
+    }
+    // a mod's labels, not asked to keep apart: where they were
+    const auto mods = T::PlanParts(tags, 1280, 720, {}, pings);
+    REQUIRE(mods.size() == 3);
+    CHECK(mods[1].at == mods[2].at);
+}
+
 TEST_CASE("native tags: row 341, the typing / talking mark goes after the name, kept whole after the cut") {
     std::vector<T::Spot> spots{{std::string(80, 'W'), 100.0f, 100.0f, 1.0f, 0x112233, " … ♪"},
                                {"Zelda", 120.0f, 100.0f, 1.0f, 0x112233, ""}};

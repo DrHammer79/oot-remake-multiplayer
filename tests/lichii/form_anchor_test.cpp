@@ -2136,6 +2136,51 @@ TEST_CASE("form world parity P3: IsTgtSensor, a Player-layer sensor whose mask h
     CHECK((kTgtMask & ~kSensorAttackBits) == kTgtWant);
 }
 
+TEST_CASE("form anchor: A402, a flying spirit's area sensor keeps its hit so an exit sees him, his damage sensor never") {
+    CHECK(IsAreaSensor(addr::kLayerPlayer, kForAreaMask));
+    CHECK_FALSE(IsAreaSensor(addr::kLayerPlayer, kTgtMask));
+    CHECK_FALSE(IsAreaSensor(addr::kLayerPlayer, 0));
+    CHECK_FALSE(IsAreaSensor(std::nullopt, kForAreaMask));
+    const auto frame = [](Mem& g, Anchor& a, bool hide, bool fly) {
+        a.BeginHidden(g, kMain, kLink, hide, fly);
+        std::vector<CoopPuppet::Call> out;
+        for (int i = 0; i < 32; ++i) {
+            const auto c = a.Next(g);
+            if (!c) break;
+            out.push_back(*c);
+            a.Answer(c->function == kMain + CoopBossNative::addr::kMalloc ? kBlock : 0);
+        }
+        return CallsOn(out, addr::kNoHitSetter, kSensor);
+    };
+    const auto ours = [](Mem& g) { return (g.Get<std::uint32_t>(kValue) & CoopEnemyForms::NoHit::kOurBit) != 0u; };
+    {
+        Mem g;
+        LayTgt(g, kForAreaMask);
+        Anchor a([](const std::string&) {});
+        CHECK(frame(g, a, true, true).empty());  // the first frame, and every one after
+        CHECK(frame(g, a, true, true).empty());
+        CHECK_FALSE(ours(g));
+        auto calls = frame(g, a, true, false);  // a possession (hidden, no flight): no-hit as before
+        REQUIRE(calls.size() == 1);
+        CHECK(calls[0].x[1] == 1);
+        CHECK(ours(g));
+        calls = frame(g, a, true, true);  // flying again: ours off
+        REQUIRE(calls.size() == 1);
+        CHECK(calls[0].x[1] == 0);
+        CHECK_FALSE(ours(g));
+        CHECK(frame(g, a, false, false).empty());  // shown: nothing of ours left on it
+    }
+    {
+        Mem g;
+        LayTgt(g, kTgtMask);  // his damage sensor
+        Anchor a([](const std::string&) {});
+        const auto calls = frame(g, a, true, true);
+        REQUIRE(calls.size() == 1);
+        CHECK(calls[0].x[1] == 1);
+        CHECK(ours(g));
+    }
+}
+
 TEST_CASE("form world parity P3: TgtOpen asks, opens only after the read-back, gives the kept mask back") {
     using St = TgtOpen::St;
     TgtOpen t;

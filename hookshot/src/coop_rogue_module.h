@@ -14,7 +14,7 @@
 //
 // The run (P1a, solo; coop_rogue_run.h, design 4.1). The chat commands only with the dev switch; the menu rows (P1b) always:
 //   /trial start          refused with StartProblem's line, else the run's gather: the /trial kit trip, 60 frames
-//                         after the load the map change to the arena; in the arena the countdown (chat "get ready!",
+//                         after the load the map change to the arena; in the arena the countdown (the banner: "get ready!",
 //                         "3", "2", "1"), then "Wave 1". A trip step that fails before the run file is mounted cancels
 //                         the run (idle, a line); once it is mounted the run ends and the trip home starts.
 //   /trial xp <n>         (P1 levelup) n XP into the party's pool, as n kill points would.
@@ -84,6 +84,10 @@ struct MenuTrial {
         bool done = false;
     };
     std::vector<Feat> feats = {};
+    bool weekly = false;          // the run is This week's Trial (ours, or the host's we are out of)
+    std::string week_arena;       // this week's arena
+    std::string week_problem;     // why This week's Trial cannot be started now ("" it can)
+    int week_wave = 0;            // our best wave this week with this party size (0: none)
 };
 MenuTrial MenuState();
 // coop-options.ini's trial_arena (the menu's Options, read each time the tab shows): the arena the next Start uses.
@@ -93,7 +97,8 @@ void SetArena(const std::string& scene);
 void StopStoryLooks();
 // Start run: refused with its line, else the trip (in game: autosave, title, run file, arena; on the title: Continue
 // first, then the same trip). End run: the run ends (the trip home).
-void MenuStart();
+// `weekly`: This week's Trial (coop_rogue_week.h): its seed and arena instead of a new seed and the picked arena.
+void MenuStart(bool weekly = false);
 void MenuEnd();
 // Again (P1c, at the result): a fresh run with the kit (Back is MenuEnd: the trip home).
 void MenuAgain();
