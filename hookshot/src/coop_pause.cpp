@@ -32,6 +32,7 @@
 #include "coop_dbno_game.h"
 #include "coop_difficulty.h"
 #include "coop_gold_mode.h"
+#include "coop_race_clock.h"
 #include "coop_race_mode.h"
 #include "coop_own_file.h"
 #include "coop_start_env.h"
@@ -697,6 +698,8 @@ CoopPauseMenu::Session SessionNow() {
         s.enhance = CoopEnhance::On();
         s.gold_own = CoopGoldMode::NotShared();
         s.race = CoopRaceMode::InForce();
+        s.race_running = CoopRaceClock::Now().on;
+        s.race_goal = static_cast<int>(CoopRaceClock::GoalChoice());
         s.floor_switches = CoopSwitchStandMode::InForce();
         s.pickups_shared = CoopPickupShare::Setting();
         s.pause_world = CoopPauseWorldMode::InForce();
@@ -2649,6 +2652,16 @@ void Act(const Request& r) {
     case Request::Kind::kNewerSave:   // "take <id>" / "keep <id>" / "ask" (the chat says what follows)
         if (r.text == "ask") CoopSave::AskNewerSaveAgain();
         if (r.text.size() > 5) CoopSave::AnswerNewerSave(r.text.substr(5), r.text.starts_with("take "));
+        break;
+    case Request::Kind::kRaceStart:   // the race clock: taken at the hook's next frame
+        CoopRaceClock::RequestStart();
+        g_menu.SetNote({"Race: close this menu, then 3, 2, 1."});
+        break;
+    case Request::Kind::kRaceStop:
+        CoopRaceClock::RequestStop();
+        break;
+    case Request::Kind::kRaceGoal:
+        CoopRaceClock::SetGoal(static_cast<CoopRaceClock::Goal>(r.text.empty() ? 0 : (r.text[0] - '0') % 3));
         break;
     case Request::Kind::kTrialStart:   // design-rogue-core P1b: the module says each step in the chat
         CoopRogueModule::MenuStart();

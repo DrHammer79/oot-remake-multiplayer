@@ -638,6 +638,20 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                                            "set below. Applies at your next Host."
                                          : "Off: the world is shared (the usual co-op). On suits players who each play their "
                                            "own randomizer seed. Applies at your next Host.")});
+    // The race clock (coop_race_clock.h): the host of a race starts and stops it.
+    if (live && session_.race && !guest) {
+        static constexpr const char* kGoals[] = {"Ganon", "Six medallions", "Forest Medallion"};
+        Row goal_row = Choice("Race goal", kGoals[session_.race_goal % 3]);
+        goal_row.fixed = session_.race_running;
+        out.push_back({goal_row, Act::kRaceGoal,
+                       session_.race_running ? std::string("A race is running: stop it to pick another goal.")
+                                             : std::string("What ends each player's race in the next one you start.")});
+        out.push_back({Action(session_.race_running ? "Stop race" : "Start race", ""), Act::kRaceStart,
+                       session_.race_running
+                           ? std::string("Ends the race for everyone.")
+                           : std::string("Everyone counts down 3, 2, 1, then one clock runs. Medallions are said as "
+                                         "they are won.")});
+    }
     // Shared floor switches (coop_switch_stand_mode.h), the same way: on by default (the stander in coop_objects.cpp
     // shares none in a race).
     const std::string switches_now =
@@ -1938,7 +1952,7 @@ std::vector<Menu::Line> Menu::Lines() const {
         // (Heroes vs Villains: the first host's values, set as it hosted; a migrated host sees them as a guest does)
         const bool hv_guest = guest || host_now;
         if (page_ == Page::kGameModes) {   // Race mode, and the one way to Heroes vs Villains: its setup page
-            take({Act::kRace});
+            take({Act::kRace, Act::kRaceGoal, Act::kRaceStart});
             out.push_back({PageRow("Heroes vs Villains", HvModeValue(hv_guest)),
                            Act::kOpenHvSetup, "Choose who is who, check every player, then Start it for everyone."});
             // design-rogue-core P1b: after Heroes vs Villains (not with LICHII_COOP_TRIAL=0)
@@ -3864,6 +3878,8 @@ void Menu::Decide(Act act) {
     case Act::kAskNewPlayers:
     case Act::kGoldSkulltulas:
     case Act::kRace:
+    case Act::kRaceGoal:
+    case Act::kRaceStart:
     case Act::kFloorSwitches:
     case Act::kPickups:
     case Act::kPauseWorld:
@@ -4230,6 +4246,15 @@ void Menu::Change(Act act, int step) {
         request_ = Request{Request::Kind::kSave, {}};
         break;
     }
+    case Act::kRaceStart:
+        if (step != 0 || Guest() || !session_.race) break;   // (Left and Right never start or stop one)
+        request_ = Request{session_.race_running ? Request::Kind::kRaceStop : Request::Kind::kRaceStart, {}};
+        break;
+    case Act::kRaceGoal:
+        if (Guest() || !session_.race || session_.race_running) break;
+        session_.race_goal = (session_.race_goal + (step < 0 ? 2 : 1)) % 3;
+        request_ = Request{Request::Kind::kRaceGoal, std::to_string(session_.race_goal)};
+        break;
     case Act::kRace: {
         const bool want = step > 0 ? true : step < 0 ? false : !options_.race;
         if (want && !options_.race && options_.hv.on) break;   // (its row says why)
