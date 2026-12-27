@@ -2869,6 +2869,9 @@ bool Sync::EnemyOwnHitOn() {
 }
 
 std::uint64_t Sync::HurtSince(const Object& o, std::size_t at) {
+    if (o.received[at].seed && o.kept_play) {
+        return o.kept_play->hurt_since;  // (S5: its old owner's reaction runs on over the hand-over's stand-in)
+    }
     const auto& shown = o.received[at].animation;
     if (!shown || !IsHitReaction(shown->name)) {
         return 0;
@@ -9575,6 +9578,7 @@ std::optional<Sync::KeptPlay> Sync::KeepPlay(const Object& o, std::uint8_t owner
     kept.since = now_us;
     kept.loop = OnShownTime(o) ? shown.loop : o.frame_loop.Length();
     kept.slot_loops = o.slot_loops;
+    kept.hurt_since = HurtSince(o, at);
     return kept;
 }
 

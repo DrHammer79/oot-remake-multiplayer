@@ -2673,6 +2673,7 @@ private:
         std::int64_t age = 0;              // how old `shown` was where the copy was drawn at `since` (PlayAge)
         std::uint64_t since = 0;
         float loop = 0.0f;                 // the loops learned from that owner
+        std::uint64_t hurt_since = 0;      // S4 (HurtSince): since when that owner showed it as a hit reaction (0: none)
         std::vector<std::pair<std::uint8_t, CoopNpcAnim::Loop>> slot_loops{};
     };
     struct Object {
