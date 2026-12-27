@@ -2596,14 +2596,17 @@ std::optional<CoopPuppet::Call> Director::NextEmit(CoopPuppet::Guest& guest) {
 // coop_story_elite.h: one of the game's own actors' tells, asked once per body, by the same search and emit as a
 // copy's effect (in the tells' own bytes after the name cells).
 std::optional<CoopPuppet::Call> Director::NextTell(CoopPuppet::Guest& guest) {
+    // Kept while its body is there, whatever the walk names: the light lasts as long as the body, so one that is named
+    // again (a player back, the option on again) has it still, and a second emit would lay another over it.
     std::erase_if(told_, [&](const auto& t) {
-        return std::none_of(tells_.begin(), tells_.end(), [&](const Tell& w) { return w.id == t.first; });
+        std::uint64_t vtable = 0;
+        return !ReadValue(guest, t.second.actor, vtable) || vtable != t.second.vtable;
     });
     if (block_ == 0) {
         return std::nullopt;
     }
     for (const Tell& t : tells_) {
-        if (const auto it = told_.find(t.id); it != told_.end() && it->second == t.actor) {
+        if (const auto it = told_.find(t.id); it != told_.end() && it->second.actor == t.actor) {
             continue;
         }
         std::uint64_t vtable = 0, resource = 0, accessor = 0;
@@ -2618,7 +2621,7 @@ std::optional<CoopPuppet::Call> Director::NextTell(CoopPuppet::Guest& guest) {
             !guest.Write(TellBase() + kSlotLocator, zero.data(), zero.size())) {
             continue;  // (not ready yet: asked again)
         }
-        told_[t.id] = t.actor;
+        told_[t.id] = t;
         telling_ = t;
         CoopPuppet::Call call;
         call.function = base_ + kXLinkSearch;
@@ -2727,7 +2730,10 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
     } else if (pending_ == Pending::create) {
         started_.erase(slots_[pending_slot_].key);
         slots_[pending_slot_].key = 0;
+    } else if ((pending_ == Pending::tell_search || pending_ == Pending::tell_emit) && telling_) {
+        told_.erase(telling_->id);  // (as above: asked again)
     }
+    tell_found_ = false;
     pending_ = Pending::none;
     std::uint64_t base = 0;
     {
@@ -2793,6 +2799,7 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
     if (!scene_now_.empty()) {
         if (!last_scene_.empty() && scene_now_ != last_scene_) {
             scene_changed = true;
+            told_.clear();  // (new bodies, one maybe where the old one was)
         } else if (scene_went_empty_) {
             if (const auto [n, names] = being_made(); n != 0) {
                 Say("the scene went unknown and came back as " + scene_now_ + " while " + std::to_string(n) +
@@ -2802,6 +2809,9 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
         last_scene_ = scene_now_;
         scene_went_empty_ = false;
     } else if (!last_scene_.empty()) {
+        if (!scene_went_empty_) {
+            told_.clear();  // (a load, into the same scene too)
+        }
         scene_went_empty_ = true;
     }
     const bool in_world = InWorld();

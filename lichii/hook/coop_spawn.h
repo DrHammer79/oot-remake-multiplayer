@@ -1055,7 +1055,7 @@ private:
     std::uint64_t next_tell_base_ = 0;       // guarded
     std::vector<Tell> next_tells_;           // guarded
     std::vector<Tell> tells_;
-    std::map<std::uint64_t, std::uint64_t> told_;  // id -> the body its tell was asked for
+    std::map<std::uint64_t, Tell> told_;  // id -> the body its tell was asked for, kept while that body is there
     std::optional<Tell> telling_;            // the search/emit under way is a tell's
     bool tell_found_ = false;
     std::optional<CoopPuppet::Call> NextTell(CoopPuppet::Guest& guest);
