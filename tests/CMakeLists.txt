@@ -231,6 +231,7 @@ add_executable(coop_tests
   lichii/mirror_bodies_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_mirror_bodies.cpp
   lichii/form_grab_test.cpp
   lichii/spectate_view_test.cpp
+  lichii/dpad_slots_test.cpp
   lichii/hold_view_test.cpp
   lichii/form_camera_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_form_camera.cpp
   lichii/form_drive_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_form_drive.cpp
@@ -271,6 +272,7 @@ add_executable(coop_tests
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_hallway.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_pivot.cpp
   lichii/enhance_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_enhance.cpp
+  lichii/boss_rings_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_rings.cpp
   lichii/gohma_brood_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_gohma_brood.cpp
   lichii/bongo_hands_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_bongo_hands.cpp
   lichii/boss_pieces_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_boss_pieces.cpp
@@ -480,6 +482,7 @@ target_sources(coop_tests PRIVATE hookshot/module_test.cpp hookshot/draw_test.cp
   hookshot/native_ui_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_native_ui.cpp
   hookshot/form_swap_screen_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_form_swap_screen.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_native_icon.cpp
+  hookshot/dpad_hud_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_dpad_hud.cpp
   hookshot/rogue_pick_ui_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_rogue_pick_ui.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../hookshot/src/coop_rogue_screens.cpp
   hookshot/rogue_about_test.cpp

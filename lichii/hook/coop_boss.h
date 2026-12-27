@@ -574,6 +574,8 @@ void OwnSaveLoaded();
 // For /teleport (coop_teleport.h), present thread:
 // - our boss fight runs (its intro, fight or outro phase);
 bool Fighting();
+// - our Link's visits to boss rooms so far (Sync::Visits): another number, the last visit is over (also by a wipe);
+std::uint32_t Visits();
 // - design-unstuck-row-0143: the boss room of a fight (intro or fight phase, ours or a partner's) in that scene, or
 //   null (CoopBossScenes::Director::FightRoomIn);
 const Room* FightRoomIn(std::string_view scene);
