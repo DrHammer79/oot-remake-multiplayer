@@ -1324,8 +1324,10 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main_base);
         load_runs = coop::host::GameFlags(memory).get_bool(RequestFlags().loading).value_or(false);
     }
-    local.landing = g.landing.Tick(local, load_runs, now);
-    local.dying = g.dying.Tick(CoopObjects::OurLinkLife(), CoopDbno::OurLifeOwed(), local.event, now);
+    // (followed with the mode off too, so a mode that comes on finds them right; they hold a map change only with it on)
+    local.plain = !CoopHvMode::InForce().on;
+    local.landing = g.landing.Tick(local, load_runs, now) && !local.plain;
+    local.dying = g.dying.Tick(CoopObjects::OurLinkLife(), CoopDbno::OurLifeOwed(), local.event, now) && !local.plain;
     if (g.dying_now.exchange(local.dying, std::memory_order_acq_rel) != local.dying) {
         LOG_INFO(Core, "coop: teleport: {}", local.dying ? "our Link's life is out: no map change of ours until it is over"
                                                          : "our Link's death is over");

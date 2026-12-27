@@ -305,6 +305,9 @@ struct Local {
     // A322: our Link's life ran out and the game's Game Over is still to come, or runs (Dying): the frames before its
     // event look like free play, and a map change event asked there runs beside it.
     bool dying = false;
+    // Heroes vs Villains is off: a trip keeps neither kEventGapUs nor kEventWaitUs (the glue leaves `landing` and
+    // `dying` false too), so a map change in plain co-op or in the Trial of Courage goes as before.
+    bool plain = false;
     // fix-trial-first-shrine-elsewhere-0152 (LinkHome): `position` is not our Link's place in `scene`: a load named the
     // new scene and the Link of the scene before still stands (or only the place he left is there to read).
     bool not_here = false;
