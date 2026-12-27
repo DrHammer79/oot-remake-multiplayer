@@ -86,3 +86,53 @@ TEST_CASE("story elite: Hard with two players: x1.5 of the ordinary one's life, 
     v.hp_pct = 60000;
     CHECK(CoopDifficulty::RogueHpPct(CoopStoryElite::Percents("Enemy_Gibdo", 1, v, false)) == 0xffff);
 }
+
+TEST_CASE("story elite: the short name") {
+    CHECK(CoopStoryElite::ShortName("Enemy_ReDead") == "ReDead");
+    CHECK(CoopStoryElite::ShortName("Enemy_Gibdo") == "Gibdo");
+    CHECK(CoopStoryElite::ShortName("Enemy_Keese").empty());
+}
+
+TEST_CASE("story elite: it dies once, and only if it was seen alive") {
+    CoopStoryElite::Deaths deaths;
+    CHECK_FALSE(deaths.Step(1, 0));   // joined after it died
+    CHECK_FALSE(deaths.Step(1, 20));
+    CHECK(deaths.Step(1, 0));
+    CHECK_FALSE(deaths.Step(1, 0));
+    CHECK_FALSE(deaths.Step(1, 20));  // the area loaded again
+    CHECK(deaths.Step(1, -4));
+}
+
+TEST_CASE("story elite: the heart is above the place and kept a while") {
+    CoopStoryElite::Hearts hearts;
+    hearts.Add({1.0f, 2.0f, 3.0f}, 1000);
+    REQUIRE(hearts.Step(1000).size() == 1);
+    CHECK(hearts.Step(1000)[0].at[1] == doctest::Approx(2.0f + CoopStoryElite::kHeartLiftM));
+    hearts.Bound(1, 0xabc);
+    CHECK(hearts.Step(1000 + CoopStoryElite::kHeartKeepMs - 1)[0].address == 0xabc);
+    CHECK(hearts.Step(1000 + CoopStoryElite::kHeartKeepMs).empty());
+}
+
+TEST_CASE("story elite: a stagger starts once and ends after two seconds") {
+    CoopStoryElite::Staggers staggers;
+    staggers.Ask(7, 9);
+    staggers.Ask(7, 9);
+    auto due = staggers.Due(500);
+    REQUIRE(due.size() == 1);
+    CHECK(due[0].start);
+    CHECK(staggers.Due(500 + CoopStoryElite::kStaggerMs - 1).empty());
+    due = staggers.Due(500 + CoopStoryElite::kStaggerMs);
+    REQUIRE(due.size() == 1);
+    CHECK_FALSE(due[0].start);
+    CHECK(due[0].vtable == 9);
+    CHECK_FALSE(staggers.Pending());
+}
+
+TEST_CASE("story elite: the board gives a name only to a listed actor") {
+    CoopStoryElite::Board board;
+    board.Set({{5, "Gibdo"}});
+    CHECK(board.NameOf(5) == "Gibdo");
+    CHECK_FALSE(board.NameOf(6));
+    board.Set({});
+    CHECK(board.Actors().empty());
+}

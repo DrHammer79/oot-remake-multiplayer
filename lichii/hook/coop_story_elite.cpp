@@ -65,4 +65,93 @@ std::uint64_t Percents(std::string_view name, std::uint64_t hash, const CoopDiff
     return CoopDifficulty::RoguePercents(static_cast<std::uint16_t>(more), damage);
 }
 
+std::string_view ShortName(std::string_view actor) {
+    if (actor == "Enemy_ReDead") return "ReDead";
+    if (actor == "Enemy_Gibdo") return "Gibdo";
+    return {};
+}
+
+void Board::Set(std::map<std::uint64_t, std::string> elites) {
+    std::lock_guard lock(mutex_);
+    elites_ = std::move(elites);
+}
+
+std::optional<std::string> Board::NameOf(std::uint64_t actor) const {
+    std::lock_guard lock(mutex_);
+    const auto it = elites_.find(actor);
+    return it == elites_.end() ? std::nullopt : std::optional(it->second);
+}
+
+std::vector<std::uint64_t> Board::Actors() const {
+    std::lock_guard lock(mutex_);
+    std::vector<std::uint64_t> out;
+    for (const auto& [actor, name] : elites_) out.push_back(actor);
+    return out;
+}
+
+Board& TheBoard() {
+    static Board board;
+    return board;
+}
+
+bool Deaths::Step(std::uint64_t hash, std::int32_t life) {
+    if (life > 0) {
+        alive_.insert(hash);
+        return false;
+    }
+    return alive_.erase(hash) != 0;
+}
+
+void Hearts::Add(std::array<float, 3> at, std::uint64_t now_ms) {
+    at[1] += kHeartLiftM;
+    hearts_.push_back({++made_, 0, at, now_ms});
+}
+
+void Hearts::Bound(std::uint64_t number, std::uint64_t address) {
+    for (Heart& h : hearts_) {
+        if (h.number == number) h.address = address;
+    }
+}
+
+const std::vector<Heart>& Hearts::Step(std::uint64_t now_ms) {
+    std::erase_if(hearts_, [now_ms](const Heart& h) { return now_ms - h.since_ms >= kHeartKeepMs; });
+    return hearts_;
+}
+
+void Staggers::Ask(std::uint64_t actor, std::uint64_t vtable) {
+    std::lock_guard lock(mutex_);
+    for (const Entry& e : entries_) {
+        if (e.actor == actor) return;
+    }
+    entries_.push_back({actor, vtable, 0});
+}
+
+bool Staggers::Pending() const {
+    std::lock_guard lock(mutex_);
+    return !entries_.empty();
+}
+
+std::vector<Staggers::Act> Staggers::Due(std::uint64_t now_ms) {
+    std::lock_guard lock(mutex_);
+    std::vector<Act> out;
+    for (auto it = entries_.begin(); it != entries_.end();) {
+        if (it->started_ms == 0) {
+            it->started_ms = std::max<std::uint64_t>(now_ms, 1);
+            out.push_back({it->actor, it->vtable, true});
+            ++it;
+        } else if (now_ms - it->started_ms >= kStaggerMs) {
+            out.push_back({it->actor, it->vtable, false});
+            it = entries_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    return out;
+}
+
+Staggers& TheStaggers() {
+    static Staggers staggers;
+    return staggers;
+}
+
 }  // namespace CoopStoryElite
