@@ -238,14 +238,6 @@ bool g_tries_said_saving = false, g_tries_said_unsaved = false;
 std::vector<std::string> g_lan_lines;   // "Same network"'s or "VPN"'s lines while they are shown
 std::string g_lan_password;             // the join password those lines hold (a new one: they are old)
 std::string g_host_bind;                // the last Host's server_bind ("": every adapter)
-
-// The addresses a friend can use: with server_bind the server hears no other.
-std::vector<CoopTitleMenu::LanAddress> Heard(std::vector<CoopTitleMenu::LanAddress> addresses) {
-    if (!g_host_bind.empty()) {
-        std::erase_if(addresses, [](const CoopTitleMenu::LanAddress& a) { return a.address != g_host_bind; });
-    }
-    return addresses;
-}
 std::uint64_t g_next_session_ms = 0;
 std::atomic<int> g_wanted{HOS_COOP_MENU_WANT_NOTHING};
 
@@ -1038,9 +1030,10 @@ void Follow(const HosCoopStatus& st) {
         if (local_port != 0 && seen.connected && seen.self != 0 && seen.self == seen.host) launcher_port = local_port;
     }
     // (a public game, in the game or Host.bat's (coop-options.ini public_game): the relay only, no LAN line; Steam
-    // friends only: Steam is the one door, so no LAN line either)
-    if ((host && st.state == HOS_COOP_HOSTING && !g_hosted_public && !g_hosted_friends_only) ||
-        (launcher_port != 0 && !g_menu.options().public_game && !g_menu.options().friends_only)) {
+    // friends only: Steam is the one door, so no LAN line either; nor with server_bind, one address only)
+    if ((host && st.state == HOS_COOP_HOSTING && !g_hosted_public && !g_hosted_friends_only && g_host_bind.empty()) ||
+        (launcher_port != 0 && !g_menu.options().public_game && !g_menu.options().friends_only &&
+         g_menu.options().server_bind.empty())) {
         const CoopTitleMenu::Options& o = g_menu.options();
         CoopLan::Game g;
         g.name = o.name;
@@ -1999,7 +1992,7 @@ void CopyLan(bool vpn) {
         return;
     }
     const CoopTitleMenu::LanSplit split = CoopTitleMenu::SplitLan(*cards);
-    const auto addresses = Heard(vpn ? split.vpn : split.home);
+    const auto addresses = CoopTitleMenu::HeardAddresses(vpn ? split.vpn : split.home, g_host_bind);
     const std::uint64_t session = g_session;
     const bool open = st.same_network_open != 0;   // (this network's players need no password: none on the line)
     const auto show = [vpn, session, addresses, open, port = st.port, password = std::string(st.password)](bool copied) {
@@ -4603,7 +4596,7 @@ void PageCopyNow(PageCopy what) {
             return;
         }
         const CoopTitleMenu::LanSplit split = CoopTitleMenu::SplitLan(*cards);
-        const auto addresses = Heard(vpn ? split.vpn : split.home);
+        const auto addresses = CoopTitleMenu::HeardAddresses(vpn ? split.vpn : split.home, g_host_bind);
         if (addresses.empty()) {
             SetPageNote(vpn ? "No VPN address found" : "No network address found");
             return;

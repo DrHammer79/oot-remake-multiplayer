@@ -414,6 +414,8 @@ struct LanSplit {
     std::vector<LanAddress> home;   // label "home network"; a card with a router first
     std::vector<LanAddress> vpn;    // label the VPN program's name
 };
+// The addresses a friend can use: with server_bind set the server hears no other.
+std::vector<LanAddress> HeardAddresses(std::vector<LanAddress> addresses, std::string_view server_bind);
 // A card without a name (the system did not say) counts as a VPN by its address range (LanLabel), as before.
 LanSplit SplitLan(const std::vector<LocalCard>& cards);
 // The password a friend's line for `address` carries: none when the host lets its own network in without it

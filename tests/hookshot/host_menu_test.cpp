@@ -1913,7 +1913,7 @@ TEST_CASE("host menu: a server_allow or server_bind that is no address hosts not
     CoopHostMenu::Menu menu(game.hooks());
     for (const auto& [allow, bind] : std::vector<std::pair<const char*, const char*>>{
              {"friends", ""}, {"25.1.2.3, 300.0.0.1", ""}, {" , ", ""}, {"", "25.1.2.3/32"}, {"", "my-vpn"},
-             {"", "25.1.2.3,25.1.2.4"}}) {
+             {"", "25.1.2.3,25.1.2.4"}, {"", "0.0.0.0"}}) {
         CAPTURE(allow);
         CAPTURE(bind);
         HosCoopHostOptions o = host_options();
@@ -1964,4 +1964,17 @@ TEST_CASE("host menu: with server_bind this game joins at that address, where th
     REQUIRE(wait_joined(menu, 1, {game.client.get()}, 5000, [&] { game.client->service(1); }));
     game.client->stop();
     menu.Leave();
+}
+
+TEST_CASE("host menu: a server_bind that is no address of this PC is said as that, not as a taken port") {
+    EnetLife enet;
+    Game game;
+    CoopHostMenu::Menu menu(game.hooks());
+    HosCoopHostOptions o = host_options();
+    o.port = 0;
+    o.server_bind = "203.0.113.7";   // (a documentation address: on no PC)
+    REQUIRE(menu.HostStart(&o) == 1);
+    REQUIRE(wait_for([&] { return status_of(menu).state == HOS_COOP_FAILED; }, 3000));
+    CHECK(status_of(menu).problem == HOS_COOP_PROBLEM_BIND_NOT_HERE);
+    CHECK_FALSE(game.target().has_value());
 }
