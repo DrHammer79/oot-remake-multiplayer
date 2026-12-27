@@ -4208,6 +4208,7 @@ public:
         story_elite_players_ = players;
         story_elite_level_ = CoopDifficulty::Get().choice.preset;
         story_elite_tells_.clear();
+        story_elite_names_.clear();  // (a walk that ended early left its own)
     }
     // The percents of `name` placed with `hash` when it is the area's elite now, else nothing.
     std::optional<u64> StoryElite(std::string_view name, u64 hash) {
