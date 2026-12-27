@@ -26,8 +26,8 @@ bool Eligible(std::string_view name, std::uint64_t hash);
 std::optional<std::uint64_t> EliteOfArea(std::uint64_t hash, CoopDifficulty::Preset preset);
 // Whether the enemy `name` placed with `hash` is an elite for `players` in the session.
 bool IsElite(std::string_view name, std::uint64_t hash, CoopDifficulty::Preset preset, unsigned players);
-// What the elite is scaled by (CoopDifficulty::RoguePercents): the percents it would have had, its life x1.5
-// (at most the Trial's most, kMaxHpPct).
+// What the elite is scaled by (CoopDifficulty::RoguePercents): the percents it would have had, its life x1.5 (also
+// above the sliders' most, as a folded enemy's own are).
 std::uint64_t Percents(std::string_view name, std::uint64_t hash, const CoopDifficulty::Values& values, bool no_spot);
 
 }  // namespace CoopStoryElite

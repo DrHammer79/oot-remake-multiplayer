@@ -59,8 +59,10 @@ std::uint64_t Percents(std::string_view name, std::uint64_t hash, const CoopDiff
         life = CoopDifficulty::Folded(life, count);
         damage = CoopDifficulty::Folded(damage, count);
     }
-    const unsigned more = std::min<unsigned>(life * 3u / 2u, coop::protocol::kMaxHpPct);
-    return CoopDifficulty::RoguePercents(static_cast<std::uint16_t>(std::max<unsigned>(more, life)), damage);
+    // Not capped at the sliders' most (kMaxHpPct 500): on Hard with two players a folded one has 561% already, and the
+    // cap made its elite the same as it. The percents are kept in 16 bits here and never sent.
+    const unsigned more = std::min<unsigned>(life * 3u / 2u, 0xffffu);
+    return CoopDifficulty::RoguePercents(static_cast<std::uint16_t>(more), damage);
 }
 
 }  // namespace CoopStoryElite
