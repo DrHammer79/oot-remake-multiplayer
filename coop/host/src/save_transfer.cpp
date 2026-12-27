@@ -661,16 +661,21 @@ std::vector<OwnValue> read_extra_values(std::span<const std::uint8_t> progress, 
 
 namespace {
 
+// The slot folder `dir` holds a progress.sav, or it cannot be told (a file or folder that refuses to be looked at): only
+// one that is surely not there counts as gone, so a slot that is whole is never removed for its older .old.
+bool has_progress(const fs::path& dir) {
+  std::error_code ec;
+  return fs::status(dir / std::string(kSlotFiles[0]), ec).type() != fs::file_type::not_found;
+}
+
 // slot_NN put back from slot_NN.old when a write ended between its two renames (the game died, or the old slot could
 // not be put back at once): the .old is then the only copy of that save. A slot_NN without its progress.sav is no
 // slot. With slot_NN whole nothing is touched. True when it was put back.
 bool restore_cut_slot(const fs::path& dir) {
   fs::path old = dir;
   old += ".old";
+  if (!has_progress(old) || has_progress(dir)) return false;
   std::error_code ec;
-  if (!fs::is_regular_file(old / std::string(kSlotFiles[0]), ec)) return false;
-  if (fs::is_regular_file(dir / std::string(kSlotFiles[0]), ec)) return false;
-  ec.clear();
   fs::remove_all(dir, ec);
   if (ec) return false;
   fs::rename(old, dir, ec);
@@ -681,9 +686,7 @@ bool restore_cut_slot(const fs::path& dir) {
 bool cut_slot_left(const fs::path& dir) {
   fs::path old = dir;
   old += ".old";
-  std::error_code ec, dec;
-  return fs::is_regular_file(old / std::string(kSlotFiles[0]), ec) &&
-         !fs::is_regular_file(dir / std::string(kSlotFiles[0]), dec);
+  return has_progress(old) && !has_progress(dir);
 }
 
 // The slots of `dir` with a slot_NN.old beside them (or alone).
