@@ -1558,6 +1558,7 @@ void write_object_state(const ObjectState& s, Writer& w) {
     });
   }
   if (s.shot_look) component(ObjectComponent::shot_look, [&] { w.u8(*s.shot_look); });  // weapon looks P5
+  if (s.arrow_type) component(ObjectComponent::arrow_type, [&] { w.u8(*s.arrow_type); });  // issue 85
   if (s.look_ik) {
     component(ObjectComponent::look_ik, [&] {  // fix-twinrova-beam
       w.u8(static_cast<std::uint8_t>(s.look_ik->slots.size()));
@@ -3016,6 +3017,9 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
     case ObjectComponent::actor:  // fix-brain-root-null-c9a58-0152
       COOP_READ(c.u32(s.actor.emplace()));
       return *s.actor != 0 ? Error::none : Error::bad_value;
+    case ObjectComponent::arrow_type:  // issue 85
+      COOP_READ(c.u8(s.arrow_type.emplace()));
+      return Error::none;
     case ObjectComponent::shot_look:  // design-trial-weapon-looks-0144 P5
       COOP_READ(c.u8(s.shot_look.emplace()));
       return *s.shot_look <= 0x0f ? Error::none : Error::bad_value;
