@@ -10480,6 +10480,11 @@ private:
                 carries[n] = PvpCarries()[n].exchange(0, std::memory_order_relaxed);
             }
         }
+        if (CoopHvSpiritGame::NoLifeOfOurOwn()) {  // (a Villain: hits asked before the side changed are dropped too)
+            asks.clear();
+            carries = {};
+            pvp_.clear();
+        }
         for (const PvpAsk& ask : asks) {
             if (ask.native && !(replay_ && pvp_replay_)) {
                 LOG_INFO(Core, "coop: pvp native: hit of {} not given: the hit replay is off (never written)",
@@ -15069,7 +15074,7 @@ static_assert(CoopLiftPlayer::carried_gravity::kMainTextEnd == CoopPuppet::addr:
 
 void HurtOurLink(std::int32_t quarters, const std::array<float, 3>& at,
                  const std::array<float, 3>& from, CoopPvp::Refused refused) {
-    if (quarters <= 0) {
+    if (quarters <= 0 || CoopHvSpiritGame::NoLifeOfOurOwn()) {
         return;
     }
     std::lock_guard lock(PvpMutex());
@@ -15102,7 +15107,7 @@ CoopHitReplay::Record KindRecord(const std::array<std::uint32_t, kPvpKindWords>&
 void HurtOurLinkNative(std::int32_t quarters, const std::array<float, 3>& at, const std::array<float, 3>& from,
                        const std::array<std::uint32_t, kPvpKindWords>& kind, std::uint8_t player,
                        CoopPvp::Refused refused) {
-    if (quarters < 0) {
+    if (quarters < 0 || CoopHvSpiritGame::NoLifeOfOurOwn()) {
         return;
     }
     std::lock_guard lock(PvpMutex());

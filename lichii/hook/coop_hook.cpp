@@ -3734,6 +3734,10 @@ public:
             CoopNgPlus::Frame(*memory, reading.has_value(), !report.connected || report.hosting,  // host or alone
                               CoopSave::OnTitle(), report.connected ? session_.get() : nullptr);
         }
+        const bool beaten = CoopNgPlus::TakeBeaten();
+        if (report.connected && (beaten || CoopHvSideGame::TestBeat())) {  // Heroes vs Villains, Open world: the Heroes' win
+            CoopHvSideGame::GameBeaten(*session_);
+        }
         for (auto& line : CoopNgPlus::TakeLines()) {
             chat_.Add(std::move(line), true);
         }
@@ -4059,10 +4063,10 @@ public:
         });
     }
 
-    std::vector<ChatLine> ChatLines(bool history = false) const {
+    std::vector<ChatLine> ChatLines(std::size_t most) const {
         std::vector<ChatLine> out;
         const auto now = CoopChat::Clock::now();
-        for (auto& l : history ? chat_.History() : chat_.Lines()) {
+        for (auto& l : chat_.Lines(most)) {
             const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(now - l.at);
             out.push_back({std::move(l.text), l.notice, static_cast<std::uint64_t>(age.count()), l.channel, l.sender,
                            l.peer});
@@ -4154,6 +4158,7 @@ private:
             std::int32_t max_before = -1;  // the heart gauge's max before the first start of this run
             int state_start = -1;          // the magic gauge's state byte after the last start (-1: no magic gauge)
             bool form_find = false;        // design-form-damage D1: this frame's HUD lookup is FormGauge's own
+            int form_look = 0;             // frames this form's gauge was read (A314: its words logged once, settled)
             CoopLifeGauge::FormGaugeSteps form_steps;  // design-fix-496 G2 + owner8: refreshes asked for a stuck gauge
             int magic_asks = 0;            // owner5b U5: refreshes asked with the magic half (a co-op MP / MPMax write)
         };
@@ -4206,6 +4211,7 @@ private:
                     }
                 };
                 if (!pair) {
+                    s.form_look = 0;
                     if (!CoopLifeGauge::TheFormGauge().TakeEnd()) {
                         if (read && s.form_steps.DecideEnd(now) == CoopLifeGauge::FormGaugeSteps::Write::kRefresh) {
                             stuck_refresh();
@@ -4221,6 +4227,12 @@ private:
                     return;
                 }
                 if (!read) return;
+                // A314 (lane NEXT2-233: a form of 4 life drew 1 red and 19 white hearts, no "stuck" line): which word it is.
+                if (++s.form_look == 120) {
+                    LOG_INFO(Core, "coop: enemy form: form gauge: after 120 frames: form {} of {}, gauge {} of {}, shown "
+                                   "{:.0f} of {:.0f}, container timer {:.0f}", pair->life, pair->max, now.life, now.max,
+                             now.shown_life, now.shown_max, now.container_timer);
+                }
                 if (s.form_steps.Decide(now, *pair) == CoopLifeGauge::FormGaugeSteps::Write::kNone) return;
                 if (CoopLifeGauge::Holds(now, *pair)) {
                     stuck_refresh();
@@ -8063,18 +8075,18 @@ std::vector<ChatLine> ChatHistory() {
         return {};
     }
     if (auto* coop = Get()) {
-        return coop->ChatLines(true);
+        return coop->ChatLines(CoopChat::kHistory);
     }
     return {};
 }
 
-std::vector<ChatLine> ChatLines() {
+std::vector<ChatLine> ChatLines(std::size_t most) {
     if (auto* coop = g_mod_refused ? nullptr : Get()) {
-        return coop->ChatLines();
+        return coop->ChatLines(most);
     }
     std::vector<ChatLine> out;   // no session: SendTypedChat's notices (Solo, co-op off)
     const auto now = CoopChat::Clock::now();
-    for (auto& l : g_solo_chat.Lines()) {
+    for (auto& l : g_solo_chat.Lines(most)) {
         const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(now - l.at);
         out.push_back({std::move(l.text), l.notice, static_cast<std::uint64_t>(age.count())});
     }

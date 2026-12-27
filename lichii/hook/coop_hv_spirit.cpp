@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 #include <vector>
 
 #include "coop_enemy_forms.h"
@@ -46,11 +47,15 @@ Output Spirit::Step(const Input& in) {
     Output out;
     const bool pressed = in.button && !was_button_;
     was_button_ = in.button;
+    // Another save was loaded meanwhile: never more hearts than its Link can have.
+    if (held_life_ && in.life_max && *in.life_max > 0) held_life_ = std::min(*held_life_, *in.life_max);
     if (!in.villain) {
         was_villain_ = false;
-        to_nearest_ = asked_auto_ = false;
+        to_nearest_ = asked_auto_ = last_auto_ = false;
+        pause_until_ = 0;
         hold_since_.reset();
         hopped_at_.reset();
+        if (held_life_ && in.life && *in.life != *held_life_) out.set_life = held_life_;  // (a Hero: his hearts again)
         held_life_.reset();
         at_ = 0;
         return out;
@@ -61,16 +66,14 @@ Output Spirit::Step(const Input& in) {
         to_nearest_ = true;
         retry_at_ = 0;
     }
-    // A fall, a void-out, lava, water: a spirit loses no life and goes back to a Hero.
+    // A fall, a void-out, lava, water: no life is lost, in an enemy or not, and a spirit goes back to a Hero.
     bool hurt = in.void_out && !in.formed;
-    if (in.formed) {
-        held_life_.reset();  // (in the enemy, our Link's life is the form's rules')
-    } else if (in.life) {
-        if (held_life_ && *in.life < *held_life_) {
+    if (in.life) {
+        if (!held_life_) {
+            if (*in.life > 0 && !in.life_owed) held_life_ = in.life;
+        } else if (*in.life != *held_life_) {
             out.set_life = held_life_;
-            hurt = true;
-        } else {
-            held_life_ = in.life;
+            hurt = hurt || (*in.life < *held_life_ && !in.formed);
         }
     }
     if (hurt) {
@@ -89,6 +92,10 @@ Output Spirit::Step(const Input& in) {
             retry_at_ = in.now_ms + kRetryMs;
         }
         asked_auto_ = false;
+    }
+    if (in.gave_up) {
+        pause_until_ = in.now_ms + kGaveUpMs;
+        if (std::exchange(last_auto_, false)) to_nearest_ = true;  // (an owed move is still owed)
     }
     // The button. In an enemy: one press leaves it at once; held on, we then hop to the nearest Hero.
     if (pressed && in.formed) {
@@ -113,8 +120,9 @@ Output Spirit::Step(const Input& in) {
     }
 
     const std::uint64_t waited = hopped_at_ ? in.now_ms - *hopped_at_ : in.hop_wait_ms;
+    const std::uint32_t paused = in.now_ms >= pause_until_ ? 0 : std::uint32_t(pause_until_ - in.now_ms);
     const std::uint32_t wait_left =
-        waited >= in.hop_wait_ms ? 0 : std::uint32_t(in.hop_wait_ms - waited);
+        std::max(paused, waited >= in.hop_wait_ms ? 0 : std::uint32_t(in.hop_wait_ms - waited));
     const std::vector<const CoopDbno::Teammate*> heroes = Reachable(in);
 
     if (pressed && !out.release) {
@@ -129,11 +137,11 @@ Output Spirit::Step(const Input& in) {
             at_ = (next == heroes.end() ? heroes.front() : *next)->number;
             out.hop_to = at_;
             hopped_at_ = in.now_ms;
-            to_nearest_ = asked_auto_ = pick_ = false;
+            to_nearest_ = asked_auto_ = last_auto_ = pick_ = false;
             return out;
         }
     }
-    if (!to_nearest_ || !in.free || in.now_ms < retry_at_ || heroes.empty()) {
+    if (!to_nearest_ || !in.free || in.now_ms < retry_at_ || paused > 0 || heroes.empty()) {
         return out;
     }
     // Starting beside a Hero. Beside one already: nothing to move. Alone in a boss room, a Hero that near is the other
@@ -181,7 +189,7 @@ Output Spirit::Step(const Input& in) {
     out.hop_to = at_;
     out.refused = HopRefused::none;  // (moved all the same)
     to_nearest_ = pick_ = false;
-    asked_auto_ = true;
+    asked_auto_ = last_auto_ = true;
     return out;
 }
 
@@ -203,26 +211,69 @@ std::string_view YieldName(YieldWhy why) {
         return "event_or_menu";
     case YieldWhy::act:
         return "act";
+    case YieldWhy::arrival:
+        return "arrival";
     case YieldWhy::none:
         break;
     }
     return "none";
 }
 
+void Yield::StepArrival(const YieldInput& in) {
+    if (in.scene.empty()) {
+        if (!blank_from_ms_) blank_from_ms_ = in.now_ms;
+        return;
+    }
+    const bool blank = blank_from_ms_ && in.now_ms - *blank_from_ms_ >= kArrivalBlankMs;
+    blank_from_ms_.reset();
+    if (blank || in.scene != scene_) {
+        scene_ = in.scene;
+        arrival_ = Arrival::loading;
+        ++arrivals_;
+    }
+    if (in.void_out) arrival_ = Arrival::none;
+    switch (arrival_) {
+    case Arrival::none:
+        break;
+    case Arrival::loading:
+        if (in.free) {
+            arrival_ = Arrival::landed;
+            landed_ms_ = in.now_ms;
+        }
+        break;
+    case Arrival::landed:
+        if (!in.free) {
+            arrival_ = Arrival::event;
+        } else if (in.now_ms - landed_ms_ >= kArrivalMs) {
+            arrival_ = Arrival::none;  // (no event on this arrival)
+        }
+        break;
+    case Arrival::event:
+        if (in.free) arrival_ = Arrival::none;
+        break;
+    }
+}
+
 YieldWhy Yield::Step(const YieldInput& in) {
+    StepArrival(in);
     if (!in.spirit) {
-        *this = Yield{};
+        act_ = left_ground_ = climbed_ = false;
+        ground_frames_ = 0;
+        act_from_ms_ = 0;
         return YieldWhy::none;
     }
-    if (in.a_act && !act_) {
+    if ((in.a_act || (in.climbing && !in.void_out)) && !act_) {
         act_ = true;
-        left_ground_ = false;
+        left_ground_ = climbed_ = false;
         ground_frames_ = 0;
         act_from_ms_ = in.now_ms;
     }
     if (act_) {
+        climbed_ = climbed_ || in.climbing;
         if (in.void_out) {
             act_ = false;  // (fell out: flight again, the fall costs nothing as ever)
+        } else if (climbed_ && in.in_air) {
+            act_ = false;  // (let go: he hovers where he is)
         } else if (!in.movable) {
             left_ground_ = true;
             ground_frames_ = 0;
@@ -233,7 +284,15 @@ YieldWhy Yield::Step(const YieldInput& in) {
         }
     }
     if (!in.free) return YieldWhy::event_or_menu;
-    return act_ ? YieldWhy::act : YieldWhy::none;
+    if (act_) return YieldWhy::act;
+    return arrival_ != Arrival::none ? YieldWhy::arrival : YieldWhy::none;
+}
+
+CoopLiftPlayer::HeldAsk ClimbAsk(bool refuses, std::int32_t asked, std::int32_t main_now) {
+    if (!refuses || CoopEnemyForms::LinkStateOf(asked) != CoopEnemyForms::LinkAt::climb) {
+        return CoopLiftPlayer::HeldAsk::pass;
+    }
+    return CoopLiftPlayer::HeldVerb(asked, main_now);
 }
 
 std::string SideLine(bool villain, const std::optional<SideMove>& moved, std::size_t count_before,
@@ -286,6 +345,115 @@ std::optional<CoopDbno::Vec3> PassDoor(const Door& door, const CoopDbno::Vec3& a
     const float out = into > 0.0f ? kDoorOutM : -kDoorOutM;
     return CoopDbno::Vec3{door.foot[0] - side * door.face_z + out * door.face_x, at[1],
                           door.foot[2] + side * door.face_x + out * door.face_z};
+}
+
+std::optional<float> Rise::Step(float y, float speed, std::uint64_t now_ms) {
+    if (speed == 0.0f) {
+        last_ms_.reset();
+        return std::nullopt;
+    }
+    const std::uint64_t last = last_ms_.value_or(now_ms);
+    last_ms_ = now_ms;
+    const std::uint64_t dt = now_ms > last ? std::min(now_ms - last, kRiseStepMaxMs) : 0;
+    if (dt == 0) return std::nullopt;  // (the first frame of a press)
+    return y + speed * static_cast<float>(dt) / 1000.0f;
+}
+
+RiseRay RayOf(float y, float to) {
+    return {y + kRayMiddleM, to > y ? to + kRayHeadM + kRayGapM : to - kRayGapM};
+}
+
+std::optional<float> RiseTo(float y, float to, bool hit, float fraction) {
+    if (!hit) return to;
+    if (!(fraction >= 0.0f && fraction <= 1.0f)) return std::nullopt;  // (not an answer: stay)
+    const RiseRay ray = RayOf(y, to);
+    const float at = ray.from + (ray.to - ray.from) * fraction;
+    const float end = to > y ? std::min(to, at - kRayHeadM - kRayGapM) : std::max(to, at + kRayGapM);
+    if (to > y ? end <= y : end >= y) return std::nullopt;
+    return end;
+}
+
+std::optional<Slide> SlideOf(float y, float to, float fraction, const CoopDbno::Vec3& normal) {
+    if (!(fraction >= 0.0f && fraction <= 1.0f)) return std::nullopt;
+    const float flat = std::sqrt(normal[0] * normal[0] + normal[2] * normal[2]);
+    const float length = std::sqrt(flat * flat + normal[1] * normal[1]);
+    if (!(length > 0.9f && length < 1.1f) || std::abs(normal[1]) > kSteepNormalY) return std::nullopt;
+    const RiseRay ray = RayOf(y, to);
+    const float at = ray.from + (ray.to - ray.from) * fraction;
+    const float end = to > y ? at - kRayHeadM - kRayGapM : at + kRayGapM;
+    const float need = std::abs(to + (to - y) - end);  // (height the next step must have free)
+    const float far = std::clamp(need * std::abs(normal[1]) / flat, kSlideMinM, kSlideMaxM);
+    return Slide{normal[0] / flat * far, normal[2] / flat * far};
+}
+
+Slide SlideReach(const Slide& s) {
+    const float far = std::sqrt(s.x * s.x + s.z * s.z);
+    const float k = far > 0.0f ? (far + kSlideBodyM) / far : 0.0f;
+    return {s.x * k, s.z * k};
+}
+
+std::optional<Slide> SlideAlong(const Slide& s, const CoopDbno::Vec3& normal) {
+    const float flat = std::sqrt(normal[0] * normal[0] + normal[2] * normal[2]);
+    if (!(flat > 0.1f)) return std::nullopt;
+    const float nx = normal[0] / flat, nz = normal[2] / flat;
+    const float into = s.x * nx + s.z * nz;
+    if (into >= 0.0f) return std::nullopt;  // (hit from behind: no way we know)
+    const Slide along{s.x - into * nx, s.z - into * nz};
+    if (std::sqrt(along.x * along.x + along.z * along.z) < 0.002f) return std::nullopt;
+    return along;
+}
+
+float WalkReach::Step(std::uint64_t now_ms) {
+    const std::uint64_t last = last_ms_.value_or(now_ms);
+    const std::uint64_t length = now_ms > last ? now_ms - last : 0;
+    const std::uint64_t walked = std::min(length + before_ms_, kWalkHitchMaxMs);
+    last_ms_ = now_ms;
+    before_ms_ = std::min(length, kWalkHitchMaxMs);
+    return std::max(kWalkJumpM, kFlyMps * static_cast<float>(walked) / 1000.0f + kSlideBodyM);
+}
+
+std::optional<WalkRay> WalkRayOf(const HeightAsk& ask) {
+    CoopDbno::Vec3 from = ask.free.value_or(ask.at);
+    const float dx = ask.at[0] - from[0], dz = ask.at[2] - from[2];
+    if (dx * dx + dz * dz > ask.reach * ask.reach || std::abs(ask.at[1] - from[1]) > kWalkJumpM) from = ask.at;
+    WalkRay ray{from, ask.at};
+    ray.from[1] += kRayMiddleM;
+    ray.to[1] += kRayMiddleM;
+    const float push = std::sqrt(ask.stick_x * ask.stick_x + ask.stick_z * ask.stick_z);
+    if (push > 0.01f) {
+        ray.to[0] += ask.stick_x / push * kSlideBodyM;
+        ray.to[2] += ask.stick_z / push * kSlideBodyM;
+    }
+    const float x = ray.to[0] - ray.from[0], z = ray.to[2] - ray.from[2];
+    if (x * x + z * z < 1e-6f) return std::nullopt;
+    return ray;
+}
+
+Wall WallOf(const WalkRay& ray, const RayHit& hit) {
+    Wall wall;
+    const float f = std::clamp(hit.fraction, 0.0f, 1.0f);  // (-1, no answer: at the free place)
+    for (std::size_t i = 0; i < 3; ++i) wall.at[i] = ray.from[i] + (ray.to[i] - ray.from[i]) * f;
+    wall.normal = hit.normal;
+    const float flat = std::sqrt(hit.normal[0] * hit.normal[0] + hit.normal[2] * hit.normal[2]);
+    if (flat > 0.1f) {
+        // (the game's rays hit a wall from behind too: out is where he came from)
+        const float into = hit.normal[0] * (ray.to[0] - ray.from[0]) + hit.normal[2] * (ray.to[2] - ray.from[2]);
+        const float k = (into > 0.0f ? -1.0f : 1.0f) / flat;
+        wall.out_x = hit.normal[0] * k;
+        wall.out_z = hit.normal[2] * k;
+    }
+    return wall;
+}
+
+CoopDbno::Vec3 HeldOff(const Wall& wall, const CoopDbno::Vec3& at) {
+    const float off = (at[0] - wall.at[0]) * wall.out_x + (at[2] - wall.at[2]) * wall.out_z;
+    const float push = std::max(0.0f, kSlideBodyM - off);
+    return {at[0] + wall.out_x * push, at[1], at[2] + wall.out_z * push};
+}
+
+CoopDbno::Vec3 AlongWall(const Wall& wall, const CoopDbno::Vec3& speed) {
+    const float into = std::min(0.0f, speed[0] * wall.out_x + speed[2] * wall.out_z);
+    return {speed[0] - into * wall.out_x, speed[1], speed[2] - into * wall.out_z};
 }
 
 bool AReachesGame(std::uint32_t do_action) {
