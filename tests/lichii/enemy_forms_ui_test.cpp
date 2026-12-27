@@ -767,6 +767,10 @@ TEST_CASE("P-MENU: the swap view: every entry's name as the strip words it, its 
     CHECK(v.names == std::vector<std::string>{"<Link>", "<Stalchild>", names["CoopForm_Stalfos"]["JPja"]});
     CHECK(v.actors == std::vector<std::string>{"", "CoopForm_Stalchild", "CoopForm_Stalfos"});
     CHECK(v.slots == SwapWindow(3, 1));
+    CHECK(v.locked == std::vector<bool>{false, false, false});
+    std::vector<Entry> on_the_way = e;
+    on_the_way[2].locked = true;
+    CHECK(MakeSwapView(on_the_way, 1, upper, names, "ja").locked == std::vector<bool>{false, false, true});
     CHECK(SlotName(kKinds[2], nullptr, names, "en-US") == "Stalfos");
     CHECK(SlotName(kKinds[1], nullptr, names, "en-US") == "Moblin");
 }

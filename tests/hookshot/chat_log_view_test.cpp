@@ -4,6 +4,7 @@
 // the log CoopChat_00 (both are the talk window's layout), flag on or off.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -15,6 +16,7 @@
 
 #include "coop_chat_log.h"
 #include "coop_chatbox.h"
+#include "coop_pane_alpha.h"
 
 namespace cl = CoopChatLog;
 namespace ui = CoopNativeUi;
@@ -47,6 +49,8 @@ struct FakeGame final : CoopPartyHud::Game {
     std::vector<std::uint64_t> closes;
     std::uint64_t heap = kHeap;
     bool chat_first = true;   // CoopChat_00 listed before CoopTalk_00 in the UI manager
+    std::uint64_t parent = 0;            // every pane's parent, when a test gives one (CoopPaneAlpha::kParent)
+    std::vector<std::uint64_t> again;    // panes the game was asked to work out again
 
     FakeGame() {
         ui::SetSceneLoading(false);
@@ -160,6 +164,8 @@ struct FakeGame final : CoopPartyHud::Game {
             shown[x[0]] = static_cast<int>(x[1]);
             return 0;
         }
+        if (f == kMain + CoopPaneAlpha::kParent) return parent;
+        if (f == kMain + CoopPaneAlpha::kMarkAgain) again.push_back(x[0]);
         if (f == kMain + hud::kPaneSizeDirty) size_told[x[0]]++;
         if (f == kMain + 0x152b220) {   // (the game's SetSize: w, h in s0, s1, which this call does not give: 0)
             const std::array<float, 2> size{};
@@ -429,6 +435,32 @@ TEST_CASE("chat-row-stuck: a row up when a load begins is dark and its screen sh
         CHECK(g.closes.size() == 1);
         CHECK_FALSE(log.open());
     }
+    ui::SetChatLogMark(0);
+}
+
+TEST_CASE("chat log: a row and its dark band left pale after a load are worked out again by the game") {
+    FakeGame g;
+    ui::SetChatLogMark(MarkIn(g));
+    cl::Log log;
+    std::vector<std::string> said;
+    const auto rows = cl::Plan(Lines({{"Saria: hi", 1000}}), 1200, {});
+    log.Step(g, rows, 1200, &said);
+    log.Step(g, rows, 1233, &said);
+    g.parent = 0x9e000000;
+    g.Put(g.parent + CoopPaneAlpha::kDrawn, 0.3f);
+    const std::vector<std::uint64_t> ours = {g.Pane(kChatLayout, "Pa_CoopChatBack_0"),
+                                             g.Pane(kChatLayout, "Pa_CoopChatText_0")};
+    for (const std::uint64_t p : ours) {
+        REQUIRE(g.alpha[p] == 1.0f);
+        g.Put(p + CoopPaneAlpha::kFlags, CoopPaneAlpha::kShown | CoopPaneAlpha::kOwnUsed);
+        g.Put(p + CoopPaneAlpha::kOwn, 1.0f);
+        g.Put(p + CoopPaneAlpha::kDrawn, 0.3f);
+    }
+    log.Step(g, rows, 1266, &said);
+    CHECK(g.again.empty());   // (as pale as the screen itself)
+    g.Put(g.parent + CoopPaneAlpha::kDrawn, 1.0f);
+    log.Step(g, rows, 1300, &said);
+    for (const std::uint64_t p : ours) CHECK(std::count(g.again.begin(), g.again.end(), p) == 1);
     ui::SetChatLogMark(0);
 }
 
