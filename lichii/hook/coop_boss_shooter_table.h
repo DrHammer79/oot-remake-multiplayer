@@ -243,9 +243,11 @@ public:
     static constexpr float kAimUpM = 1.0f;    // over a Link's feet: the body
     static constexpr float kAimFarM = 60.0f;  // a Link farther from the shot than this is not in her room (or not read)
     // A copy's shot to be turned whose bullet is this near her actor's place has not moved to her hand yet: aimed from
-    // there it flies 7 m low and flat. It waits kHandWaitMs at most for that, then flies the owner's way.
+    // there it flies 7 m low and flat. It waits for that until both kHandWaitMs and kHandFrames are over, then flies the
+    // owner's way. The frames too: a game held or hitching passes the time in one frame, the bullet having had one.
     static constexpr float kHandM = 1.0f;
     static constexpr std::uint64_t kHandWaitMs = 250;
+    static constexpr std::uint32_t kHandFrames = 8;  // 250 ms at 30 a second
     // feat/twinrova-phase2-shots: every shot of `actor` made in this game, by its own AI or for its owner, flies at `link`
     // (our own Link's actor), so each player has one to catch. `turn` false: as the owner shot it, and the log says how
     // far it goes past our Link. Kept until said again, or until the part is gone. What the copies are told stays the

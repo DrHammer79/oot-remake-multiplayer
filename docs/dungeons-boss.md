@@ -1277,8 +1277,8 @@ turning the vector does nothing and turning that value steers it. `Table::SetAim
 our own Link (1 m up), its length kept, in all three ways a shoot is made here: the owner's own call, a copy's own AI's
 call, and ours from the owner's list. Seen in two games (2026-12-26, before the wait below): shots 3 and 4 hit player A
 in A's game, shots 1 and 2 went over A. Those two were aimed from her body, 7 m under her hand, because the bullet had not
-moved there yet. So a copy's shot to be turned waits while its bullet is within 1 m of her actor's place, 250 ms at most,
-then flies the owner's way (`shot N waited F frames for her hand, from x y z`, or `not turned: still at her body`). The
+moved there yet. So a copy's shot to be turned waits while its bullet is within 1 m of her actor's place, until both 250 ms and
+8 frames are over, then flies the owner's way (`shot N waited F frames for her hand, from x y z`, or `not turned: still at her body`). The
 wait has unit tests and is not yet played in the game. The owner's own shoot call does not wait. The owner's body for the copies is read first, so the wire carries her own way.
 On when our Link is up and another living player is within 40 m of her (Heroes vs Villains: villains never count), by the
 place they send: she is not steered, so FIGHT KEEP does not keep their body in place while they hold the shield up. The

@@ -1921,7 +1921,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                         if (!t.hand_since_ms) {
                             t.hand_since_ms = now_ms;
                         }
-                        if (now_ms - *t.hand_since_ms < kHandWaitMs) {
+                        if (now_ms - *t.hand_since_ms < kHandWaitMs || t.hand_frames < kHandFrames) {
                             continue;  // at the front until the bullet is at her hand
                         }
                         at_body = true;
