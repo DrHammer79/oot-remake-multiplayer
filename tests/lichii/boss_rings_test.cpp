@@ -551,6 +551,32 @@ TEST_CASE("boss rings: a wipe and Try Again ends the option's fight, and the nex
     CHECK(walk(bodies[1], 4));         // Try Again, at the same address
 }
 
+TEST_CASE("boss rings: a game whose own fight has no multiplayer changes shows no ring and is not hurt by another's") {
+    Party p;
+    p.in_b.on = false;
+    p.in_b.ours = Vec3{0, 70, 0};   // (both stand in it)
+    p.to_ring();
+    p.run(kWarnUs + kBurnUs);
+    CHECK(p.hurt_a == 4);
+    CHECK(p.hurt_b == 0);
+    CHECK(p.b.look() == Look::none);
+    for (const auto& m : p.sent) CHECK(m.what != What::cancelled);
+}
+
+TEST_CASE("boss rings: a call-off newer than the step's clock still lets the flames go out") {
+    Party p;
+    p.to_ring();
+    p.run(kWarnUs + 1'000'000);
+    REQUIRE(p.b.look() == Look::burning);
+    const proto::BossRing off{1, What::cancelled, p.sent[0].kind, p.sent[0].id, 1, p.sent[0].at};
+    p.b.Take(off, p.in_b.now_us + 3'000);   // (the network thread, between the frame's clock and its step)
+    p.b.Step(p.in_b);
+    CHECK(p.b.look() == Look::going_out);
+    p.in_b.now_us += 3'000 + kOutUs;
+    p.b.Step(p.in_b);
+    CHECK(p.b.look() == Look::none);
+}
+
 TEST_CASE("boss rings: a Villain gets no ring and is not hurt by one") {
     In in;
     in.may_be_hurt = true;

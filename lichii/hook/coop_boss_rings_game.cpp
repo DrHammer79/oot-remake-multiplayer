@@ -122,7 +122,8 @@ void SayMood(Glue& g, const In& in, bool late) {
 void Hurt(std::int32_t quarters, const Vec3& ours, Vec3 from) {
     // (thrown away from the ring's middle; standing in it: any way will do)
     if (std::hypot(ours[0] - from[0], ours[2] - from[2]) < 0.1f) from[0] += 0.5f;
-    CoopObjects::HurtOurLink(quarters, ours, from);
+    // (an enemy's hit: one the game refuses in his invincible frames is dropped, never written to the life)
+    CoopObjects::HurtOurLink(quarters, ours, from, CoopPvp::Refused::drop);
 }
 
 }  // namespace
