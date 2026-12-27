@@ -1369,7 +1369,7 @@ void Menu::HvLines(std::vector<Line>& out, bool guest) const {
     }
     // Rounds only: how a round is won, and the host's Start round
     toggle("Hide and seek", s.seek, Act::kHvSeek,
-           "Villains hide as enemies, Heroes find them. A Hero's hit on a real enemy costs half a heart.");
+           "Villains hide as enemies. A Hero's hit on a real enemy costs half a heart.");
     if (!s.seek) {
         choice("Round goal", s.goal == proto::RoundGoal::banish ? "Banish" : "Survive", Act::kHvGoal,
                "The Heroes win if: Survive, one is up at the end; Banish, no Villain has a life left.");
