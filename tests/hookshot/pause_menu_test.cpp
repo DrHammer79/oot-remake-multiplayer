@@ -296,6 +296,53 @@ TEST_CASE("pause tab: Host page: Friends with the code is the default, Anyone (p
     CHECK(m.view().help.find("next Host") != std::string::npos);
 }
 
+TEST_CASE("pause tab: the title's first page opens from the session as it is now, not the one the menu saw last") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetTitle(true);
+    Session live = Joined();   // co-op that came with the game's start, connected since the menu last looked
+    live.by_launcher = true;
+    CHECK(m.Open(Page::kJoin, live));
+    CHECK(m.page() == Page::kJoin);
+    CHECK(Has(m, "Leave the game"));
+    CHECK_FALSE(m.Open(Page::kJoin, live));   // (nothing changed since)
+    CHECK(m.Open(Page::kJoin, Session{}));    // ended while no page showed: the list again
+    CHECK(m.page() == Page::kFind);
+}
+
+TEST_CASE("pause tab: the title's open list goes to Your game's rows when co-op from the game's start connects") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetTitle(true);
+    CHECK_FALSE(m.Open(Page::kJoin, Session{}));
+    REQUIRE(m.page() == Page::kFind);
+    Session live = Joined();
+    live.by_launcher = true;
+    m.SetSession(live);
+    CHECK(m.page() == Page::kJoin);
+    CHECK(Has(m, "Leave the game"));
+}
+
+TEST_CASE("pause tab: the title's open list waits through joining and a failed join, and leaves for a joined one") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetTitle(true);
+    m.Open(Page::kJoin);
+    REQUIRE(m.page() == Page::kFind);
+    Session joining = Joined();
+    joining.state = State::kJoining;
+    m.SetSession(joining);
+    CHECK(m.page() == Page::kFind);
+    Session failed = joining;
+    failed.state = State::kFailed;
+    m.SetSession(failed);
+    CHECK(m.page() == Page::kFind);
+    m.SetSession(joining);
+    m.SetSession(Joined());
+    CHECK(m.page() == Page::kJoin);
+    CHECK(Has(m, "Leave the game"));
+}
+
 TEST_CASE("pause tab: Join: a room name or an address, its port and the password, then Join (no friend's code)") {
     Menu m;
     CoopTitleMenu::Options o;
@@ -829,6 +876,46 @@ TEST_CASE("pause tab: co-op that came with the game's start: Your game works as 
     CHECK_FALSE(m.TakeRequest().has_value());
     m.Press(Input::kBack);
     CHECK(m.page() == Page::kMain);
+}
+
+TEST_CASE("pause tab: on the title, co-op that came with the game's start has Leave the game on Host and Join") {
+    // (the title has no way to the Your game page: its rows open Host, Join, Local co-op and Settings)
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetTitle(true);
+    Session s;
+    s.by_launcher = true;
+    s.players = 3;
+    for (const State state : {State::kJoined, State::kJoining}) {
+        for (const bool host_now : {false, true}) {
+            s.state = state;
+            s.host_now = host_now;
+            m.SetSession(s);
+            for (const Page page : {Page::kHost, Page::kJoin}) {
+                m.Open(page);
+                CHECK(Has(m, "Leave the game"));
+                CHECK_FALSE(Has(m, "Leave this game first (Your game page)."));
+            }
+        }
+    }
+    s.state = State::kJoined;
+    s.host_now = false;
+    m.SetSession(s);
+    // Local co-op's page does not name a page the title cannot reach
+    LocalGames local;
+    local.offered = true;
+    m.SetLocal(local);
+    m.Open(Page::kLocal);
+    CHECK(Has(m, "Leave this game first."));
+    CHECK_FALSE(Has(m, "Leave this game first (Your game page)."));
+    m.Open(Page::kJoin);
+    SelectRow(m, "Leave the game");
+    m.Press(Input::kDecide);   // a question first, No under the cursor
+    CHECK(m.page() == Page::kQuestion);
+    CHECK_FALSE(m.TakeRequest().has_value());
+    m.Press(Input::kDown);
+    m.Press(Input::kDecide);
+    CHECK(m.TakeRequest()->kind == Request::Kind::kLeave);
 }
 
 TEST_CASE("pause tab: Local co-op from the game: pick how many games, Start hosts them and starts the others") {

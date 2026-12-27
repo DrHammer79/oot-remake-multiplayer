@@ -682,7 +682,7 @@ After a refusal the game says `Turned away: <reason>` (on the title screen: `You
 | `... (is a Join.bat helper window open? close it)` | Another game or an old helper window on this PC holds the port. Close it, or restart the PC, then join again. |
 | It stays on `Connecting...` | Wrong address, or nothing reaches the host. Ask the host for the code again. With port forwarding the rule is UDP, not TCP. With a VPN, both must be in the same VPN network. |
 | `this game's co-op did not start (see the log)`, `the network did not start (ENet)`, `Co-op did not start.`, `the co-op join helper stopped: ...`, `the relay join stopped: ...`, `the Steam link stopped: ...` | Restart the game and try again. If it happens again, send the logs. |
-| `Leave this game first (Your game page).` | This game joined by itself when it started. Choose Your game, then Leave the game; then host or join. |
+| `Leave this game first (Your game page).` | This game joined by itself when it started. Choose Your game, then Leave the game; then host or join. On the title screen, Host and Join show Leave the game themselves, and Local co-op says only `Leave this game first.` |
 
 ### Dropped while playing
 

@@ -2087,7 +2087,8 @@ void Menu::LocalLines(std::vector<Line>& out) const {
     }
     const bool local = local_.asked > 0;   // (this game hosts a local session)
     if (InSession() && !local) {   // (a friend's game or an online one of this game's: local co-op starts its own)
-        out.push_back({Note("Leave this game first (Your game page)."), Act::kNone, {}});
+        // (the title has no way to the Your game page: not named there)
+        out.push_back({Note(title_ ? "Leave this game first." : "Leave this game first (Your game page)."), Act::kNone, {}});
         out.push_back({Note("Local co-op hosts a game of its own."), Act::kNone, {}});
         return;
     }
@@ -2416,6 +2417,12 @@ void Menu::RefreshFound() {
 }
 
 void Menu::LauncherLines(std::vector<Line>& out) const {
+    // (the title has no way to the Your game page, its rows open Host, Join, Local co-op and Settings: there these
+    // pages have its rows, so Leave the game is in reach of a guest of a kit that starts co-op with the game)
+    if (title_ && InSession()) {
+        YourGameLines(out, RoleOf(session_) == Role::kHostNow);
+        return;
+    }
     // design-menu-ux 4.4: one NOTE; Your game works as a host's / guest's, and its Leave the game ends such co-op too
     out.push_back({Note("Leave this game first (Your game page)."), Act::kNone, {}});
 }
@@ -2556,6 +2563,14 @@ void Menu::Open(Page page) {
     }
 }
 
+bool Menu::Open(Page page, Session now) {
+    const bool was = InSession();
+    SetSession(std::move(now));
+    const bool changed = InSession() != was;
+    Open(page);
+    return changed;
+}
+
 void Menu::SetSession(Session session) {
     if (session == session_) {
         return;
@@ -2599,6 +2614,11 @@ void Menu::SetSession(Session session) {
         question_act_ = Act::kNone;   // (that join is gone: the title came, or another took its place)
         Go(Page::kJoin, Act::kPasteJoin);
     } else if (page_ == Page::kAddress && InSession()) {   // (P2: joined from Type an address: the Join page shows it)
+        Go(Page::kJoin);
+    } else if (title_ && page_ == Page::kFind && !seed_offer_ && session_.state == Session::State::kJoined &&
+               !session_.hosting) {
+        // (the title's list, open while the join completed: Your game's rows, as opened now. Not while joining: a
+        // join that fails leaves the list)
         Go(Page::kJoin);
     }
 }
