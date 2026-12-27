@@ -1911,6 +1911,102 @@ struct GroupFolders {
 using What = save::KeepResult::What;
 }  // namespace
 
+TEST_CASE("save transfer: the game dying between any two steps of a slot's write never loses the slot") {
+  const auto before = Slot(40), after = Slot(50), next = Slot(60);
+  const auto put = [](const fs::path& dir, const save::SaveSlot& s) {
+    for (const auto& f : s.files) WriteFile(dir / f.name, f.bytes);
+  };
+  // What the folder holds after each step: slot_00, slot_00.part, slot_00.old (none: not there).
+  struct Cut { const char* name; const save::SaveSlot *slot, *part, *old, *whole; bool half_part; };
+  const Cut cuts[] = {
+      {"half of the new one written", &before, &after, nullptr, &before, true},
+      {"the new one written", &before, &after, nullptr, &before, false},
+      {"the old one moved away", nullptr, &after, &before, &before, false},
+      {"and nothing of the new one left", nullptr, nullptr, &before, &before, false},
+      {"the new one in place", &after, nullptr, &before, &after, false},
+  };
+  for (const Cut& c : cuts) {
+    CAPTURE(c.name);
+    TempDir dir("coop_tests_save_cut");
+    const fs::path own = dir.path / "0400486024DEC000", store = dir.path / "store";
+    const fs::path coop = save::coop_dir_of(own), slot = coop / "slot_00";
+    const auto lay = [&] {
+      std::error_code ec;
+      fs::remove_all(coop, ec);
+      if (c.slot) put(slot, *c.slot);
+      if (c.part) put(coop / "slot_00.part", *c.part);
+      if (c.half_part) fs::remove(coop / "slot_00.part" / "caption.sav");
+      if (c.old) put(coop / "slot_00.old", *c.old);
+    };
+    // The next start or join looks for a newer save of our own first: the slot is there, whole.
+    lay();
+    save::keep_group_save(coop, store);
+    CHECK(save::newest_slot(coop) == std::optional<fs::path>(slot));
+    CHECK(save::read_slot(slot) == std::optional<save::SaveSlot>(*c.whole));
+    // A new write goes on from there and leaves nothing beside it.
+    lay();
+    CHECK(save::write_coop_save(coop, next, own, save::OwnSource{}) == save::WriteResult::written);
+    CHECK(ReadFile(slot / "progress.sav") == next.files[0].bytes);
+    CHECK_FALSE(fs::exists(coop / "slot_00.part"));
+    // A folder emptied for another host's save keeps nothing that could come back later.
+    lay();
+    CHECK(save::clear_coop_slots(coop) == 1);
+    CHECK_FALSE(fs::exists(coop / "slot_00.old"));
+    CHECK_FALSE(fs::exists(coop / "slot_00.part"));
+    CHECK_FALSE(save::newest_slot(coop).has_value());
+  }
+}
+
+TEST_CASE("group saves: a slot only as .old is kept through a join whose host save never comes") {
+  // The host's save written, played on, then a write cut between its two renames: slot_02.old is the only copy.
+  const auto cut = [](GroupFolders& f) {
+    f.Written(1);
+    f.Saved("slot_02", 7, std::chrono::minutes(12));
+    fs::rename(f.coop / "slot_02", f.coop / "slot_02.old");
+  };
+  {
+    GroupFolders f;
+    cut(f);
+    const auto kept = save::keep_group_save(f.coop, f.store, true);   // the join's order (coop_save.cpp)
+    CHECK(kept.what == What::kept);
+    CHECK(save::clear_coop_slots(f.coop) > 0);
+    // (no write_coop_save: the host's save never came)
+    const auto in = save::kept_saves(f.store, kGroupGame);
+    REQUIRE(in.size() == 1);
+    CHECK(save::read_slot(in[0].dir) == std::optional<save::SaveSlot>(Slot(7)));
+  }
+#ifdef _WIN32
+  {
+    // It cannot be put back (a file in it held open): held, so the join takes nothing out, and no write goes over it.
+    GroupFolders f;
+    cut(f);
+    const fs::path file = f.coop / "slot_02.old" / "progress.sav";
+    std::FILE* open = nullptr;
+    REQUIRE(_wfopen_s(&open, file.c_str(), L"rb") == 0);
+    const auto kept = save::keep_group_save(f.coop, f.store, true);
+    CHECK(kept.what == What::failed);
+    CHECK(kept.held);
+    CHECK(kept.in_use);   // (the player reads that a file is in use, not that the disk is full)
+    // Asked again on the title: still held, as the tag stayed on the folder (coop_save.cpp, DecideInGame).
+    CHECK(save::keep_group_save(f.coop, f.store, true).held);
+    fs::create_directories(f.coop / "slot_02");   // (so the write reaches this slot)
+    CHECK(save::write_coop_save(f.coop, Slot(9), f.own, save::OwnSource{}) == save::WriteResult::failed);
+    std::fclose(open);
+    CHECK(save::read_slot(f.coop / "slot_02.old") == std::optional<save::SaveSlot>(Slot(7)));
+    CHECK(save::keep_group_save(f.coop, f.store, true).what == What::kept);   // let go: the next join keeps it
+  }
+#endif
+}
+
+TEST_CASE("group saves: a newer save not kept is told by its cause") {
+  for (const bool joining : {true, false}) {
+    const std::string full = save::not_kept_line(false, joining), in_use = save::not_kept_line(true, joining);
+    CHECK(full.find("disk space") != std::string::npos);
+    CHECK(in_use.find("is in use") != std::string::npos);
+    CHECK(in_use.find("disk") == std::string::npos);
+  }
+}
+
 TEST_CASE("group saves: the tag's text, and a damaged one is no tag") {
   save::GroupTag tag;
   tag.game = kGroupGame;
