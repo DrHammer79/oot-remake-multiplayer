@@ -97,6 +97,22 @@ void Shields::SetOn(bool on) {
     table_.SetOn(on);
 }
 
+void Shields::Shot() {
+    ++shot_count_;
+    CoopBossBlast::TheRound().Fired(0, CoopEvery::NowUs() / 1000);
+}
+
+void Shields::Seats(CoopPuppet::Guest& guest, std::span<const std::uint64_t> links) {
+    const auto read = [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); };
+    std::set<std::uint64_t> shooters;
+    for (const std::uint64_t link : links) {
+        const std::uint64_t shield = link != 0 ? coop::host::mirror_shield::shield_of(read, link) : 0;
+        if (const std::uint64_t shooter = shield != 0 ? ShooterOf(guest, shield) : 0) shooters.insert(shooter);
+    }
+    std::lock_guard lock(mutex_);
+    seat_shooters_ = std::move(shooters);
+}
+
 void Shields::OnDone(const CoopBossShooter::Seen& seen, std::uint64_t x0, std::uint64_t now_ms) {
     table_.OnDone(seen, x0, now_ms);
     if (!seen.valid) {
@@ -112,7 +128,7 @@ void Shields::OnDone(const CoopBossShooter::Seen& seen, std::uint64_t x0, std::u
         }
     } else if (seen.kind == Kind::shoot) {
         if ((x0 & 0xff) != 0) {
-            CoopBossBlast::TheRound().Fired(0, CoopEvery::NowUs() / 1000);  // twinrova-everyone
+            Shot();
             const auto it = prepared_.find(seen.key);
             out_ = {seen.key, seen.asked >= 0 || it == prepared_.end() ? seen.asked : it->second};
             own_aim_.reset();
@@ -151,13 +167,6 @@ void Shields::Receive(std::uint8_t number, const std::optional<coop::protocol::S
     if (seqs_[number] && (!shots || shots->calls.seq < *seqs_[number])) {
         over_[number] = true;
         gone_[number] = gone_[number] || !shots;
-    }
-    if (shots) {  // twinrova-everyone: a shoot we have not seen yet is that player's shot
-        for (const auto& call : shots->calls.recent) {
-            if (call.kind == coop::protocol::BossShooterKind::shoot && call.seq > seqs_[number].value_or(0)) {
-                CoopBossBlast::TheRound().Fired(number, CoopEvery::NowUs() / 1000);
-            }
-        }
     }
     seqs_[number] = shots ? std::optional(shots->calls.seq) : std::nullopt;
     if (!shots) {
@@ -531,6 +540,7 @@ void Shields::Reset() {
     std::lock_guard lock(mutex_);
     table_.Reset();
     own_shield_ = 0;
+    seat_shooters_.clear();
     prepared_.clear();
     out_.reset();
     own_aim_.reset();

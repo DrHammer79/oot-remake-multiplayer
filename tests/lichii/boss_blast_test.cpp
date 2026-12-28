@@ -258,3 +258,81 @@ TEST_CASE("blast: a player who never fires counts after 90 s of game time, not w
     CHECK_FALSE(f.Held());
     CHECK(f.round.TakeFall(f.now));
 }
+
+TEST_CASE("blast: fewer than two who count is never a hold") {
+    Fight f;
+    f.who = 0x0003;
+    f.self = 1;
+    f.See();
+    f.DownAndUp(14);
+    CHECK(f.Held());
+    f.who = 0x0001;  // alone: no shot of ours is ever seen
+    f.See();
+    CHECK_FALSE(f.Held());
+    CHECK(f.Step(14, 20) == 20);
+}
+
+TEST_CASE("blast: a held hit nobody is credited for starts the 90 s clock, and 0 switches it off") {
+    SUBCASE("a hit of ours") {
+        Fight f;
+        f.who = 0x0003;
+        f.self = 1;
+        f.See();
+        CHECK(f.Step(48, 4) == 0);  // no shot was seen
+        for (int i = 0; i < 91; ++i) f.See(1'000);
+        CHECK_FALSE(f.Held());
+    }
+    SUBCASE("the game asks for her fall") {
+        Fight f;
+        f.who = 0x0003;
+        f.See();
+        CHECK(f.round.HoldFall(f.now));
+        for (int i = 0; i < 91; ++i) f.See(1'000);
+        CHECK_FALSE(f.Held());
+    }
+    SUBCASE("no limit") {
+        CoopBossGroup::IdleClock clock;
+        clock.limit_ms = 0;
+        std::uint64_t now = 1'000;
+        bool expired = false;
+        for (int i = 0; i < 200; ++i) expired = expired || clock.Tick(now += 1'000, true, false);
+        CHECK_FALSE(expired);
+    }
+}
+
+TEST_CASE("blast: one who only has a menu up goes on counting") {
+    Round r;
+    std::uint64_t now = 100'000;
+    Round::Look look{0x100, 48, 48, false, true, true, 0x0003, 1, false, 0};
+    r.See(look, now);
+    look.eligible = 0x0001;  // player 2 pauses
+    look.paused = 0x0002;
+    r.See(look, now += 100);
+    CHECK(r.Held(now));
+    CHECK_FALSE(r.TakeFall(now));
+    look.paused = 0;  // gone for another reason
+    r.See(look, now += 100);
+    CHECK_FALSE(r.Held(now));
+}
+
+TEST_CASE("blast: two limits on one hit raise her once, never past the hit") {
+    CHECK(CoopBossBlast::OneLimit(20, std::nullopt, std::nullopt) == 20);
+    CHECK(CoopBossBlast::OneLimit(20, 6, 0) == 0);
+    CHECK(CoopBossBlast::OneLimit(20, 3, 13) == 3);
+    CHECK(CoopBossBlast::OneLimit(20, 25, std::nullopt) == 20);
+}
+
+TEST_CASE("blast: another player's count of shots, and who only has a menu up") {
+    CoopBossShield::Table t;
+    CHECK_FALSE(t.SetShots(2, 4));  // the first one seen
+    CHECK_FALSE(t.SetShots(2, 4));
+    CHECK(t.SetShots(2, 5));
+    t.Forget(2);
+    CHECK_FALSE(t.SetShots(2, 6));
+    namespace st = coop::protocol::status;
+    CHECK(CoopBossShield::MenuOnly(st::paused));
+    CHECK(CoopBossShield::MenuOnly(st::in_menu));
+    CHECK_FALSE(CoopBossShield::MenuOnly(st::in_menu | st::dead));
+    CHECK_FALSE(CoopBossShield::MenuOnly(st::loading));
+    CHECK_FALSE(CoopBossShield::MenuOnly(0));
+}

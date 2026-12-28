@@ -166,6 +166,7 @@ bool Sampler::should_send(const PlayerReading& reading, std::uint64_t now) const
   // fix-twinrova-0140: a Mirror Shield charge or blast (the boss owner's battle manager waits on it).
   if (reading.shield_state != last_sent_->shield_state) return true;
   if (reading.mirror_owned != last_sent_->mirror_owned) return true;  // twinrova-everyone
+  if (reading.mirror_shots != last_sent_->mirror_shots) return true;
   // build-pvp-shield-block-p1: a shield raised or lowered while standing still (the others' games judge their
   // strikes' flinch by it, PLAYER_SAMPLE component 12).
   if (reading.guard_state != last_sent_->guard_state) return true;
@@ -290,6 +291,7 @@ std::vector<Outgoing> Sampler::frame(const std::optional<PlayerReading>& reading
     sample.as_vars = reading->as_vars;
     sample.shield_state = reading->shield_state;
     sample.mirror_owned = reading->mirror_owned;
+    sample.mirror_shots = reading->mirror_shots;
     sample.guard_state = reading->guard_state;
     sample.status = reading->status;
     sample.shield_shots = reading->shield_shots;

@@ -14,8 +14,10 @@
 #include <thread>
 
 #include "../../lichii/hook/coop_morpha_ride.h"
+#include "../../lichii/hook/coop_boss_blast.h"
 #include "coop_boss_native.h"
 #include "coop_boss_watch.h"
+#include "coop_every.h"
 #include "coop_hit_window.h"
 
 using namespace CoopBossNative;
@@ -13532,4 +13534,27 @@ TEST_CASE("Phantom Ganon's painting ride is known by its move: 'Wait' in it is n
         }
         CHECK((t.Totals().takeover_stuck != 0) == k.freed);
     }
+}
+
+TEST_CASE("native boss: twinrova-everyone: her held fall is swapped only in a live fight") {
+    auto& round = CoopBossBlast::TheRound();
+    round.Forget();
+    round.See({kActor, 48, 48, false, true, true, 0x0003, 1, false, 0}, CoopEvery::NowUs() / 1000);
+    for (const bool dying : {false, true}) {
+        Boss b{kActor, kBsa, Role::owner, "Enemy_DungeonBoss_Twinrova", 2};
+        b.animation = "Fly";
+        b.life = 48;
+        b.own_death = dying;
+        FakeGuest g;
+        Table t;
+        t.SetOn(true, true);
+        t.Publish({b});
+        std::optional<Request> renamed;
+        const bool left_out = t.OnActionVerb(kBsa, GameRequest(addr::kInterruptWeakPointHit, kNode), true, false,
+                                             std::nullopt, &renamed);
+        std::int32_t verb = 0;
+        if (renamed) std::memcpy(&verb, renamed->data() + addr::kReqVerb, sizeof verb);
+        CHECK((left_out || verb == addr::kVerbProvoke) == !dying);
+    }
+    round.Forget();
 }

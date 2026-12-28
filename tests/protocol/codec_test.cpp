@@ -6239,3 +6239,12 @@ TEST_CASE("OBJECT_POSE: a bone past the body, an empty body and one too big are 
   p.total = 513;
   CHECK_FALSE(encode(p).has_value());
 }
+
+TEST_CASE("twinrova-everyone: a sample carries the Mirror Shield owned and the shot count, component 16") {
+  PlayerSample s = test::full_sample();
+  s.mirror_owned = true;
+  s.mirror_shots = 7;
+  Message back;
+  REQUIRE(decode(encoded_sample(s), back) == Error::none);
+  CHECK(back == Message{s});
+}

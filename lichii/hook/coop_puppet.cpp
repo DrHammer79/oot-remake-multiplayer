@@ -1,4 +1,5 @@
 // Puppets (coop_puppet.h). No emulator code.
+#include "coop_boss_blast.h"
 #include "coop_puppet.h"
 
 #include "coop_body_change.h"  // design-sync-all2-0152 S0
@@ -11889,6 +11890,10 @@ void OnEvent(const coop::net::Event& event) {
             if (newest) {
                 CoopBossShield::TheTable().Set(sample->player_number, sample->shield_state);
                 CoopBossShield::TheTable().SetOwned(sample->player_number, sample->mirror_owned);
+                if (sample->mirror_owned &&
+                    CoopBossShield::TheTable().SetShots(sample->player_number, sample->mirror_shots)) {
+                    CoopBossBlast::TheRound().Fired(sample->player_number, CoopEvery::NowUs() / 1000);
+                }
                 CoopShieldShots::TheShields().Receive(sample->player_number, sample->shield_shots,
                                                       sample->shield_shot_bodies);
             }
@@ -12734,11 +12739,13 @@ void TakeSounds(std::vector<Remote>& remotes) {
 namespace {
 std::atomic<std::uint32_t> g_downed_players{0};  // SetDownedPlayers
 std::atomic<std::uint32_t> g_unfightable{0};     // UnfightablePlayers
+std::atomic<std::uint32_t> g_menu_only{0};       // MenuOnlyPlayers
 }  // namespace
 
 void SetDownedPlayers(std::uint32_t bits) { g_downed_players.store(bits, std::memory_order_relaxed); }
 
 std::uint32_t UnfightablePlayers() { return g_unfightable.load(std::memory_order_relaxed); }
+std::uint32_t MenuOnlyPlayers() { return g_menu_only.load(std::memory_order_relaxed); }
 
 // design-boss-target-all-0151 T1 (FIGHT KEEP): the boss walk's fight places, the plan's candidate places.
 namespace {
@@ -12911,11 +12918,16 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
     {
         const std::uint32_t downed = g_downed_players.load(std::memory_order_relaxed);
         std::uint32_t unfightable = 0;
+        std::uint32_t menu_only = 0;
         for (auto& r : remotes) {
             r.downed = r.number < 32 && (downed & (1u << r.number)) != 0;
             if (r.number < 32 && (r.downed || (r.status & coop::protocol::status::away) != 0)) unfightable |= 1u << r.number;
         }
         g_unfightable.store(unfightable, std::memory_order_relaxed);
+        for (const auto& r : remotes) {  // twinrova-everyone: only a menu up, standing
+            if (r.number < 32 && !r.downed && CoopBossShield::MenuOnly(r.status)) menu_only |= 1u << r.number;
+        }
+        g_menu_only.store(menu_only, std::memory_order_relaxed);
     }
     SetFightStances(remotes, session);  // fair-aggro
     TakeSounds(remotes);  // the one hand-out of the received sounds: every other Collect caller leaves them

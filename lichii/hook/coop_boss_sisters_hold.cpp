@@ -66,7 +66,7 @@ void Hold::See(std::string_view boss, const Look& look, std::uint64_t now_ms) {
     s.max = look.max;
     s.ours = look.ours;
     on_ = on_ || look.on;
-    players_ = look.players;
+    players_ = static_cast<std::uint16_t>(look.players | (look.paused & players_));
     if (Fallen(0) || Fallen(1)) NextStep();
     // The owner of a standing sister: once a beam has come back, the rest have 90 s of game time.
     const bool ours = (sisters_[0].ours && !Fallen(0)) || (sisters_[1].ours && !Fallen(1));

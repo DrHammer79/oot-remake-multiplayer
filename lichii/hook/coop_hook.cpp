@@ -4670,6 +4670,7 @@ private:
         coop::host::PlayerReader reader(memory, &drawn_state_, &as_vars_memo_);
         auto reading = reader.read();
         if (reading) CoopBossShield::TheTable().SetOwnOwned(reading->mirror_owned);  // twinrova-everyone
+        if (reading) reading->mirror_shots = CoopShieldShots::TheShields().ShotCount();
         CoopBossGroup::g_clock_stopped.store(!reading || reading->world_still || reading->event_running.value_or(false) ||
                                              (reading->in_menu.value_or(false) && !reading->menu_world_runs));
         if (!reading) {

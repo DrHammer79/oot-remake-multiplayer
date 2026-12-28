@@ -240,3 +240,15 @@ TEST_CASE("sisters: after one has sent a beam back, the other going down, leavin
     CHECK(hold.Guarded(1) == 0);
     CHECK(hold.Step(0x200, 1, 4, now) == 4);
 }
+
+TEST_CASE("sisters: one who only has a menu up goes on counting") {
+    CoopBossSistersHold::Hold hold;
+    std::uint64_t now = 1'000;
+    CoopBossSistersHold::Hold::Look look{0x200, 1, 12, true, true, 0x0003, false, 0};
+    const auto see = [&] { hold.See("Enemy_DungeonBoss_Kotake", look, now += 100); };
+    see();
+    look.players = 0x0001;  // player 2 pauses
+    look.paused = 0x0002;
+    see();
+    CHECK(hold.Step(0x200, 1, 4, now) == 0);
+}

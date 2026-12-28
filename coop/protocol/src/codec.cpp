@@ -832,7 +832,10 @@ Error encode_body(const PlayerSample& m, Writer& w) {
     }
   }
   if (m.shield_state) component(SampleComponent::shield_state, [&] { w.u32(*m.shield_state); });
-  if (m.mirror_owned) component(SampleComponent::mirror_owned, [&] { w.u8(*m.mirror_owned ? 1 : 0); });
+  if (m.mirror_owned) component(SampleComponent::mirror_owned, [&] {
+    w.u8(*m.mirror_owned ? 1 : 0);
+    w.u8(m.mirror_shots);
+  });
   if (m.guard_state) component(SampleComponent::guard_state, [&] { w.u8(*m.guard_state); });
   if (m.status) component(SampleComponent::status, [&] { write_status(w, *m.status); });
   if (m.shield_shots) {
@@ -2514,6 +2517,7 @@ Error decode_component(SampleComponent id, Reader& c, PlayerSample& m, bool& kno
       std::uint8_t owned = 0;
       COOP_READ(c.u8(owned));
       m.mirror_owned = owned != 0;
+      COOP_READ(c.u8(m.mirror_shots));
       return Error::none;
     }
     case SampleComponent::shield_state:

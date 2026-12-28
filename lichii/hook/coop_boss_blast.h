@@ -41,6 +41,7 @@ public:
         std::uint16_t eligible = 0;
         std::uint8_t self = 0;  // our player number
         bool stopped = false;   // our game is paused or plays an event
+        std::uint16_t paused = 0;  // owners who only have a menu up: whoever counted goes on counting
     };
     // The object walk, each time, in every game.
     void See(const Look& look, std::uint64_t now_ms);
@@ -51,6 +52,8 @@ public:
     void Blast(std::uint8_t player, std::uint64_t now_ms);
     // The fall (verb 139) is held back: too few have landed a blast, and no shot in the air completes the count.
     bool Held(std::uint64_t now_ms) const;
+    // The game asked for her fall (the owner's game): Held, and then the 90 s clock starts.
+    bool HoldFall(std::uint64_t now_ms);
     // Her Life step with `hurt` > 0 (the owner's game, our own blast is counted here): what it may take from her `life`
     // while she stands: nothing while held, else never her last.
     std::int32_t Step(std::int32_t life, std::int32_t hurt, std::uint64_t now_ms);
@@ -92,6 +95,14 @@ private:
 };
 
 Round& TheRound();
+
+// What one hit of `sum` may take under several limits: the smallest, so her life is raised once and never past it.
+inline std::int32_t OneLimit(std::int32_t sum, std::optional<std::int32_t> a, std::optional<std::int32_t> b) {
+    std::int32_t out = sum;
+    if (a && *a < out) out = *a;
+    if (b && *b < out) out = *b;
+    return out;
+}
 
 }  // namespace CoopBossBlast
 

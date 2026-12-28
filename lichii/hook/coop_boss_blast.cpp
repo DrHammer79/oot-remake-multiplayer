@@ -16,7 +16,7 @@ unsigned Count(std::uint16_t players) { return static_cast<unsigned>(std::popcou
 }  // namespace
 
 bool Round::Met() const {
-    if (eligible_ == 0) return true;  // nobody counts: the game's own way
+    if (Count(eligible_) < 2) return true;  // fewer than two count: the game's own way
     if (last_) return (eligible_ & ~done_) == 0;
     return Count(done_) >= CoopBossGroup::Need(Count(eligible_), false);
 }
@@ -59,12 +59,13 @@ void Round::See(const Look& look, std::uint64_t now_ms) {
         met_ms_ = 0;
     }
     const bool was_met = Met();
-    const bool shrank = (eligible_ & ~look.eligible) != 0;
+    const auto eligible = static_cast<std::uint16_t>(look.eligible | (look.paused & eligible_));
+    const bool shrank = (eligible_ & ~eligible) != 0;
     actor_ = look.actor;
     ours_ = look.ours;
     self_ = look.self;
     on_ = on_ || look.on;
-    eligible_ = look.eligible;
+    eligible_ = eligible;
     const bool got_up = down_ && !look.down;
     down_ = look.down;
     if (got_up && look.ours && look.life > 0) {  // (a copy takes the owner's new round by In)
@@ -123,11 +124,21 @@ bool Round::Held(std::uint64_t now_ms) const {
     return HeldLocked(now_ms);
 }
 
+bool Round::HoldFall(std::uint64_t now_ms) {
+    std::lock_guard lock(mutex_);
+    const bool held = HeldLocked(now_ms);
+    tried_ = tried_ || held;
+    return held;
+}
+
 std::int32_t Round::Step(std::int32_t life, std::int32_t hurt, std::uint64_t now_ms) {
     std::lock_guard lock(mutex_);
     if (!on_ || down_ || hurt <= 0) return hurt;  // (down: the limit per down rules)
     BlastLocked(self_, now_ms);
-    if (HeldLocked(now_ms)) return 0;
+    if (HeldLocked(now_ms)) {
+        tried_ = true;  // (a blast nobody is credited for starts the clock too)
+        return 0;
+    }
     return done_ != 0 ? std::min(hurt, std::max(0, life - 1)) : hurt;
 }
 

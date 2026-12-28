@@ -3458,6 +3458,8 @@ void SetDownedPlayers(std::uint32_t bits);
 // design-boss-target-steer-0142 (design 4.4): the players no steered boss may go at (bit n: player n): downed (DBNO
 // not up) or away (paused, loading, a cutscene, a menu, dead), as of the last Publish. Any thread.
 std::uint32_t UnfightablePlayers();
+// Of those, the ones who only have a menu up (bit n: player n).
+std::uint32_t MenuOnlyPlayers();
 // design-boss-target-all-0151 T1: the places of the steered bosses in their fight in our scene (ours and copies), from
 // the boss aim walk once a frame (CoopBoss::AimFrame); an old word (kFightPlacesMs and 30 presents) is no fight. Any thread.
 // fix-meg-height-0152: held: bit n = a boss of ours holds player n's copy as the target of its own search.

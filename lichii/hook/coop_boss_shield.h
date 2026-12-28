@@ -28,6 +28,12 @@ inline constexpr std::size_t kNumbers = std::size_t{coop::protocol::kMaxPlayers}
 
 // Each player's newest carried state, by player number (1-16). Set by the network thread, read by the game's AI
 // threads in the wrap: atomics only, nothing allocated, no lock.
+// twinrova-everyone: away for a menu only (paused, in a menu), not loading, in a cutscene or dead.
+inline bool MenuOnly(std::uint8_t status) {
+    namespace st = coop::protocol::status;
+    return (status & (st::paused | st::in_menu)) != 0 && (status & (st::loading | st::in_cutscene | st::dead)) == 0;
+}
+
 class Table {
 public:
     // A sample without the component (an older build, or no Link read) forgets the player's state: their copy then
@@ -79,6 +85,12 @@ public:
         if (number == 0 || number >= kNumbers) return;
         entries_[number].owned.store(owned.value_or(false), std::memory_order_relaxed);
     }
+    // Their count of shots: true when it moved since the sample before (the first one only sets it).
+    bool SetShots(std::uint8_t number, std::uint8_t shots) {
+        if (number == 0 || number >= kNumbers) return false;
+        const int before = entries_[number].shots.exchange(shots, std::memory_order_relaxed);
+        return before >= 0 && before != shots;
+    }
     void SetOwnOwned(std::optional<bool> owned) { own_owned_.store(owned.value_or(false), std::memory_order_relaxed); }
     // Of `players` (bit n - 1: player n), those who own it. self: our own number.
     std::uint16_t Owners(std::uint16_t players, std::uint8_t self) const {
@@ -100,6 +112,7 @@ public:
         e.away.store(false, std::memory_order_relaxed);
         e.broken.store(false, std::memory_order_relaxed);
         e.owned.store(false, std::memory_order_relaxed);
+        e.shots.store(-1, std::memory_order_relaxed);
     }
     void Clear() {
         for (std::size_t n = 1; n < kNumbers; ++n) Forget(static_cast<std::uint8_t>(n));
@@ -113,6 +126,7 @@ private:
         std::atomic<bool> away{false};    // dead, loading, paused, in a menu or a cutscene (PLAYER_STATUS)
         std::atomic<bool> broken{false};  // the cycle was cut by a down, a death or a load: 0 until it reads 0 once
         std::atomic<bool> owned{false};   // twinrova-everyone
+        std::atomic<int> shots{-1};       // their last count of shots; -1: none yet
     };
     std::array<Entry, kNumbers> entries_{};
     std::atomic<bool> own_owned_{false};

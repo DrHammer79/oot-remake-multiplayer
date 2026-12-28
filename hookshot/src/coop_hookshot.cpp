@@ -5521,23 +5521,27 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
             }
             if (!kept) *sum = allowed;
         };
-        if (const std::uint64_t boss = CoopBossDown::TheBudget().Guarded();
-            *sum > 0 && boss != 0 && !finishing && is_life_of(boss)) {
-            if (const auto life = life_now()) {
-                take_only(*life,
-                          CoopBossDown::TheBudget().Step(
-                              boss, *life, *sum,
-                              CoopBossGroup::TheCounter().Enough(CoopBossDown::TheBudget().BossOf(boss),
-                                                                 CoopEvery::NowUs() / 1000)),
-                          "this down's share is used up");
-            }
-        }
-        // twinrova-everyone: the fused Twinrova takes nothing until enough have landed a blast.
-        if (const std::uint64_t boss = CoopBossBlast::TheRound().Guarded();
-            *sum > 0 && boss != 0 && !finishing && is_life_of(boss)) {
-            if (const auto life = life_now()) {
-                take_only(*life, CoopBossBlast::TheRound().Step(*life, *sum, CoopEvery::NowUs() / 1000),
-                          "not enough players have landed a blast");
+        // One limit per hit and one raise: the down's share and, for the fused Twinrova, the blasts' count.
+        {
+            const std::uint64_t down = CoopBossDown::TheBudget().Guarded();
+            const std::uint64_t blast = CoopBossBlast::TheRound().Guarded();  // twinrova-everyone
+            const bool by_down = down != 0 && is_life_of(down);
+            const bool by_blast = blast != 0 && is_life_of(blast);
+            if (*sum > 0 && !finishing && (by_down || by_blast)) {
+                if (const auto life = life_now()) {
+                    const std::uint64_t now_ms = CoopEvery::NowUs() / 1000;
+                    std::optional<std::int32_t> share, held;
+                    if (by_down) {
+                        share = CoopBossDown::TheBudget().Step(
+                            down, *life, *sum,
+                            CoopBossGroup::TheCounter().Enough(CoopBossDown::TheBudget().BossOf(down), now_ms));
+                    }
+                    if (by_blast) held = CoopBossBlast::TheRound().Step(*life, *sum, now_ms);
+                    const std::int32_t allowed = CoopBossBlast::OneLimit(*sum, share, held);
+                    take_only(*life, allowed,
+                              held && *held == allowed ? "not enough players have landed a blast"
+                                                       : "this down's share is used up");
+                }
             }
         }
         // boss-group-hits: Koume and Kotake keep 1 life until enough players have sent a beam back.

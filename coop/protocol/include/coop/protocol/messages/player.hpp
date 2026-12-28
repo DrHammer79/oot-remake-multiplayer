@@ -347,6 +347,7 @@ struct PlayerSample {
   // twinrova-everyone: an adult Link who owns the Mirror Shield (worn or not). Nothing: an older sender or unread;
   // such a player is not waited for.
   std::optional<bool> mirror_owned;
+  std::uint8_t mirror_shots = 0;  // with it: a count of this game's Mirror Shield shots (any of its Links)
   // build-pvp-shield-block-p1 (component 12, no bump): the sender's Link's guard as its game has it, kGuardState* bits
   // (bit 0 the game's guard bit, EquipmentUser +0x13a0 bit 5; bit 1 the Z-target stance). Other bits: never written, dropped on read.
   // Nothing: an older sender or a failed read.

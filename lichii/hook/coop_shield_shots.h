@@ -17,6 +17,7 @@
 // game, hits the sister there, and that hit reaches her owner as any other (DAMAGE), counted once.
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -74,6 +75,14 @@ public:
     CoopBossShooter::Answer OnCall(const CoopBossShooter::Reader& read, CoopBossShooter::Kind kind, std::uint64_t x0,
                                    std::uint64_t x1, std::uint64_t x2, bool module_call, CoopBossShooter::Seen* seen,
                                    const CoopBossShooter::Writer& write, std::uint64_t main_base) {
+        if (kind == CoopBossShooter::Kind::shoot && !module_call) {  // twinrova-everyone: a split-screen seat's shot
+            bool seat = false;
+            {
+                std::lock_guard lock(mutex_);
+                seat = seat_shooters_.contains(x0);
+            }
+            if (seat) Shot();
+        }
         return table_.OnCall(read, kind, x0, x1, x2, module_call, seen, write, main_base);
     }
     void OnDone(const CoopBossShooter::Seen& seen, std::uint64_t x0, std::uint64_t now_ms);
@@ -91,6 +100,9 @@ public:
                                          std::span<const Wearer> others);
 
     void Reset();
+    // twinrova-everyone: our split-screen seats' Links (calc thread), and the count of this game's shots.
+    void Seats(CoopPuppet::Guest& guest, std::span<const std::uint64_t> links);
+    std::uint8_t ShotCount() const { return shot_count_.load(); }
     Counts GetCounts() const;
     std::vector<std::string> TakeNotes();
 
@@ -124,6 +136,9 @@ private:
 
     CoopBossShooter::Table table_;  // (its own lock; taken inside ours, never the other way)
     mutable std::mutex mutex_;
+    void Shot();
+    std::set<std::uint64_t> seat_shooters_;
+    std::atomic<std::uint8_t> shot_count_{0};
     std::uint64_t own_shield_ = 0;
     std::map<std::uint32_t, std::int32_t> prepared_;             // ours: a key's newest prepared record
     std::optional<std::pair<std::uint32_t, std::int32_t>> out_;  // ours: the beam that is out

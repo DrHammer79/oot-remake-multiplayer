@@ -53,15 +53,16 @@ inline constexpr std::uint8_t kLetOffTries = 3;
 
 // twinrova-everyone: the fight must never stick. Once someone has tried, a player who has not done their part within
 // this much game time counts as done.
-inline constexpr std::uint64_t kIdleDoneMs = 90'000;
+inline constexpr std::uint64_t kIdleDoneMs = 90'000;  // 0: no limit, a standing player is waited for
 inline constexpr std::uint64_t kIdleTickMs = 1'000;  // (a hitch or a load counts as no more than this)
 
 struct IdleClock {
     std::uint64_t last_ms = 0;
     std::uint64_t waited_ms = 0;
+    std::uint64_t limit_ms = kIdleDoneMs;
     void Restart() { waited_ms = 0; }
     // Each walk. `waiting`: the fight waits for someone (else the clock starts over). `stopped`: paused or an event.
-    // True once the wait has lasted kIdleDoneMs.
+    // True once the wait has lasted limit_ms.
     bool Tick(std::uint64_t now_ms, bool waiting, bool stopped) {
         const std::uint64_t passed = last_ms != 0 && now_ms > last_ms ? now_ms - last_ms : 0;
         last_ms = now_ms;
@@ -70,7 +71,7 @@ struct IdleClock {
         } else if (!stopped) {
             waited_ms += passed < kIdleTickMs ? passed : kIdleTickMs;
         }
-        return waited_ms >= kIdleDoneMs;
+        return limit_ms != 0 && waited_ms >= limit_ms;
     }
 };
 

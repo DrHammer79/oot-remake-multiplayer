@@ -220,12 +220,13 @@ off: the game's own fight. Not proven in game yet.
   After the first falls the count starts again for the other, and she waits for **every** such player, with no
   give-up count. In both steps only players up in the room who are adult and own the Mirror Shield count
   (`PLAYER_SAMPLE` component 16; a build without it does not count, and neither does a split-screen seat, whose hits
-  arrive under its game's first Link). Who is paused, loading, in a cutscene, down or in another room is not up. With
-  fewer than two such players nothing is held.
+  arrive under its game's first Link). Who is loading, in a cutscene, down or in another room is not up. A player who
+  only has a menu up and was counted goes on counting. With fewer than two such players nothing is held.
   The fused Twinrova: she stays up until half of those players (all of them in the last round) have landed a Mirror
-  Shield blast; a blast counts only for a player whose own shield shot. In both phases, once a beam or blast has come,
-  whoever has still not done their part after 90 s of game time counts as done (the clock stands while paused or in an
-  event).
+  Shield blast; a blast counts only for a game whose own shield shot, a split-screen seat's shot counting for its
+  game. In both phases, once a beam or blast has been tried, whoever has still not done their part after 90 s of game
+  time counts as done (the clock stands while our game is paused or in an event; `kIdleDoneMs`, 0 = no limit). A
+  disconnect or the session's end drops both holds.
 
 ### Phantom Ganon (Forest Temple, adult)
 - **Stage 1, paintings:** he rides out of a painting toward his target; the others can shoot him. With turns each

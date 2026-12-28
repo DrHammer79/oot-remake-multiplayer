@@ -525,3 +525,19 @@ TEST_CASE("twinrova-beam-both-5-2: a beam whose record is not read for a moment 
     f.p2.Receive(1, std::nullopt, std::nullopt);
     CHECK(CountOf(f.Rest(2190), sa::kSleep) == 1);
 }
+
+TEST_CASE("twinrova-everyone: our own shield's shot is counted, and a split-screen seat's") {
+    Fight f;
+    CHECK(f.p1.ShotCount() == 0);
+    f.Reflect(2000);
+    CHECK(f.p1.ShotCount() == 1);
+    const std::uint64_t seats[] = {kP3.link};
+    f.p1.Seats(f.g1, seats);
+    CoopBossShooter::Seen seen;
+    const auto read = [&f](std::uint64_t a, void* out, std::size_t n) { return f.g1.Read(a, out, n); };
+    const auto write = [&f](std::uint64_t a, const void* in, std::size_t n) { return f.g1.Write(a, in, n); };
+    f.p1.OnCall(read, Kind::shoot, kP3.Shooter(), kParams, 0, false, &seen, write, kMain);
+    CHECK(f.p1.ShotCount() == 2);
+    f.p1.OnCall(read, Kind::shoot, kP3.Shooter(), kParams, 0, true, &seen, write, kMain);  // our module's own call
+    CHECK(f.p1.ShotCount() == 2);
+}

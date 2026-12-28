@@ -47,6 +47,7 @@ public:
         bool on = false;            // this fight has the multiplayer changes
         std::uint16_t players = 0;  // who is up in the room now and owns the Mirror Shield: bit n - 1, player n
         bool stopped = false;       // our game is paused or plays an event
+        std::uint16_t paused = 0;   // owners who only have a menu up: whoever counted goes on counting
     };
     // The object walk, each time.
     void See(std::string_view boss, const Look& look, std::uint64_t now_ms);

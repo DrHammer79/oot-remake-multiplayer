@@ -48,6 +48,7 @@
 // list mid-change. A walk whose length differs from the head's count is
 // dropped, and an actor counts as gone only when two walks in a row miss it.
 
+#include "coop_local_game.h"
 #include "coop_objects.h"
 #include "coop_hv_side_game.h"
 #include "coop_hv_seek.h"
@@ -4725,6 +4726,11 @@ public:
                                            if (body != 0) {
                                                others.push_back({n, body});
                                            }
+                                       }
+                                       if (!after_call) {  // twinrova-everyone: our split-screen seats
+                                           std::vector<std::uint64_t> seats;
+                                           for (const auto& seat : CoopLocalGame::Seats()) seats.push_back(seat.actor);
+                                           CoopShieldShots::TheShields().Seats(guest, seats);
                                        }
                                        return CoopShieldShots::TheShields().Step(
                                            guest, after_call, result, TheBossMain().load(), now_ms,
@@ -15877,7 +15883,9 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
                  // twinrova-everyone: only who owns the Mirror Shield can send a beam back.
                  CoopBossShield::TheTable().Owners(CoopBossDown::PlayersUpNear(s.position, link),
                                                    CoopBossAim::TheBoard().Self()),
-                 CoopBossGroup::g_clock_stopped.load()},
+                 CoopBossGroup::g_clock_stopped.load(),
+                 CoopBossShield::TheTable().Owners(static_cast<std::uint16_t>(CoopPuppet::MenuOnlyPlayers() >> 1),
+                                                   CoopBossAim::TheBoard().Self())},
                 CoopEvery::NowUs() / 1000);
         }
         // twinrova-everyone: the fused Twinrova stays up until enough have landed a Mirror Shield blast.
@@ -15893,6 +15901,8 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
             look.self = CoopBossAim::TheBoard().Self();
             look.eligible = CoopBossShield::TheTable().Owners(CoopBossDown::PlayersUpNear(s.position, link), look.self);
             look.stopped = CoopBossGroup::g_clock_stopped.load();
+            look.paused = CoopBossShield::TheTable().Owners(
+                static_cast<std::uint16_t>(CoopPuppet::MenuOnlyPlayers() >> 1), look.self);
             CoopBossBlast::TheRound().See(look, now_ms);
             if (CoopBossBlast::TheRound().TakeFall(now_ms)) {
                 LOG_INFO(Core, "coop: boss: Twinrova: the count is full and she stands: her fall {}",
@@ -15994,6 +16004,8 @@ bool LastBossLaterIsBoss(std::span<const std::string_view> first, std::span<cons
 }
 
 void ForgetBosses() {
+    CoopBossBlast::TheRound().Forget();  // twinrova-everyone: nothing stays held after a session or a run
+    CoopBossSistersHold::TheHold().Forget();
     std::lock_guard lock(g_bosses_mutex);
     g_bosses.clear();
     g_bosses_ours.clear();

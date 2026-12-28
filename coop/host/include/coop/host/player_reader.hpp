@@ -60,6 +60,7 @@ struct PlayerReading {
   std::optional<std::uint32_t> shield_state;
   // twinrova-everyone: PLAYER_SAMPLE component 16.
   std::optional<bool> mirror_owned;
+  std::uint8_t mirror_shots = 0;  // this game's Mirror Shield shots (the hook's count)
   // build-pvp-shield-block-p1: the Link's guard, protocol::kGuardState* bits (the game's guard bit, the Z-target
   // stance), sent in PLAYER_SAMPLE component 12; 0 in an event or at Game Over (no guard to judge there); nothing
   // when no Link was found or a read failed.

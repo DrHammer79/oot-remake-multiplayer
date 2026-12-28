@@ -1704,8 +1704,8 @@ Table::Reaction Table::JudgeReaction(Entry& e, const Request& request, bool chan
                                     bool can_repeat) {
     const std::int32_t verb = Get<std::int32_t>(request, addr::kReqVerb);
     // twinrova-everyone: her fall waits for enough blasts. Her Provoke takes its place, so the ask still ends.
-    if (verb == addr::kInterruptWeakPointHit && e.name == "Enemy_DungeonBoss_Twinrova" &&
-        CoopBossBlast::TheRound().Held(CoopEvery::NowUs() / 1000)) {
+    if (verb == addr::kInterruptWeakPointHit && e.name == "Enemy_DungeonBoss_Twinrova" && !e.plain && !e.dying &&
+        !e.event_held && CoopBossBlast::TheRound().HoldFall(CoopEvery::NowUs() / 1000)) {
         if (changed) Note(e.name + ": her fall (verb 139) held, too few have landed a blast");
         return can_swap ? (changed ? Reaction::swapped_first : Reaction::swapped) : Reaction::left_out;
     }
