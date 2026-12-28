@@ -1129,7 +1129,7 @@ No other fight has one. Code: `lichii/hook/coop_boss_rings.{h,cpp}` (rules), `co
 - **The sisters' own floors (#578, not yet seen in game):** their ice or fire on the floor hides our warning, so no ring
   starts with its middle within 8 m of one. A player whose place is clear gets it at once; with every place covered it
   waits, at most 8 s of calm time, then starts all the same. The floors are the ones the fields table holds up in the
-  placing game (`coop_boss_fields.h`: every game has the owners' floors), so no message is new. A floor that lands
+  placing game (`coop_boss_fields.h`: every game has the owners' floors, except one it could not make), so no message is new. A floor that lands
   during a warning, or one made before a boss changed hands, is not looked at.
 - **When:** the game that owns the body which sends the ring's kind places it; the one that owns the first living body
   leads: it calls a ring off and says whether a touch counts. Every living body must have been in a known quiet animation
