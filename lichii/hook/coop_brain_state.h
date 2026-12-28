@@ -43,6 +43,7 @@
 #include <variant>
 #include <vector>
 
+#include "coop_boss_group.h"
 #include "coop/protocol/messages/session.hpp"
 #include "coop/protocol/messages/objects.hpp"
 #include "coop_caller_orders.h"
@@ -81,6 +82,8 @@ inline constexpr std::uint64_t kS32NameCount = 0x98;
 inline constexpr std::uint64_t kS32Names = 0xa0;
 inline constexpr std::uint64_t kS32ValueCount = 0xa8;
 inline constexpr std::uint64_t kS32Values = 0xb0;
+inline constexpr std::uint64_t kS32ChangeCount = 0xf8;  // its change counters, as the bool group's below
+inline constexpr std::uint64_t kS32Changes = 0x100;
 // Its bool group, the same with one byte per value.
 inline constexpr std::uint64_t kBoolNameCount = 0x188;
 inline constexpr std::uint64_t kBoolNames = 0x190;
@@ -533,6 +536,19 @@ inline constexpr std::array kSisterStateKeys{
     MakeKey("Enemy_DungeonBoss_Koume", "DungeonBossKotake_IsStartAttackAnime", Kind::boolean),
 };
 
+// twinrova-blast-twice: fused Twinrova's stored blast. A beam on her guard takes no life there and then: her damage
+// extension (main+0x2f86f90) stores its amount, type and element on her blackboard. While her fall holds animation event
+// 68 her post-sensor AI asks for the damage (IsGuardBreakDamageRequest), and at her next Life step the extension
+// (main+0x2f78a60) makes a hit by nobody of what is stored. The game never empties the store: it is alone, each blast is
+// its own player's. In co-op every game plays the fall, so a game whose player had blasted her before made that old hit
+// again at another player's blast and sent it to her owner. Table::SpendBlast empties the store once it is spent.
+// Request first, type second; type 0 is the value of a game that never stored one: add-hit (main+0x488750) takes no hit
+// of type 0.
+inline constexpr std::array kBlastKeys{
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_IsGuardBreakDamageRequest", Kind::boolean),
+    MakeKey("Enemy_DungeonBoss_Twinrova", "Twinrova_GuardBreakDamageType", Kind::s32),
+};
+
 // An ask key is a blackboard bool, one per actor, and no row, watched or read key of its actor.
 constexpr bool AskFits() {
     for (std::size_t i = 0; i < kAskKeys.size(); ++i) {
@@ -624,6 +640,8 @@ std::vector<Key> MergeKeysOf(std::string_view boss);
 std::vector<Key> LockKeysOf(std::string_view boss);
 // build-twinrova-idle-2-0144 B2: the actor's state keys of kSisterStateKeys (none, or four), in that order.
 std::vector<Key> SisterStateKeysOf(std::string_view boss);
+// twinrova-blast-twice: the actor's kBlastKeys (none, or two), in that order.
+std::vector<Key> BlastKeysOf(std::string_view boss);
 // 6a: the keys of kReadKeys of one actor.
 std::vector<Key> ReadKeysOf(std::string_view boss);
 
@@ -811,6 +829,9 @@ inline constexpr std::uint32_t kTestVarMaxFrames = 1200;
 // bool takes 0 or 1.
 std::string TestVarProblem(std::string_view actor, std::string_view key, std::int32_t value);
 
+// twinrova-everyone: her fall comes about a second after the blast; unpaid this long with her up, it was held.
+inline constexpr std::uint64_t kHeldDropMs = 5'000;
+
 class Table {
 public:
     static constexpr int kCallerOrder = CoopCallerOrders::kBrainState;
@@ -942,6 +963,10 @@ private:
         std::optional<bool> lock_last;   // ... the flag as last read
         std::vector<Slot> states;        // build-twinrova-idle-2-0144 B2: her state keys (SisterStateKeysOf), found as `slots`
         std::vector<std::optional<bool>> state_last;  // ... as last read (LockOf), one per key
+        std::vector<Slot> blast;         // twinrova-blast-twice: her stored blast (BlastKeysOf), found as `slots` are
+        bool blast_asked = false;        // ... her AI asked for its damage at the last frame's start
+        CoopBossGroup::IdleClock blast_unpaid;  // twinrova-everyone: how long a stored one has waited, she up
+        bool blast_read = false;         // ... her store was read here before (else: one from before this session is old)
         std::optional<BrainState> read_mine;  // 6a: ours: their values as last read
         std::uint32_t put = 0;           // this hand-over's counts, for its note
         std::uint32_t same = 0;
@@ -1030,6 +1055,8 @@ private:
     static std::uint64_t TargetPosAt(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint32_t slot);
     // fix-boss-guards-follow-owner-0152: a copy's each_frame guards (kGuards) set to its owner's (mutex_ held).
     void FollowGuards(CoopPuppet::Guest& guest, Entry& e);
+    // twinrova-blast-twice: a stored blast emptied once it is spent, in every game, owner or copy (mutex_ held).
+    void SpendBlast(CoopPuppet::Guest& guest, Entry& e);
     // SH2: a copy's aim slots (kAimSlots) set to its owner's place (mutex_ held).
     void Aim(CoopPuppet::Guest& guest, std::uint64_t actor, Entry& e);
 

@@ -96,10 +96,20 @@ static std::mutex& FilesMutex() {
 }
 
 std::string ReadText(const fs::path& p) {
+    return ReadTextIfAble(p).value_or(std::string());
+}
+
+std::optional<std::string> ReadTextIfAble(const fs::path& p) {
     std::lock_guard lock(FilesMutex());
     std::ifstream f(p, std::ios::binary);
+    if (!f.is_open()) {
+        std::error_code ec;
+        if (fs::status(p, ec).type() == fs::file_type::not_found) return std::string();
+        return std::nullopt;
+    }
     std::ostringstream s;
     s << f.rdbuf();
+    if (f.bad() || s.bad()) return std::nullopt;
     return coop::protocol::ini_text(s.str());   // (coop.ini / coop-options.ini as Notepad may save them: fix-coop-ini-bom-0152)
 }
 

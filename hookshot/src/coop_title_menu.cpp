@@ -432,6 +432,14 @@ std::string LocalFitWord(const std::optional<std::string>& v) {
 
 }  // namespace
 
+Options WithAccessNow(Options page, std::string_view options_ini) {
+    // (the keys in any case, "Server_Allow" too, as the start scripts read them; the values are numbers)
+    const std::string text = LowerWord(std::string(options_ini));
+    page.server_allow = Trim(IniGet(text, "server_allow").value_or(""));
+    page.server_bind = Trim(IniGet(text, "server_bind").value_or(""));
+    return page;
+}
+
 Options Options::Read(std::string_view coop_ini, std::string_view options_ini, bool longshot4) {
     Options o;
     if (const auto v = IniGet(coop_ini, "name"); v && NameOk(*v)) {
@@ -511,6 +519,7 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini, b
         o.steam = !v || Trim(*v).empty() ? 0 : Off(std::string(Trim(*v))) ? 2 : 1;
     }
     o.upnp = !Off(IniGet(options_ini, "upnp"));
+    o = WithAccessNow(std::move(o), options_ini);
     if (const auto v = IniGet(options_ini, "server_password"); v && PasswordOk(*v)) {
         o.password = *v;
     }
@@ -1109,6 +1118,13 @@ std::string LanJoinText(std::string_view address, std::uint16_t port, std::strin
     return t;
 }
 
+std::vector<LanAddress> HeardAddresses(std::vector<LanAddress> addresses, std::string_view server_bind) {
+    if (!server_bind.empty()) {
+        std::erase_if(addresses, [&](const LanAddress& a) { return a.address != server_bind; });
+    }
+    return addresses;
+}
+
 std::vector<std::string> LanLines(const std::vector<LanAddress>& addresses, std::uint16_t port,
                                   std::string_view password, bool copied) {
     if (addresses.empty()) {
@@ -1306,6 +1322,12 @@ std::vector<std::string> PlainStatus(const HostView& v) {
         return {"Co-op could not start.", "Check that this PC is online, then try again. If it keeps failing, restart the game."};
     case HOS_COOP_PROBLEM_BAD_NAME:
         return {"Your name is too long.", "Pick a shorter one in Multiplayer, Settings, You."};
+    case HOS_COOP_PROBLEM_BAD_ACCESS:
+        return {"Not hosted: a line in coop-options.ini is wrong.", "Fix server_allow or server_bind there, then Host again."};
+    case HOS_COOP_PROBLEM_BIND_NOT_HERE:
+        return {"Not hosted: server_bind's address is not on this PC.", "Start your VPN, or fix that line, then Host again."};
+    case HOS_COOP_PROBLEM_ACCESS_KIND:
+        return {"Not hosted: server_allow or server_bind is set.", "Host a private game, or remove those lines."};
     default:
         break;
     }
@@ -1331,6 +1353,10 @@ std::vector<std::string> PlainStatus(const HostView& v) {
             }
             return out;
         case HOS_COOP_FAILED:
+            // (a Steam refusal says why: being online is not what is missing)
+            if (v.problem == HOS_COOP_PROBLEM_STEAM && !v.message.empty()) {
+                return {"Hosting did not start.", AsSentence(v.message)};
+            }
             return {"Hosting did not start.", "Check that this PC is online, then press Host again."};
         default:
             return {};
@@ -1383,6 +1409,10 @@ std::vector<std::string> PlainStatus(const HostView& v) {
     default:
         return {};
     }
+}
+
+bool SessionRuns(int state, bool launcher) {
+    return launcher || state == HOS_COOP_HOSTING || state == HOS_COOP_CONNECTED || state == HOS_COOP_WAIT_HOST;
 }
 
 int ShownState(int state, bool host, bool in_session) {

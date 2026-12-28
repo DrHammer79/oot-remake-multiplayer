@@ -188,9 +188,11 @@ TEST_CASE("blast: only a player whose own shield shot counts, so a replayed hit 
     f.who = 0x0007;
     f.See();
     f.round.Fired(0, f.now);        // our shield shoots
-    CHECK(f.Step(48, 0) == 0);      // the guard's hits of 0 count nothing
+    CHECK(f.Step(48, 3) == 0);      // a life-taking hit credits nobody: a replay could be one
     CHECK(f.round.Out()->done == 0);
-    CHECK(f.Step(48, 3) == 0);      // ours lands: counted, 1 of 2, held
+    f.round.Hit(1, 1u << 3, f.now);  // another kind of hit is no blast
+    CHECK(f.round.Out()->done == 0);
+    f.round.Hit(1, 1u << CoopBossBlast::kTypeBeam, f.now);  // our beam on her guard: counted, 1 of 2, held
     CHECK(f.round.Out()->done == 0x0001);
     f.round.Blast(2, f.now);        // the other game sends the replay back as its player's: they shot nothing
     CHECK(f.round.Out()->done == 0x0001);
@@ -335,4 +337,19 @@ TEST_CASE("blast: another player's count of shots, and who only has a menu up") 
     CHECK_FALSE(CoopBossShield::MenuOnly(st::in_menu | st::dead));
     CHECK_FALSE(CoopBossShield::MenuOnly(st::loading));
     CHECK_FALSE(CoopBossShield::MenuOnly(0));
+}
+
+TEST_CASE("blast: the completing blast is counted on her guard, before any fall, and she may fall") {
+    Fight f;
+    f.who = 0x0003;
+    f.self = 1;
+    f.See();
+    f.DownAndUp(14);
+    f.round.Fired(0, f.now);
+    f.round.Hit(1, 0x1000, f.now);  // the owner's, amount 0
+    CHECK(f.round.HoldFall(f.now));
+    f.round.Fired(2, f.now);
+    f.round.Hit(2, 0x1000, f.now);  // the guest's amount-0 DAMAGE
+    CHECK_FALSE(f.round.HoldFall(f.now));
+    CHECK(f.Step(14, 3) == 3);  // the stored hit that pays it
 }

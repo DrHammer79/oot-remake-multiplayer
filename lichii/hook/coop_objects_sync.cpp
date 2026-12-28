@@ -8322,8 +8322,10 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 }
                 continue;
             }
-            if (damage->player_number != self && damage->amount > 0 && o->name == "Enemy_DungeonBoss_Twinrova") {
-                CoopBossBlast::TheRound().Blast(damage->player_number, CoopEvery::NowUs() / 1000);  // twinrova-everyone
+            if (damage->player_number != self && damage->hit_record && o->name == "Enemy_DungeonBoss_Twinrova") {
+                CoopBossBlast::TheRound().Hit(damage->player_number,  // twinrova-everyone
+                                              (*damage->hit_record)[CoopHitReplay::kRecTypes],
+                                              CoopEvery::NowUs() / 1000);
             }
             if (damage->player_number != self) {  // boss-group-hits: that player has hit our boss
                 CoopBossGroup::TheCounter().Hit(o->name, damage->player_number, damage->amount > 0,

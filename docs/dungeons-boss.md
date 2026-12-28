@@ -1050,9 +1050,28 @@ main+0x2eb3c70). The copy of that player in another game wears a real shield, bu
 ("Boss shots" below), with a table of their own. The reflecting player's game sends its shield's calls and, while a beam
 is out, its target; every other game makes the calls on the shield their copy wears and gives it the target each frame.
 
-- **Hits.** Before the shown beam is shot its body goes on the game's NoHit sensor layer, and the shot waits (70 ms at
-  least) until that holds. A body not found in 500 ms: the beam is not shown. Only the reflecting player's own beam hits
-  the sister, and that hit reaches her owner once, as before (DAMAGE, row 178).
+- **Hits.** Before the shown beam is shot its body ("Bullet", name 14) goes on the game's NoHit sensor layer, and the shot
+  waits (70 ms at least) until that holds. A body not found in 500 ms: the beam is not shown. The shoot block says NoHit
+  too (below). Only the reflecting player's own beam is to hit, and that hit reaches her owner once (DAMAGE, row 178).
+- **One blast counted twice (twinrova-blast-twice).** Seen in two games, both ways: one charged blast took its damage from
+  fused Twinrova twice. Two causes.
+  1. *A guest's blast*: the shown blast hit her in her owner's game too. The layer was only put on the body, and under
+     the wrong name (0, a weapon's). A reflected beam puts its body on the layer of its shot's record again at every hit
+     (its data says `ShootUseAttackParam`; main+0x8d29c0). The record gets its layer from the shoot block: u32 +0x1920,
+     used when bit 0x04 of the byte at +0x1939 is set. The shown shot's block now says NoHit there; the reflecting
+     player's own shot is not touched. The sisters' and a Beamos' reflected beams go the same way.
+  2. *The owner's blast*: her own stored damage. A beam on her guard takes no life at once: her damage extension
+     (main+0x2f86f90) stores its amount, type and element on her blackboard (`Twinrova_GuardBreakDamage...`). While her
+     fall holds animation event 68 her post-sensor AI sets `Twinrova_IsGuardBreakDamageRequest`, and the extension
+     (main+0x2f78a60, asked at every Life step) makes a hit by nobody of what is stored. The game never empties the
+     store. Every game plays her fall, so one whose player had blasted her before made that old hit again at another
+     player's blast, and sent it to her owner beside the replayed one. That is also how a guest's blast is paid: the
+     store of the guest's own game makes the hit. Now `CoopBrainState::Table::SpendBlast` sets the stored type to 0 in
+     every game once it is spent (add-hit takes no hit of type 0), and takes back an ask with nothing stored. Log:
+     `Enemy_DungeonBoss_Twinrova: blast: stored one spent`.
+  Of all the game's damage extensions only hers makes a hit of a stored value; the Dodongos' makes one of the bomb they
+  hold, and one other handles a bomb that grows back (read, not played). Read from main and covered by unit tests; not
+  yet shown gone in a game.
 - **Late.** A player who comes while a beam is out does not see that one, and sees the next.
 - **End.** A beam that ends by itself makes no sleep call: its player's game sees the record free and lists a sleep. A
   list that is gone or starts again (the shield taken off or changed) ends the shown beam with the game's sleep.

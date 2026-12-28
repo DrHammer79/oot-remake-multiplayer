@@ -124,6 +124,11 @@ bool Round::Held(std::uint64_t now_ms) const {
     return HeldLocked(now_ms);
 }
 
+bool Round::Up() const {
+    std::lock_guard lock(mutex_);
+    return on_ && !down_ && Count(eligible_) >= 2;
+}
+
 bool Round::HoldFall(std::uint64_t now_ms) {
     std::lock_guard lock(mutex_);
     const bool held = HeldLocked(now_ms);
@@ -134,7 +139,6 @@ bool Round::HoldFall(std::uint64_t now_ms) {
 std::int32_t Round::Step(std::int32_t life, std::int32_t hurt, std::uint64_t now_ms) {
     std::lock_guard lock(mutex_);
     if (!on_ || down_ || hurt <= 0) return hurt;  // (down: the limit per down rules)
-    BlastLocked(self_, now_ms);
     if (HeldLocked(now_ms)) {
         tried_ = true;  // (a blast nobody is credited for starts the clock too)
         return 0;

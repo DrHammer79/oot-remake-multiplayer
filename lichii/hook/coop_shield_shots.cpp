@@ -389,6 +389,7 @@ std::optional<CoopPuppet::Call> Shields::NextExtra(CoopPuppet::Guest& guest, std
             last_ = Last::layer;
             c.function = main_base + addr::kSetLayer;
             c.x[0] = e.set;
+            c.x[1] = kBodyBullet;
             c.x[2] = kLayerNoHit;
             return c;
         }
@@ -426,6 +427,22 @@ std::optional<CoopPuppet::Call> Shields::NextExtra(CoopPuppet::Guest& guest, std
     return std::nullopt;
 }
 
+namespace {
+
+// The layer the shot's own hits go by. A beam puts its body on the layer of its shot's record at every hit it makes, so
+// a body put on NoHit from outside does not stay there: the record has to say it. `block` is the table's own copy.
+bool ShootNoHit(CoopPuppet::Guest& guest, std::uint64_t block) {
+    std::uint8_t set = 0;
+    if (!guest.Read(block + sa::kShootLayerSet, &set, sizeof set)) {
+        return false;
+    }
+    set |= sa::kLayerSetBit;
+    return guest.Write(block + sa::kShootLayer, &kLayerNoHit, sizeof kLayerNoHit) &&
+           guest.Write(block + sa::kShootLayerSet, &set, sizeof set);
+}
+
+}  // namespace
+
 std::optional<CoopPuppet::Call> Shields::NextShot(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                                   std::uint64_t main_base, std::uint64_t now_ms) {
     if (after_call && shooting_) {
@@ -433,7 +450,7 @@ std::optional<CoopPuppet::Call> Shields::NextShot(CoopPuppet::Guest& guest, bool
             Beam& b = beams_[*shooting_];
             b.out = true;
             if (++counts_.shown <= 8) {
-                Note("P" + std::to_string(b.number) + "'s Mirror Shield beam shown here (it hits nothing)");
+                Note("P" + std::to_string(b.number) + "'s Mirror Shield beam shown here (its shot and body on the NoHit layer)");
             }
         } else {
             beams_.erase(*shooting_);
@@ -480,18 +497,20 @@ std::optional<CoopPuppet::Call> Shields::NextShot(CoopPuppet::Guest& guest, bool
             b.number = whose != shields_.end() ? whose->second : std::uint8_t{0};
         }
         b.asked_ms = now_ms;
-        if (b.layered_ms != 0 && now_ms - b.layered_ms >= kLayerLandMs) {
+        const bool landed = b.layered_ms != 0 && now_ms - b.layered_ms >= kLayerLandMs;
+        if (landed && ShootNoHit(guest, c->x[1])) {
             shooting_ = at;
             return c;
         }
-        if (b.layered_ms != 0 || now_ms - b.since_ms < kLayerWaitMs) {
+        if (!landed && (b.layered_ms != 0 || now_ms - b.since_ms < kLayerWaitMs)) {
             last_ = Last::none;
             return std::nullopt;  // not made: the table keeps it and gives it again next frame
         }
         // A beam that could hit is not shown: the table hears it was refused and goes on.
         if (++counts_.hidden <= 8) {
             const auto state = CoopShotReflect::RecordState(guest, c->x[0], key, index);
-            Note("P" + std::to_string(b.number) + "'s Mirror Shield beam not shown: its body was not found (record " +
+            Note("P" + std::to_string(b.number) + "'s Mirror Shield beam not shown: " +
+                 (landed ? "its shot could not be put on NoHit" : "its body was not found") + " (record " +
                  std::to_string(index) + ", state " + (state ? std::to_string(*state) : std::string("not read")) + ")");
         }
         beams_.erase(at);

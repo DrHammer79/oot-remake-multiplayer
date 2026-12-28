@@ -29,6 +29,8 @@ inline constexpr std::int32_t kLastLife = 14;  // one down takes up to 14 of her
 inline constexpr std::uint64_t kFallGraceMs = 2'000;
 inline constexpr std::uint64_t kFiredMs = 4'000;  // a shot lands within this of its shield's shoot
 
+inline constexpr unsigned kTypeBeam = 12;  // the game's DamageType
+
 class Round {
 public:
     struct Look {
@@ -50,6 +52,13 @@ public:
     // A hit that took life came as `player`'s (the owner's game). It counts when their shield just shot. One count per
     // player and round; none while she is down.
     void Blast(std::uint8_t player, std::uint64_t now_ms);
+    // A hit of `player` on her, by its record's damage type mask: a beam is their blast, also when it takes no life
+    // (the hit on her guard; the life comes later, from a hit by nobody that only her fall makes).
+    void Hit(std::uint8_t player, std::uint32_t types, std::uint64_t now_ms) {
+        if ((types >> kTypeBeam & 1u) != 0) Blast(player, now_ms);
+    }
+    // In a counted fight and not down: a stored blast that is not paid now was held.
+    bool Up() const;
     // The fall (verb 139) is held back: too few have landed a blast, and no shot in the air completes the count.
     bool Held(std::uint64_t now_ms) const;
     // The game asked for her fall (the owner's game): Held, and then the 90 s clock starts.

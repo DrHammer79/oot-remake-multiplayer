@@ -22,6 +22,7 @@
 
 #include "hos_coop_host.h"
 #include "nat_codes.hpp"
+#include "session.hpp"
 #include "coop/protocol/difficulty.hpp"
 
 namespace coop::protocol {
@@ -175,6 +176,8 @@ private:
         std::string bans_file;      // (HosCoopHostOptions::bans_file)
         bool ask_new_players = true;   // (HosCoopHostOptions::new_players_open: 0, every older caller: on)
         bool loopback = false;      // (LoopbackNextHost: listen on 127.0.0.1 only)
+        std::vector<coop::server::AddressRange> allowed;  // (server_allow, parsed; empty: anyone)
+        std::optional<std::uint32_t> bind;                // (server_bind, parsed)
         // (HosCoopHostOptions::difficulty and its custom values, as given: the server's start choice, RunHost)
         std::uint8_t difficulty = 0;
         std::uint16_t difficulty_life = 100, difficulty_damage = 100, difficulty_enemies = 100;

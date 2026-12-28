@@ -37,7 +37,7 @@ namespace CoopShieldShots {
 
 namespace addr {
 inline constexpr std::uint64_t kSetTarget = 0x2eb3c70;   // main+: (shooter, u32* key, s32 index, vec3*); a bad index faults
-inline constexpr std::uint64_t kSetLayer = 0x8d52f0;     // main+: (controller set, 0, layer), as CoopPvpNative::kSetLayer
+inline constexpr std::uint64_t kSetLayer = 0x8d52f0;     // main+: (controller set, body name, layer), as CoopPvpNative::kSetLayer
 inline constexpr std::uint64_t kPartsControllerSet = 0x3b8;  // [[shot + 0x270] + 0x3b8]
 inline constexpr std::uint64_t kRecordAim = 0xac;        // a shooter record's target, vec3
 inline constexpr std::uint64_t kRecordAimed = 0xd9;      // u8, bit 0x20: it has one
@@ -45,6 +45,7 @@ inline constexpr std::uint8_t kAimedBit = 0x20;
 }  // namespace addr
 
 inline constexpr std::uint32_t kLayerNoHit = 18;         // PhiveConfig LayerSensorCollection[18]
+inline constexpr std::uint32_t kBodyBullet = 14;         // the body name of a beam ("Bullet"; 0 is a weapon's)
 inline constexpr std::uint64_t kLayerLandMs = 70;        // an asked layer holds from the next physics step
 inline constexpr std::uint64_t kLayerWaitMs = 500;       // no layer by then: the beam is not shown at all
 inline constexpr std::uint64_t kBodyGapMs = 1000;        // a copy hidden or swapped, or our Link not known, this long: the list stays

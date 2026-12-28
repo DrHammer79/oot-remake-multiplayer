@@ -3,6 +3,7 @@
 // A boss's move state goes with the boss (row 149): coop_brain_state.h.
 #include "coop_brain_state.h"
 
+#include "coop_boss_blast.h"
 #include "coop_cct_gate.h"
 #include "coop_enemy_base.h"
 #include "coop_move_probe.h"
@@ -148,6 +149,16 @@ std::vector<Key> LockKeysOf(std::string_view boss) {
 std::vector<Key> SisterStateKeysOf(std::string_view boss) {
     std::vector<Key> out;
     for (const Key& k : kSisterStateKeys) {
+        if (k.boss == boss) {
+            out.push_back(k);
+        }
+    }
+    return out;
+}
+
+std::vector<Key> BlastKeysOf(std::string_view boss) {
+    std::vector<Key> out;
+    for (const Key& k : kBlastKeys) {
         if (k.boss == boss) {
             out.push_back(k);
         }
@@ -403,6 +414,9 @@ void Table::Publish(std::span<const Member> members) {
             }
             for (const Key& k : SisterStateKeysOf(m.name)) {
                 e.states.push_back(Slot{k, 0, 0});  // build-twinrova-idle-2-0144 B2
+            }
+            for (const Key& k : BlastKeysOf(m.name)) {
+                e.blast.push_back(Slot{k, 0, 0});  // twinrova-blast-twice
             }
         } else if (e.member.role != m.role) {
             if (e.var) {
@@ -867,6 +881,11 @@ bool Table::FindBoard(CoopPuppet::Guest& guest, Entry& e) {
     for (Slot& s : e.states) {
         s.name_at = 0;
     }
+    for (Slot& s : e.blast) {
+        s.name_at = 0;
+    }
+    e.blast_asked = false;  // (another body's store)
+    e.blast_read = false;
     for (const Kind kind : {Kind::s32, Kind::boolean}) {
         const bool is_s32 = kind == Kind::s32;
         std::int32_t names = 0;
@@ -884,7 +903,7 @@ bool Table::FindBoard(CoopPuppet::Guest& guest, Entry& e) {
             continue;
         }
         for (std::vector<Slot>* list : {&e.slots, &e.watch, &e.reads, &e.asks, &e.merges, &e.locks,
-                                        &e.states}) {  // (adult2 P0: watched; 6a: read; asks; merge; lock; B2 state)
+                                        &e.states, &e.blast}) {  // (adult2 P0: watched; 6a: read; asks; merge; lock; ...)
             for (Slot& s : *list) {
                 if (s.key.kind != kind) {
                     continue;
@@ -974,6 +993,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                                                                  listed.second.after.empty() && !listed.second.alone; });
         GateCopies();  // design-boss-rally-0151 P-B: the copies whose own CCT asks are refused this frame
         for (auto& [actor, e] : entries_) {
+            SpendBlast(guest, e);  // twinrova-blast-twice: after the Life step that made the hit, before the next one
             FollowGuards(guest, e);  // fix-boss-guards-follow-owner-0152: before the AI's own tick reads them
             AskOf(guest, e);  // design-boss-event-flag-0142 P0: one bool per boss with an ask key
             LockOf(guest, e);  // build-twinrova-sisters-idle-0144: one bool per sister
@@ -1906,6 +1926,74 @@ bool Table::PutAfter(std::uint64_t actor, bool close, bool corner) {
         }
     }
     return !e.after.empty();
+}
+
+void Table::SpendBlast(CoopPuppet::Guest& guest, Entry& e) {
+    if (e.lock_only || e.blast.size() != kBlastKeys.size()) {
+        return;  // (not fused Twinrova)
+    }
+    (void)FindBoard(guest, e);
+    const Slot& ask = e.blast[0];
+    const Slot& type = e.blast[1];
+    std::uint64_t bools = 0;
+    std::uint64_t s32s = 0;
+    std::uint8_t asked = 0;
+    std::int32_t stored = 0;
+    if (e.blackboard == 0 || ask.name_at == 0 || type.name_at == 0 ||
+        !guest.Read(e.blackboard + addr::kBoolValues, &bools, sizeof bools) || bools == 0 ||
+        !guest.Read(e.blackboard + addr::kS32Values, &s32s, sizeof s32s) || s32s == 0 ||
+        !guest.Read(bools + ask.index, &asked, sizeof asked) ||
+        !guest.Read(s32s + type.index * sizeof stored, &stored, sizeof stored)) {
+        return;
+    }
+    const bool was = std::exchange(e.blast_asked, asked != 0);
+    const bool first = !std::exchange(e.blast_read, true);
+    // As the game's setter: the change is counted.
+    const auto count = [&](std::uint64_t counters_at, std::uint64_t changes_at, std::uint32_t index) {
+        std::int32_t counters = 0;
+        std::uint64_t changes = 0;
+        std::uint8_t n = 0;
+        if (guest.Read(e.blackboard + counters_at, &counters, sizeof counters) &&
+            static_cast<std::int64_t>(index) < counters &&
+            guest.Read(e.blackboard + changes_at, &changes, sizeof changes) && changes != 0 &&
+            guest.Read(changes + index, &n, sizeof n)) {
+            ++n;
+            (void)guest.Write(changes + index, &n, sizeof n);
+        }
+    };
+    if (asked != 0 && stored == 0) {
+        // Another player's blast: nothing is stored here, its damage comes from that player's game. Left on, the ask
+        // would make a hit of this player's next blast at every step from the moment it lands on her guard.
+        const std::uint8_t off = 0;
+        if (guest.Write(bools + ask.index, &off, sizeof off)) {
+            e.blast_asked = false;
+            count(addr::kBoolChangeCount, addr::kBoolChanges, ask.index);
+            Note(e.member.name + ": blast: another player's brought her down, none stored here: her own ask for its "
+                                 "damage taken back");
+        }
+        return;
+    }
+    // twinrova-everyone: a blast that was held (no fall) stays stored and another's fall would pay it late: dropped.
+    e.blast_unpaid.limit_ms = kHeldDropMs;
+    if (e.blast_unpaid.Tick(clock_() / 1000, asked == 0 && stored != 0 && CoopBossBlast::TheRound().Up(), false)) {
+        const std::int32_t none = 0;
+        if (guest.Write(s32s + type.index * sizeof none, &none, sizeof none)) {
+            count(addr::kS32ChangeCount, addr::kS32Changes, type.index);
+            e.blast_unpaid.Restart();
+            Note(e.member.name + ": blast: a held one dropped (she did not fall)");
+        }
+        return;
+    }
+    if ((was || first) && asked == 0 && stored != 0) {
+        // Her AI takes the ask back once the hit was made: that blast is paid. One found at the first read is from
+        // before the session (a player who joins in the middle of the fight): paid long ago.
+        const std::int32_t none = 0;
+        if (guest.Write(s32s + type.index * sizeof none, &none, sizeof none)) {
+            count(addr::kS32ChangeCount, addr::kS32Changes, type.index);
+            Note(e.member.name + ": blast: stored one spent (type " + std::to_string(stored) +
+                 " -> 0): the next blast of another player makes no hit of it here");
+        }
+    }
 }
 
 void Table::FollowGuards(CoopPuppet::Guest& guest, Entry& e) {

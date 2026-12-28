@@ -9689,6 +9689,14 @@ private:
                                                                own_hit_took_life, CoopEvery::NowUs() / 1000);
                         }
                     }
+                    // twinrova-everyone: a blast of this game (our Link's or a split-screen seat's; a shown shot hits
+                    // nothing and a replayed hit is none of ours), by its own hit: on her guard it takes no life.
+                    if (own_hit_life && s.name == "Enemy_DungeonBoss_Twinrova" && s.hit_record &&
+                        sync_.Ours(a) == true) {
+                        CoopBossBlast::TheRound().Hit(CoopBossAim::TheBoard().Self(),
+                                                      (*s.hit_record)[CoopHitReplay::kRecTypes],
+                                                      CoopEvery::NowUs() / 1000);
+                    }
                     if (own_hit_life) {
                         s.hit_at = NewOwnHitAt(r, a, *own_hit_life, s.position, own_hit_took_life);
                         NoteWeakBoneHit(r, a, *own_hit_life, s);  // log line only
