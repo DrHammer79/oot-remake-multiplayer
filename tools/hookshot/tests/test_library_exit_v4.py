@@ -36,15 +36,21 @@ typedef unsigned UINT;
 static void (*library_ends)(void);
 static const char *mode;
 static void say(const char *s) { if (write(1, s, strlen(s)) < 0) _exit(98); }
-static void Sleep(unsigned ms) { usleep(ms * 1000); }
+static void Sleep(unsigned ms) { usleep(ms * 1000 / (ms > 1000 ? 20 : 1)); }   /* (the 20 s limit: 1 s here) */
 static void hos_log(const char *f, ...) { (void)f; }
 static void *other(void *p) { library_ends(); return p; }
+void hos_close_turn(void);
+__attribute__((noreturn)) static void ExitProcess(UINT code);
+static void hos_close_finish(void);
+static void *window(void *p) { hos_close_finish(); ExitProcess(0); return p; }
 static void hos_close_finish(void) {
+    hos_close_turn();
     say("close\n");
     if (!strcmp(mode, "again")) library_ends();
-    if (!strcmp(mode, "thread")) {
+    if (!strcmp(mode, "stuck")) for (;;) pause();
+    if (!strcmp(mode, "thread") || !strcmp(mode, "window")) {
         pthread_t t;
-        if (pthread_create(&t, NULL, other, NULL)) _exit(97);
+        if (pthread_create(&t, NULL, strcmp(mode, "window") ? other : window, NULL)) _exit(97);
         Sleep(200);
         say("close done\n");
     }
@@ -66,6 +72,7 @@ int main(int argc, char **argv) {
             _exit(WIFEXITED(status) ? WEXITSTATUS(status) : 94);
         }
     }
+    if (!strcmp(mode, "thread")) window(NULL);   /* (the window's close first, a library's exit() during it) */
     library_ends();
 }
 '''
@@ -88,10 +95,12 @@ class LibraryExit(unittest.TestCase):
         cc = next((c for c in ("cc", "gcc", "clang") if shutil.which(c)), None)
         if not sys.platform.startswith("linux") or not cc:
             self.skipTest("Linux with a C compiler only")
-        added = [line[1:] for line in self.files["host/hos_close.c"].split("\n")
-                 if line.startswith("+") and not line.startswith("+++")]
+        added = "\n".join(line[1:] for line in self.files["host/hos_close.c"].split("\n")
+                          if line.startswith("+") and not line.startswith("+++"))
+        turn = added.index("    hos_close_turn();\n#endif\n")   # (hos_close_finish's own first lines, then the functions)
+        added = added[added.index("#ifdef __linux__\n#include <dlfcn.h>", turn):]
         with tempfile.TemporaryDirectory() as d:
-            for name, text in (("library_exit.inc", "\n".join(added) + "\n"), ("lib.c", LIBRARY), ("t.c", HARNESS)):
+            for name, text in (("library_exit.inc", added + "\n"), ("lib.c", LIBRARY), ("t.c", HARNESS)):
                 with open(os.path.join(d, name), "w", encoding="utf-8", newline="\n") as f:
                     f.write(text)
             lib, exe = os.path.join(d, "lib.so"), os.path.join(d, "t")
@@ -100,14 +109,17 @@ class LibraryExit(unittest.TestCase):
                         [cc, *flags, "-pthread", "-Wl,--export-dynamic-symbol=exit", "-o", exe, os.path.join(d, "t.c"), "-ldl"]):
                 built = subprocess.run(cmd, capture_output=True, text=True)
                 self.assertEqual(built.returncode, 0, built.stderr)
-            for mode, said in (("plain", "close\n"),
-                               ("again", "close\n"),                  # (the close work itself reaches exit(): ended at once)
-                               ("thread", "close\nclose done\n"),    # (a second thread's exit() waits for the first)
-                               ("unarmed", "destroyed\n"),           # (before the game is up: the C library's)
-                               ("child", "destroyed\n")):            # (a forked child: the C library's)
+            for mode, code, said in (
+                    ("plain", 7, "close\n"),
+                    ("again", 7, "close\n"),                  # (the close work itself reaches exit(): ended at once)
+                    ("stuck", 7, "close\n"),                  # (a close work that hangs: ended at the limit)
+                    ("thread", 0, "close\nclose done\n"),    # (a library's exit() during the window's close waits for it)
+                    ("window", 7, "close\nclose done\n"),    # (the window closed during a library's exit() waits for it)
+                    ("unarmed", 7, "destroyed\n"),           # (before the game is up: the C library's)
+                    ("child", 7, "destroyed\n")):            # (a forked child: the C library's)
                 with self.subTest(mode=mode):
                     ran = subprocess.run([exe, lib, mode], capture_output=True, text=True, timeout=60)
-                    self.assertEqual((ran.returncode, ran.stdout), (7, said), ran.stderr)
+                    self.assertEqual((ran.returncode, ran.stdout), (code, said), ran.stderr)
 
 
 if __name__ == "__main__":
