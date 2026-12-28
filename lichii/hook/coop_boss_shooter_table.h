@@ -92,6 +92,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -119,6 +120,22 @@ inline constexpr std::size_t kBlockSize = kNamesAt + kMaxNames * kNameRoom;
 // Guest memory on the wrap's thread; false: not read / not written.
 using Reader = std::function<bool(std::uint64_t address, void* out, std::size_t size)>;
 using Writer = std::function<bool(std::uint64_t address, const void* in, std::size_t size)>;
+
+// feat/twinrova-phase2-shots: the fused Twinrova's bullets fly along this value of the shoot params' overwrite list (the
+// shoot's own vector is 0 0 0 for them), so the game's own shoot takes a way turned there.
+inline constexpr std::string_view kTwinrovaWay = "Twinrova_FireBullet_InitDir";
+enum class Aim : std::uint8_t { turned, kept, too_wide, no_shot, no_way, no_link };
+// The shoot params at `params` (the game's node's, or our block), for record `asked` of `key` (< 0: the first prepared
+// one): kTwinrovaWay turned to go from where that shot is to `link`'s body, its length kept. Not `turned`: nothing is
+// written. `turn` false: nothing is written either, only looked at. `max_degrees`: a shot that would turn farther keeps
+// its way (`too_wide`). `seen`: what was found, for the log.
+struct AimSeen {
+    std::array<float, 3> from{}, to{}, before{}, after{};  // the shot, our Link's body, the way before and after
+    float degrees = 0.0f;                                   // between the way before and our Link
+    std::int32_t record = -1;                               // whose bullet was read (ShotRecord)
+};
+Aim AimShot(const Reader& read, const Writer& write, std::uint64_t shooter, std::uint64_t params, std::uint32_t key,
+            std::int32_t asked, std::uint64_t link, bool turn, float max_degrees, AimSeen* seen);
 
 // A boss part the walk saw this round (coop_objects.cpp, with the native boss list). role: owner or copy.
 struct Member {
@@ -159,6 +176,9 @@ struct Counts {
     std::uint64_t orphan_taken = 0;   // boss-3p G3: an owner's prepare that took such a record (no call made)
     std::uint64_t orphan_put_back = 0;  // boss-3p G3: such a record put back (our AI asked again, or unclaimed)
     std::uint64_t before_list_kept = 0;  // a copy's own record from before the owner's list, kept awake as an orphan
+    std::uint64_t aimed = 0;          // shots turned to our own Link (SetAim)
+    std::uint64_t not_aimed = 0;      // to be turned, and the shot kept its way (the note said why)
+    std::uint64_t aim_seen = 0;       // both, and those not to be turned
     std::uint64_t body_made = 0;      // of `made`: built from the owner's body (component 39)
     std::uint64_t body_carried = 0;   // of `own_carried`: with the owner's plain words (its way)
     // design-boss-rally-0151 P-A (rally balls: one ball, the owner's).
@@ -221,6 +241,25 @@ public:
 
     void SetOn(bool on);
     bool On() const;
+    static constexpr float kAimUpM = 1.0f;    // over a Link's feet: the body
+    static constexpr float kAimFarM = 60.0f;  // a Link farther from the shot than this is not in her room (or not read)
+    // A copy's shot to be turned whose bullet is this near her actor's place has not moved to her hand yet: aimed from
+    // there it flies 7 m low and flat. The shoot waits, in game frames (a held or hitching game passes wall time in one
+    // frame, the bullet having had one), until kHandFrames are over since our prepare and the bullet is that far from
+    // her; after kHandMaxFrames of waiting it flies the owner's way.
+    static constexpr float kHandM = 1.0f;
+    static constexpr std::uint32_t kHandFrames = 4;  // the bullet was at its place by then in the runs
+    static constexpr std::uint32_t kHandMaxFrames = 30;
+    // feat/twinrova-phase2-shots: every shot of `actor` made in this game, by its own AI or for its owner, flies at `link`
+    // (our own Link's actor), so each player has one to catch. `turn` false: as the owner shot it, and the log says how
+    // far it goes past our Link. Kept until said again, or until the part is gone. What the copies are told stays the
+    // owner's own way.
+    void SetAim(std::uint64_t actor, std::uint64_t link, bool turn);
+    // LICHII_COOP_TWINROVA_EACH_SHOT=0: no shot is turned. `max_degrees` (LICHII_COOP_TWINROVA_MAX_TURN): a shot that
+    // would turn farther than this from the owner's way (a Link behind her) keeps it; 180: every shot is turned.
+    void SetAims(bool on, float max_degrees = 180.0f);
+    // The shots of parts SetAim was asked for, so far (turned or not): for what became of them (our shield).
+    std::uint64_t ShotsSeen() const;
     // LICHII_COOP_BOSS_SHOT_BODY=0: no body is read, sent or used (the template path only).
     void SetBodies(bool on);
 
@@ -354,6 +393,8 @@ private:
         bool asked_now = false;        // refused this frame: asked again in the next
         bool remade = false;           // a prepare made again because our game put the record back (Follow)
         std::uint8_t from = 0;         // a held return: whose (0: our own Link's)
+        bool hand_waiting = false;                   // a shoot to be turned: waits for her hand
+        std::uint32_t hand_frames = 0;               // the frames it has waited
     };
     struct Reflected {
         std::int32_t local = -1;     // our record
@@ -416,6 +457,9 @@ private:
         std::map<RecordKey, std::array<float, 3>> last_place;
         std::map<RecordKey, Returned> returned;        // the owner: returns made; a copy: returns said
         std::map<RecordKey, std::uint32_t> over_said;  // a copy: the shoot whose end here was looked at (SayOver)
+        std::map<std::uint32_t, std::uint64_t> prepared_at;  // by key: the frame our last prepare of it was made
+        std::uint64_t aim_link = 0;  // SetAim (0: never asked)
+        bool aim_turn = false;
         bool leftover = false;  // boss-3p G2: the session ended: only its put-backs are left to make (EndSession)
     };
     // fix-phantom-only-flies-r4-0152: the record's state when no ball of it flies (asleep 0 or prepared 1, read from
@@ -427,6 +471,10 @@ private:
     static std::optional<std::uint8_t> NotFlying(CoopPuppet::Guest& guest, std::uint64_t shooter, std::uint32_t key,
                                                  std::int32_t index);
     void Note(std::string text);   // (mutex_ held)
+    // (mutex_ held) A shoot about to be made with the params at `params`: AimShot when SetAim was asked. `waited`:
+    // frames it waited for her hand. `at_body`: it is still at her body after that wait, so it is not turned.
+    void AimAtOurs(const Entry& e, const Reader& read, const Writer& write, std::uint64_t shooter, std::uint64_t params,
+                   std::uint32_t key, std::int32_t asked, std::uint32_t waited = 0, bool at_body = false);
     // `next`: the part's role from now on (a gap in the owner's list: still a copy). Made ours: the kept records'
     // prepares, for our first list (Publish adds them after the list is emptied).
     std::vector<Shot> Restart(Entry& e, Role next);  // (mutex_ held)
@@ -469,6 +517,13 @@ private:
 
     mutable std::mutex mutex_;
     bool on_ = false;
+    // (mutex_ held) A copy's shoot to be turned is not to be made yet (kHandM). `at_body`: the bullet is still there.
+    // A bullet that cannot be read is not waited for: AimShot says so.
+    bool AwaitsHand(const Entry& e, CoopPuppet::Guest& guest, std::uint64_t actor, std::uint64_t shooter,
+                    std::uint32_t key, std::int32_t asked, bool* at_body) const;
+    std::uint64_t frames_ = 0;  // Step's frames
+    bool aims_on_ = true;    // SetAims
+    float aim_max_ = 180.0f;
     bool bodies_on_ = true;
     std::vector<std::string> names_;                        // in the name area, in order
     bool names_full_ = false;                               // said once
