@@ -4976,7 +4976,10 @@ public:
             auto ends = CoopWeakPoint::TheShotEnds().Take();
             sync_.SetShotEnds(judge ? std::move(ends) : std::vector<CoopWeakPoint::ShotEnd>{});
         }
-        sync_.SetHolder(HolderOf(r, seen));
+        // Who holds our Link: the Like Like it rides, else a grabber of coop_friend_frees.h.
+        ridden_ = HolderOf(r, seen);
+        holder_now_ = ridden_ != 0 ? ridden_ : CoopFriendFrees::TheRescue().Holding();
+        sync_.SetHolder(holder_now_);
         sync_.Tick(*scene, self, server_now_us, seen, send, writes);
         BossBones(seen, server_now_us, send);
         if (const auto standing = sync_.TakeOursStanding(); release_ && !standing.empty()) {
@@ -5254,6 +5257,7 @@ public:
                         b.throne_partner_found = throne->found;
                         b.throne_partner_life = throne->life;
                     }
+                    b.holding = s.address == holder_now_;  // never re-chosen as stuck while it holds our Link
                     list.push_back(std::move(b));
                 }
             }
@@ -11014,7 +11018,8 @@ private:
                                P::kHoldFrames, P::kHoldRange, SteadyNowMs(), read, write) != 0) {
                 LOG_INFO(Core, "coop: like like: a friend is near: holds its catch up to {} s ({})",
                          static_cast<int>(P::kHoldFrames / 60.0f), like_hold_.Wrote());
-            } else if (like_hold_.Missed(s.address, SteadyNowMs())) {
+            } else if (s.address == ridden_ && like_hold_.Missed(s.address, SteadyNowMs())) {
+                // (only the one that has caught somebody here: another's value is not there before its first catch)
                 LOG_WARNING(Core, "coop: like like: a friend is near, but its hold time is not found: as in the game");
             }
             if (!like_hold_.Odd().empty()) {
@@ -11426,8 +11431,8 @@ private:
         CoopWolfosPack::ThePack().Walk(false, {}, std::nullopt, SteadyNowMs());
     }
     u64 wolfos_fight_ = 0;  // the pack's fight as CoopEnhance knows it
-    // A friend's hit frees our Link (coop_friend_frees.h): the ReDeads, Gibdos and Dead Hand's hands near him, and
-    // whether he stands frozen. The option is asked for once a second player is near.
+    // A friend's hit frees our Link (coop_friend_frees.h): the Like Likes, ReDeads, Gibdos and Dead Hand's hands near
+    // him, and whether he stands frozen. The option is asked for once a second player is near; a Like Like needs none.
     void FriendFrees(Reader& r, u64 server_now_us, const std::vector<Seen>& seen) {
         namespace F = CoopFriendFrees;
         namespace ba = CoopBossNative::addr;
@@ -11446,20 +11451,22 @@ private:
             if (!id) {
                 continue;
             }
-            if (first == 0) {
+            const bool like = s.name == CoopBossPieces::kLikeLike;
+            if (first == 0 && !like) {
                 first = id->value ^ (u64{id->maker} << 56);
             }
             holders.push_back({s.address, s.bsa_component, {s.position[0], s.position[1], s.position[2]}, s.life->life,
                                F::Screams(s.name), s.animation && s.animation->name.starts_with("Shout"),
                                sync_.OwnerOf(s.address) == sync_.Self(),
-                               r.Get<s32>(ba::ActionVerbAt(s.bsa_component, 0)).value_or(0)});
+                               r.Get<s32>(ba::ActionVerbAt(s.bsa_component, 0)).value_or(0), like,
+                               like && s.address == ridden_});
         }
         if (holders.empty()) {
             ForgetFrees();
             return;
         }
         const std::size_t near = sync_.PlayersNear(*player_, server_now_us);
-        if (frees_fight_ == 0 && near >= 2) {
+        if (frees_fight_ == 0 && first != 0 && near >= 2) {
             frees_fight_ = first;
         }
         const bool on = frees_fight_ != 0 && near >= 2 &&
@@ -11471,6 +11478,19 @@ private:
         if (did.freed_by != 0) {
             LOG_INFO(Core, "coop: rescue: a friend hit {:#x} '{}': our Link is free, no new hold for {} ms", did.freed_by,
                      NameOf(did.freed_by), F::kMercyMs);
+        }
+        if (did.ended != 0) {
+            LOG_INFO(Core, "coop: rescue: the catch ended: '{}' {:#x} holds our Link no more after P{}'s hit",
+                     NameOf(did.ended), did.ended, did.by);
+        }
+        if (did.kept != 0) {
+            LOG_WARNING(Core, "coop: rescue: '{}' {:#x} still holds our Link {} ms after P{}'s hit", NameOf(did.kept),
+                        did.kept, F::kMercyMs, did.by);
+        }
+        if (did.let_go != 0) {
+            const bool asked = CoopBossNative::TheTable().LetGo(did.let_go);
+            LOG_INFO(Core, "coop: rescue: P{}'s hit on '{}' {:#x} that holds our Link: {}", did.by, NameOf(did.let_go),
+                     did.let_go, asked ? "its AI chooses again" : "its AI could not be asked (not run here)");
         }
         if (did.wake) {
             CoopPvpStunGame::Wake();
@@ -11485,6 +11505,8 @@ private:
         CoopFriendFrees::TheRescue().Reset();
     }
     u64 frees_fight_ = 0;  // as CoopEnhance knows it
+    u64 ridden_ = 0;      // the Like Like our Link rides (HolderOf)
+    u64 holder_now_ = 0;  // who holds our Link (also SetHolder)
 
     // Difficulty (coop_difficulty.h Horde): more night Stalchild beside the
     // rolls this game keeps and shares, the more players stand near each.
@@ -12866,12 +12888,14 @@ private:
         }
         // A friend's hit on the one that holds our Link (coop_friend_frees.h) frees him, also where the game lets it take
         // no hit while it holds him.
-        if (w.hurt > 0 && !w.direct && w.hitter != 0 && CoopFriendFrees::TheRescue().Grabs(w.address)) {
-            if (guard.read && guard.TakesNoHit()) {
+        // A hit of 0 damage (a stun to us) counts too.
+        if ((w.hurt > 0 || w.stun) && !w.direct && w.hitter != 0 &&
+            CoopFriendFrees::TheRescue().Grabs(w.address)) {
+            if (w.hurt > 0 && guard.read && guard.TakesNoHit()) {
                 ask.out_of_reach = false;
                 through_guard = true;
             }
-            CoopFriendFrees::TheRescue().Hit(w.address, SteadyNowMs());
+            CoopFriendFrees::TheRescue().Hit(w.address, w.hitter, SteadyNowMs());
         }
         std::optional<u64> life;
 #ifdef COOP_HOOKSHOT
