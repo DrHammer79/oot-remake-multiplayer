@@ -13,7 +13,6 @@
 #include "coop_boss_group.h"  // boss-group-hits: TheBombs
 #include "coop_every.h"
 #include "coop_frame_clock.h"  // row 392: the time the copies' places are for
-#include "coop_navi_state.h"  // issue 85: FindIndex, an arrow's own type
 #include "coop_npc_anim.h"  // issue 85: kSlotPlayFrame
 #include "coop_pose.h"  // anim-sync-all P1: DrivesCopyActor
 #include "coop_link_sound.h"  // row 343: NoteOurCastField
@@ -4629,46 +4628,30 @@ private:
     }
 
     // The shared made actors on the list. False when the list changed under us.
-    // Issue 85: a NormalArrow's own type, where the game's effects read it: its ELink user's value of the property
-    // ShootableArrow_ArrowType. The place of that name is looked up once per effect object. nullopt: not readable.
+    // Issue 85, #565: a NormalArrow's own type, the actor's parameter (CoopProjectiles::ReadArrowType). Read each
+    // walk. nullopt: not readable.
     std::optional<std::uint8_t> ArrowType(Core::Memory::Memory& memory, u64 actor) {
-        namespace na = CoopNaviState::addr;
-        const auto holder = Get<u64>(memory, actor + na::kActorXLinkRef);
-        const auto xlink = holder && *holder != 0 ? Get<u64>(memory, *holder + na::kXLinkObject) : std::nullopt;
-        const auto user = xlink && *xlink != 0 ? Get<u64>(memory, *xlink + na::kELinkUser) : std::nullopt;
-        const auto values = user && *user != 0 ? Get<u64>(memory, *user + na::kUserValues) : std::nullopt;
-        if (!values || *values == 0) {
-            return std::nullopt;
-        }
-        auto index = arrow_type_index_.find(*xlink);
-        if (index == arrow_type_index_.end()) {
-            const auto found = CoopNaviState::FindIndex(
-                [&memory](u64 at, void* out, std::size_t n) {
-                    if (at < 0x1000 || !memory.IsValidVirtualAddressRange(at, n)) {
-                        return false;
-                    }
-                    memory.ReadBlockUnsafe(at, out, n);
-                    return true;
-                },
-                *xlink, "ShootableArrow_ArrowType");
-            if (!found) {
-                if (!arrow_type_missing_said_) {
-                    arrow_type_missing_said_ = true;
-                    LOG_INFO(Core, "coop: shots: our arrow {:#x} has no ShootableArrow_ArrowType: sent without its type",
-                             actor);
+        const auto type = CoopProjectiles::ReadArrowType(
+            [&memory](u64 at, void* out, std::size_t n) {
+                if (at < 0x1000 || !memory.IsValidVirtualAddressRange(at, n)) {
+                    return false;
                 }
-                return std::nullopt;
+                memory.ReadBlockUnsafe(at, out, n);
+                return true;
+            },
+            actor);
+        if (!type) {
+            if (!arrow_type_missing_said_) {
+                arrow_type_missing_said_ = true;
+                LOG_INFO(Core, "coop: shots: our arrow {:#x} has no readable ShootableArrow_ArrowType parameter: sent without its type",
+                         actor);
             }
-            if (arrow_type_index_.size() >= 64) {
-                arrow_type_index_.clear();
-            }
-            index = arrow_type_index_.emplace(*xlink, *found).first;
+        } else if (!arrow_type_said_) {
+            arrow_type_said_ = true;
+            LOG_INFO(Core, "coop: shots: arrow types are read from the arrow's own parameter (not its effect user's value): first {}",
+                     static_cast<int>(*type));
         }
-        const auto value = Get<s32>(memory, *values + 4 * static_cast<u64>(index->second));
-        if (!value || *value < 0 || *value > 0xff) {
-            return std::nullopt;
-        }
-        return static_cast<std::uint8_t>(*value);
+        return type;
     }
 
     bool Walk(Core::Memory::Memory& memory, std::vector<Seen>& out, std::vector<Seen>& fields) {
@@ -4787,8 +4770,8 @@ private:
     Kernel::KProcess* process_ = nullptr;
     u64 main_ = 0;
     std::unordered_map<u64, std::string> names_;
-    std::unordered_map<u64, std::int32_t> arrow_type_index_;  // ArrowType: by effect object
     bool arrow_type_missing_said_ = false;
+    bool arrow_type_said_ = false;
 };
 
 Glue& TheGlue() {
