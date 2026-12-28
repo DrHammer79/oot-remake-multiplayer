@@ -12,6 +12,7 @@
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
 #include "coop_boss.h"
+#include "coop_boss_fields.h"
 #include "coop_boss_one_at_a_time.h"
 #include "coop_boss_rings.h"
 #include "coop_dbno_game.h"
@@ -197,6 +198,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<Vec3>& p
         // (a combo's opening is his Wait, as its holds are: not told apart, so a touch in all of it is free)
         if (late || event_running || CoopBossOneAtATime::combo_up) in.judged.mood = Mood::unknown;
         if (in.on && (in.judged.fire.ours || in.judged.ice.ours)) {
+            in.fields = CoopBossFields::TheTable().Places();
             session->with_client([&](coop::net::Client& client) { self = client.player_number(); });
             if (in.may_be_hurt) in.targets.push_back({self, *position});
             session->with_presence([&](coop::presence::Presence& p) {
@@ -236,6 +238,14 @@ void Frame(const std::optional<std::string>& scene, const std::optional<Vec3>& p
         LOG_INFO(Core, "coop: {} ring: our Link loses {} quarter hearts", kind == Kind::ice ? "ice" : "fire",
                  out.hurt_quarters);
         Hurt(out.hurt_quarters, *in.ours, middle);
+    }
+    if (out.field_wait) {
+        LOG_INFO(Core, "coop: ring waits: the sisters' ice or fire is where it would go ({} on the floor)",
+                 in.fields.size());
+    }
+    if (out.waited_us) {
+        LOG_INFO(Core, "coop: ring starts after waiting {:.1f} s for the sisters' floors: {}", *out.waited_us / 1e6,
+                 out.over_field ? "the limit, over one" : "a clear place");
     }
     if (out.send.empty() || session == nullptr) return;
     session->with_client([&](coop::net::Client& client) {

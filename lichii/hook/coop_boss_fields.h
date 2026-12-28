@@ -90,6 +90,9 @@ public:
                                          std::uint64_t main_base, std::uint64_t now_ms, const LocalRecord& local,
                                          const Listed& listed);
     void Reset();  // another game: every address is gone
+    // Where the fields up in our game lie: our own parts' as their owner, and the owners' we made (the boss ring waits
+    // for them, coop_boss_rings.h).
+    std::vector<std::array<float, 3>> Places() const;
     Counts GetCounts() const;
     std::vector<std::string> TakeNotes();
 
@@ -101,6 +104,7 @@ private:
         std::int32_t index = -1;
         std::uint64_t part = 0;  // a copy's: the boss part and the shot actor, both live for a sleep call
         std::uint64_t shot = 0;
+        std::array<float, 3> at{};
     };
     struct Todo {
         Field field;

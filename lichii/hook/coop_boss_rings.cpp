@@ -162,6 +162,7 @@ void Rings::Start(std::uint32_t id, Kind kind, const Vec3& at, std::uint64_t now
     turn_ = kind == Kind::fire ? Kind::ice : Kind::fire;
     look_ = Look::warning;
     waited_us_ = 0;
+    field_wait_us_ = 0;
 }
 
 void Rings::GoOut(std::uint64_t now_us, bool cancelled) {
@@ -283,6 +284,24 @@ Out Rings::Step(const In& in) {
         if (in.now_us - heights_[t.player].since_us >= kSteadyUs) standing.push_back(&t);
     }
     if (standing.empty()) return out;
+    // A player whose place is clear of the sisters' floors, when there is one; else wait, up to kFieldWaitUs.
+    std::vector<const Target*> clear;
+    for (const Target* t : standing) {
+        if (std::ranges::none_of(in.fields, [&](const Vec3& f) {
+                return std::hypot(f[0] - t->at[0], f[2] - t->at[2]) <= kCoverM;
+            })) {
+            clear.push_back(t);
+        }
+    }
+    if (clear.empty()) {
+        out.field_wait = field_wait_us_ == 0;
+        field_wait_us_ += step;
+        if (field_wait_us_ < kFieldWaitUs) return out;
+        out.over_field = true;
+    } else {
+        standing = std::move(clear);
+    }
+    if (field_wait_us_ != 0) out.waited_us = field_wait_us_;
     const auto id = static_cast<std::uint32_t>(in.now_us / 1000);
     const Vec3 at = standing[id % standing.size()]->at;
     Start(id, kind, at, in.now_us);

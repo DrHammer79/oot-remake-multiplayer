@@ -154,6 +154,8 @@ TEST_CASE("the owner sends the field its Twinrova shot left, with the shot and t
     CHECK(f.recent[0].shot_key == kIceBeam);
     CHECK(f.recent[0].shot_index == 1);
     CHECK(coop::protocol::ValidShotField(f.recent[0]));
+    REQUIRE(owner.t.Places().size() == 1);  // the boss ring waits for it
+    CHECK(owner.t.Places()[0][0] == 12.5f);
     CHECK(owner.t.OwnerFields(kPart, 1000 + kKeepMs)->recent.empty());
     CHECK(owner.t.OwnerFields(kPart, 1000 + kKeepMs)->seq == 1);
 }
@@ -195,8 +197,11 @@ TEST_CASE("a copy's Twinrova shot leaves the owner's field at the owner's place,
     CHECK(c->function == kMain + sh::kShoot);
     CHECK(copy.g.Get<std::int32_t>(c->x[1] + sh::kShootIndex) == 4);
     CHECK(copy.g.Get<float>(c->x[1] + 0x198c) == 12.5f);
+    copy.Area(4, 2);  // the field we made is up
     CHECK_FALSE(copy.Step(true, 1, 1130));
     CHECK(copy.t.GetCounts().made == 1);
+    REQUIRE(copy.t.Places().size() == 1);
+    CHECK(copy.t.Places()[0][0] == 12.5f);
     CHECK_FALSE(copy.Step(false, 0, 1140));  // once
 }
 

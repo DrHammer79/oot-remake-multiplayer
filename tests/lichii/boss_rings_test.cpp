@@ -591,3 +591,36 @@ TEST_CASE("boss rings: a Villain gets no ring and is not hurt by one") {
     REQUIRE(in.targets.size() == 1);
     CHECK(in.targets[0].player == 3);
 }
+
+TEST_CASE("boss rings: a ring waits while the sisters' floor lies where it would go, not for good") {
+    Party p;
+    p.in_a.fields = {{2, 0, 0}};
+    p.run(kFirstUs + 3'000'000);
+    CHECK(p.sent.empty());
+    p.in_a.fields.clear();
+    p.run(100'000);
+    REQUIRE(p.sent.size() == 1);
+    CHECK(p.sent[0].what == What::place);
+    CHECK(p.a.id() == p.b.id());
+
+    Party far;   // a floor well away from the place hides nothing
+    far.in_a.fields = {{kCoverM + 1.0f, 70, 0}};
+    far.to_ring();
+
+    Party other;   // one player's place is covered, another's is not: the ring goes to the clear one at once
+    other.in_a.targets = {{1, {0, 70, 0}}, {2, {30, 70, 0}}};
+    other.in_a.fields = {{0, 70, 0}};
+    other.to_ring();
+    CHECK(other.sent[0].at == Vec3{30, 70, 0});
+
+    Party stuck;   // floors that never go: the ring comes after the limit of calm time, attacks in between or not
+    stuck.in_a.fields = {{0, 70, 0}};
+    stuck.run(kFirstUs + kFieldWaitUs - 200'000);
+    CHECK(stuck.sent.empty());
+    stuck.in_a.judged.mood = stuck.in_b.judged.mood = Mood::busy;
+    stuck.run(3'000'000);
+    CHECK(stuck.sent.empty());
+    stuck.in_a.judged.mood = stuck.in_b.judged.mood = Mood::calm;
+    stuck.run(kCalmUs + 500'000);
+    REQUIRE(stuck.sent.size() == 1);
+}

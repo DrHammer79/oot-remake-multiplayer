@@ -48,6 +48,11 @@ inline constexpr float kSteadyM = 0.1f;
 // lane measures them).
 inline constexpr float kRadiusM = 4.0f;
 inline constexpr float kHeightM = 1.0f;
+// The sisters' own ice or fire on the floor hides our warning (#578): no ring starts with its middle this near one (twice
+// kRadiusM: nearer, the two circles overlap).
+inline constexpr float kCoverM = 8.0f;
+// Calm time a ring waits for such floors to go; then it starts over one, so rings never stop while floors keep coming.
+inline constexpr std::uint64_t kFieldWaitUs = 8'000'000;
 
 // Quarter hearts a touch takes in the fight of BOSS_SCENE's boss index; 0: a fight without rings.
 std::int32_t QuartersOf(std::uint8_t boss);
@@ -126,6 +131,7 @@ struct In {
     bool seen = false;                  // the ring's burn runs in our game now (not its warning): else it never hurts our Link
     std::optional<Vec3> ours;
     std::vector<Target> targets;        // the players a ring may be put at (up, in the room)
+    std::vector<Vec3> fields;           // the sisters' ice and fire on the floor now (CoopBossFields)
 };
 
 // Heroes vs Villains: a Villain has no part in the rings. None is put at them, and our Link, a Villain's, is not hurt by
@@ -142,6 +148,9 @@ enum class Look : std::uint8_t { none, warning, burning, going_out };
 struct Out {
     std::vector<coop::protocol::BossRing> send;
     std::int32_t hurt_quarters = 0;     // our Link is hurt now
+    bool field_wait = false;            // a ring begins to wait for the floors to go
+    std::optional<std::uint64_t> waited_us;   // the ring placed now waited this much calm time
+    bool over_field = false;            // and starts over one all the same: the wait's limit
 };
 
 class Rings {
@@ -183,6 +192,7 @@ private:
     std::uint64_t next_us_ = 0;                // no ring before
     std::uint64_t step_us_ = 0;                // the last step
     std::uint64_t waited_us_ = 0;              // calm time since then in which the turn's ring could have come
+    std::uint64_t field_wait_us_ = 0;          // calm time the next ring has waited for the sisters' floors
     std::optional<std::uint64_t> calm_since_;
     std::optional<std::uint64_t> costs_since_; // no opening since then
     std::map<std::uint8_t, Height> heights_;

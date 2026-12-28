@@ -26,9 +26,14 @@ private:
     const Reader& read_;
 };
 
-std::string PlaceOf(const Field& f) {
+std::array<float, 3> AtOf(const Field& f) {
     std::array<float, 3> at{};
     std::memcpy(at.data(), f.shoot.plain.data() + coop::protocol::kShotFieldPlace, sizeof at);
+    return at;
+}
+
+std::string PlaceOf(const Field& f) {
+    const std::array<float, 3> at = AtOf(f);
     char text[64];
     std::snprintf(text, sizeof text, "(%.1f, %.1f, %.1f)", at[0], at[1], at[2]);
     return text;
@@ -210,7 +215,7 @@ void Table::OnDone(const Seen& seen, std::uint64_t x0, std::uint64_t now_ms) {
     Field f = seen.field;
     f.seq = f.shoot.seq = ++e.mine.seq;
     if (const auto made = prepared_.find(seen.shooter); made != prepared_.end()) {
-        Keep(e.up, {f.seq, seen.shooter, made->second.index});
+        Keep(e.up, {f.seq, seen.shooter, made->second.index, 0, 0, AtOf(f)});
     }
     ++counts_.sent;
     Note(e.member.name + ": its shot left field " + std::to_string(f.seq) + " at " + PlaceOf(f) + ": sent");
@@ -301,7 +306,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         if (const auto it = entries_.find(making_part_); took && it != entries_.end()) {
             std::uint64_t shot = 0;
             guest.Read(shooter_was + addr::kShooterOwner, &shot, sizeof shot);
-            Keep(it->second.up, {making_.seq, shooter_was, making_index_, making_part_, shot});
+            Keep(it->second.up, {making_.seq, shooter_was, making_index_, making_part_, shot, AtOf(making_)});
         }
         Note("the owner's field " + std::to_string(making_.seq) + " at " + PlaceOf(making_) +
              (took ? ": made" : ": the game's shoot refused it"));
@@ -409,6 +414,16 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         return c;
     }
     return std::nullopt;
+}
+
+std::vector<std::array<float, 3>> Table::Places() const {
+    std::lock_guard lock(mutex_);
+    std::vector<std::array<float, 3>> out;
+    for (const auto& [part, e] : entries_) {
+        for (const Up& u : e.up) out.push_back(u.at);
+    }
+    for (const Up& u : ending_) out.push_back(u.at);  // (still up until put to sleep)
+    return out;
 }
 
 void Table::Reset() {
