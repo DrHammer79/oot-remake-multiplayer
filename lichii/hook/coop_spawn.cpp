@@ -1314,7 +1314,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         c.place = false;
         c.effect = f.cast;
         c.field = true;
-        if (f.player == kBossRingPlayer && f.cast != kFireRingWarning && f.cast != kIceRingWarning) {
+        if (f.player == kBossRingPlayer && f.cast != kFireRingWarning && f.cast != kIceRingWarning && !f.quiet) {
             c.sound = f.cast;  // (its sound user has the start and the end)
         }
         copies.push_back(std::move(c));
@@ -1374,15 +1374,21 @@ void Sync::ShowFieldCasts(std::uint64_t now_us) {
             continue;
         }
         // One shown per player and key: a new start (a cast again) or the end takes the old one away.
-        std::erase_if(fields_, [&cast](const Field& f) { return f.player == cast.player && f.cast == cast.key; });
+        // (a ring started anew keeps its old start burning till that lapses)
+        if (cast.end || !cast.quiet) {
+            std::erase_if(fields_, [&cast](const Field& f) {
+                return f.player == cast.player && f.cast == cast.key && f.ring == cast.ring;
+            });
+        }
         if (cast.end || !Finite(cast.at)) {
             continue;
         }
         fields_.push_back({next_key_++, cast.player, std::move(cast.key), std::string(actor), cast.at,
-                           now_us + kFieldLifeUs});
+                           now_us + kFieldLifeUs, cast.ring, cast.quiet});
         ++fields_made_;
-        if (fields_.size() > kMaxFields) {
-            fields_.erase(fields_.begin());  // the oldest goes (the director deletes it)
+        const auto same = [ring](const Field& f) { return (f.player == kBossRingPlayer) == ring; };
+        if (static_cast<std::size_t>(std::ranges::count_if(fields_, same)) > (ring ? kMaxRingFields : kMaxFields)) {
+            fields_.erase(std::ranges::find_if(fields_, same));  // the oldest goes (the director deletes it)
         }
     }
     std::erase_if(fields_, [now_us](const Field& f) { return now_us >= f.until_us; });
@@ -2499,22 +2505,35 @@ std::vector<FieldCast>& FieldCastInbox() {  // under FieldCastMutex
 
 namespace {
 std::mutex g_field_seen_mutex;
-std::map<std::string, std::uint64_t, std::less<>> g_field_seen;
+struct FieldSeenAt {
+    std::optional<std::array<float, 3>> at;
+    std::uint64_t us = 0;
+};
+std::map<std::string, std::vector<FieldSeenAt>, std::less<>> g_field_seen;
+bool SamePlace(const std::optional<std::array<float, 3>>& a, const std::optional<std::array<float, 3>>& b) {
+    return !a || !b || std::hypot((*a)[0] - (*b)[0], (*a)[2] - (*b)[2]) < 0.5f;
+}
 }  // namespace
 
-void NoteFieldSeen(const std::string& key, std::uint64_t now_us) {
+void NoteFieldSeen(const std::string& key, std::uint64_t now_us, const std::optional<std::array<float, 3>>& at) {
     std::lock_guard lock(g_field_seen_mutex);
-    g_field_seen[key] = now_us;
+    auto& seen = g_field_seen[key];
+    std::erase_if(seen, [&](const FieldSeenAt& e) {
+        return now_us >= e.us + kFieldSeenUs || (e.at.has_value() == at.has_value() && SamePlace(e.at, at));
+    });
+    seen.push_back({at, now_us});
 }
 
-bool FieldSeen(std::string_view key, std::uint64_t now_us) {
+bool FieldSeen(std::string_view key, std::uint64_t now_us, const std::optional<std::array<float, 3>>& at) {
     std::lock_guard lock(g_field_seen_mutex);
     const auto it = g_field_seen.find(key);
-    return it != g_field_seen.end() && now_us < it->second + kFieldSeenUs;
+    return it != g_field_seen.end() && std::ranges::any_of(it->second, [&](const FieldSeenAt& e) {
+               return now_us < e.us + kFieldSeenUs && SamePlace(e.at, at);
+           });
 }
 
-bool RingBurnSeen(bool ice, std::uint64_t now_us) {
-    return FieldSeen(ice ? kIceRingBurning : kFireRingBurning, now_us);
+bool RingBurnSeen(bool ice, std::uint64_t now_us, const std::optional<std::array<float, 3>>& at) {
+    return FieldSeen(ice ? kIceRingBurning : kFireRingBurning, now_us, at);
 }
 
 void PushFieldCast(FieldCast cast) {
@@ -2980,7 +2999,7 @@ void Director::WatchField(CoopPuppet::Guest& guest, Slot& slot, const Copy& copy
         slot.effect_ms = std::max<std::uint64_t>(now_ms, 1);
         // (a ring with no piece placed runs and shows nothing: it must hurt nobody)
         if (slot.pieces != 0 || BossRingStandIn(copy.effect).empty()) {
-            NoteFieldSeen(copy.effect, CoopEvery::NowUs());
+            NoteFieldSeen(copy.effect, CoopEvery::NowUs(), copy.position);
         }
         if (age >= (slot.effect_notes == 0 ? 500u : 2000u) && slot.effect_notes < 2) {
             ++slot.effect_notes;

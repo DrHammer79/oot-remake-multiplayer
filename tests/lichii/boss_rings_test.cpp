@@ -212,7 +212,7 @@ TEST_CASE("boss rings: two sisters in two games take turns, a beaten one's ring 
     REQUIRE_FALSE(r.sent.empty());
     CHECK(r.sent[0].kind == Kind::ice);
     CHECK(r.hurt_a == 12);
-    CHECK(r.hurt_b == 12);
+    CHECK(r.hurt_b == kOthersQuarters);
 }
 
 TEST_CASE("boss rings: the sisters' games never wait for each other for good") {
@@ -618,4 +618,100 @@ TEST_CASE("boss rings: a touch waits for our own ring to burn, and costs once") 
     off.in_b.seen = true;
     off.run(1'000'000);
     CHECK(off.hurt_b == 0);
+}
+
+namespace {
+// Ganon's fight, its two players far apart so that three rings find room.
+struct Ganon : Party {
+    Ganon() {
+        in_a.boss = in_b.boss = std::uint8_t{9};
+        in_a.ours = Vec3{-30, 70, 0};   // (both out of every ring till a test puts them in one)
+        in_b.ours = Vec3{60, 70, 0};
+        in_a.targets = in_b.targets = {{1, {0, 70, 0}}, {2, {20, 70, 0}}};
+    }
+    void until_rings(std::size_t n) {
+        for (int i = 0; i < 2000 && a.views().size() < n; ++i) run(50'000);
+        REQUIRE(a.views().size() >= n);
+    }
+};
+}  // namespace
+
+TEST_CASE("boss rings, Ganon: at most three at once, 5 s or more between two, never one over another") {
+    Ganon p;
+    std::vector<std::uint64_t> placed;
+    std::size_t most = 0, seen = 0;
+    for (int i = 0; i < 2400; ++i) {   // two minutes
+        p.run(50'000);
+        for (; seen < p.sent.size(); ++seen) {
+            if (p.sent[seen].what == What::place) placed.push_back(p.in_a.now_us);
+        }
+        const auto views = p.a.views();
+        std::vector<Vec3> live;
+        for (const auto& v : views) {
+            if (v.look == Look::warning || v.look == Look::burning) live.push_back(v.at);
+        }
+        most = std::max(most, live.size());
+        for (std::size_t x = 0; x < live.size(); ++x) {
+            for (std::size_t y = x + 1; y < live.size(); ++y) {
+                REQUIRE(std::hypot(live[x][0] - live[y][0], live[x][2] - live[y][2]) >= 2.0f * kRadiusM);
+            }
+        }
+        REQUIRE(p.b.views().size() == views.size());
+    }
+    CHECK(most == 3);
+    REQUIRE(placed.size() >= 6);
+    for (std::size_t i = 1; i < placed.size(); ++i) CHECK(placed[i] - placed[i - 1] >= 5'000'000);
+}
+
+TEST_CASE("boss rings, Ganon: who stands in a ring loses hearts once in 3 s, over all rings, the others half a heart") {
+    for (const bool both : {false, true}) {
+        CAPTURE(both);
+        Ganon p;
+        p.until_rings(2);
+        const auto views = p.a.views();
+        p.run(kWarnUs + 500'000);
+        p.in_b.ours = views[0].at;                 // the game that does not lead stands in the first ring
+        if (both) p.in_a.ours = views[1].at;       // the leading one in the second
+        std::vector<std::uint64_t> at_b;
+        for (int i = 0; i < 180; ++i) {            // 9 s
+            const int before = p.hurt_b;
+            p.run(50'000);
+            if (p.hurt_b != before) {
+                at_b.push_back(p.in_b.now_us);
+                CHECK(p.hurt_b - before == 16);
+            }
+        }
+        CHECK(at_b.size() >= 2);
+        CHECK(at_b.size() <= 3);
+        for (std::size_t i = 1; i < at_b.size(); ++i) CHECK(at_b[i] - at_b[i - 1] >= kHurtEveryUs);
+        if (both) {
+            CHECK(p.hurt_a >= 32);
+            CHECK(p.hurt_a <= 48);
+        } else {
+            CHECK(p.hurt_a == static_cast<int>(at_b.size()) * kOthersQuarters);
+        }
+    }
+}
+
+TEST_CASE("boss rings, Ganon: a new owner keeps the 5 s, and a player who comes in later has no part in old rings") {
+    Ganon p;
+    p.until_rings(1);
+    const std::uint64_t first = p.in_a.now_us;
+    std::swap(p.in_a.judged, p.in_b.judged);   // the other game owns him now
+    p.until_rings(2);
+    CHECK(p.in_a.now_us - first >= 5'000'000);
+    Rings joiner;
+    In in = p.in_b;
+    in.ours = p.a.views()[0].at;
+    joiner.Step(in);
+    joiner.Take({1, What::touched, Kind::fire, p.a.views()[0].id, 9, {}}, in.now_us);
+    CHECK(joiner.Step(in).hurt_quarters == 0);
+    CHECK(joiner.views().empty());
+}
+
+TEST_CASE("boss rings, Ganon: the flames are seen ring by ring") {
+    const std::string key(CoopSpawn::kFireRingBurning);
+    CoopSpawn::NoteFieldSeen(key, 900'000'000, Vec3{40, 70, 0});
+    CHECK(CoopSpawn::RingBurnSeen(false, 900'000'000, Vec3{40, 70, 0}));
+    CHECK_FALSE(CoopSpawn::RingBurnSeen(false, 900'000'000, Vec3{52, 70, 0}));
 }
