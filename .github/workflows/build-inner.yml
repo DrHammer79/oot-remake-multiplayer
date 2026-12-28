@@ -1203,6 +1203,14 @@ jobs:
           j=$(( ($(nproc) + n - 1) / n ))
           { echo "CMAKE_BUILD_PARALLEL_LEVEL=$j"; echo "CTEST_PARALLEL_LEVEL=$j"; } >> "$GITHUB_ENV"
           echo "runner $RUNNER_NAME: $(nproc) threads / $n runners = $j parallel jobs"
+      # Helper branch only: the asan build lost its hosted runner ("starves it for CPU/Memory") four times on 12-28.
+      - name: More memory for the asan build
+        if: matrix.job == 'asan' && runner.environment == 'github-hosted'
+        run: |
+          d=/; [ -d /mnt ] && [ "$(df --output=avail -BG /mnt | tail -1 | tr -dc 0-9)" -gt 14 ] && d=/mnt/
+          if sudo fallocate -l 10G "${d}swap-asan" && sudo chmod 600 "${d}swap-asan" && sudo mkswap "${d}swap-asan" && sudo swapon "${d}swap-asan"; then echo "swap added"; else echo "no swap added"; fi
+          echo "CMAKE_BUILD_PARALLEL_LEVEL=3" >> "$GITHUB_ENV"
+          free -m; df -h / /mnt || true
       - name: Install ccache
         run: bash tools/ci/apt-install.sh ccache
       # ccache (dev-speed-6): one key per job, CMake files and ISO week, no run id (one 368 MB copy per run filled the
