@@ -38,6 +38,7 @@
 #include "coop/protocol/messages/modes.hpp"
 #include "coop/protocol/scene_place.hpp"
 #include "coop_hit_taken.h"  // CopyHitWatch: StepLook, MovesSince
+#include "coop_projectiles.h"  // MadePaths: a made object's item, an arrow's own type
 #include "coop_pvp.h"
 
 namespace CoopPvpNative {
@@ -415,21 +416,34 @@ public:
     static constexpr std::size_t kObjects = 64;  // the oldest are dropped past this (16 players, 4 shots each)
     static constexpr std::size_t kPlaces = 64;   // per object: a 2 s flight at 30 samples a second
 
-    // `cause`: the made object's item (CoopProjectiles::CauseOf of its actor), for KeyOfStrike; 0 not known.
-    void Spawn(const proto::ObjectId& id, const Vec3& at, std::uint64_t now_us, std::uint8_t cause = 0) {
-        if (Place(id, at, std::nullopt, now_us) && cause != 0) {
-            for (auto& o : objects_) {
-                if (o.id == id) o.cause = cause;
-            }
+    void Spawn(const proto::ObjectId& id, const Vec3& at, std::uint64_t now_us) { Place(id, at, std::nullopt, now_us); }
+    // Its OBJECT_SPAWN: its path's start, its item, and an arrow's own type (issue 566: ice, fire, light). A sample that
+    // came before it is newer: its type stays.
+    void See(const proto::ObjectSpawn& spawn, std::uint64_t now_us) {
+        if (!spawn.state.position) return;
+        Spawn(spawn.id, *spawn.state.position, now_us);
+        if (Object* o = Get(spawn.id)) {
+            if (const auto* info = CoopProjectiles::Find(spawn.actor)) o->kind = info->kind;
+            if (!o->arrow_type) o->arrow_type = spawn.state.arrow_type;
         }
     }
-    // The cause its OBJECT_SPAWN named, while it is kept; nothing when not known.
+    // Its OBJECT_SAMPLE: its next place, and an arrow's type now (another arrow picked while it is nocked).
+    void See(const proto::ObjectSample& sample, std::uint64_t now_us) {
+        const std::uint64_t sent_us = sample.state.time.server_time_us;
+        if (const Object* o = Get(sample.id); o != nullptr && proto::late_stamp(sent_us, o->sent_us)) return;
+        Sample(sample.id, sample.state.position, sample.state.velocity, now_us, sent_us);
+        if (Object* o = Get(sample.id); o != nullptr && sample.state.arrow_type) o->arrow_type = sample.state.arrow_type;
+    }
+    // The item of a made object (its DamageCause, an arrow's with its element), while it is kept; nothing when not known.
     std::optional<std::uint8_t> Cause(const proto::ObjectId& id, std::uint8_t maker, std::uint64_t now_us) const {
-        if (maker == 0 || id.maker != maker) return std::nullopt;
-        for (const auto& o : objects_) {
-            if (o.id == id && o.cause != 0 && now_us >= o.last_us && now_us - o.last_us <= kKeepUs) return o.cause;
-        }
-        return std::nullopt;
+        const Object* o = Kept(id, maker, now_us);
+        if (o == nullptr || !o->kind) return std::nullopt;
+        return static_cast<std::uint8_t>(CoopProjectiles::CauseOf(*o->kind, o->arrow_type));
+    }
+    // An arrow's own type as its shooter's game last sent it (the log's line); nothing: not sent, or no arrow.
+    std::optional<std::uint8_t> ArrowType(const proto::ObjectId& id, std::uint8_t maker, std::uint64_t now_us) const {
+        const Object* o = Kept(id, maker, now_us);
+        return o != nullptr ? o->arrow_type : std::nullopt;
     }
     // design-sync-smoothness-0152 P2: `sent_us` is the sample's own stamp (server time; 0: none). OBJECT_SAMPLE comes
     // order-free: one older than the newest taken for the object came late and is not its newest place.
@@ -486,9 +500,23 @@ private:
         std::optional<Vec3> velocity;
         std::uint64_t last_us = 0;
         bool gone = false;
-        std::uint8_t cause = 0;
+        std::optional<CoopProjectiles::Kind> kind;  // its OBJECT_SPAWN's actor; none: not a projectile, or not told
+        std::optional<std::uint8_t> arrow_type;     // issue 566: the newest told (ObjectComponent 49)
         std::uint64_t sent_us = 0;  // design-sync-smoothness-0152 P2: the newest sample's stamp taken (Sample)
     };
+    Object* Get(const proto::ObjectId& id) {
+        for (auto& o : objects_) {
+            if (o.id == id) return &o;
+        }
+        return nullptr;
+    }
+    const Object* Kept(const proto::ObjectId& id, std::uint8_t maker, std::uint64_t now_us) const {
+        if (maker == 0 || id.maker != maker) return nullptr;
+        for (const auto& o : objects_) {
+            if (o.id == id && now_us >= o.last_us && now_us - o.last_us <= kKeepUs) return &o;
+        }
+        return nullptr;
+    }
     static float Distance3(const Vec3& a, const Vec3& b) {
         const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
         return std::sqrt(dx * dx + dy * dy + dz * dz);
@@ -509,7 +537,7 @@ private:
         auto it = std::find_if(objects_.begin(), objects_.end(), [&](const Object& o) { return o.id == id; });
         if (it == objects_.end()) {
             if (objects_.size() >= kObjects) objects_.erase(objects_.begin());
-            objects_.push_back(Object{id, {}, std::nullopt, now_us, false, 0, 0});
+            objects_.push_back(Object{id, {}, std::nullopt, now_us, false, std::nullopt, std::nullopt, 0});
             it = std::prev(objects_.end());
         }
         if (it->gone) return true;  // its end is its last place

@@ -251,7 +251,11 @@ TEST_CASE("pvp native: review-b213-1: the 242 hand-over is per item kind and per
     SUBCASE("the victim knows a shot's kind from the attacker's OBJECT_SPAWN") {
         MadePaths paths;
         const proto::ObjectId nut{proto::ObjectKind::made, 2, 7};
-        paths.Spawn(nut, Vec3{0, 1, 0}, 1'000'000, c(proto::DamageCause::nut));
+        proto::ObjectSpawn spawn;
+        spawn.id = nut;
+        spawn.actor = "Item_DekuNut";
+        spawn.state.position = Vec3{0, 1, 0};
+        paths.See(spawn, 1'000'000);
         CHECK(paths.Cause(nut, 2, 1'500'000) == c(proto::DamageCause::nut));
         CHECK_FALSE(paths.Cause(nut, 3, 1'500'000));
         CHECK_FALSE(paths.Cause(nut, 2, 1'000'001 + MadePaths::kKeepUs));
@@ -2712,6 +2716,64 @@ TEST_CASE("pvp native fix-pvp-copy-drop-line-0144: a dropped copy hit is counted
     CHECK_FALSE(note.Due(6'500));
     CHECK(note.Due(60'000));
     CHECK(note.Dropped() == 6);
+}
+
+// Issue 566: the ice arrow reached the victim as a plain one, because the arrow's type was dropped on the way to the cause.
+// From the messages the shooter's game sends (the arrow's type in them) to the condition the freeze asks for.
+TEST_CASE("pvp native: an arrow's own type, as its shooter sent it, gives the strike's cause and condition") {
+    using C = proto::DamageCause;
+    using S = proto::PvpSource;
+    const auto c = [](C cause) { return std::optional<std::uint8_t>(static_cast<std::uint8_t>(cause)); };
+    const proto::ObjectId id{proto::ObjectKind::made, 1, 12};
+    constexpr std::uint64_t t0 = 50'000'000;
+    const auto spawn_of = [&](std::optional<std::uint8_t> type) {
+        proto::ObjectSpawn m;
+        m.id = id;
+        m.actor = "NormalArrow";
+        m.state.time = {9'000'000, 0};
+        m.state.position = Vec3{10, 1, 0};
+        m.state.arrow_type = type;
+        return m;
+    };
+    const auto sample_of = [&](std::uint8_t type, std::uint64_t sent_us) {
+        proto::ObjectSample m;
+        m.id = id;
+        m.state.time = {sent_us, 1};
+        m.state.position = Vec3{9, 1, 0};
+        m.state.arrow_type = type;
+        return m;
+    };
+    struct Row {
+        std::uint8_t type;
+        C cause;
+        std::optional<BadCondition> condition;
+    };
+    for (const Row& row : {Row{0, C::arrow, std::nullopt}, Row{1, C::fire_arrow, BadCondition::burning},
+                           Row{2, C::ice_arrow, BadCondition::frozen}, Row{6, C::light_arrow, std::nullopt},
+                           Row{11, C::arrow, std::nullopt}}) {
+        CAPTURE(int(row.type));
+        MadePaths paths;
+        paths.See(spawn_of(row.type), t0);
+        const auto cause = paths.Cause(id, 1, t0 + 100'000);
+        CHECK(cause == c(row.cause));
+        CHECK(StrikeCondition(S::shot, cause) == row.condition);
+        CHECK(KeyOfStrike(S::shot, cause) == LegacyKey::arrow);
+        CHECK(paths.ArrowType(id, 1, t0 + 100'000) == std::optional<std::uint8_t>(row.type));
+        CHECK_FALSE(paths.Cause(id, 3, t0 + 100'000));  // another player's word names nothing of P1's
+    }
+    MadePaths paths;
+    paths.See(spawn_of(std::nullopt), t0);
+    CHECK(paths.Cause(id, 1, t0) == c(C::arrow));  // no type yet
+    paths.See(sample_of(2, 9'100'000), t0 + 100'000);  // ice picked with the arrow nocked, or read a walk later
+    CHECK(StrikeCondition(S::shot, paths.Cause(id, 1, t0 + 100'000)) == BadCondition::frozen);
+    paths.See(sample_of(0, 9'050'000), t0 + 120'000);  // sent before it, here after it: not its newest word
+    CHECK(paths.Cause(id, 1, t0 + 120'000) == c(C::ice_arrow));
+    paths.Remove(id, Vec3{8, 1, 0}, t0 + 150'000);  // the strike can come after the arrow's end
+    CHECK(paths.Cause(id, 1, t0 + 200'000) == c(C::ice_arrow));
+    MadePaths early;  // a sample that outran the spawn holds the newer type
+    early.See(sample_of(2, 9'100'000), t0);
+    early.See(spawn_of(std::uint8_t{0}), t0 + 10'000);
+    CHECK(early.Cause(id, 1, t0 + 20'000) == c(C::ice_arrow));
 }
 
 TEST_CASE("pvp native: a late object sample (order-free) does not set the shot's path back") {

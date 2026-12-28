@@ -906,7 +906,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             const auto* info = CoopProjectiles::Find(m.name);
             what.blast = info != nullptr && info->blasts;
             if (info != nullptr) {
-                what.cause = static_cast<std::uint8_t>(CoopProjectiles::CauseOf(info->kind));  // as CoopPvp::OwnShot
+                what.cause = static_cast<std::uint8_t>(
+                    CoopProjectiles::CauseOf(info->kind, m.arrow_type));  // as CoopPvp::OwnShot; the type of this walk
             }
             CoopProjectiles::TheOwnShots().Note(address, steady_us, what);
         }
@@ -995,7 +996,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         send.emplace_back(out);
         flights_.push_back({m.id, m.name, lived, m.far, m.top_speed, out.reason,
                             m.shot_at.has_value(), m.made_up, m.bounces, m.far_at, m.turn_seen, m.position,
-                            link_ ? std::optional<float>(m.position[1] - (*link_)[1]) : std::nullopt});
+                            link_ ? std::optional<float>(m.position[1] - (*link_)[1]) : std::nullopt, m.arrow_type});
         it = mine_.erase(it);
     }
     // Addresses the game may give to a new actor later.
@@ -4384,7 +4385,7 @@ public:
                 if (const auto* r = std::get_if<coop::protocol::ObjectRemove>(&m); r && r->id == f.id) {
                     // Issue 150: a boss copy there takes it as our hit (its own stun; coop_boss_native.h).
                     CoopBossNative::TheTable().NoteOwnShotEnd(r->position);
-                    CoopPvp::OwnShot(CoopProjectiles::CauseOf(info->kind), r->position);
+                    CoopPvp::OwnShot(CoopProjectiles::CauseOf(info->kind, f.arrow_type), r->position);
                 }
             }
         }
