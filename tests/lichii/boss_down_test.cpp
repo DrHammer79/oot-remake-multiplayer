@@ -3,6 +3,7 @@
 #include "../../lichii/hook/coop_boss_down.h"
 #include "../../lichii/hook/coop_enhance.h"
 #include "../../lichii/hook/coop_puppet.h"
+#include "coop_test_paths.hpp"
 
 #include <doctest/doctest.h>
 
