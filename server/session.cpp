@@ -3356,6 +3356,7 @@ bool Session::set_scene(ConnectionId id, Connection& c, const std::string& scene
   c.owners_told_at = now_us;
   // fix-placed-announce-burst-0151: its game names the new scene's placed enemies as it loads: a whole burst again.
   c.placed_announce_rate = {};
+  c.placed_visit.clear();
   drop_all_objects(id, c.number, present, now_us);
   // Its game unloads the scene and loads it anew if it comes back, so on
   // return it is no witness: while another player stays there the kill
@@ -3515,6 +3516,11 @@ void Session::on_object_present(ConnectionId id, Connection& c, const ObjectPres
   std::set<ObjectId> listed;
   for (const ObjectPresence& e : p.objects) listed.insert(e.id);
   const std::set<ObjectId> before = c.present;
+  // fix-placed-announce-residual-0152: what it may name in this visit (placed_announce_allowed).
+  for (const ObjectId& oid : listed) {
+    if (c.placed_visit.size() >= protocol::spawn_guard::kPlacedVisitMax) break;
+    if (oid.kind == ObjectKind::placed && !before.count(oid)) c.placed_visit.try_emplace(oid);
+  }
   for (const ObjectId& oid : before) {
     if (listed.count(oid)) continue;
     c.present.erase(oid);
@@ -8855,11 +8861,21 @@ bool Session::placed_announce_allowed(ConnectionId id, Connection& c, const Obje
     if (p.kind == ObjectKind::placed) ++listed;
   }
   const std::size_t cap = std::max(guard::kPlacedAnnounceLive, listed);
-  const auto burst = static_cast<std::uint32_t>(std::max<std::size_t>(guard::kPlacedAnnounceBurst, listed));
+  // fix-placed-announce-residual-0152: the burst is the whole visit's, not the room's: a dungeon's rooms come and go
+  // in one scene, and what the rooms before took is still counted. A name taken before in this visit (its room was
+  // unloaded and forgotten, then came back) costs nothing.
+  const auto burst =
+      static_cast<std::uint32_t>(std::max<std::size_t>(guard::kPlacedAnnounceBurst, c.placed_visit.size()));
+  const auto visit = c.placed_visit.find(spawn.id);
+  const bool again = visit != c.placed_visit.end() && !visit->second.empty() && visit->second == spawn.actor;
   const char* why = live >= cap ? "too many alive"
-                    : !c.placed_announce_rate.Take(now_us, burst, guard::kPlacedAnnounceRefillUs) ? "too fast"
-                                                                                                  : nullptr;
-  if (why == nullptr) return true;
+                    : !again && !c.placed_announce_rate.Take(now_us, burst, guard::kPlacedAnnounceRefillUs)
+                        ? "too fast"
+                        : nullptr;
+  if (why == nullptr) {
+    if (visit != c.placed_visit.end()) visit->second = spawn.actor;
+    return true;
+  }
   ++stats_.placed_announce_refused;
   guard_refused(c, "placed announce " + actor + ": " + why + " (live " + std::to_string(live) + ")", now_us,
                 /*toward_kick=*/false);  // fix-autokick-honest-world-changes-0151: volume, not proof
