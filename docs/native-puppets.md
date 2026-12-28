@@ -299,10 +299,17 @@ her param, own file in the puppet pack), and on the owner game a "lifted" state 
   ground stays: it stands), so it blocks nobody. After 3 s without a prompt A is the player's again; a menu ends it,
   and A in a menu is never taken. A press while carrying that is not taken as the door's logs why (`coop: carry door:
   A while carrying is not a door's`), and every step has a line with the door found and the attention list as it was.
-  On the carried player's game (`Follower`), a set-down followed within 5 s by the carrier's `passage` status moves
-  our Link to the carrier once that event is over and the carrier is 1.5 m to 15 m on. The door may have shut for
-  good, so a menu or event of ours, another event of the carrier's or a down of ours only delays it (20 s from the
-  set-down at most); the place is the one just past the door, also when the carrier walks on. No message is new. Not
+  On the carried player's game (`Follower`), a set-down followed within 5 s by an event of the carrier's moves our Link
+  past the door once that event is over, if the carrier went through. That is read off the door (`Crossing`): the
+  dungeon door by our Link when it was set down, and the carrier's places within 6 m of it while the event runs, on
+  which side they are. The event must start with the carrier right before that door, and only a place straight behind
+  it counts, so the next door in the wall or a scene past an open door moves nobody. Where the carrier stands at the event's end does not count: a door's event may hold a scene
+  (`ForestTemple_OpenDoor_Room01To02` has `Dm_ForestTemple_0010`, the Poe Sisters, as its child event), which is long
+  and may leave Link far off; the 20 s and 15 m limits of before then left the carried player at the door. Nor does the
+  event's name: Darunia's door, Dark Link's and the trial doors of Ganon's Castle have a scene's own name, no `passage`.
+  With no such door found, the old rule holds: a `passage`, and the carrier 1.5 m to 15 m on at its end. A menu or
+  event of ours only delays the move (20 s after the carrier's event at most). The end of a try is one line on each
+  game: the door found at the start, both places and the reason. No message is new. Not
   covered: a town door (not looked for: it has no event, A sets down or throws there) or an older game on the carried
   side: set down, and they walk.
 

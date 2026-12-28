@@ -380,6 +380,8 @@ By default anyone who can reach the server's port may join. Three lines in the h
 
 **A password is not enough on its own.** Use it together with a VPN (Radmin, Hamachi, Tailscale: only people in your network can reach the port at all) or, with port forwarding, together with `server_allow`. With port forwarding the port is open to the whole internet, and the password is then what keeps strangers out.
 
+The game's own **Host** (Multiplayer tab) reads both lines too. With either set it opens no relay (no room name) and no Steam link, it does not start a public or Steam friends only game, and a value that is not an address means nothing is hosted (the page says so).
+
 For `server_allow` and `server_bind`: remove the `#` in front of the line, put in the addresses and start `Host.bat` again. The server window then says `listening on port 27510 (only 25.1.2.3, ...)` and `only the N address range(s) given with --allow may connect`. A player who is turned away is counted as `not allowed` when the server stops. More in [SECURITY.md](../SECURITY.md).
 
 ## Playing from the host's save

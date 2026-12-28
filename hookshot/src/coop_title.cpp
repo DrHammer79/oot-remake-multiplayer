@@ -1632,6 +1632,11 @@ std::string ReadKitOptions() {
     return player ? CoopTitleMenu::WithPlayerOptions(text, ReadText(*player)) : text;
 }
 
+std::optional<std::string> ReadHostOptions() {
+    const auto kit = KitOptionsFile();
+    return kit ? CoopFiles::ReadTextIfAble(*kit) : std::optional<std::string>(std::string());
+}
+
 // `text` written to `p`; when it could not be, the file's name added to *failed (WriteKitOptions).
 static bool WriteNamed(const fs::path& p, const std::string& text, std::string* failed) {
     CoopFileWrite::Failure why;
