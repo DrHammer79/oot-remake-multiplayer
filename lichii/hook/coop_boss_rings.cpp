@@ -256,9 +256,13 @@ Out Rings::Step(const In& in) {
             r.touched = true;
             out.send.push_back({0, proto::BossRingWhat::touched, r.kind, r.id, *boss_, r.at});
         }
-        if (r.touched && !r.settled) {
+        // The games light up to half a second apart: a touch told before ours burns waits for it. One never seen here
+        // goes with the ring and hurts nobody.
+        if (r.touched && !r.settled && !in.seen) r.kept = true;
+        if (r.touched && !r.settled && in.seen) {
             r.settled = true;
-            if (in.on && in.may_be_hurt && in.seen) out.hurt_quarters = QuartersOf(*boss_);
+            out.touch_was_kept = r.kept;
+            if (in.on && in.may_be_hurt) out.hurt_quarters = QuartersOf(*boss_);
         }
         // (a call-off the network thread took may be newer than this step's clock)
         if (r.out_us && in.now_us >= *r.out_us + kOutUs) {
