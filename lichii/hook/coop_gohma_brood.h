@@ -45,6 +45,8 @@ public:
     static constexpr unsigned kHers = 3;                   // she lays this many a drop (her holder's MaxActors)
     static constexpr std::uint64_t kDropGapMs = 20'000;    // an egg later than this after the last starts a new drop
     static constexpr std::uint64_t kBindWaitMs = 4'000;    // one not made by then is given up
+    static constexpr std::uint64_t kGoGapMs = 250;         // she is dead: from one that goes to the next (their sounds)
+    static constexpr std::uint64_t kAgainMs = 2'000;       // one told to go that is still there is told again
     static constexpr float kNearM = 1.5f, kFarM = 2.5f;    // from her egg
     static constexpr float kApartM = 1.1f;                 // from every other egg
 
@@ -55,6 +57,8 @@ public:
         bool awake = false;     // the actor's state: hers wait asleep in her holder
         bool dead = false;
         bool made_here = false;  // its shared id was made by this game
+        bool ours = false;       // this game runs it, and its life is read
+        bool extra = false;      // one of the extra ones, by its shared id (Sync::kExtraBit): any player's
     };
     struct Made {
         std::uint64_t key = 0;
@@ -68,7 +72,12 @@ public:
     // next one, so that the larvae start at different players). Answers how many were added.
     unsigned Plan(const Rules& rules, bool ours, const std::vector<Seen>& seen, const std::vector<Point>& players,
                   std::uint64_t now_ms);
-    void Bind(const std::map<std::uint64_t, std::uint64_t>& live);  // the director's actors, key to actor
+    // The director's actors, key to actor. Answers those bound now, to be shared as extra ones.
+    std::vector<std::uint64_t> Bind(const std::map<std::uint64_t, std::uint64_t>& live);
+    // An egg that may be one asked for and not bound yet: not to be shared as hers before that is known.
+    bool Asked(const Seen& egg) const { return egg.egg && !Ours(egg.address) && Waiting(egg) != nullptr; }
+    // `over`: she is dead. The extra eggs and larvae this game runs that are to go now, one at a time. Hers never.
+    std::vector<std::uint64_t> LetGo(const std::vector<Seen>& seen, bool over, std::uint64_t now_ms);
     void Keep(const std::vector<std::uint64_t>& actors);            // the whole walk: one of ours not in it is gone
     bool Ours(std::uint64_t address) const;
     const std::vector<Made>& All() const { return made_; }
@@ -84,6 +93,8 @@ private:
     std::uint64_t last_laid_ms_ = 0;
     std::size_t next_player_ = 0;
     std::uint64_t next_key_ = 1;
+    std::map<std::uint64_t, std::uint64_t> told_;  // LetGo: told to go, when
+    std::uint64_t last_go_ms_ = 0;
 };
 
 // The larva's parameters (main+ addresses). Each is a parameter object (first word: its vtable) whose fields are f32,

@@ -95,6 +95,7 @@ struct MakerRow {
     bool moved_by_other = false;  // another game's live moves placed it within kQuietUs (WorldSync MovedByOther)
     bool died_by_word = false;    // its roller's word said it dead first: an owner's OBJECT_REMOVE dead, a mover's break
     std::string name;             // its actor kind (design-child-ids-0142 P2: a copy maker's own fill, CoopChildProbe)
+    bool no_loot = false;         // co-op takes it away itself (Gohma's extra larvae at her death): nothing drops
     std::uint8_t awaited = 0;     // design-child-ids-0142 P2: the owner's slot words for its children not yet bound here
     bool operator==(const MakerRow&) const = default;
 };
@@ -107,9 +108,11 @@ enum class Verdict : std::uint8_t {
     owned,           // 5: we own it: pass, we roll
     lifeless,        // 6: a copy of a lifeless kind dies by our hand: pass, we roll
     copy,            // 7: any other copy: stop
+    no_loot,         // 0: co-op took it away, no player killed it: stop, a supply too
 };
 inline Verdict VerdictOf(const MakerRow* row) {
     if (row == nullptr) return Verdict::unshared;
+    if (row->no_loot) return Verdict::no_loot;
     if (row->died_by_word) return Verdict::by_word;
     if (row->moved_by_us) return Verdict::moved_here;
     if (row->moved_by_other) return Verdict::moved_elsewhere;
@@ -117,7 +120,11 @@ inline Verdict VerdictOf(const MakerRow* row) {
     if (row->lifeless) return Verdict::lifeless;
     return Verdict::copy;
 }
-inline bool Stops(Verdict v) { return v == Verdict::by_word || v == Verdict::moved_elsewhere || v == Verdict::copy; }
+inline bool Stops(Verdict v) {
+    return v == Verdict::by_word || v == Verdict::moved_elsewhere || v == Verdict::copy || v == Verdict::no_loot;
+}
+// A stopped supply roll is still made, as its player's own; not one of a thing co-op took away.
+inline bool StopsCreate(Verdict v, bool supply) { return v == Verdict::no_loot || (Stops(v) && !supply); }
 inline const char* VerdictName(Verdict v) {
     switch (v) {
         case Verdict::unshared: return "unshared";
@@ -127,6 +134,7 @@ inline const char* VerdictName(Verdict v) {
         case Verdict::owned: return "ours";
         case Verdict::lifeless: return "a lifeless copy killed here";
         case Verdict::copy: return "a copy";
+        case Verdict::no_loot: return "taken away by co-op";
     }
     return "?";
 }

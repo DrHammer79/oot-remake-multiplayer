@@ -149,6 +149,16 @@ except the split shots below.
   Difficulty makes no copies in a boss room, so it does not multiply them. Every game in the fight scales the larva's
   own `MovementParam` and `AttackInterval` values from what they are, and puts them back when she is dead or gone, or
   the session ends. Test: `tests/lichii/gohma_brood_test.cpp`.
+- **At her death the extra ones go, her own stay (gohma-larvae-end; the after run is still to come):** in the original
+  game nothing takes her larvae away when she dies: her own three were still there well after the death scene, solo and
+  in co-op, and so were all eight of a multiplayer fight. An extra egg's shared id has bit 44 set (`Sync::kExtraBit`),
+  and the larva out of it gets the bit too (`Sync::Hatch`), so every game can tell them from hers, also after an owner
+  change. When she is dead, each game takes away the marked eggs and larvae it runs, one each 250 ms, by the game's own
+  Life step; the copies follow their owner's death. What goes this way drops nothing, in no game
+  (`CoopDrops::MakerRow::no_loot`). An extra egg is shared only once the spawn director has told which actor it is. With
+  the option off, or one player, nothing is marked and nothing goes. Log: `coop: gohma: she is dead: our N extra eggs and
+  larvae go, her own M stay`. King Dodongo's babies and the other bosses' helpers are all the game's own: they are left
+  as the game leaves them (Bongo Bongo's extra small hands go by their own rule).
 - **Her surface on a copy (fix-gohma-walls-0144):** her CCT move state (2 ceiling, 1 climb, 0 ground) is changed by
   her brain, which a copy skips; a copy's body stayed in the ceiling state the whole fight and went through walls
   and into the ceiling, and a game made her owner ran her on it. A copy now follows its owner's move state through

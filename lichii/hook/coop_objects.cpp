@@ -4978,6 +4978,7 @@ public:
             sync_.SetShotEnds(judge ? std::move(ends) : std::vector<CoopWeakPoint::ShotEnd>{});
         }
         sync_.SetHolder(HolderOf(r, seen));
+        sync_.SetMinionsWaiting(BroodWaiting(seen));
         sync_.Tick(*scene, self, server_now_us, seen, send, writes);
         BossBones(seen, server_now_us, send);
         if (const auto standing = sync_.TakeOursStanding(); release_ && !standing.empty()) {
@@ -5874,7 +5875,7 @@ public:
             PlanRogue(system, r, *scene, self, seen, enemies);  // Trial of Courage P0: returns at once, dev switch off
             PlanTokens(enemies);
             PlanRaised(enemies);
-            PlanBrood(r, self, server_now_us, seen, enemies);
+            PlanBrood(r, *scene, self, server_now_us, seen, enemies);
             PlanHands(r, *scene, self, server_now_us, seen, enemies);
             PlanPieces(r, server_now_us, seen);
             CoopSpawn::TheDirector().SetEnemies(main_, std::move(enemies));
@@ -5956,6 +5957,7 @@ public:
                     row.died_by_word = m.died_by_word || break_word;
                     row.name = m.name;
                     row.awaited = m.awaited;
+                    row.no_loot = brood_over_ && Sync::IsExtra(m.id);
                     rows.emplace(m.address, row);
                 }
                 break_words_.Keep(rows);
@@ -7324,6 +7326,7 @@ private:
             horde_.Reset();
             brood_.Reset();
             brood_params_.Forget();
+            brood_over_ = false;
             hands_.Reset();
             hands_go_.clear();
             hands_fight_ = hands_over_ = false;
@@ -8933,7 +8936,9 @@ private:
             }
             // (Keep first, as the horde: one made after this walk's list was read is in the next one, not gone.)
             brood_.Keep(actors);
-            brood_.Bind(brood);
+            for (const u64 a : brood_.Bind(brood)) {
+                sync_.ShareExtra(a, std::string(CoopGohmaBrood::kEgg));  // its id says it is an extra one
+            }
             std::map<u64, u64> hands;
             for (const auto& [key, actor] : CoopSpawn::TheDirector().Live()) {
                 if (IsHandEnemyKey(key)) {
@@ -11162,7 +11167,7 @@ private:
     std::string BroodWhose(u64 address) const {
         const auto id = sync_.IdOf(address);
         const auto owner = sync_.OwnerOf(address);
-        return fmt::format("{}{}, {}", brood_.Ours(address) ? "our extra egg, " : "",
+        return fmt::format("{}{}, {}", id && Sync::IsExtra(*id) ? "extra, " : "",
                            !owner ? std::string("owner not known")
                                   : *owner == brood_self_ ? std::string("ours") : fmt::format("copy of player {}", *owner),
                            id ? fmt::format("id {}/{}/{:x}", static_cast<unsigned>(id->kind), id->maker, id->value)
@@ -11196,18 +11201,32 @@ private:
         brood_seen_ = std::move(now);
     }
 
+    // An egg of hers or an extra one? Not shared before the director told (Brood::Asked): its id is to say it.
+    std::set<u64> BroodWaiting(const std::vector<Seen>& seen) const {
+        std::set<u64> out;
+        for (const Seen& s : seen) {
+            if (s.name == CoopGohmaBrood::kEgg &&
+                brood_.Asked({s.address, {s.position[0], s.position[1], s.position[2]}, true, true})) {
+                out.insert(s.address);
+            }
+        }
+        return out;
+    }
     // Queen Gohma's brood in a multiplayer fight (coop_gohma_brood.h): the extra eggs of the game that runs her, and in
     // every game of the fight her larvae's speeds and rests (whoever a larva is handed to runs it the same).
-    void PlanBrood(Reader& r, std::uint8_t self, u64 server_now_us, const std::vector<Seen>& seen,
+    void PlanBrood(Reader& r, const std::string& scene, std::uint8_t self, u64 server_now_us, const std::vector<Seen>& seen,
                    std::vector<CoopSpawn::Copy>& enemies) {
         namespace B = CoopGohmaBrood;
         const Seen* gohma = nullptr;
+        bool fallen = false;
+        std::map<u64, s32> life;
         std::vector<B::Brood::Seen> brood;
         for (const Seen& s : seen) {
             const bool dead = s.life && s.life->life <= 0;
             if (s.name == B::kGohma && !dead) {
                 gohma = &s;
             }
+            fallen = fallen || (s.name == B::kGohma && dead);
             const bool egg = s.name == B::kEgg;
             if (!egg && s.name != B::kLarva) {
                 continue;
@@ -11218,9 +11237,31 @@ private:
                              egg,
                              r.Get<u32>(s.address + kActorState).value_or(0) == kStateAlive,
                              dead,
-                             id && id->kind == coop::protocol::ObjectKind::made && id->maker == self});
+                             id && id->kind == coop::protocol::ObjectKind::made && id->maker == self,
+                             s.life && sync_.OwnerOf(s.address) == self, id && Sync::IsExtra(*id)});
+            life[s.address] = s.life ? s.life->life : 0;
         }
         SayBroodWalk(self, brood);
+        // She is dead: the extra ones go, each by the game that runs it, by its own death, without loot. Hers stay, as
+        // in the original game. (Only her death: gone from the walk alive, she may come back.)
+        if (scene != std::exchange(brood_scene_, scene) || gohma != nullptr) {
+            brood_over_ = false;
+        }
+        if (gohma == nullptr && fallen && !std::exchange(brood_over_, true)) {
+            const auto extra = std::ranges::count_if(brood, [](const auto& s) { return s.extra && !s.dead; });
+            const auto all = std::ranges::count_if(brood, [](const auto& s) { return !s.dead; });
+            LOG_INFO(Core, "coop: gohma: she is dead: our {} extra eggs and larvae go, her own {} stay", extra,
+                     all - extra);
+        }
+        for (const u64 a : brood_.LetGo(brood, brood_over_, SteadyNowMs())) {
+            LifeWrite w;
+            w.address = a;
+            w.life = 0;
+            w.hurt = life[a];
+            w.through = true;
+            hands_go_.push_back(std::move(w));
+            LOG_INFO(Core, "coop: gohma: extra {} {:#x} goes (she is dead)", NameOf(a), a);
+        }
         const CoopEnhance::Key fight{CoopEnhance::Kind::boss_room, B::kRoom};
         B::Rules rules;
         if (gohma != nullptr) {
@@ -14711,6 +14752,8 @@ private:
     bool rogue_props_loaded_ = false;  // the same for the run's props (CoopRoguePropGame::Walk::loaded)
     CoopGohmaBrood::Brood brood_;           // Queen Gohma's extra eggs in a multiplayer fight
     bool brood_fight_ = false;
+    bool brood_over_ = false;               // she is dead: the extra ones go, while we are in her scene
+    std::string brood_scene_;
     std::uint8_t brood_self_ = 0;         // (SayBroodWalk, SayBroodDelete: log only)
     std::map<u64, bool> brood_seen_;      // her eggs (true) and larvae in the last walk: log only
     CoopBongoHands::Hands hands_;           // Bongo Bongo's small hands in a multiplayer fight
