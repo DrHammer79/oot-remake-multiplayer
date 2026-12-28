@@ -609,6 +609,8 @@ jobs:
         run: python tools/hookshot/tests/test_crash_code_v4.py -v
       - name: Ended guest threads give their blocks back (patches-v4 0109, fix-system-region-exhausted-0152) tests
         run: python tools/hookshot/tests/test_thread_blocks_v4.py -v
+      - name: A library's exit() on Linux ends the game as its close does (patches-v4 0110, fix-linux-overlay-crash-0152) tests
+        run: python tools/hookshot/tests/test_library_exit_v4.py -v
       - name: Hook site signature check tool (fix-title-step-sig) tests
         run: python tools/hookshot/tests/test_check_site_signatures.py -v
       - name: Native copies' contact guard (Longshot patch 0053) tests

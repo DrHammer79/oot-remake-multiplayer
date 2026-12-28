@@ -181,6 +181,7 @@ The start window says what is wrong and what to do. What it checks:
 - **After a crash**: the next start says in one line what the crash record shows and what to try, once for each crash, whether or not you send reports:
   - "Last time the game closed by itself in the graphics driver or an overlay (OBS game capture, Overwolf); not caused by co-op. Close OBS game capture (use Window or Display capture instead) and other overlays, update the GPU driver, then play."
   - "Last time the game closed by itself: the graphics driver reset ("device lost"); not caused by co-op. Update the GPU driver and close overlays such as OBS game capture or Overwolf; on a small graphics card do not run two games at once."
+  - (Linux) "Last time the game closed by itself and Steam's overlay was in the crash. If it happens again, turn that overlay off for this game: in Steam, Properties > Launch Options, put DISABLE_VK_LAYER_VALVE_steam_overlay_1=1 before %command% (Steam's overlay then does not open in the game)."
   - "The game closed by itself last time; a report was made." (any other cause: send `/bugreport` if it happens again).
 - **Host or Join says a router blocks the way in**, or friends cannot reach you: the Host screen says what to do (the answer code, UPnP, **Same network**, **VPN**); [play-online.md](play-online.md) has more.
 
