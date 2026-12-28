@@ -2910,3 +2910,90 @@ TEST_CASE("bossvar: ForceVar holds our boss's next attack for its frames through
     t.Publish(std::vector<Member>{{kBoss, Role::copy, 2, kName, false}});
     CHECK_FALSE(t.ForceVar(kName, kNext, 2, 3).empty());
 }
+
+// twinrova-blast-twice: the store of fused Twinrova's guard as the game runs it: a player's own blast on her guard
+// stores its type and amount, her post-sensor AI asks for the damage while she falls and takes the ask back once hit,
+// her damage extension makes a hit of the store at each Life step while asked.
+namespace {
+constexpr char kTwin[] = "Enemy_DungeonBoss_Twinrova";
+struct TwinFight {
+    FakeGuest g;
+    Table t;
+    int made = 0;  // hits by nobody this game made of its store
+    explicit TwinFight(bool ours) {
+        g.Blackboard(kDodongo, kBoard, {{"Twinrova_PrevElement", 0}, {"Twinrova_GuardBreakDamageType", 0}},
+                     {{"Twinrova_IsTargetUnderField", 0}, {"Twinrova_IsGuardBreakDamageRequest", 0}});
+        Publish(t, ours ? Ours(kDodongo, kTwin) : Theirs(kDodongo, kTwin));
+        (void)Frame(t, g);
+    }
+    void Store() { g.SetS32(kBoard, 1, 12); }
+    // One fall: `replay` when the other game's hit lands here (frame of the fall; -1: none).
+    void Fall(int replay) {
+        for (int frame = 0; frame < 6; ++frame) {
+            if (frame == 1) {
+                g.SetBool(kBoard, 1, true);  // event 68 begins
+            }
+            (void)Frame(t, g);  // the frame's start
+            bool hit = frame == replay;
+            if (g.Bool(kBoard, 1) && g.S32(kBoard, 1) != 0) {  // the Life step
+                ++made;
+                hit = true;
+            }
+            if (hit) {
+                g.SetBool(kBoard, 1, false);  // the post-sensor AI
+            }
+        }
+        (void)Frame(t, g);
+    }
+};
+}  // namespace
+
+TEST_CASE("twinrova-blast-twice: a player's stored blast makes one hit, and none at another player's blast") {
+    TwinFight f(false);
+    f.Store();  // our own blast on our copy: its hit is the one that goes to her owner
+    f.Fall(-1);
+    CHECK(f.made == 1);
+    CHECK(f.g.S32(kBoard, 1) == 0);
+    f.Fall(4);  // the owner's blast: its hit comes replayed
+    CHECK(f.made == 1);
+    f.Store();  // our own again: still counts, once
+    f.Fall(-1);
+    CHECK(f.made == 2);
+}
+
+TEST_CASE("twinrova-blast-twice: the owner's game too, and across a change of owner in the fall") {
+    TwinFight f(true);
+    f.Store();
+    f.Fall(-1);
+    f.Fall(4);  // a guest's blast
+    CHECK(f.made == 1);
+    f.Store();
+    f.g.SetBool(kBoard, 1, true);
+    (void)Frame(f.t, f.g);
+    Publish(f.t, Theirs(kDodongo, kTwin));  // hers now while the ask is on
+    f.g.SetBool(kBoard, 1, false);
+    (void)Frame(f.t, f.g);
+    CHECK(f.g.S32(kBoard, 1) == 0);
+}
+
+TEST_CASE("twinrova-blast-twice: an ask with nothing stored is taken back, so the next own blast waits for its fall") {
+    TwinFight f(false);
+    f.Fall(0);  // the owner's blast, its hit here before her AI asks
+    CHECK(f.made == 0);
+    CHECK_FALSE(f.g.Bool(kBoard, 1));
+    f.Store();
+    (void)Frame(f.t, f.g);
+    CHECK(f.g.S32(kBoard, 1) == 12);  // (kept until it is paid)
+    f.Fall(-1);
+    CHECK(f.made == 1);
+}
+
+TEST_CASE("twinrova-blast-twice: a blast from before the session is gone at the first read") {
+    FakeGuest g;
+    Table t;
+    g.Blackboard(kDodongo, kBoard, {{"Twinrova_PrevElement", 0}, {"Twinrova_GuardBreakDamageType", 12}},
+                 {{"Twinrova_IsTargetUnderField", 0}, {"Twinrova_IsGuardBreakDamageRequest", 0}});
+    Publish(t, Ours(kDodongo, kTwin));
+    (void)Frame(t, g);
+    CHECK(g.S32(kBoard, 1) == 0);
+}
