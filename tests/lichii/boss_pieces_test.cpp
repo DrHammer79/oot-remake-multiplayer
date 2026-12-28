@@ -241,3 +241,19 @@ TEST_CASE("boss pieces: the bodies that play faster are the last walk's, the oth
     CHECK_FALSE(fast.Any());
     CHECK(fast.Of(0x7f0012345678) == 0);
 }
+
+TEST_CASE("boss pieces: Ganon's damage goes by the players in his fight, and by the first row without scaling") {
+    CHECK(GanonDamagePct(1, true) == 100);
+    CHECK(GanonDamagePct(2, true) == 125);
+    CHECK(GanonDamagePct(3, true) == 140);
+    CHECK(GanonDamagePct(4, true) == 150);
+    CHECK(GanonDamagePct(16, true) == 150);
+    CHECK(GanonDamagePct(0, false) == 100);
+    CHECK(GanonDamagePct(1, false) == 100);
+    CHECK(GanonDamagePct(4, false) == 125);
+    CHECK(IsGanonShot("DungeonBossGanon_Bullet_ShockWave"));
+    CHECK(IsGanonShot("Ganon_Bullet_ShockSquirt_Weak"));
+    CHECK_FALSE(IsGanonShot("Ganondorf_Bullet_LightBall"));
+    CHECK_FALSE(IsGanonShot("CoopFx_FireRing"));  // the boss rings: their own quarters
+    CHECK_FALSE(IsGanonShot("Enemy_DungeonBoss_Ganon"));
+}

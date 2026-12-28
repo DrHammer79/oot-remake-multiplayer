@@ -416,8 +416,17 @@ off: the game's own fight. Not proven in game yet.
   main+0xace1b0, +0x14; `IsGanonAttack` has the names), in both stages; an attack already running keeps its rate. A copy
   plays its owner's rate. Stuns, falls, downs, turns, walking, running and the middle scene keep the game's speed, and
   so do `JumpAttack_Start` and `_Loop`: his AI sets the jump's speed by the frames left, so he would land short (his
-  landing plays faster). The count is the server's at his first lost life (as his life), before it the one the changes
+  landing plays faster). His hits do not grow with the speed; they have their own step, next. The count is the server's at his first lost life (as his life), before it the one the changes
   came on with; players who leave or come later change nothing.
+- **Hits harder (Multiplayer fights on; not yet seen in a game):** what his two bodies and his shots
+  (`Ganon_Bullet_*`, `DungeonBossGanon_Bullet_*`) take from a player is 125 / 140 / 150% with 2 / 3 / 4 or more players
+  (`kGanonSteps`, the same table and count), on top of the difficulty's boss damage (a shot: enemy damage), never over
+  400% in all. His bodies in all with 2 / 3 / 4 / 6 players: Normal 131 / 154 / 172 / 187%, Hard 196 / 231 / 258 / 280%.
+  With the host's "Scale with players" off: 125% for any group. A hit counts once: in the hit player's own game
+  (`Kinds::Step`), or, when the owner's Ganon hits a player's copy, in the owner's game before the hit is sent
+  (`coop_boss_game.cpp`; the hit player's game scales nothing there). Life goes in quarter hearts and the parts are kept
+  for the next hit: at 125% a first hit of 1 to 3 quarters costs no more, 4 costs 5, 8 costs 10, 16 costs 20, and four
+  hits of 1 cost 5. The boss rings keep their own quarters.
 
 ### Ganon's helpers (multiplayer fights)
 
