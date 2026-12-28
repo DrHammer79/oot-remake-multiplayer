@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace CoopHeroesVillains {
@@ -106,6 +107,12 @@ public:
         if (spared_ != 0 && !spared_touched && (!touching || *touching != spared_)) {
             spared_ = 0;  // (left it once: it may be taken again)
         }
+        if (spared_ != 0 && touching && *touching == spared_) {
+            if (!spared_since_) spared_since_ = now_ms;
+            if (now_ms - *spared_since_ >= kTouchHoldMs && !spared_said_) spare_note_ = spared_said_ = true;
+        } else if (spared_ == 0) {
+            spared_since_.reset();
+        }
         if (!touching || *touching == 0 || *touching == spared_) {
             key_ = 0;
             fired_ = false;
@@ -129,7 +136,11 @@ public:
     void Spare(std::uint64_t key) {
         Reset();
         spared_ = key;
+        spared_since_.reset();
+        spared_said_ = spare_note_ = false;
     }
+    // True once a spare: its enemy was touched for a whole hold and not taken because of the spare (the log says so).
+    bool SpareNote() { return std::exchange(spare_note_, false); }
     // The spared key (0: none). The touch pick prefers any other touched enemy over it (Pick).
     std::uint64_t Spared() const { return spared_; }
 
@@ -138,6 +149,9 @@ private:
     std::uint64_t key_ = 0;
     std::uint64_t since_ms_ = 0;
     bool fired_ = false;
+    std::optional<std::uint64_t> spared_since_;
+    bool spared_said_ = false;
+    bool spare_note_ = false;
 };
 
 }  // namespace CoopHeroesVillains
