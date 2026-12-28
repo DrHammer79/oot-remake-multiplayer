@@ -5491,7 +5491,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                                 " is player " + std::to_string(d.id.maker) + "'s");
         } else if (slot_call == SlotCall::share) {
             // Our maker filled this slot: shared with its slot, so every other game takes its own actor there.
-            o.id = {proto::ObjectKind::made, self, ++made_counter_};
+            // gohma-larvae-end: a larva sits in its egg's holder, so it is shared here and not by Hatch: out of an
+            // extra egg it takes over the egg's mark (kExtraBit), which the slot names exactly.
+            const bool extra = IsHatchling(s->name) && IsExtra(slot->maker);
+            o.id = {proto::ObjectKind::made, self, ++made_counter_ | (extra ? kExtraBit : 0)};
             o.spawned_us = now_us;
             o.slot = slot;
             owners_[o.id] = {self, 0};
@@ -5502,6 +5505,12 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             spawn.state.slot = slot;
             send.emplace_back(std::move(spawn));
             notes_.emplace_back("child slot: shared " + s->name + " item " + std::to_string(slot->item));
+            if (extra) {
+                notes_.emplace_back("gohma: the larva out of an extra egg is marked extra: id " +
+                                    std::to_string(self) + "/" + std::to_string(o.id.value & ~kExtraBit) + ", its egg " +
+                                    std::to_string(slot->maker.maker) + "/" +
+                                    std::to_string(slot->maker.value & ~kExtraBit));
+            }
         } else if (slot_call == SlotCall::hold) {
             continue;  // a copy maker's own fill: the owner's word may still come
         } else if (slot_call == SlotCall::refuse) {

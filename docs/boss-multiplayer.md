@@ -152,8 +152,10 @@ except the split shots below.
 - **At her death the extra ones go, her own stay (gohma-larvae-end; the after run is still to come):** in the original
   game nothing takes her larvae away when she dies: her own three were still there well after the death scene, solo and
   in co-op, and so were all eight of a multiplayer fight. An extra egg's shared id has bit 44 set (`Sync::kExtraBit`),
-  and the larva out of it gets the bit too (`Sync::Hatch`), so every game can tell them from hers, also after an owner
-  change. When she is dead, each game takes away the marked eggs and larvae it runs, one each 250 ms, by the game's own
+  and the larva out of it gets the bit too, so every game can tell them from hers, also after an owner change. In the
+  game a larva is first seen in item 0 of its egg's holder, so it is shared by that maker slot and takes the mark from
+  the slot's egg id (log `gohma: the larva out of an extra egg is marked extra`); `Sync::Hatch` hands it over only when
+  no slot is read. When she is dead, each game takes away the marked eggs and larvae it runs, one each 250 ms, by the game's own
   Life step; the copies follow their owner's death. What goes this way drops nothing, in no game
   (`CoopDrops::MakerRow::no_loot`). An extra egg is shared only once the spawn director has told which actor it is. With
   the option off, or one player, nothing is marked and nothing goes. Log: `coop: gohma: she is dead: our N extra eggs and
