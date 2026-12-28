@@ -77,8 +77,8 @@ class LinkLoopRule {
   std::deque<std::uint64_t> drops_;
 };
 
-// What the player reads when a loop stopped co-op: "The connection to the host keeps dropping (timeout)".
-inline constexpr const char* kLinkLoopSays = "The connection to the host keeps dropping";
+// What the player reads when a loop stopped co-op: "The connection keeps dropping (timeout)".
+inline constexpr const char* kLinkLoopSays = "The connection keeps dropping";
 std::string link_loop_text(const Event& event);
 // The log's line: "coop: link loop: stopped after 4 drops in 62 s (timeout)".
 std::string link_loop_line(const Event& event);

@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -37,12 +38,39 @@ coop::protocol::HvSide SideOf(std::uint8_t player);
 coop::protocol::HvSide MyPick();
 coop::protocol::HvSide PickOf(std::uint8_t player);
 bool RoundRunning();
+// `line` (its English) is a win or loss of Heroes vs Villains and "Banners and fanfares" is off: the chat's history
+// only, not the banner. Any thread.
+bool BannerOff(std::string_view line);
+// The mode is in force and no round runs (Open world, or between rounds). Any thread.
+bool FreePlay();
+// This game saw the last boss beaten (CoopNgPlus::TakeBeaten): told to the server in an Open world match, which tells
+// everyone once. The hook's thread.
+void GameBeaten(coop::host::Session& session);
+// Tests only (OOT_COOP_TEST=1 and OOT_COOP_TEST_HV_BEAT=1): true once, 15 seconds into an Open world match.
+bool TestBeat();
+// The mode is in force and a round runs; the server told this connection that none does. Any thread.
+bool RoundOn();
+bool NoRound();
+// The respawns or lives a player has left, or this game's own (CoopHvSide::Book::Left). Any thread.
+std::uint8_t RespawnsLeft(std::uint8_t player);
+std::uint8_t MyRespawnsLeft();
 // Of `players`, the Heroes (CoopHvSide::Book::Heroes). Any thread.
-std::size_t Heroes(std::size_t players);
+std::size_t Heroes(const std::vector<std::uint8_t>& players);
 
 // Whether this game shows `player`'s name tag (CoopHvSide::TagShown). Any thread.
 bool TagShown(std::uint8_t player);
 // The same for the maps' marks (CoopHvSide::MapShown).
 bool MapShown(std::uint8_t player);
+
+// Hide and seek: this game shows no hearts for `player` (a Villain, and we are a Hero in a seek round), and no heart
+// gauge for the enemy `enemy` (CoopHvSeek::HidesGauge). Any thread.
+bool LifeHidden(std::uint8_t player);
+bool GaugeHidden(std::string_view enemy);
+
+// Hide and seek (coop_hv_seek.h). Any thread. UnseenSpirits: we are a Hero in a seek round: the Villains, whose
+// spirits' fairies are not drawn here (none otherwise). WrongHit: our own hit landed on a real enemy named `enemy`; true when it
+// costs half a heart (the caller hurts our Link).
+std::set<std::uint8_t> UnseenSpirits();
+bool WrongHit(std::string_view enemy);
 
 }  // namespace CoopHvSideGame

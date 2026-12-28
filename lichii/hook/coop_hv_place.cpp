@@ -11,13 +11,12 @@ std::string FloorsFlag(std::size_t row) {
 }
 
 std::string GiveUpLine(std::string_view name, bool host) {
-    return "Heroes vs Villains: could not move you to " + std::string(name) +
-           (host ? ": go there yourself; the others are sent there" : ": /teleport to the host");
+    return "Could not move you to " + std::string(name) + (host ? ": go there yourself" : ": /teleport to the host");
 }
 
 std::string RoundOutsideLine(std::string_view place, std::string_view scene, std::string_view name) {
     if (place.empty() || scene.empty() || scene == place) return {};
-    return "round: this setup's rounds are played in " + std::string(name) + ": go there first";
+    return "This setup's rounds are in " + std::string(name) + ": go there first";
 }
 
 void Mover::Setup(const proto::HvSetup& s, bool host) {

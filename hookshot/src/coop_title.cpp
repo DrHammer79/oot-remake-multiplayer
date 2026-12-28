@@ -22,6 +22,7 @@
 #include "coop/host/save_transfer.hpp"
 #include "coop/protocol/os_random.hpp"
 #include "coop_auto_press.h"
+#include "coop_fresh.h"
 #include "coop_game_clock.h"
 #include "coop_nav_lock.h"
 #include "coop_hook.h"
@@ -139,6 +140,8 @@ bool g_native = false;   // LICHII_COOP_TITLE_NATIVE=1: the 4th title button (Pa
 
 std::atomic<std::uint64_t> g_screen{0};
 std::atomic<std::uint64_t> g_last_step_ms{0};
+std::atomic<std::uint64_t> g_last_step_present{0};   // (CoopFresh::Presents at that step)
+constexpr std::uint64_t kTitleGoneMs = 300, kTitleGonePresents = 4;   // (TitleUp)
 std::atomic<bool> g_step_seen{false};
 std::atomic<bool> g_rows{false};
 
@@ -148,6 +151,7 @@ std::atomic<bool> g_mod_asked{false};    // a code mod asked for a re-read (AskS
 std::atomic<bool> g_title_set_up{false};  // a title was set up (the open one left): RefreshSaveList's ask ends
 std::atomic<bool> g_list_open{false};    // a re-read is asked or running (a mod's or co-op's): not ready
 std::mutex g_mutex;
+bool g_wait_stopped = false;       // StopSaveWait (a Leave): not begun again for the ask that was on then (WatchHostSave)
 CoopTitleMenu::SaveWait g_wait;   // Join at the title -> what the title says while the host's save comes
 // The title's own hint line (Pa_CoopHint_00) says g_wait's line: nothing drawn for it (B10, reports/ui-audit-01112.md).
 std::atomic<bool> g_wait_on_hint{false};
@@ -161,8 +165,10 @@ std::atomic<bool> g_menu{false};   // this title has the menu's labels (the mark
 // and Letter's letter (CoopTitleNative::TypingLook).
 std::atomic<int> g_native_page{-1};
 std::atomic<bool> g_join_page_asked{false};   // AskJoinPage: OnPad opens co-op's Join page (the seed gate's offer)
+std::atomic<std::uint64_t> g_trial_page_until{0};   // AskTrialPage: OnPad opens the Trial page, until then (0: not asked)
 int g_native_top = 0;                 // (g_mutex)
 bool g_native_refocus = false;        // (g_mutex)
+bool g_native_to_back = false;        // (g_mutex) the cursor to be put on Back at the next step (Up / Down, CursorMove)
 int g_native_key = CoopTitleNative::kFirstKey;   // (g_mutex)
 std::size_t g_native_letter = 0;                   // (g_mutex: its place in CoopTitleNative::Letters())
 bool g_title_mouse_held = false;     // (the left button: OnPad)
@@ -241,7 +247,9 @@ bool HasScratch() {
 
 // The title screen, while it is up and showing its buttons: the object is
 // still a UITitleScreen, its step's flag is on, and (once its step has been
-// seen) a step came in the last 300 ms.
+// seen) a step came in the last 300 ms or the last few presents: a game that stalls (a hitch, the play-test bridge's
+// hold) steps nothing and presents nothing, and by the clock alone the title was "gone" for that moment, which closed
+// co-op's page on its buttons (Settings' 8 rows became Multiplayer's 4).
 bool TitleUp() {
     const std::uint64_t s = g_screen.load();
     if (s == 0 || Read64(s) != Main(kTitleVtable)) {
@@ -251,7 +259,10 @@ bool TitleUp() {
     if (!CoopRuntime::Read(s + kTitleActive, &active, 1) || active != 1) {
         return false;
     }
-    return !g_step_seen.load() || NowMs() - g_last_step_ms.load() < 300;
+    if (!g_step_seen.load()) return true;
+    const std::uint64_t at = g_last_step_ms.load(), present = g_last_step_present.load();   // (before the clocks)
+    const std::uint64_t now = NowMs();
+    return now < at || !CoopFresh::Stale(now - at, kTitleGoneMs, present, CoopFresh::Presents(), kTitleGonePresents);
 }
 
 void LogButtons(std::uint64_t screen) {
@@ -1108,7 +1119,7 @@ void StepNative(void* ctx, std::uint64_t screen, const CoopModsRuntime::MatchTit
     const std::uint64_t layout = Read64(screen + kTitleLayout);
     if (layout == 0) return;
     CoopTitleNative::Look look;
-    bool refocus = false;
+    bool refocus = false, to_back = false;
     const char* sound = nullptr;
     float frame = 4;
     bool apply = false;
@@ -1123,6 +1134,7 @@ void StepNative(void* ctx, std::uint64_t screen, const CoopModsRuntime::MatchTit
             g_native_top = look.top;
         }
         refocus = std::exchange(g_native_refocus, false);
+        to_back = std::exchange(g_native_to_back, false) && !v.typing;
         // (the menu's selected row changed by itself or by a key, typing ended by Enter (Join next), a pick: the title's
         // cursor goes with it, unless the mouse leads (its hover is the selection then). Left on Password after Enter,
         // the next A typed the password again, a test run 2026-11-20)
@@ -1167,6 +1179,7 @@ void StepNative(void* ctx, std::uint64_t screen, const CoopModsRuntime::MatchTit
     if (!missing && failed) {   // (a call failed this step only: the page stays and its texts go on at the next step)
         std::lock_guard lock(g_mutex);
         g_native_refocus = g_native_refocus || refocus;
+        g_native_to_back = g_native_to_back || (to_back && !g_native_refocus);
         if (sound != nullptr && g_sound == nullptr) g_sound = sound;
         return;
     }
@@ -1178,8 +1191,8 @@ void StepNative(void* ctx, std::uint64_t screen, const CoopModsRuntime::MatchTit
         g_apply_until = NowMs() + kApplyForMs, g_apply_next = 0;
         return;
     }
-    if (refocus) {
-        if (const std::uint64_t button = TitleButton(screen, look.focus); button != 0) AskFocus(ctx, screen, button);
+    if (refocus || to_back) {
+        if (const std::uint64_t button = TitleButton(screen, to_back ? look.back : look.focus); button != 0) AskFocus(ctx, screen, button);
     }
     KeepFocusShown(ctx, screen, look.buttons);   // (after the page's own cursor, which it then leaves alone)
     if (sound != nullptr) TitleSound(ctx, screen, sound);
@@ -1373,7 +1386,8 @@ void StepMenu(void* ctx, std::uint64_t screen) {
             for (const auto& p : seen.players) {
                 if (p.host) host_name = p.name;
             }
-            host_line = CoopLobby::TitleHostLine(seen.connected && seen.host != 0, seen.host == seen.self, host_name);
+            host_line = CoopLobby::TitleHostLine(seen.connected && seen.host != 0, seen.host == seen.self, host_name,
+                                                 CoopSave::TitleListsHostSave());
         }
         // (the host's save on its way after a Join here comes first: "Loading Saria's save...", the name is data)
         const std::string said = match.now           ? match.line
@@ -1765,6 +1779,7 @@ void OnTitle(void* ctx, std::uint64_t screen, int event) {
         }
         RefreshSaveList(ctx);
         StepMenu(ctx, screen);
+        g_last_step_present = CoopFresh::Presents();
         g_last_step_ms = NowMs();
         const int f = FocusedIndex(screen);
         std::lock_guard lock(g_mutex);
@@ -1918,19 +1933,26 @@ std::uint64_t NativePad(std::uint64_t buttons, std::int32_t stick[4]) {
             // (the step from the row the title shows lit: the mouse's hover moves the game's focus, not the menu's own
             // row, and Down on the last shown row went from an older row, wrapping to the top instead of scrolling on
             // to Room name and Relay, a test run 2026-11-20)
-            // (Up and Down on the shared cursor, CoopTitleNative::RowStep: the menu's own Up or Down is sent only when
-            // the step lands on another row, so a held direction stops at the last row (Menu::Move alone goes round)
-            // and the move sound plays only for a real move)
-            const bool on_row = focused >= 0 && focused < look.back && look.rows[static_cast<std::size_t>(focused)] >= 0;
-            const int from = on_row ? look.rows[static_cast<std::size_t>(focused)] : v.selected;
+            // (Up and Down on the shared cursor, CoopTitleNative::CursorMove: over the rows and Back, which is drawn as
+            // a button under them; the row it lands on is selected (Menu::Move alone goes round), a held direction
+            // stops at the column's end, and the move sound plays only for a real move)
             const int dir = (down & kDown) != 0 ? 1 : (down & kUp) != 0 ? -1 : 0;
-            if (dir != 0 && CoopTitleNative::RowStep(v, from, dir, (repeats & (kUp | kDown)) != 0) != from) {
-                if (on_row) events.emplace_back(HOS_COOP_MENU_SELECT, from);
-                events.emplace_back(dir < 0 ? HOS_COOP_MENU_UP : HOS_COOP_MENU_DOWN, 0);
+            const CoopTitleNative::Move move =
+                CoopTitleNative::CursorMove(v, look, focused, dir, (repeats & (kUp | kDown)) != 0);
+            if (move.row >= 0) {
+                events.emplace_back(HOS_COOP_MENU_SELECT, move.row);
+                g_native_refocus = true, g_native_to_back = false;   // (from Back the selected row may be the same one)
+                g_sound = CoopMenuNav::kSoundMove;
+            } else if (move.back) {
+                g_native_to_back = true;
                 g_sound = CoopMenuNav::kSoundMove;
             }
-            if ((down & kLeft) != 0) events.emplace_back(HOS_COOP_MENU_LEFT, 0);
-            if ((down & kRight) != 0) events.emplace_back(HOS_COOP_MENU_RIGHT, 0);
+            // (not on Back: the menu's selected row is not the one lit then, and Left or Right there turned Who can join
+            // to Public unseen)
+            if (focused != look.back) {
+                if ((down & kLeft) != 0) events.emplace_back(HOS_COOP_MENU_LEFT, 0);
+                if ((down & kRight) != 0) events.emplace_back(HOS_COOP_MENU_RIGHT, 0);
+            }
             const bool back = (down & kB) != 0 || ((down & kA) != 0 && focused == look.back);
             if ((down & kA) != 0) {   // (the log: what an A did here, for a tester's run)
                 LOG_INFO(Core, "coop: title: page: A on button {} (the menu's row {}{})", focused,
@@ -2055,6 +2077,19 @@ std::uint64_t NativePad(std::uint64_t buttons, std::int32_t stick[4]) {
 // what the title says, and the pending switch, step on every pad, whatever the title shows. g_mutex.
 void WatchHostSave(bool title) {
     CoopSave::NoteTitle(title);   // (a guest switches to the host's save only on the title's menu)
+    // A303: the host's save is asked for again without a Join here (a guest back on the title, Resync from host, a join
+    // with a file loaded): the title waits for it and says so just the same; before, it said Continue loads the host's
+    // save while it still listed this player's own.
+    const bool awaited = CoopSave::HostSaveAwaited();
+    if (!awaited) g_wait_stopped = false;
+    if (title && awaited && !g_wait_stopped && !g_wait.waiting() && !g_wait.chose() && !InGame()) {
+        std::string host;
+        for (const auto& p : CoopLobby::Now().players) {
+            if (p.host) host = p.name;
+        }
+        g_wait.Start(NowMs(), host, false);
+        LOG_INFO(Core, "coop: title: host's save: {} (asked for again, no Join here)", g_wait.Line());
+    }
     if (g_wait.waiting() && CoopSave::HostHasNoSave()) {
         g_wait.NoSave();
         LOG_INFO(Core, "coop: title: host's save: {}", g_wait.Line());
@@ -2063,7 +2098,7 @@ void WatchHostSave(bool title) {
         g_wait.OwnSaves();
         LOG_INFO(Core, "coop: title: host's save: {}", g_wait.Line());
     }
-    if (g_wait.watching()) {
+    if (g_wait.watching() || g_wait.told()) {
         // What the title says while the host's save comes. Nothing is pressed: the player loads a save
         // themselves when the chat says Success (CoopSave, save::GuestNotices).
         const std::string before = g_wait.Line();
@@ -2073,6 +2108,7 @@ void WatchHostSave(bool title) {
         in.title_up = title;
         in.in_game = InGame();
         in.session_live = CoopSave::SessionLive();
+        in.hosting = CoopSave::HostsSession();
         if (g_wait.Step(NowMs(), in).rearm) {
             CoopSave::ResumePendingSwitch();   // (they backed out of their own pick: the host's save again)
             g_choice.Clear();   // (and their earlier A no longer makes a mod's choice theirs)
@@ -2257,7 +2293,7 @@ static std::uint64_t OnPadRun(std::uint64_t buttons, std::int32_t stick[4], bool
                 g_native_repeat.Forget(buttons);
                 g_native_fresh = true;   // (A9: the stick's held direction too, at the page's first read)
                 // (the title's own buttons show the page: no overlay; StepNative falls back to it for an older pack)
-                g_native_page = static_cast<int>(p), g_native_top = 0, g_native_refocus = !clicked;
+                g_native_page = static_cast<int>(p), g_native_top = 0, g_native_refocus = !clicked, g_native_to_back = false;
                 g_title_view_ms = NowMs(), g_native_seen = -1;   // (a click's next A is not the page's: NativePad)
                 g_native_key = CoopTitleNative::kFirstKey, g_native_letter = 0;
                 open_native = true;
@@ -2268,6 +2304,19 @@ static std::uint64_t OnPadRun(std::uint64_t buttons, std::int32_t stick[4], bool
                 g_sub = true;
                 page(CoopPauseMenu::Page::kJoin);
                 LOG_INFO(Core, "coop: title: the seed gate's offer: co-op's Join page opened on the title's buttons");
+            }
+            // (design-launcher-session-ui: hosted by the launcher's request with mode = trial)
+            if (const std::uint64_t until = g_trial_page_until.load(); until != 0) {
+                if (NowMs() > until || InGame()) {
+                    g_trial_page_until = 0;
+                } else if (!rows_wait && !open && g_native_page.load() < 0) {
+                    g_trial_page_until = 0;
+                    g_sub = true;
+                    page(CoopPauseMenu::Page::kTrial);
+                    // (as if opened from Host: B leaves to Multiplayer's rows with the cursor on Host)
+                    g_native_page = static_cast<int>(CoopPauseMenu::Page::kHost);
+                    LOG_INFO(Core, "coop: title: the launcher's request: the Trial page opened on the title's buttons");
+                }
             }
             // (a click's A just after the rows changed under the mouse (Multiplayer's rows, the title's again): the
             // click that changed them, not the row now there; kept from the game too)
@@ -2356,6 +2405,12 @@ void AskJoinPage() {
     g_join_page_asked = true;
 }
 
+bool AskTrialPage() {
+    if (!g_menu.load() || !HasScratch()) return false;
+    g_trial_page_until = NowMs() + kTrialPageMs;
+    return true;
+}
+
 bool Up() {
     return TitleUp();
 }
@@ -2369,6 +2424,7 @@ bool FocusOffFirst() {
 bool StartSaveWait(const std::string& host) {
     std::lock_guard lock(g_mutex);
     g_wait.Start(NowMs(), host);
+    g_wait_stopped = false;
     g_choice.Clear();   // (an A before the join was not a choice of the host's save or not)
     return TitleUp();
 }
@@ -2376,6 +2432,7 @@ bool StartSaveWait(const std::string& host) {
 void StopSaveWait() {
     std::lock_guard lock(g_mutex);
     g_wait.Stop();
+    g_wait_stopped = true;
     g_auto_load_until = 0;
 }
 

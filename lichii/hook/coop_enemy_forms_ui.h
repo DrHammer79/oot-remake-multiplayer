@@ -148,6 +148,7 @@ struct SwapView {
     std::size_t cursor = 0;
     std::vector<std::string> names;    // SlotName of every entry, Link first
     std::vector<std::string> actors;   // each entry's picture: its form actor (P-ICONS), Link's LinkPicture
+    std::vector<bool> locked;          // each entry's Entry::locked: shown, not to be taken
     std::array<int, kSwapSlots> slots{};   // SwapWindow(names.size(), cursor)
     bool operator==(const SwapView&) const = default;
 };

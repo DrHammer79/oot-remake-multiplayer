@@ -804,6 +804,26 @@ TEST_CASE("drops: a delete that never comes true is asked of the remover, never 
     CHECK(asked);
 }
 
+TEST_CASE("fix-boss-end-black-0153: drops: a new session's clock starts low: all our drops are still told") {
+    Game a(1);
+    a.now = 840'000'000;  // the first hosting's clock
+    a.Tick();
+    a.sync.Reset();
+    a.now = 1'000'000;  // the next server's starts again
+    a.Tick();
+    // More than one second's worth of messages: the rest needs the clock to go on.
+    constexpr std::size_t kDrops = 60;
+    for (std::size_t i = 0; i < kDrops; ++i) {
+        a.seen.push_back(Lying(0x2000 + i * 0x100, static_cast<float>(i) * 20.0f, kBlue));
+    }
+    std::size_t told = 0;
+    for (int i = 0; i < 100; ++i) {
+        a.Tick(100);
+        told += Of<proto::DropSpawn>(a.send).size();
+    }
+    CHECK(told == kDrops);
+}
+
 TEST_CASE("drops: after a short loss of the session the drops lying here are kept, not doubled") {
     Game b(2);
     b.Tick();
@@ -1748,4 +1768,115 @@ TEST_CASE("drops: our own drop that still lies here after the line dropped is ke
     CHECK(a.creates.empty());
     CHECK(a.removes.empty());
     CHECK(a.sync.IdOf(0x1000) == told.id);
+}
+
+// drops-own-unloaded-0153: our own drop, its actor only unloaded here, told again by a game that still shows it.
+namespace {
+proto::DropSpawn RolledThenToldAgain(Game& a, float x, const std::string& name) {
+    a.Tick();
+    a.seen = {Lying(0x1000, x, name)};
+    a.Tick();
+    const auto told = Of<proto::DropSpawn>(a.send);
+    REQUIRE(told.size() == 1);
+    proto::DropSpawn again = told[0];
+    again.player_number = 2;
+    again.flags = static_cast<std::uint8_t>(again.flags | proto::drop_spawn::again);
+    return again;
+}
+} // namespace
+
+TEST_CASE("drops: our own drop only unloaded here is not made twice when it is told again (#40)") {
+    for (const bool line_lost : {true, false}) {  // the session dropped, or the drop was forgotten here (kKeepUs)
+        CAPTURE(line_lost);
+        Game a(1);
+        const auto again = RolledThenToldAgain(a, 60.0f, kGreen);
+        a.Gone(0x1000);  // Link is 40 m away: unloaded, the actor comes back later
+        a.Tick();
+        a.Tick();
+        if (line_lost) {
+            a.sync.Reset(true);
+            a.Tick();
+        } else {
+            a.Tick(CoopDrops::Sync::kKeepUs / kMs + 1000);
+        }
+        a.sync.Receive(again);
+        a.Tick();
+        CHECK(a.creates.empty());
+        a.seen = {Lying(0x1000, 60.0f)};
+        a.Tick();
+        CHECK(a.sync.IdOf(0x1000) == again.id);
+        CHECK(a.removes.empty());
+        CHECK(Of<proto::DropSpawn>(a.send).empty());
+        a.player = Vec3{55.0f, 0.0f, 0.0f};
+        a.Tick();
+        CHECK(a.creates.empty());
+    }
+}
+
+TEST_CASE("drops: a drop unloaded here and really gone is made once our Link is near (#40)") {
+    Game a(1);
+    const auto again = RolledThenToldAgain(a, 60.0f, kGreen);
+    a.Gone(0x1000);
+    a.Tick();
+    a.Tick();
+    a.sync.Reset(true);
+    a.Tick();
+    a.sync.Receive(again);
+    a.Tick();
+    CHECK(a.creates.empty());
+    a.player = Vec3{55.0f, 0.0f, 0.0f};
+    a.Tick();
+    CHECK(a.creates.size() == 1);
+}
+
+TEST_CASE("drops: a drop back here while the line was down is not remembered as unloaded (#40)") {
+    Game a(1);
+    const auto again = RolledThenToldAgain(a, 60.0f, kGreen);
+    a.Gone(0x1000);
+    a.Tick();
+    a.Tick();
+    a.sync.Reset(true);
+    a.seen = {Lying(0x1000, 60.0f)};  // back before our first walk
+    a.Tick();
+    a.sync.Receive(again);
+    a.Tick();
+    REQUIRE(a.sync.IdOf(0x1000) == again.id);
+    a.player = Vec3{60.0f, 0.0f, 0.0f};
+    a.Gone(0x1000);  // picked up
+    a.Tick();
+    a.Tick();
+    a.rolled.erase(0x1000);
+    a.seen = {Lying(0x1000, 60.0f)};  // a new roll at the same address and place
+    a.Tick();
+    CHECK(a.removes.empty());
+    CHECK(Of<proto::DropSpawn>(a.send).size() == 1);
+}
+
+TEST_CASE("drops: a drop unloaded while the line was down is not made twice when it is told again (#40)") {
+    Game a(1);
+    const auto again = RolledThenToldAgain(a, 60.0f, kGreen);
+    a.sync.Reset(true);  // it still lies here
+    a.Gone(0x1000);      // our Link walked away before we joined again
+    a.Tick();
+    a.sync.Receive(again);
+    a.Tick();
+    CHECK(a.creates.empty());
+    a.seen = {Lying(0x1000, 60.0f)};
+    a.Tick();
+    CHECK(a.sync.IdOf(0x1000) == again.id);
+    CHECK(a.creates.empty());
+    CHECK(a.removes.empty());
+    CHECK(Of<proto::DropSpawn>(a.send).empty());
+}
+
+TEST_CASE("drops: a load forgets the drops that lay here when the line went down (#40)") {
+    Game a(1);
+    const auto again = RolledThenToldAgain(a, 60.0f, kGreen);
+    a.sync.Reset(true);
+    a.sync.ForgetUnloaded();
+    a.Gone(0x1000);
+    a.Tick();
+    a.sync.Receive(again);
+    a.Tick();
+    CHECK(a.creates.size() == 1);  // its actor is gone for good: made at any distance
 }

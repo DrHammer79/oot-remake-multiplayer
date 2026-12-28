@@ -738,14 +738,14 @@ void Start() {
         // there is no romfs folder. v3: none.
         rando.game_file = CoopProfileMods::GameFile(Profile());
     }
-    rando.run = [](const std::filesystem::path& program, const std::vector<std::string>& args,
+    rando.run = [cancel = rando.cancel](const std::filesystem::path& program, const std::vector<std::string>& args,
                    const std::filesystem::path& log) {
-        return CoopRando::RunProgram(program, args, log, CoopRando::kRunLimit, &g_stop_ootrr);
+        return CoopRando::RunProgram(program, args, log, CoopRando::kRunLimit, &g_stop_ootrr, {}, {}, cancel.get());
     };
     // Each preset tried once per OOTRR (#16) is one short `generate`: 90 s at most (a stop is not cached).
-    rando.probe_run = [](const std::filesystem::path& program, const std::vector<std::string>& args,
+    rando.probe_run = [cancel = rando.cancel](const std::filesystem::path& program, const std::vector<std::string>& args,
                          const std::filesystem::path& log) {
-        return CoopRando::RunProgram(program, args, log, CoopRando::kProbeLimit, &g_stop_ootrr);
+        return CoopRando::RunProgram(program, args, log, CoopRando::kProbeLimit, &g_stop_ootrr, {}, {}, cancel.get());
     };
     // (chat goes to every player: the host's chat shows this guest's name with the line)
     rando.tell_others = [](const std::string& line) { return CoopHook::SendChat(line); };
@@ -1033,25 +1033,6 @@ bool FileSelectRuns() {
     return g_running && g_host->FileSelectRuns();
 }
 
-namespace {
-// Seed gate: a row the server counts as a randomizer seed (its mod id randomizer-..., coop/protocol/mod_world.hpp
-// is_seed_id), or one whose folder is named so in any case, or OOTRR's own output folder put in by hand (OOTRR-*,
-// CoopRando::IsOotrrFolder: no seed co-op counts, fix-seed-builds-old-one-0144): switched off, unless it is `keep`.
-bool SeedRowsOff(const std::string& keep, std::string* problem) {
-    bool ok = true;
-    for (const CoopMods::Row& r : g_loader->Rows()) {
-        std::string low = r.name;
-        for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        const bool seed = coop::protocol::is_seed_id(r.id) || low.rfind(CoopRando::kSeedPrefix, 0) == 0 ||
-                          CoopRando::IsOotrrFolder(r.name);
-        if (seed && r.on && (keep.empty() || !CoopMods::NameSame(r.name, keep))) {
-            ok = g_loader->AskOn(r.name, false, problem) && ok;   // (v4 with no window: at the next start)
-        }
-    }
-    return ok;
-}
-}  // namespace
-
 bool AdoptSeed(const std::string& seed, const std::string& preset, const std::string& settings, std::string* problem) {
     if (!g_loader || !g_rando) {
         if (problem != nullptr) *problem = "the mod loader is not running";
@@ -1064,7 +1045,7 @@ bool AdoptSeed(const std::string& seed, const std::string& preset, const std::st
     const bool ok = g_loader->Set(folder, "on", "0", problem) && g_loader->Set(folder, "seed", seed, problem) &&
                     g_loader->Set(folder, "preset", preset.empty() ? "default" : preset, problem) &&
                     g_loader->Set(folder, "settings", settings, problem) && g_loader->Set(folder, "on", "1", problem) &&
-                    SeedRowsOff(CoopRando::FolderFor(seed, CoopRando::SettingsString(settings).empty()
+                    CoopRando::SeedRowsOff(*g_loader, CoopRando::FolderFor(seed, CoopRando::SettingsString(settings).empty()
                                                                ? (preset.empty() ? std::string("default") : preset)
                                                                : CoopRando::SettingsString(settings)),
                                 problem);   // (a seed folder of another case or id the randomizer's own check passes over)
@@ -1089,7 +1070,7 @@ bool SeedsOff(std::string* problem) {
         return false;
     }
     bool ok = g_loader->Set(CoopRando::kFolder, "on", "0", problem);
-    ok = SeedRowsOff({}, problem) && ok;   // (also a seed folder put in by hand: the host plays none)
+    ok = CoopRando::SeedRowsOff(*g_loader, {}, problem) && ok;   // (also a seed folder put in by hand: the host plays none)
     CoopRuntime::Log(std::string("coop: seed gate: the randomizer and every seed folder off (the host plays the base "
                                  "game)") + (ok ? "" : ": a switch could not be written"));
     return ok;

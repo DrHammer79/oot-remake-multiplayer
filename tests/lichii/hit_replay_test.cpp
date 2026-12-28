@@ -6,7 +6,9 @@
 #include <mutex>
 #include <vector>
 
+#include "coop_hit_kept.h"
 #include "coop_hit_replay.h"
+#include "coop_projectiles.h"
 
 namespace {
 
@@ -227,6 +229,32 @@ TEST_CASE("hit replay (row 178): a hit on a boss keeps our Link as the attacker,
     CHECK(CoopHitReplay::ReplayAttacker(link, 2, puppet, false, false, false) == puppet);  // a plain enemy
 }
 
+// fix-boss-guest-stun-0152 (lane 12-22: a guest's arrow on Bongo Bongo's hand was gone in the walk that read its hit, 5 of
+// 5, and read as nobody's). Two players' arrows hit one hand in the same moment, both going away: each hit is told by
+// the arrow it names, so the other player's is never ours.
+TEST_CASE("hit replay: fix-boss-guest-stun-0152: a hit by an arrow going away is its shooter's, never the other's") {
+    constexpr std::uint64_t kOurs = 0x5000'0000, kTheirs = 0x5100'0000, kLink = 0x5200'0000;
+    FakeGuest g = WithCopy();
+    const auto read = [&g](std::uint64_t a, void* out, std::size_t n) { return g.Read(a, out, n); };
+    CoopProjectiles::OwnShots shots;
+    shots.Note(kOurs, 1'000'000);
+    const auto hit_by = [&](std::uint64_t handle, std::uint32_t id, std::uint64_t arrow) {
+        g.Put<std::uint64_t>(handle + CoopHitReplay::kHandleActor, arrow);
+        g.Put<std::uint32_t>(handle + CoopHitReplay::kHandleId, id);
+        g.Put<std::uint32_t>(arrow + CoopHitReplay::kAttackerState, 8);  // going away
+        g.Put<std::uint64_t>(kLife + CoopHitReplay::kHitRecord, handle);
+        g.Put<std::uint32_t>(kLife + CoopHitReplay::kHitRecord + 8, id);
+        CHECK_FALSE(CoopProjectiles::HitIsOurs(CoopHitReplay::ResolveLifeAttacker(kLife, read), kLink, shots, 1'010'000));
+        return shots.Was(CoopHitReplay::NamedLifeAttacker(kLife, read), 1'010'000);
+    };
+    CHECK(hit_by(0x4000'0000, 0xb9, kOurs));
+    CHECK_FALSE(hit_by(0x4100'0000, 0xba, kTheirs));
+    CHECK(hit_by(0x4000'0000, 0xb9, kOurs));
+    // The handle holds another actor now: nobody's, not guessed.
+    g.Put<std::uint32_t>(0x4000'0000 + CoopHitReplay::kHandleId, 0xbb);
+    CHECK_FALSE(shots.Was(CoopHitReplay::NamedLifeAttacker(kLife, read), 1'010'000));
+}
+
 TEST_CASE("hit replay: the record's +0x240 word is a handle, the attacker is the actor the game's Life step takes") {
     // pvp-attacker-handle (B #213): f_710049d8c0 (c_026.cpp L_710049de68) takes h = [Life+0x240], id = [Life+0x248];
     // the attacker is [h+0x40] only when id != ~0 and [h+0x48] == id, and that actor's state [+0x2c] is not 7..11.
@@ -259,6 +287,7 @@ TEST_CASE("hit replay: the record's +0x240 word is a handle, the attacker is the
     for (std::uint32_t state = 6; state <= 12; ++state) {
         g.Put<std::uint32_t>(kHitter + CoopHitReplay::kAttackerState, state);
         CHECK(CoopHitReplay::ResolveAttacker(kHandle, kId, read) == (state >= 7 && state <= 11 ? 0 : kHitter));
+        CHECK(CoopHitReplay::NamedLifeAttacker(kLife, read) == kHitter);  // whose hit it was: also while it goes
     }
     g.Put<std::uint32_t>(kHitter + CoopHitReplay::kAttackerState, 4);
     g.Put<std::uint64_t>(kHandle + CoopHitReplay::kHandleActor, 0);
@@ -513,6 +542,29 @@ TEST_CASE("hit replay: a hit reusing its attack id (contact damage) is a new tak
     CHECK_FALSE(m.replay);
 }
 
+TEST_CASE("hit replay (fix-king-dodongo-roll-hits-0152): a taken hit's record is what the step took, not the reset waiting one") {
+    // Phantom Ganon, owner rc-0152-4, game A lines 10228 and 10230: the arrow our game took, then the waiting record the
+    // game had reset a moment later. Read from there, his owner's game replayed a plain slash.
+    using namespace CoopHitReplay;
+    Record arrow = kHitTemplate;
+    arrow[kRecKind] = 0;
+    arrow[kRecKind + 1] = 0;
+    arrow[kRecStrength] = 0x03010106u;
+    const TakenCopy taken = CopyOf(arrow);
+    Record reset = arrow;
+    reset[kRecStrength] = 0x03010000u;
+    reset[kRecHandleId] = kNoHandleId;
+    CHECK(WithHitKind(reset)[kRecStrength] == 0x03010102u);  // (a plain slash: what went wrong)
+
+    const Record read = TakenRecord(reset, taken);
+    CHECK(read[kRecStrength] == 0x03010106u);
+    CHECK(WithHitKind(read)[kRecStrength] == 0x03010106u);
+    CHECK(CopyOf(read) == taken);
+    CHECK(read[kRecHandleId] == kNoHandleId);  // (its attacker words are not in the step's copy: left as they are)
+    CHECK(TakenRecord(arrow, taken) == arrow);
+    CHECK(TakenRecord(reset, std::nullopt) == reset);  // (not readable: as before)
+}
+
 TEST_CASE("hit replay (pvp-knockdown): a replay carries the attack's strength, a finisher or a spin is not a plain slash") {
     using CoopHitReplay::ReplayStrength;
     const std::uint32_t plain = CoopHitReplay::kHitTemplate[CoopHitReplay::kRecStrength];
@@ -527,7 +579,9 @@ TEST_CASE("hit replay (pvp-knockdown): a replay carries the attack's strength, a
     CHECK(ReplayStrength(0x03020000u) == 0x03020102u);
     // A byte that is no enum value keeps the plain slash's (a guard on a foreign word).
     CHECK(ReplayStrength(0x71234560u) == 0x03010102u);
-    CHECK(ReplayStrength(0xff02ff10u) == 0x03020102u);
+    CHECK(ReplayStrength(0xff02ff13u) == 0x03020102u);
+    CHECK(ReplayStrength(0x03010111u) == 0x03010111u);  // guest-stun-2: the hammer (the type byte goes up to 18)
+    CHECK(ReplayStrength(0x03011102u) == 0x03010102u);
 
     // Written at the record's +0x2d0, with or without the other game's record; nothing else moves.
     for (const bool with_record : {false, true}) {
@@ -582,6 +636,164 @@ TEST_CASE("hit replay (pvp-knockdown): a replay carries the attack's strength, a
     CHECK(g.Get<std::uint32_t>(kLife + 0x2d0) == plain);
 }
 
+// guest-stun-2 (lane 12-23: a guest's boomerang on Barinade, told to her owner and replayed there, stunned nothing): her
+// AI asks the last hit's damage TYPE (15, the boomerang), a bit of the record's +0x2c0, and which arm it struck, bits 4 to
+// 6 of +0x2cc. The replay kept the template's: a sword hit on no arm. Volvagia asks 17 (the hammer) the same way.
+TEST_CASE("hit replay: guest-stun-2: a replay keeps the hit's damage type, the part it struck and its direction") {
+    constexpr std::size_t kDirection = (0x2bc - 0x240) / 4, kTypes = (0x2c0 - 0x240) / 4, kPart = (0x2cc - 0x240) / 4;
+    const auto& plain = CoopHitReplay::kHitTemplate;
+    for (const std::uint32_t type : {6u, 14u, 15u, 16u, 17u}) {
+        CAPTURE(type);
+        CoopHitReplay::Record rec = plain;
+        rec[kDirection] = 0x7fff0410u;
+        rec[kTypes] = 1u << type;
+        rec[kPart] = 0x7fff0020u;
+        rec[CoopHitReplay::kRecStrength] = 0x03010100u | type;
+        CoopHitReplay::Replayer r;
+        FakeGuest g = WithCopy();
+        CoopHitReplay::Hit h;
+        h.actor = kActor;
+        h.record = rec;
+        r.Add(h, 1000);
+        REQUIRE(r.Run(g, 1010, [](std::uint64_t) { return true; }).size() == 1);
+        CHECK(g.Get<std::uint32_t>(kLife + 0x2c0) == 1u << type);
+        CHECK(g.Get<std::uint32_t>(kLife + 0x2d0) == (0x03010100u | type));
+        // The low halves only: the upper ones stay this game's.
+        CHECK(g.Get<std::uint32_t>(kLife + 0x2bc) == ((plain[kDirection] & 0xffff0000u) | 0x0410u));
+        CHECK(g.Get<std::uint32_t>(kLife + 0x2cc) == ((plain[kPart] & 0xffff0000u) | 0x0020u));
+    }
+    // A strike on a player has the kind words only (no type): its part and direction stay the template's, and its strength's
+    // type byte keeps its own bound.
+    CoopHitReplay::Record kinds{};
+    kinds[CoopHitReplay::kRecKind] = 7;
+    const auto strike = CoopHitReplay::WithHitKind(kinds);
+    CHECK(strike[kDirection] == plain[kDirection]);
+    CHECK(strike[kTypes] == plain[kTypes]);
+    CHECK(strike[kPart] == plain[kPart]);
+    CHECK(CoopHitReplay::ReplayStrength(0x03010111u, CoopHitReplay::kStrengthByteEnd) == 0x03010102u);
+    // The strength word names no type (0x03010000, the lane's): the boomerang's own, not a blade's.
+    CoopHitReplay::Record rec = plain;
+    rec[kTypes] = 1u << 15;
+    rec[CoopHitReplay::kRecStrength] = 0x03010000u;
+    CHECK(CoopHitReplay::WithHitKind(rec)[CoopHitReplay::kRecStrength] == 0x0301010fu);
+    // A word that is no type mask (none, or a bit past the game's last type): the template's.
+    for (const std::uint32_t foreign : {0u, 1u, 0x71234560u, 1u << 19}) {
+        CAPTURE(foreign);
+        rec[kTypes] = foreign;
+        CHECK(CoopHitReplay::WithHitKind(rec)[kTypes] == plain[kTypes]);
+    }
+}
+
+// guest-stun-3 (lane 12-23, build 0152h): type and arm came to the owner's Barinade and her AI heard nothing: the Life step
+// hands a record to the AI only with a hit in the calculator's list (Life+0x2f0), and a replay listed none.
+TEST_CASE("hit replay: guest-stun-3: the step that takes a stun's or boss's replay counts it as a listed hit, for that step") {
+    FakeGuest g = WithCopy();
+    CoopHitReplay::Replayer r;
+    const auto all = [](std::uint64_t) { return true; };
+    const auto read = [&g](std::uint64_t a, void* out, std::size_t n) { return g.Read(a, out, n); };
+    const auto write = [&g](std::uint64_t a, const void* in, std::size_t n) { return g.Write(a, in, n); };
+    // The game's Life step up to our hook, then its end: the AI's words come only with a hit listed.
+    const auto step = [&](bool takes) {
+        if (takes) {
+            for (std::uint64_t i = 0; i < 0x88; i += 4) {
+                g.Put(kLife + 0x1b20 + i, g.Get<std::uint32_t>(kLife + 0x250 + i));
+            }
+        }
+        const std::uint32_t taken = r.StepRan(kLife, *CoopHitReplay::ReadTakenCopy(kLife, read));
+        const auto listing = r.StepList(kLife, taken, read, write);
+        if (g.Get<std::int32_t>(kLife + 0x2f0) >= 1) {
+            g.Put(kLife + 0x1320, g.Get<std::uint32_t>(kLife + 0x2c0));
+            g.Put(kLife + 0x132c, g.Get<std::uint32_t>(kLife + 0x2cc));
+        }
+        return listing;
+    };
+    CoopHitReplay::Hit h;
+    h.actor = kActor;
+    h.record = CoopHitReplay::kHitTemplate;
+    (*h.record)[CoopHitReplay::kRecTypes] = 1u << CoopHitReplay::kTypeBoomerang;
+    (*h.record)[CoopHitReplay::kRecPart] = 0x10;
+    h.listed = true;
+    r.Add(h, 1000);
+    r.Run(g, 1010, all);
+    CHECK_FALSE(step(false).raised);  // it waits (its actor takes no hit now): nothing listed
+    CHECK(g.Get<std::int32_t>(kLife + 0x2f0) == 0);
+    CHECK(step(true).raised);
+    CHECK(g.Get<std::uint32_t>(kLife + 0x1320) == 0x8000u);
+    CHECK((g.Get<std::uint32_t>(kLife + 0x132c) & 0x70u) == 0x10u);
+    const auto after = step(false);  // the next step: down again, and what the AI was told
+    CHECK(after.heard);
+    CHECK(after.types == 0x8000u);
+    CHECK(g.Get<std::int32_t>(kLife + 0x2f0) == 0);
+    // Volvagia's hammer, with a hit of the game's own listed already: its list is left alone.
+    (*h.record)[CoopHitReplay::kRecTypes] = 1u << CoopHitReplay::kTypeHammer;
+    g.Put<std::int32_t>(kLife + 0x2f0, 1);
+    g.Put<std::uint64_t>(kLife + 0x2d8, 0x7000);
+    r.Add(h, 1100);
+    r.Run(g, 1110, all);
+    CHECK_FALSE(step(true).raised);
+    CHECK_FALSE(step(false).heard);
+    CHECK(g.Get<std::int32_t>(kLife + 0x2f0) == 1);
+    CHECK(g.Get<std::uint32_t>(kLife + 0x1320) == 0x20000u);
+    // Raised, and the game listed its own before the next step: not taken down.
+    g.Put<std::int32_t>(kLife + 0x2f0, 0);
+    g.Put<std::uint64_t>(kLife + 0x2d8, 0);
+    (*h.record)[CoopHitReplay::kRecTypes] = 1u << CoopHitReplay::kTypeSeed;
+    r.Add(h, 1200);
+    r.Run(g, 1210, all);
+    CHECK(step(true).raised);
+    g.Put<std::int32_t>(kLife + 0x2f0, 2);
+    g.Put<std::uint64_t>(kLife + 0x2d8, 0x7000);
+    step(false);
+    CHECK(g.Get<std::int32_t>(kLife + 0x2f0) == 2);
+    // A plain enemy's or a PvP replay: as before.
+    g.Put<std::int32_t>(kLife + 0x2f0, 0);
+    g.Put<std::uint64_t>(kLife + 0x2d8, 0);
+    h.listed = false;
+    (*h.record)[CoopHitReplay::kRecTypes] = 1u << CoopHitReplay::kTypeBomb;
+    r.Add(h, 1300);
+    r.Run(g, 1310, all);
+    CHECK_FALSE(step(true).raised);
+    CHECK(g.Get<std::int32_t>(kLife + 0x2f0) == 0);
+}
+
+TEST_CASE("hit replay: guest-stun-3: a hit whose record the game cleared before the walk came is kept, once") {
+    using CoopHitReplay::kHitTemplate;
+    CoopHitReplay::Record rec = kHitTemplate;
+    rec[CoopHitReplay::kRecTypes] = 0x8000u;
+    const auto hit = CoopHitReplay::CopyOf(rec);
+    rec[(0x2bc - 0x240) / 4] = rec[(0x2c0 - 0x240) / 4] = rec[(0x2c4 - 0x240) / 4] = 0;
+    rec[(0x2c8 - 0x240) / 4] = rec[(0x2cc - 0x240) / 4] = 0;
+    rec[(0x2d0 - 0x240) / 4] = 0x03010000u;  // the lane's "types 0, strength 03010000, part 0, direction 0"
+    const auto emptied = CoopHitReplay::CopyOf(rec);
+    CHECK(CoopHitReplay::Emptied(emptied));
+    CHECK_FALSE(CoopHitReplay::Emptied(hit));
+    const auto who = [](CoopHitReplay::KeptHit& k) { k.attacker = 0x5000; };
+    CoopHitReplay::KeptHits kept;
+    kept.Note(kLife, emptied, false, 1000, who);
+    kept.Note(kLife, hit, false, 1010, who);
+    kept.Note(kLife, emptied, false, 1020, who);
+    const auto got = kept.Take(kLife, 1030);
+    REQUIRE(got);
+    CHECK(got->attacker == 0x5000);
+    CHECK(CoopHitReplay::HasType(got->record, CoopHitReplay::kTypeBoomerang));
+    CHECK_FALSE(kept.Take(kLife, 1031));  // once
+    kept.Note(kLife, hit, false, 2000, who);
+    CHECK(kept.Take(kLife, 2001));  // the same hit again after a clear is a new one
+    // The walk had it whole: the clearing after it is no second hit.
+    rec = kHitTemplate;
+    const auto other = CoopHitReplay::CopyOf(rec);
+    kept.Note(kLife, other, false, 2010, who);
+    kept.Walked(kLife, CoopHitReplay::Fingerprint(other));
+    kept.Note(kLife, emptied, false, 2020, who);
+    CHECK_FALSE(kept.Take(kLife, 2030));
+    // A replay of ours is no hit of our game's; an old one is not given out.
+    kept.Note(kLife, hit, true, 3000, who);
+    CHECK_FALSE(kept.Take(kLife, 3010));
+    rec[CoopHitReplay::kRecTypes] = 0x40u;
+    kept.Note(kLife, CoopHitReplay::CopyOf(rec), false, 4000, who);
+    CHECK_FALSE(kept.Take(kLife, 4000 + CoopHitReplay::KeptHits::kKeepMs));
+}
+
 TEST_CASE("hit replay (B-OPEN): a hit through the guard sets the Life's bit 6 for one frame, never one the game set") {
     CoopHitReplay::Replayer r;
     FakeGuest g = WithCopy();
@@ -618,4 +830,44 @@ TEST_CASE("hit replay (B-OPEN): a hit through the guard sets the Life's bit 6 fo
     r.Run(g, 1130, [](std::uint64_t) { return false; });
     CHECK(g.Get<std::uint32_t>(kLife + CoopHitReplay::kLifeFlags) == 0x45);  // (its memory is not ours to clear)
     CHECK(r.Opened() == 0);
+}
+
+// fix-boss-core-hookshot-0152: another player's hookshot on our boss reaches its AI as a hookshot's, listed one step.
+TEST_CASE("hit replay: a hookshot's replay keeps its type and is a listed hit for the step that takes it") {
+    using namespace CoopHitReplay;
+    Record theirs = kHitTemplate;
+    CHECK_FALSE(IsHookshot(theirs));
+    theirs[kRecTypes] = 1u << kTypeHookshot;
+    CHECK(IsHookshot(theirs));
+    for (const bool hookshot : {true, false}) {
+        CAPTURE(hookshot);
+        FakeGuest g = WithCopy();
+        const auto read = [&g](std::uint64_t a, void* out, std::size_t n) { return g.Read(a, out, n); };
+        const auto put = [&g](std::uint64_t a, const void* in, std::size_t n) { return g.Write(a, in, n); };
+        Replayer r;
+        Hit h;
+        h.actor = kActor;
+        h.record = theirs;
+        h.hookshot = hookshot;
+        r.Add(h, 100);
+        REQUIRE(r.Run(g, 101, [](std::uint64_t) { return true; }).size() == 1);
+        CHECK(g.Get<std::uint32_t>(kLife + kHitRecord + 4 * kRecTypes) == 1u << kTypeHookshot);  // (the hit's own, always)
+        CHECK(((g.Get<std::uint32_t>(kLife + kHitRecord + 4 * kRecStrength) & 0xffu) == kTypeHookshot) == hookshot);
+        CHECK_FALSE(r.StepList(kLife, kNoId, read, put).raised);  // not taken yet
+        const TakenCopy copy = *ReadWaitingCopy(kLife, read);
+        const std::uint32_t taken = r.StepRan(kLife, copy);
+        REQUIRE(taken != kNoId);
+        CHECK(r.StepList(kLife, taken, read, put).raised == hookshot);
+        CHECK(g.Get<std::int32_t>(kLife + kLifeListCount) == (hookshot ? 1 : 0));
+        CHECK_FALSE(r.StepList(kLife, kNoId, read, put).raised);  // the next step: as it was
+        CHECK(g.Get<std::int32_t>(kLife + kLifeListCount) == 0);
+        // A hit of the game's own listed there is left alone.
+        g.Put<std::int32_t>(kLife + kLifeListCount, 2);
+        r.Add(h, 200);
+        REQUIRE(r.Run(g, 201, [](std::uint64_t) { return true; }).size() == 1);
+        const std::uint32_t again = r.StepRan(kLife, *ReadWaitingCopy(kLife, read));
+        REQUIRE(again != kNoId);
+        CHECK_FALSE(r.StepList(kLife, again, read, put).raised);
+        CHECK(g.Get<std::int32_t>(kLife + kLifeListCount) == 2);
+    }
 }

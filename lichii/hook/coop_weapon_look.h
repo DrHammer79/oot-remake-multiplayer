@@ -130,6 +130,9 @@ constexpr std::uint8_t PieceBits(const Wants& w, Item family, std::uint32_t weap
 // family: weapon_look_test checks it both ways, tools/puppet_pack/tests/test_elink.py checks the pack's table against
 // the same rows. The stick's flame is its own Chemical_Fire (phase Q), not a pack key.
 inline constexpr std::uint8_t kKeyFrost = 0x01, kKeyFlame = 0x02, kKeyStorm = 0x04, kKeyEdge = 0x08, kKeyPowder = 0x10;
+// Issue 85: a fire, ice or light arrow in flight. The game picks its trail by a property of the real arrow that a copy
+// never has set, so the pack puts the same sets on NormalArrow's user under keys of their own (weapon_looks.py ARROWS).
+inline constexpr std::uint8_t kKeyArrowFire = 0x20, kKeyArrowIce = 0x40, kKeyArrowLight = 0x80;
 constexpr std::uint8_t PackKeys(Item family) {
     switch (family) {
     case Item::sword:
@@ -176,6 +179,9 @@ constexpr std::string_view KeyName(std::uint8_t key) {
     case kKeyStorm: return "Coop_Look_Storm";
     case kKeyEdge: return "Coop_Look_Edge";
     case kKeyPowder: return "Coop_Look_Powder";
+    case kKeyArrowFire: return "Coop_Arrow_Fire";
+    case kKeyArrowIce: return "Coop_Arrow_Ice";
+    case kKeyArrowLight: return "Coop_Arrow_Light";
     default: return {};
     }
 }
@@ -438,6 +444,17 @@ constexpr std::uint8_t ShotKeyBits(ShotKind kind, std::uint8_t bits) {
     return static_cast<std::uint8_t>((KeyBit(Lane::element, bits) | KeyBit(Lane::edge, bits) |
                                       KeyBit(Lane::powder, bits)) &
                                      ShotKeys(kind));
+}
+// Issue 85: the key a flying shot of 'kind' plays for its shooter's arrow element (0: not an arrow, or a plain one).
+constexpr std::uint8_t ArrowKey(ShotKind kind, CoopProjectiles::Element element) {
+    if (kind != ShotKind::arrow) return 0;
+    switch (element) {
+    case CoopProjectiles::Element::fire: return kKeyArrowFire;
+    case CoopProjectiles::Element::ice: return kKeyArrowIce;
+    case CoopProjectiles::Element::light: return kKeyArrowLight;
+    case CoopProjectiles::Element::none: break;
+    }
+    return 0;
 }
 // An effect row (Item::effect) dresses what its parent (.of) row makes, the made actor's kind; a parent whose made
 // actor has no user of these is a named none.

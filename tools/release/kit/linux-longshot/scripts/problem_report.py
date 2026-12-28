@@ -107,10 +107,13 @@ PROBLEM_ROUTINE = re.compile(
     r"coop: hv preflight: .+ fail\s*$|"
     r"coop: copy ctx: .*\(seen, not refused\)\s*$|"
     r"coop: puppet: P\d+ \S+: carried: its player's AS variables \(row 307\) are not written while carried|"
-    r"coop: boss aim guess: |coop: objects: look guess: |coop: enemy form: form (?:shot|water|wall|root) guess: |"
+    # quiet-stuck-load-nolink-0152 (row 2660): no Link with no scene load and no title is a cutscene or movie, logged only
+    r"coop: stuck load: no Link for \d+ s, with no scene load and no title|"
+    r"coop: boss aim guess: |coop: boss door guess: |coop: objects: look guess: |coop: enemy form: form (?:shot|water|wall|root) guess: |"
+    r"coop: scrubs: brother \S+ [0-9a-f]+ stunned in its owner P\d+'s game: shown here, not sent\s*$|"
     r"coop: navi: our Npc_Navi (?:is not on the actor list|is not out), sending NAVI_SAMPLE \(not sent\)\s*$|coop: drops: asked for the drops of .+ \(not sent\)\s*$|coop: objects: rolled \S+ shared as made \d+ \(not sent\)\s*$|"
     r"coop: ocarina heard: .*: note, not sent \(our command is not playing the Ocarina\)\s*$|"
-    r"coop: objects: boss copy anim .*\bgave up 0, own asks refused (?:0\b|\d+;.*: extrapolated 0%, starved 0%;)|"
+    r"coop: objects: boss copy anim .*\bgave up 0, own asks refused (?:0\b|\d+;.*: (?:extrapolated|choppy) 0%, starved 0%[;,])|"
     r"coop: boss aim: \S+ not steered \(N4 failed: .*\): one owner, it goes at the owner's Link\s*$|"
     # quiet-mod-label-refused-0152 (row 2194): a code mod's own bad label call, a note for the mod's author
     r"coop: mod [a-z0-9][a-z0-9._-]{0,47}: label_set refused: .*\(said once\)\s*$|"
@@ -149,6 +152,8 @@ PROBLEM_ROUTINE = re.compile(
 PROBLEM_CONTEXT = re.compile(
     # fix-client-disconnect-why-0152: why each link to the host ended, and each failed rejoin try: kept with a report
     # (its "link keeps ending" warning, the same cause again and again, is the problem)
+    # PR 543 (0152): an autosave our game took but has not made yet (a long cutscene does it too): kept, never a report alone
+    r"warning: coop: save: our game has held an autosave ask for \d+ s: |"
     # filter-45 (0152): the Trial's "menu stayed open" message to the player
     r"coop: rogue: the menu stayed open, so your game could not save: no run\. Press Start run again and close the menu\.\s*$|"
     r"coop: link ended: |coop: rejoin try \d+ failed: |"
@@ -183,7 +188,9 @@ PROBLEM_CONTEXT = re.compile(
     # tooling-problem-filter-steam-lobby-0152 (row 2224): a refused Steam lobby join is shown to the player
     r"coop: (?:host|multiplayer tab): Steam: Steam did not let this game into that lobby \(a wrong code, the host left, or not friends\)\s*$|"
     # tooling-problem-filter-denied-liveuse-0152 (row 2233): a puppet's designed fallback to its donor's live use
-    r"coop: puppet: live use: P\d+ family .* off until the scene changes \(\d+ mismatches in \d+ s\): their donor shows it\s*$")
+    r"coop: puppet: live use: P\d+ family .* off until the scene changes \(\d+ mismatches in \d+ s\): their donor shows it\s*$|"
+    # tooling-problem-filter-meg-bsa-0152 (rows 2181, 2705): the game's own AI asks this on Meg's doubles, which have no BSA
+    r"coop: bosses: brain verb -?\d+ set on no BSA, skipped [^\n]*the asking node's actor 'Enemy_MiddleBoss_Poe_Meg_Dummy', ")
 PROBLEM_PAIR = re.compile(r"coop: puppet: P\d+: request 0x\w+ in handle slot 0x\w+ timed out before it gave an actor")
 PROBLEM_PAIR_NEEDS = "its create timed out"
 # CENSUS lines (flag census, design-flag-census-0142): the flags the game wrote that no list of ours has. Never a problem
@@ -444,7 +451,7 @@ def fingerprint(masked, exact=False):
 CRASH_LINE = re.compile(r"^\s*(?:\[[^\]]*\]\s*)+CRASH:")
 CRASH_DUMP = re.compile(r"CRASH:\s+(?:x\d+\b|\[x\d+)")
 CRASH_PATH = re.compile(r"( at )/[^\n]*/(?=[^/\n]+\+0x[0-9a-f]+)")   # (Linux: the faulting module with its folders)
-CRASH_PART = re.compile(r"CRASH: (?:host backtrace|guest backtrace|host registers|thread )")   # (what follows a crash's first line)
+CRASH_PART = re.compile(r"CRASH: (?:host backtrace|guest backtrace|host registers|host code|thread )")   # (what follows a crash's first line)
 CRASH_FRAME = re.compile(r"([^\s/\\]+)\+(0x[0-9a-fA-F]+)")
 CRASH_OWN = re.compile(r"(?i)longshot|hookshot")
 
@@ -1235,19 +1242,21 @@ def stuck_lines(logs):
 
 
 DEVLOST_TAIL = 60
-DEVLOST_GPU_MAX = 25
+DEVLOST_GPU_MAX = 30
 # (as problem-send.ps1's DevLostGpuFirst / DevLostGpuLast: the first line of each start line that names the GPU's path, and
 # the run's last line of each memory kind before the loss; fix-devlost-writeback-gap-0144, rows 957 and 1152, added the
 # sparse mirrors', imports', write-backs left out and drawn parts lines and the device-lost report's memory line;
 # fix-local-games-vram-over-allowance-0144, row 1542: the start's switches line and the last share read in play;
-# fix-devlost-w5700-record-r3-0153, row 2262: the mesh fallback's records area grown or refused, its last other line, its cuts)
+# fix-devlost-w5700-record-r3-0153, row 2262: the mesh fallback's records area grown or refused, its last other line, its cuts;
+# fix-devlost-dlss-evaluate-0152, row 2553: the last word on DLSS's queue, its feature, frame generation and DLSS 5)
 DEVLOST_GPU_FIRST = ("vk: native matrix multiplies", "vk: GPU hang watch", "vk: RX_VK_CHECKPOINTS", "vk: integrated GPU or AMD RDNA 3:",
                      "vk: switches set (", "vk: fault map:")
 DEVLOST_GPU_LAST = ("vk: over the driver's video-memory allowance", "mem: commit_free=", "vk: sparse mirrors:", "vk: imports:",
                     "vk: write-backs left out", "vk: drawn parts", "vk: device lost: memory:",
                     "vk: test allowance (RX_VK_TEST_ALLOWED_FILE)", "vk: device lost: heaps:", "vk: device lost: give-backs:",
                     "vk: device lost: sparse:", "vk: the driver's allowance is the count itself",
-                    "vk: fallback: the mesh records area", "vk: fallback:", "vk: mesh fallback cuts so far")
+                    "vk: fallback: the mesh records area", "vk: fallback:", "vk: mesh fallback cuts so far",
+                    "vk: async DLSS:", "vk: NVIDIA DLSS: feature", "vk: DLSS Frame Gen", "vk: DLSS 5 Neural Rendering")
 _DEVLOST_RE = re.compile(r"device[ _]lost|vulkan fatal", re.I)
 
 
@@ -1478,25 +1487,31 @@ def devlost_lines(path, logs):
 # "other". tools/release/tests/fixtures/crash-hints.txt holds the wording for both kits' tests.
 CRASH_HINTS = {
     "overlay": "Last time the game closed by itself in the graphics driver or an overlay (OBS game capture, Overwolf); not caused by co-op. Close OBS game capture (use Window or Display capture instead) and other overlays, update the GPU driver, then play.",
+    "steam-overlay": "Last time the game closed by itself and Steam's overlay was in the crash. If it happens again, turn that overlay off for this game: in Steam, Properties > Launch Options, put DISABLE_VK_LAYER_VALVE_steam_overlay_1=1 before %command% (Steam's overlay then does not open in the game).",
     "device-lost": "Last time the game closed by itself: the graphics driver reset (\"device lost\"); not caused by co-op. Update the GPU driver and close overlays such as OBS game capture or Overwolf; on a small graphics card do not run two games at once.",
     "other": "The game closed by itself last time; a report was made.",
 }
 _OVERLAY_DLL_RE = re.compile(r"(?<![\w.-])(?:nvoglv64|(?:ow-)?graphics-hook64)\.dll\b", re.I)
+# (fix-linux-overlay-crash-0152: Steam's overlay layer in the host backtrace; its switch is in the layer's own manifest)
+_STEAM_OVERLAY_RE = re.compile(r"(?<![\w.-])steamoverlayvulkanlayer\.so\+0x")
 
 
 def crash_hint_id(path):
-    """The hint id of one crash record: "overlay", "device-lost" or "other" (the record is data: only matched)."""
-    overlay = False
+    """The hint id of one crash record: "overlay", "steam-overlay", "device-lost" or "other" (the record is data: only matched)."""
+    overlay = steam = False
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             for _, line in zip(range(400), f):
                 if _OVERLAY_DLL_RE.search(line):
                     overlay = True
                     break
+                steam = steam or bool(_STEAM_OVERLAY_RE.search(line))
     except OSError:
         return "other"
     if overlay:
         return "overlay"
+    if steam:
+        return "steam-overlay"
     return "device-lost" if devlost_record(path) is not None else "other"
 
 

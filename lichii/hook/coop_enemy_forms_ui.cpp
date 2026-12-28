@@ -257,6 +257,7 @@ SwapView MakeSwapView(const std::vector<Entry>& entries, std::size_t cursor,
     for (const Entry& e : entries) {
         v.names.push_back(SlotName(e, word, names, game_code));
         v.actors.emplace_back(e.actor.empty() ? link_picture : e.actor);
+        v.locked.push_back(e.locked);
     }
     v.slots = SwapWindow(entries.size(), cursor);
     return v;

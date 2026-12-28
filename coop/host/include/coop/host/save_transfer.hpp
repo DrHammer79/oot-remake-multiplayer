@@ -582,6 +582,18 @@ PendingStep pending_step(bool slot_in, bool title_up, bool in_game);
 // folder.
 bool old_coop_first(bool pending, bool title_up, bool in_game, bool on_pending_dir);
 
+// A303: a guest's host's save was asked for and is not in: the title must say so, whichever way the ask came (a Join at
+// the title, a return to the title, Resync from host, a join with a file loaded).
+struct AwaitedSave {
+  bool pending = false;     // the co-op folder waits for the save (g_pending)
+  bool suspended = false;   // the player's own pick loads: their choice
+  bool live = false;        // a connected guest of the session
+  bool in_game = false;
+  bool save_in = false;     // whole already: written and switched to at once
+  bool no_save = false;     // the host said it has none
+};
+bool host_save_awaited(const AwaitedSave& a);
+
 // A guest's save state for ONE session (CoopSave): the ask sent, the parts coming in, a slot that came before the
 // save folder was open, whether the host's save is written, the "stuck" note said. A new session starts from a
 // fresh one (GuestSession{}), so a second Join in the same run asks again and gets the save again.
@@ -742,6 +754,11 @@ class GuestNotices {
   bool over_ = false;           // the ask is over: no kWaiting any more
 };
 
+// A slot write is slot_NN -> slot_NN.old, slot_NN.part -> slot_NN. The game dying between the two leaves the save only
+// as slot_NN.old, which nothing lists: put back here, before the folder's slots are listed or written. Only in a co-op
+// or a trial folder (no other is written that way). Returns the slots put back.
+int restore_cut_slots(const std::filesystem::path& dir);
+
 // The slot_NN folders of a co-op save folder taken away, so it holds nothing until the host's save comes (a guest
 // switching to it must not find an older host's save and load that). The guest's own values are kept first
 // (keep_own_values, row 249). Refuses a folder that is not a co-op one.
@@ -806,6 +823,7 @@ struct KeepResult {
   bool held = false;    // failed, and the newer save is whole in `coop_dir`: its slots must not be taken out or written over
   bool moved = false;   // kept by moving the slot: there was no room for a copy
   KeptSave save = {};   // kept: where, and its tag
+  bool in_use = false;  // held because a slot of a write cut off before could not be put back; else the disk is full
 };
 // The copy in `coop_dir` put into the store if our game saved into it since it was written. Only reads `coop_dir`,
 // but with `may_move` (its slots are about to go, and the game does not play from it): a copy that cannot be written (a
@@ -814,6 +832,9 @@ KeepResult keep_group_save(const std::filesystem::path& coop_dir, const std::fil
 void fail_store_copies_for_test(bool on);   // as on a full disk
 // The guest's chat line for a copy kept (one place for the wording).
 std::string kept_save_line(const KeepResult& kept);
+// What the player reads when their newer save could not be kept (KeepResult::held): the cause and what to do about it.
+// `joining`: the host's save was not written for it; else the game plays on from the folder.
+std::string not_kept_line(bool in_use, bool joining);
 
 // design-rehost-newer-save-0153 phase 2: a kept copy taken as a save of our own. Whole, into a free slot, never merged and
 // never over a slot that is there; the game's own load of it then decides for the group.

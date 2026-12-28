@@ -474,6 +474,14 @@ TEST_CASE("auto-rejoin: the player's Join after the link kept dropping keeps the
     CHECK(pause.find("if (CoopTitle::Up()) g_way_back.Forget();") != std::string::npos);
 }
 
+TEST_CASE("co-op ended: what the host did is one chat line, the chat's own with its capital, not the Lobby's too") {
+    std::ifstream file(std::filesystem::path(COOP_TEST_SOURCE_DIR) / ".." / "lichii" / "hook" / "coop_lobby_game.cpp",
+                       std::ios::binary);
+    const std::string lobby((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    CHECK(lobby.find("g.Line(coop::net::refuse_line(event))") == std::string::npos);
+    CHECK(lobby.find("line.starts_with(\"refused: \")) g.Line(") != std::string::npos);
+}
+
 TEST_CASE("co-op ended: every note goes through SetEndNote, and the chat has the save's line once per end") {
     std::ifstream file(std::filesystem::path(COOP_TEST_SOURCE_DIR) / ".." / "hookshot" / "src" / "coop_pause.cpp", std::ios::binary);
     const std::string pause((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
@@ -487,7 +495,7 @@ TEST_CASE("co-op ended: every note goes through SetEndNote, and the chat has the
     CHECK(count("SetEndNote({CoopPauseTab::kHostEndedSays});") == 1);
     CHECK(count("SetEndNote({CoopPauseTab::kGaveUpSays});") == 1);
     CHECK(count("SetEndNote({says});") == 1);   // (the link loop)
-    CHECK(count("SetEndNote({\"Turned away: \"") == 1);
+    CHECK(count("SetEndNote({CoopTitleMenu::TurnedAwayLine(") == 1);
     CHECK(count("SetNote({\"Co-op stopped") == 0);
     CHECK(count("    SaySaveInChat();") == 3);   // (Leave, the tries given up, the walk not there)
     // guest-leave-to-title-0153: only the player's own Leave and the Title screen row walk; the three ends nobody asked
@@ -542,6 +550,22 @@ TEST_CASE("auto-rejoin: co-op that came with the game's start, left by the playe
     }
 }
 
+TEST_CASE("our own Leave on the title: the wait for the host's save stops before the client goes (A303)") {
+    // (after it, the title saw the session gone while it still waited: "<host>'s game ended before the save came")
+    std::ifstream file(std::filesystem::path(COOP_TEST_SOURCE_DIR) / ".." / "hookshot" / "src" / "coop_pause.cpp", std::ios::binary);
+    const std::string pause((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    const auto stops_first = [&pause](const std::string& function, const std::string& client_goes) {
+        const auto from = pause.find(function);
+        REQUIRE(from != std::string::npos);
+        const auto goes = pause.find(client_goes, from);
+        REQUIRE(goes != std::string::npos);
+        return pause.find("CoopTitle::StopSaveWait();", from) < goes;
+    };
+    CHECK(stops_first("\nvoid EndLauncher(const char* why, bool keep_ini = false) {", "CoopHook::End();"));   // (the launcher's session)
+    CHECK(stops_first("\nvoid Leave(bool to_title) {", "HostMenu().LeaveSoon();"));    // (the menu's own)
+    CHECK(stops_first("\nvoid Leave(bool to_title) {", "EndLauncher(\"the player left\", true);"));
+}
+
 TEST_CASE("auto-rejoin: the host ended the session: no reconnect tries, with reconnect on and Auto-rejoin on or off") {
     for (const bool setting : {false, true}) {
         CAPTURE(setting);
@@ -581,6 +605,17 @@ TEST_CASE("auto-rejoin: the joined host's name is kept once, when the player lis
     CHECK_FALSE(k.Tick(1, false, both));   // (once: a later host has another address)
     k.Start();
     CHECK_FALSE(k.Tick(3, true, both));   // (nobody hosts)
+}
+
+TEST_CASE("auto-rejoin: the game joined at the game's start is kept as the last game, a guest's only") {
+    CHECK(KeepStartGame(false, false, false, 0, 0, false) == KeepStart::wait);
+    CHECK(KeepStartGame(true, false, false, 2, 0, false) == KeepStart::wait);    // (the host is not heard yet)
+    CHECK(KeepStartGame(true, false, false, 2, 1, false) == KeepStart::keep);
+    CHECK(KeepStartGame(true, false, false, 1, 1, false) == KeepStart::never);   // (Host.bat: this game hosts)
+    CHECK(KeepStartGame(true, false, false, 2, 0, true) == KeepStart::keep);     // (a server with no hosting game)
+    CHECK(KeepStartGame(true, true, false, 2, 1, false) == KeepStart::never);    // (a local co-op seat)
+    CHECK(KeepStartGame(true, false, true, 2, 1, false) == KeepStart::never);   // (Join.bat's helper for an invite code)
+    CHECK(KeepStartGame(true, false, true, 1, 0, true) == KeepStart::never);
 }
 
 TEST_CASE("auto-rejoin: no join by itself after a refusal joining again cannot change, until the player's own") {

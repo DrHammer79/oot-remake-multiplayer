@@ -11,8 +11,10 @@ alignas(64) std::uint32_t g_word = 0;
 std::atomic_ref<std::uint32_t> TheWord() { return std::atomic_ref<std::uint32_t>(g_word); }
 std::atomic<bool> g_carried{false};
 std::atomic<bool> g_form_hides{false};
+std::atomic<bool> g_spirit_hides{false};
 void Store() {
-    const Mode mode = ModeOf(g_carried.load(std::memory_order_relaxed), g_form_hides.load(std::memory_order_relaxed));
+    const Mode mode = ModeOf(g_carried.load(std::memory_order_relaxed), g_form_hides.load(std::memory_order_relaxed),
+                             g_spirit_hides.load(std::memory_order_relaxed));
     TheWord().store(static_cast<std::uint32_t>(mode), std::memory_order_relaxed);
 }
 }  // namespace
@@ -24,6 +26,11 @@ void SetCarried(bool carried) {
 
 void SetFormHides(bool form_hides) {
     g_form_hides.store(form_hides, std::memory_order_relaxed);
+    Store();
+}
+
+void SetSpiritHides(bool spirit_hides) {
+    g_spirit_hides.store(spirit_hides, std::memory_order_relaxed);
     Store();
 }
 

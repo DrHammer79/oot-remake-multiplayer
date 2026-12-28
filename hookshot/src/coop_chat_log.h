@@ -111,10 +111,25 @@ std::vector<std::pair<std::string, std::uint32_t>> BoxRows(const std::vector<Lin
 // The open box's / read view's rows (bottom first, kRows at most, alpha 1), "back" rows from the newest (clamped to
 // what is there), and its Box. scroll_mark: the open box (true) or the read view (false).
 std::pair<std::vector<Row>, Box> PlanBox(const std::vector<Line>& history, std::size_t back, bool scroll_mark);
-// The dark band behind what shows (CoopPartyHud::BackingFor): the passive rows' own box, or for the open box and the
-// read view the whole box (every row's place and the typing line's, so it keeps its size while the rows scroll).
-// Nothing with no row and no line typed.
-std::optional<CoopPartyHud::Backing> BandOf(const std::vector<Row>& rows, const Row* typing, bool box);
+// The dark band behind the chat (Settings > You > Chat background, Log::ShowBand): the game's own PaMenuMessage_00, whose
+// picture P_MessageBase_00 (MenuMessageBase_00, 1467 x 240) is black, one picture stretched to any size. Its alpha rises
+// from 0 at each side to 0.73 at 14% and is even (0.8 and up) from a quarter in; the top 33 and bottom 31 of its 240 rows
+// are clear. So it is larger than what it is to darken: kBandInnerX of its width and kBandInnerY of its height.
+// (Not PaImportantInfo_00's W_Bg_00, as before NEXT306: that window's picture is full dark in its middle alone and was
+// drawn over a part of the size asked for, a dark block about 90 px wide whatever the text.)
+inline constexpr float kBandInnerX = 0.72f, kBandInnerY = 0.72f;
+inline constexpr float kBandPad = 10.0f;        // the band over the first line's top and under the last one's bottom
+inline constexpr const char* kBandPicture = "/P_MessageBase_00";
+inline constexpr const char* kBandText = "/T_Message_00";   // the part's own text: never shown
+struct Band {
+    std::array<float, 2> at{}, size{};   // the pane's middle and the picture's size
+    bool operator==(const Band&) const = default;
+};
+// The band behind the box left..right, bottom..top (y up), its middle on the box's.
+Band BandFor(float left, float right, float bottom, float top);
+// The band behind what shows: the passive rows' own box, or for the open box and the read view the whole box (every
+// row's place and the typing line's, so it keeps its size while the rows scroll). Nothing with no row and no line typed.
+std::optional<Band> BandOf(const std::vector<Row>& rows, const Row* typing, bool box);
 // The thumb's y: -kThumbRoom at the newest, +kThumbRoom at the oldest; -kThumbRoom when nothing to scroll.
 float ThumbAt(std::size_t back, std::size_t total);
 
@@ -231,8 +246,13 @@ public:
     bool CornerBusy(CoopPartyHud::Game& game, std::uint64_t now_ms, std::vector<std::string>* log);
     // Whether CoopChat_00 is there now (the screen of the banner's class whose layout has Pa_CoopChatText_0).
     bool Find(CoopPartyHud::Game& game);
-    bool open() const { return open_; }
+    // Ours to step: open, or left open when a load took the screen (its rows still lit in the game until they are
+    // darkened and the screen is shut after the load, even with no line left).
+    bool open() const { return open_ || left_open_; }
     std::uint64_t reopens() const { return reopens_; }
+    // Settings > You > Chat background: the dark band behind the rows, the open box and the typing line, from the next Step
+    // on (both ways, also while they show). Off by default: the text alone, and the open box on the dialogue log's panel.
+    void ShowBand(bool on) { band_on_ = on; }
 
     static constexpr std::size_t kSlots = 4;              // text slots per text pane
     static constexpr std::size_t kSlotBytes = 256;        // a Ref, then the text and its 0
@@ -278,6 +298,7 @@ private:
     void SetText(CoopPartyHud::Game& game, Pane& p, std::size_t slot, const std::string& text);
     void Tint(CoopPartyHud::Game& game, Pane& p, std::uint32_t colour);
     void Hide(CoopPartyHud::Game& game, Pane& p);
+    void Darken(CoopPartyHud::Game& game);
     void SayParts(CoopPartyHud::Game& game, std::vector<std::string>* log);
     void SetPart(CoopPartyHud::Game& game, Pane& p, bool want, const std::array<float, 2>& at);
     void OpenPart(CoopPartyHud::Game& game, Pane& p, std::vector<std::string>* log);
@@ -290,9 +311,10 @@ private:
     std::array<Pane, kPanes> rows_{};   // Pa_CoopChatText_N, then Pa_CoopChatInput_0 (kInput)
     std::array<Pane, kRows> heads_{};   // Pa_CoopChatName_N
     Pane bg_{}, scroll_{}, back_{};    // back_: the dark band behind the rows (Pa_CoopChatBack_0)
-    std::uint64_t band_ = 0;           // its picture (kBackPicture)
-    std::optional<CoopPartyHud::Backing> band_now_;
-    void SetBand(CoopPartyHud::Game& game, const std::optional<CoopPartyHud::Backing>& want, float alpha);
+    std::uint64_t band_ = 0;           // its picture (kBandPicture)
+    std::optional<Band> band_now_;
+    bool band_on_ = false;             // Settings > You > Chat background
+    void SetBand(CoopPartyHud::Game& game, const std::optional<Band>& want, float alpha);
     std::uint64_t thumb_ = 0;          // Pa_CoopChatScroll_0/P_ScrollBar_00
     std::array<float, 2> thumb_at_{};
     bool thumb_placed_ = false, split_hidden_ = false;
@@ -300,7 +322,7 @@ private:
     Corner corner_;
     std::size_t parts_found_ = 0;
     std::vector<std::pair<std::string, std::uint64_t>> all_parts_;   // the 20 copies' part layouts (the boot line)
-    bool open_ = false, said_boot_ = false, said_parts_opened_ = false;
+    bool open_ = false, left_open_ = false, said_left_open_ = false, said_boot_ = false, said_parts_opened_ = false;
     std::uint64_t steps_ = 0, reopens_ = 0, part_opens_ = 0;
 };
 

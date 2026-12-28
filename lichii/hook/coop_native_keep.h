@@ -48,6 +48,19 @@ inline constexpr double kMaxStepMs = 50.0;
 inline constexpr double kFarWaitMs = 600.0;
 inline constexpr float kFarNowM = 6.0f;
 
+// design-sync-all2-0152 S9 (LICHII_COOP_KEEP_NEWEST): the live stick is played when it comes, but the place above is the
+// show delay late, so while its player walked the keep pulled against the walk (rc4 logs: 79 % of its frames nudged).
+// In plain movement the wanted place is their newest sample's: at most kNewestUs and kNewestM past the delayed place,
+// and only while samples come (none for kNewestAgeUs: the delayed place, as before). A place further off than
+// kNewestJumpM within the delay is a jump of its player (a warp), no walk: the delayed place again.
+inline constexpr std::uint64_t kNewestUs = 110'000;
+inline constexpr std::uint64_t kNewestAgeUs = 250'000;
+inline constexpr float kNewestM = 1.0f;
+inline constexpr float kNewestJumpM = 3.0f;
+// A body that runs faster than this by itself is slowed by a nudge by at most this share of its own step.
+inline constexpr float kOwnRunMps = 1.0f;
+inline constexpr float kSlowShare = 0.5f;
+
 enum class Kind { none, nudge, snap };
 // What this frame did to the far timer (the proof line counts them).
 enum class Wait { none, started, closed, put };
@@ -65,10 +78,34 @@ inline float Distance(const Vec3& a, const Vec3& b) {
     return std::sqrt(x * x + y * y + z * z);
 }
 
+// S9: `newest` (their newest sample's place) held to kNewestM past `delayed`; nothing: it is no walk (a jump).
+inline std::optional<Vec3> NewestPlace(const Vec3& delayed, const Vec3& newest) {
+    const float d = Distance(delayed, newest);
+    if (!std::isfinite(d) || d > kNewestJumpM) return std::nullopt;
+    if (d <= kNewestM) return newest;
+    Vec3 to = delayed;
+    for (std::size_t i = 0; i < 3; ++i) to[i] += (newest[i] - delayed[i]) * (kNewestM / d);
+    return to;
+}
+
+// S9: the ground step `dx`, `dz` of a nudge, held so that it slows a body that moves by itself at `own` (metres a
+// second) by at most kSlowShare of its step in `dt_ms`: never a step back while it runs. Sideways and forward: whole.
+inline void HoldSlowing(float& dx, float& dz, const Vec3& own, double dt_ms) {
+    const float speed = std::hypot(own[0], own[2]);
+    if (!std::isfinite(speed) || speed <= kOwnRunMps) return;
+    const float ux = own[0] / speed, uz = own[2] / speed;
+    const float along = dx * ux + dz * uz;
+    const float most = -kSlowShare * speed * static_cast<float>(dt_ms) / 1000.0f;
+    if (along >= most) return;
+    dx += (most - along) * ux;
+    dz += (most - along) * uz;
+}
+
 // `at`: where the real Player is now; `want`: where its player is (taken to this frame); `dt_ms`: since the last
 // call (0 on the first: no nudge, and past `far_m` put there at once: no wait from before a swap or a join);
 // `far_m`: past this, the wait (the Director's kNativeFarM); `far_ms`: the far timer the last call returned
-// (Keep::far_ms; 0 after any clear of the caller's).
+// (Keep::far_ms; 0 after any clear of the caller's); `own`: how fast it moves by itself (S9: HoldSlowing; unset: not
+// held, as before).
 // Row 432 (owner rc13: "the puppet is extremely jumpy when looking at another player moving around"): the nudge
 // is the place only, never a move of its own on top. rc9..rc13 added the real Player's own velocity x dt to it
 // (2ddb9cb69, for a setter thought to land after the Player's own move). It lands before it: the Player then moved
@@ -76,7 +113,8 @@ inline float Distance(const Vec3& a, const Vec3& b) {
 // the show delay's place) ran off up to 1.5 m and was put back at once, ~1.6 m, up to 6 times in 5 s (owner rc13 B:
 // "38 of 300 frames nudged (ground gap max 1.49 m), 4 put there at once (max 1.68 m)"; rc8 without it: no put-back,
 // gap max 0.94 m). tests/lichii/native_keep_test.cpp "row 432".
-inline Keep Step(const Vec3& at, const Vec3& want, double dt_ms, float far_m, double far_ms) {
+inline Keep Step(const Vec3& at, const Vec3& want, double dt_ms, float far_m, double far_ms,
+                 const std::optional<Vec3>& own = std::nullopt) {
     Keep k;
     for (float v : at) {
         if (!std::isfinite(v)) return k;
@@ -110,8 +148,10 @@ inline Keep Step(const Vec3& at, const Vec3& want, double dt_ms, float far_m, do
     k.kind = Kind::nudge;
     k.gap = h;
     k.to = at;
-    k.to[0] += dx / h * step;
-    k.to[2] += dz / h * step;
+    float step_x = dx / h * step, step_z = dz / h * step;
+    if (own) HoldSlowing(step_x, step_z, *own, dt);
+    k.to[0] += step_x;
+    k.to[2] += step_z;
     return k;
 }
 

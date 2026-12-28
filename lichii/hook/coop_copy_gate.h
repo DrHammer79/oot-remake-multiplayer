@@ -36,6 +36,12 @@
 #include <utility>
 #include <vector>
 
+#include "coop_hit_window.h"
+
+namespace CoopObjects {
+bool IsFlinch(std::string_view name);  // coop_objects_sync.h
+}
+
 namespace CoopCopyGate {
 
 // enemy-sync phase 6: the copy's own stun that still plays through the gate (the wrap's `passes` gets it).
@@ -43,6 +49,7 @@ enum class Pass : std::uint8_t {
     plain_stun = 0,  // a plain enemy's own plain stun (IsPlainStunAnimation: the design's N4 fallback)
     boss_stun = 1,   // a boss's own stun (IsStunAnimation), before its bound (CoopObjects::BossStunPasses)
     none = 2,        // nothing: a boss whose stun was said 500 ms ago and not handed over
+    boss_stun_no_fall = 3,  // boss_stun for a boss whose 'Fall' is its own move (anim::FallIsOwnMove)
 };
 
 // One gated copy, as the Mover hands it in each frame.
@@ -52,6 +59,8 @@ struct GateEntry {
     Pass pass = Pass::plain_stun;  // (phase 6) its own stun that plays
     // design-boss-copy-smooth-0151 S2: a boss copy (or part): its own AI's asks on its other slots are refused too.
     bool all_slots = false;
+    // design-sync-all-0152 S4 (coop_own_hit.h): our hit on it whose flinch its own AI may still play, once (0: none).
+    std::uint64_t own_hit = 0;
 };
 
 // One refused ask: the copy and the animation its own AI asked for.
@@ -116,6 +125,7 @@ public:
                         pass_[static_cast<std::size_t>(i)].store(static_cast<std::uint8_t>(e.pass),
                                                                  std::memory_order_release);
                         all_slots_[static_cast<std::size_t>(i)].store(e.all_slots ? 1 : 0, std::memory_order_release);
+                        own_hit_[static_cast<std::size_t>(i)].store(e.own_hit, std::memory_order_release);
                         actor_[static_cast<std::size_t>(i)].store(e.address, std::memory_order_release);
                     }
                 }
@@ -130,6 +140,8 @@ public:
                     pass_[(h + p) % kSlots].store(static_cast<std::uint8_t>(e.pass), std::memory_order_release);
                     all_slots_[(h + p) % kSlots].store(e.all_slots ? 1 : 0, std::memory_order_release);
                     slot_refused_[(h + p) % kSlots].store(0, std::memory_order_relaxed);
+                    own_hit_[(h + p) % kSlots].store(e.own_hit, std::memory_order_release);
+                    passed_hit_[(h + p) % kSlots].store(0, std::memory_order_release);
                     actor_[(h + p) % kSlots].store(e.address, std::memory_order_release);
                     s.store(e.controller, std::memory_order_release);
                     dirty_ = true;
@@ -182,7 +194,12 @@ public:
             return false;
         }
         const int i = Find(controller);
-        return i >= 0 && !Lifted(actor_[static_cast<std::size_t>(i)].load(std::memory_order_acquire));
+        if (i < 0) {
+            return false;
+        }
+        const std::uint64_t actor = actor_[static_cast<std::size_t>(i)].load(std::memory_order_acquire);
+        // design-boss-copies-0152 P7: nor one that plays its own reaction to our hit (every slot).
+        return !Lifted(actor) && !CoopHitWindow::ThePlaying().Has(actor);
     }
     // Any game thread: lifted, its entry not rebuilt yet (between its hand-over to us and the writer's next Update).
     // One load when nothing was lifted.
@@ -242,6 +259,9 @@ public:
         } else if (passes(name)) {
             return false;
         }
+        if (PassesFlinch(controller, name)) {
+            return false;
+        }
         refused_.fetch_add(1, std::memory_order_relaxed);
         Push(controller, name, 0);
         return true;
@@ -281,6 +301,12 @@ public:
         return out;
     }
 
+    // Writer (design-sync-all-0152 S4): the hit of ours whose flinch passed the gate last (0: none).
+    std::uint64_t PassedHit(std::uint64_t controller) const {
+        const int i = Find(controller);
+        return i < 0 ? 0 : passed_hit_[static_cast<std::size_t>(i)].load(std::memory_order_acquire);
+    }
+
     // Writer (S2): the other-slot asks refused for `controller` since the last take.
     std::uint32_t TakeSlotRefused(std::uint64_t controller) {
         const int i = Find(controller);
@@ -296,6 +322,14 @@ private:
     static constexpr std::uint64_t kEmpty = 0;
     static constexpr std::uint64_t kGone = 1;  // a tombstone: probes go on past it (controllers are never 1)
     static constexpr std::size_t kLifts = 16;   // R1: copies made ours since the writer's last Update
+
+    // S4: one flinch for each hit of ours the entry names.
+    bool PassesFlinch(std::uint64_t controller, std::string_view name) {
+        const int i = Find(controller);
+        const std::uint64_t hit = i < 0 ? 0 : own_hit_[static_cast<std::size_t>(i)].load(std::memory_order_acquire);
+        return hit != 0 && CoopObjects::IsFlinch(name) &&
+               passed_hit_[static_cast<std::size_t>(i)].exchange(hit, std::memory_order_acq_rel) != hit;
+    }
 
     bool Lifted(std::uint64_t address) const {
         if (lifts_.load(std::memory_order_acquire) == 0 || address <= kGone) {
@@ -369,6 +403,8 @@ private:
     std::array<std::atomic<std::uint64_t>, kSlots> actor_{};  // (R1) each slot's copy, written before its controller
     std::array<std::atomic<std::uint8_t>, kSlots> all_slots_{};      // (S2) each entry's GateEntry::all_slots
     std::array<std::atomic<std::uint32_t>, kSlots> slot_refused_{};  // (S2) other-slot asks refused, per entry
+    std::array<std::atomic<std::uint64_t>, kSlots> own_hit_{};     // (S4) each entry's GateEntry::own_hit
+    std::array<std::atomic<std::uint64_t>, kSlots> passed_hit_{};  // (S4) the one whose flinch passed last
     std::atomic<std::uint64_t> refused_slots_{0};                    // (S2) all of them, ever
     std::array<std::atomic<std::uint64_t>, kLifts> lifted_{};  // (R1) copies made ours: Lift, dropped by Update
     std::atomic<std::size_t> lifts_{0};
@@ -478,6 +514,7 @@ struct Wake {
     std::string name{};
     std::int32_t slot = 0;
     std::string over{};  // only while the slot still shows this animation (empty: whatever it shows)
+    bool own_hit = false;  // design-sync-all-0152 S4: a copy's flinch to our hit (coop_own_hit.h), not one made ours
 };
 inline constexpr std::size_t kMaxWakes = 64;
 

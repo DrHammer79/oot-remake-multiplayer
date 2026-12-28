@@ -225,7 +225,8 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         g.Copy(client);
         g.seen.held = false;   // (the wait for the host's answer, if any, ended here)
         g.seen.refused = event.kind == EventKind::refused
-                             ? coop::net::refuse_text(event)
+                             // (a vote's, an admin's or the server's own kick: its words, not "the host took you out")
+                             ? coop::net::removed_by_other(event) ? event.text : coop::net::refuse_text(event)
                          : event.kind == EventKind::link_loop ? coop::net::link_loop_text(event)
                                                               : std::string();
         g.seen.refused_next = event.kind == EventKind::refused ? coop::net::refuse_next_step(event) : std::string();
@@ -243,10 +244,10 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         if (event.kind == EventKind::refused && event.refuse_reason == proto::RefuseReason::name_taken) {
             ++g.names_taken;
         }
-        if (g.seen.host_ended) {
-            g.Line(g.seen.refused);   // (no refusal: the host ended the session, plainly)
-        } else if (!g.seen.refused.empty()) {
-            g.Line("refused: " + g.seen.refused);   // the full reason in the chat (the tabs show its first part)
+        // the full reason in the chat (the tabs show its first part). What the host did is said by the chat's own line
+        // (coop_hook.cpp Chat, coop::net::refuse_notice, its capital first): a second one here began with a small "t".
+        if (!g.seen.refused.empty()) {
+            if (std::string line = coop::net::refuse_line(event); line.starts_with("refused: ")) g.Line(std::move(line));
         }
         return;
     case EventKind::player_left:

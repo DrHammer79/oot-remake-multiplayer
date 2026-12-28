@@ -123,11 +123,11 @@ TEST_CASE("shots: every projectile kind is known, with its cause") {
     CHECK(shots::Find("NormalArrow")->ballistic);
     CHECK_FALSE(shots::Find("Weapon_Boomerang")->ballistic);  // it homes: samples only
 
-    CHECK(shots::ElementOf("Item_Arrow_Fire") == shots::Element::fire);
-    CHECK(shots::ElementOf("Item_Arrow_Ice") == shots::Element::ice);
-    CHECK(shots::ElementOf("Item_Arrow_Light") == shots::Element::light);
-    CHECK(shots::ElementOf("Item_Arrow_Normal") == shots::Element::none);
-    CHECK(shots::ElementOf("") == shots::Element::none);
+    CHECK(shots::ElementOf(1) == shots::Element::fire);
+    CHECK(shots::ElementOf(2) == shots::Element::ice);
+    CHECK(shots::ElementOf(6) == shots::Element::light);
+    CHECK(shots::ElementOf(0) == shots::Element::none);
+    CHECK(shots::ElementOf(11) == shots::Element::none);
     CHECK(shots::CauseOf(shots::Kind::arrow, shots::Element::fire) == proto::DamageCause::fire_arrow);
     CHECK(shots::CauseOf(shots::Kind::arrow, shots::Element::ice) == proto::DamageCause::ice_arrow);
     CHECK(shots::CauseOf(shots::Kind::arrow, shots::Element::light) == proto::DamageCause::light_arrow);

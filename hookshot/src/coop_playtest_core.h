@@ -186,6 +186,10 @@ struct Request {
 };
 // The request on one line, or `error` (bad_request's message).
 std::optional<Request> ParseRequest(std::string_view line, std::string& error);
+// A line no tester's client sends: not one JSON object, or over kMaxLine. The bridge closes the connection at it and
+// reads nothing after it: a web page open on this PC can reach 127.0.0.1 too, and its request's first line is such a
+// one, while the text it posts could hold commands. A JSON object with a bad field is ours (answered bad_request).
+bool NotOurs(std::string_view line);
 
 // Longshot's sequence request for an input (one step: the buttons and both sticks, `frames` frames, from the next
 // controller read), not waited on: the bridge steps the frames itself.

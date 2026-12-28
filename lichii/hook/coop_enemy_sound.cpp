@@ -12,6 +12,7 @@
 #include "coop_link_sound.h"
 #include "coop_puppet.h"
 #include "coop_puppet_sound.h"
+#include "coop_shown_queue.h"
 
 namespace CoopEnemySound {
 
@@ -43,6 +44,7 @@ struct State {
     std::map<UserName, std::uint64_t> own_ms;      // a copy's own start of a name, when (its user's)
     std::map<UserName, std::uint64_t> replay_ms;   // our replay of a name on a copy, when
     std::deque<Wait> queue;
+    CoopShownQueue::Queue<Wait> waits;  // design-sync-all-0152 S6: heard, their owner not drawn at that moment yet
     std::deque<std::uint64_t> played_ms;
     Counts counts;
     std::set<std::string> missing_said;
@@ -221,16 +223,26 @@ bool Limiter::Allow(const Out& out, std::uint64_t now_ms) {
     return true;
 }
 
-void Heard(const proto::EnemySound& m, std::uint64_t now_ms) {
-    if (m.player_number == 0 || !proto::valid_link_sound_name(m.name)) return;
-    State& s = S();
-    std::lock_guard lock(s.mutex);
+namespace {
+void Shown(State& s, Wait w) {  // under the mutex: it can play from now on
     if (s.queue.size() >= kQueueMax) {
         s.queue.pop_front();
         ++s.counts.stale;
     }
-    s.queue.push_back(Wait{m.id, m.name, now_ms});
+    s.queue.push_back(std::move(w));
+}
+}  // namespace
+
+void Heard(const proto::EnemySound& m, std::uint64_t now_ms) {
+    if (m.player_number == 0 || !proto::valid_link_sound_name(m.name)) return;
+    State& s = S();
+    std::lock_guard lock(s.mutex);
     ++s.counts.heard;
+    if (CoopShownQueue::On()) {
+        s.waits.Push(m.player_number, m.time_us, CoopShownQueue::NowUs(now_ms * 1000), Wait{m.id, m.name, now_ms});
+        return;
+    }
+    Shown(s, Wait{m.id, m.name, now_ms});
 }
 
 Counts CountsNow() {
@@ -250,6 +262,7 @@ void Reset(bool keep_playing) {
     s.own_ms.clear();
     s.replay_ms.clear();
     s.queue.clear();
+    s.waits.Clear();
     s.played_ms.clear();
     s.counts = {};
     s.missing_said.clear();
@@ -271,6 +284,10 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
     const State::Pending was = std::exchange(s.pending, State::Pending::none);
     if (!after_call) {
         s.tried = 0;
+        for (Wait& w : s.waits.Take(CoopShownQueue::NowUs(now_ms * 1000))) {
+            w.at_ms = now_ms;
+            Shown(s, std::move(w));
+        }
     } else if (was == State::Pending::malloc) {
         const std::array<std::uint8_t, kBlockSize> clean{};
         s.block = result != 0 && guest.Write(result, clean.data(), clean.size()) ? result : 0;

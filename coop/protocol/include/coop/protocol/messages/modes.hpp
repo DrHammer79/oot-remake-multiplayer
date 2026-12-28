@@ -48,6 +48,44 @@ struct PartyWaitMode {
   bool operator==(const PartyWaitMode&) const = default;
 };
 
+// ENHANCE_MODE (docs/protocol.md, "Multiplayer fights"): whether the fights' multiplayer-only changes are on. The same
+// rules as PARTY_WAIT_MODE. Off until the server says on, so an older server means the original fights.
+struct EnhanceMode {
+  std::uint8_t set_by = 0;  // 0 the server, else a player
+  bool on = false;
+  bool operator==(const EnhanceMode&) const = default;
+};
+
+// ENHANCE_FIGHT: one fight's fixed values. A game asks as its copy of the fight starts (`start`, `players` its own
+// count for an enemy); the first ask makes them and every later one gets the same answer, to the asker alone. Counted
+// for one player they stay open until a game says `hurt` (the enemy lost its first life): a second player who starts
+// before that turns the changes on for everyone. `over`: this game's copy of the fight ended. The server says start only.
+enum class EnhanceKind : std::uint8_t { boss_room = 1, enemy = 2 };
+enum class EnhanceState : std::uint8_t { over = 0, start = 1, hurt = 2 };
+struct EnhanceFight {
+  EnhanceKind kind = EnhanceKind::boss_room;
+  std::uint64_t id = 0;  // the boss room, or the enemy's (its pack's root's) shared object id
+  EnhanceState state = EnhanceState::start;
+  bool on = false;           // from the server: the changes are on for this fight
+  std::uint8_t players = 0;  // taking part, at most kMaxPlayers
+  bool operator==(const EnhanceFight&) const = default;
+};
+
+// BOSS_RING (docs/protocol.md, "Multiplayer fights"): a fire or ice ring of a boss fight, to the players in the sender's
+// place. The boss's game places one or calls it off; a game whose Link is in the fire asks, the boss's game says whether
+// that touch counts, and every game then hurts its own Link once for that id.
+enum class BossRingWhat : std::uint8_t { place = 1, touched = 2, cancelled = 3, ask = 4 };
+enum class BossRingKind : std::uint8_t { fire = 0, ice = 1 };
+struct BossRing {
+  std::uint8_t player_number = 0;  // the sender (0 from a client, filled in by the server)
+  BossRingWhat what = BossRingWhat::place;
+  BossRingKind kind = BossRingKind::fire;
+  std::uint32_t id = 0;
+  std::uint8_t boss = 0;  // BOSS_SCENE's boss index
+  Vec3 at{};              // its middle, on the ground
+  bool operator==(const BossRing&) const = default;
+};
+
 // DIFFICULTY (protocol 11): how hard the enemies are in this session
 // (difficulty.hpp). From the server to each player when it joins and to
 // everyone whenever the values in force change: `values` are in force, and
@@ -202,7 +240,7 @@ struct DbnoStatus {
   std::uint8_t reviver = 0;       // downed: who is reviving (1 to kMaxPlayers, not the player); 0 nobody
   std::uint8_t progress = 0;      // downed with a reviver: 0 to 255 of the revive; else 0
   // Protocol 26: downed: the revive hold the sender's game counts, tenths of a second (kDbnoMinReviveTenths to
-  // kDbnoMaxReviveTenths; longer than DBNO_MODE's in a boss fight); else 0. The reviver's ring runs at this pace.
+  // kDbnoMaxReviveTenths; longer than DBNO_MODE's in a boss fight); else 0. The reviver's percent runs at this pace.
   std::uint8_t hold_tenths = 0;
   bool operator==(const DbnoStatus&) const = default;
 };

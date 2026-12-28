@@ -74,6 +74,24 @@ try {
     Remove-Item -LiteralPath (Join-Path $k.Tool 'voice_table.json') -Force
     Check ((@(Test-KitPackData $repo $k.Kit) -contains 'voice_table.json')) 'no voice table: the self-check names voice_table.json'
     Check ((Invoke-Check $k.Kit) -ne 0) 'no voice table: the staged tool fails'
+
+    # 6. The list of our own programs' SHA-256 (a release asset): one line each, right, no line for a missing Steam link only.
+    $k = [pscustomobject]@{ Kit = (Join-Path ([System.IO.Path]::GetTempPath()) ('oot-coop-kitsums-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))) }; $made += $k
+    foreach ($p in $KitOwnPrograms) {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent (Join-Path $k.Kit $p)) | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $k.Kit $p), "program $p")
+    }
+    $sums = Join-Path $k.Kit 'programs.sha256'
+    Write-KitProgramSums $k.Kit $sums
+    $lines = @([System.IO.File]::ReadAllLines($sums))
+    $bad = @(foreach ($l in $lines) { $h, $p = $l -split '  ', 2; if ((Get-FileHash -LiteralPath (Join-Path $k.Kit $p)).Hash -ine $h) { $p } })
+    Check ($lines.Count -eq 4 -and $bad.Count -eq 0) "own programs: a right SHA-256 line for each of the four ($($bad -join ', '))"
+    Remove-Item -LiteralPath (Join-Path $k.Kit $KitOwnPrograms[3])
+    Write-KitProgramSums $k.Kit $sums
+    Check (@([System.IO.File]::ReadAllLines($sums)).Count -eq 3) 'own programs: a test kit without the Steam link has three lines'
+    Remove-Item -LiteralPath (Join-Path $k.Kit $KitOwnPrograms[1])
+    $threw = $false; try { Write-KitProgramSums $k.Kit $sums } catch { $threw = $true }
+    Check $threw 'own programs: no server in the kit stops the kit'
 } finally {
     foreach ($k in $made) { Remove-Item -LiteralPath $k.Kit -Recurse -Force -ErrorAction SilentlyContinue }
 }

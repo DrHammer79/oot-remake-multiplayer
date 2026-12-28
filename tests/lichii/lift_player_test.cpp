@@ -3272,7 +3272,13 @@ TEST_CASE("row 501: another player's held bomb: arms first, kept carry variables
           std::string::npos);
     CHECK(src.find("kCarryVarsEvery") == std::string::npos);  // F2: read back every frame
     CHECK(src.find("if (any && !all) slot.as_vars.ReassertCarry();") != std::string::npos);
-    CHECK(src.find("!CoopNativePlayer::IsNativeCharacter(slot.actor_name) &&  // row 501 tidy") != std::string::npos);
+    // fix-playable-npc-carry-0152: a character's real Player takes its player's poses while it holds, at the world build.
+    CHECK(src.find("(CoopPose::CharacterPoseOn() || !CoopNativePlayer::IsNativeCharacter(slot.actor_name)) &&") !=
+          std::string::npos);
+    CHECK(src.find("r.character != 0 && !CoopPose::Fits(r.number, now_ms),") != std::string::npos);
+    CHECK(src.find("(pose_fits_ & (std::uint64_t{1} << PlayerOf(slot.number))) == 0 &&") != std::string::npos);
+    CHECK(src.find("!slot.native && BodyTakesPose(slot.actor_name) &&") != std::string::npos);
+    CHECK(src.find("if (pose_copy_ && BodyTakesPose(slot.actor_name) &&") != std::string::npos);
     CHECK(src.find("g_bomb_held[r.number].load(std::memory_order_relaxed) != 0 || bomb_real;") != std::string::npos);
     const std::string spawn = SourceOf("coop_spawn.cpp");
     CHECK(spawn.find("CoopPuppet::SetBombHolders(bomb_holders, bombs_in_hands);") != std::string::npos);
@@ -5122,4 +5128,69 @@ TEST_CASE("lift player: our own map change waits: held our Link is let go and th
     REQUIRE(v.Thrown());
     v.LetGo();
     CHECK(v.Frame(l, 6 * kFrame).flying);
+}
+
+TEST_CASE("carry-through-doors: our own door event does not end the carry while our Lifter holds the copy, a boss's intro does") {
+    const Vec3 floor{0.8f, 0.0f, 0.0f};
+    const Vec3 hands{0.0f, 1.25f, 0.0f};
+    const auto held_copy = [&](Vec3 at, std::optional<bool> held) {
+        CopyView c = Copy(2, floor, at);
+        c.held = held;
+        return c;
+    };
+    std::uint64_t now = 0;
+    Lifter l = Carrying(now);
+    l.Frame(kLink, {held_copy(hands, true)}, now += kFrame);
+    REQUIRE(l.Now() == Lifter::State::holding);
+    l.SetOurEvent(true);
+    l.SetOurLift(OurLift::none);  // the event's verbs
+    auto out = l.Frame(kLink, {held_copy(hands, true)}, now += kFrame);
+    REQUIRE(out.place);
+    CHECK(out.place->phase == proto::LiftPhase::held);
+    CHECK(l.EventKept());
+
+    SUBCASE("the copy is not drawn in the event: it goes with our Link, past kLostUs") {
+        const Vec3 through{kLink[0] + 2.0f, kLink[1], kLink[2]};
+        for (std::uint64_t t = 0; t < 2 * kLostUs; t += kFrame) out = l.Frame(through, {}, now += kFrame);
+        REQUIRE(out.place);
+        CHECK(out.place->phase == proto::LiftPhase::held);
+        CHECK(out.place->position[0] == doctest::Approx(hands[0] + 2.0f));
+        CHECK(out.place->position[1] == doctest::Approx(hands[1]));
+        // A load: no event known any more and no copy: the lift ends as before.
+        l.SetOurEvent(false);
+        bool landed = false;
+        for (std::uint64_t t = 0; t < 2 * kLostUs; t += kFrame) {
+            out = l.Frame(through, {}, now += kFrame);
+            landed = landed || (out.place && out.place->phase == proto::LiftPhase::landed);
+        }
+        CHECK(landed);
+        CHECK(l.Held() == 0);
+    }
+    SUBCASE("the event over: the verbs come back a little later, still carried") {
+        l.SetOurEvent(false);
+        for (int i = 0; i < 10; ++i) out = l.Frame(kLink, {held_copy(hands, true)}, now += kFrame);
+        CHECK(l.Now() == Lifter::State::holding);
+        l.SetOurLift(OurLift::carrying);
+        out = l.Frame(kLink, {held_copy(hands, true)}, now += kFrame);
+        REQUIRE(out.place);
+        CHECK(out.place->phase == proto::LiftPhase::held);
+        CHECK_FALSE(l.EventKept());
+    }
+    SUBCASE("the event over and the verbs never come back: let go after kEventTailUs") {
+        l.SetOurEvent(false);
+        for (std::uint64_t t = 0; t < kEventTailUs + 2 * kFrame; t += kFrame) {
+            l.Frame(kLink, {held_copy(hands, true)}, now += kFrame);
+        }
+        CHECK(l.Now() != Lifter::State::holding);
+    }
+    SUBCASE("a boss's intro right after the door: let go at once, no tail into it") {
+        l.SetOurEvent(false, true);
+        l.Frame(kLink, {held_copy(hands, true)}, now += kFrame);
+        CHECK_FALSE(l.EventKept());
+        CHECK(l.Now() != Lifter::State::holding);
+    }
+    SUBCASE("our Lifter lets go in the event: the carry ends") {
+        out = l.Frame(kLink, {held_copy(hands, false)}, now += kFrame);
+        CHECK(l.Now() != Lifter::State::holding);
+    }
 }

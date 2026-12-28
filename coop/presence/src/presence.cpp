@@ -459,7 +459,7 @@ std::vector<std::uint8_t> Presence::players_in_scene(std::string_view local_scen
 std::optional<Pose> Presence::shown(std::uint8_t number, std::uint64_t server_now_us) {
   Player* p = find(number);
   if (p == nullptr) return std::nullopt;
-  const std::uint64_t delay = p->delay_.step(server_now_us, settings_.show_delay_us);
+  const std::uint64_t delay = p->delay_.step(server_now_us, settings_.show_delay_us, settings_.one_delay);
   const std::uint64_t show_us = server_now_us > delay ? server_now_us - delay : 0;
   if (!p->last_shown_us_ || show_us > *p->last_shown_us_) p->last_shown_us_ = show_us;
   std::optional<Pose> pose = p->pose_at(show_us, settings_);
@@ -469,6 +469,10 @@ std::optional<Pose> Presence::shown(std::uint8_t number, std::uint64_t server_no
 
 void Presence::seen(std::uint8_t number, std::uint64_t sample_us, std::uint64_t server_now_us) {
   if (Player* p = find(number)) p->delay_.seen(sample_us, server_now_us);
+}
+
+void Presence::need(std::uint8_t number, const DelayNeed& need) {
+  if (Player* p = find(number)) p->delay_.need(need);
 }
 
 void Presence::seen_pose(std::uint8_t number, const protocol::PlayerPose& pose, std::uint64_t server_now_us) {

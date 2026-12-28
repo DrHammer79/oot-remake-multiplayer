@@ -20,7 +20,7 @@ namespace coop::protocol {
 
 inline constexpr std::string_view kHvModId = "coop";
 inline constexpr std::uint8_t kHvUnlimited = 255;  // a count with no limit (as ROUND_STATE's kRoundUnlimited)
-inline constexpr std::uint8_t kHvByMode = 254;     // Hero respawns not set: unlimited in free play, 3 in rounds
+inline constexpr std::uint8_t kHvByMode = 254;     // Hero respawns not set: unlimited in Open world, 3 in rounds
 inline constexpr std::uint8_t kHvRoundRespawns = 3;
 inline constexpr std::uint16_t kHvMaliceRaise = 100;  // one raise, in Malice points
 inline constexpr std::uint16_t kHvMaliceMax = kMaxMalicePoints;  // a Villain's meter holds three
@@ -42,7 +42,7 @@ struct HvSettings {
   std::uint8_t hero_respawns = kHvByMode;     // hv_hero_respawns: 0 to 20, "unlimited"
   std::uint16_t bonus_pct = 100;          // hv_bonus_pct: 0 to 400 (% of the enemy's own max life)
   bool friendly_fire = false;             // hv_friendly_fire: Hero to Hero hits
-  bool rounds = false;                    // hv_rounds: off is free play
+  bool rounds = false;                    // hv_rounds, the Match type: off is Open world
   RoundGoal goal = RoundGoal::survive;    // hv_round_goal: "survive" / "banish"
   std::uint8_t round_min = 10;            // hv_round_min: 2 to 60
   std::uint8_t eject_s = 10;              // hv_eject_s: 0 to 60, the cooldown after the taken enemy died
@@ -71,6 +71,7 @@ struct HvSettings {
   bool navi_look = false;                    // "navi": the spirit looks like the Villain's Navi, not a fairy
   bool round_area = false;                   // "area": a round is bound to the scene the host starts it in
   bool swap_sides = false;                   // "swap": after a round with a winner the sides change over
+  bool seek = false;                         // "seek": hide and seek, rounds where Heroes find Villains disguised as enemies
   bool banish_hearts = true;                 // "norefill" turns off: Heroes near a banish get hearts back (games')
   bool score = true;                         // "noscore" turns off: HV_SCORE at a round's end
   bool fanfare = true;                       // "nofanfare" turns off: the game's banner and sound (games')
@@ -121,7 +122,7 @@ inline constexpr std::array<std::string_view, 46> kHvKinds = {
     "Enemy_DeadHand"};
 bool hv_kind(std::string_view actor);
 
-// The rules presets (the setup page's Rules row): 0 Casual (the defaults), 1 Hunt (free play, tougher Villains), 2 Match
+// The rules presets (the setup page's Rules row): 0 Casual (the defaults), 1 Hunt (Open world, tougher Villains), 2 Match
 // (rounds). A preset sets every value but the mode itself and who picks the sides. No wire key: the row reads which one
 // the values are (hv_preset_of: -1 for Custom).
 inline constexpr const char* kHvPresetNames[] = {"Casual", "Hunt", "Match"};
@@ -133,13 +134,13 @@ int hv_preset_of(const HvSettings& s);
 inline constexpr std::uint8_t kHvReadySpirit = 1u << 0;  // the spirit piece (CoopSpiritFairy)
 inline constexpr std::uint8_t kHvReadyKinds = 1u << 1;   // every kHvKinds kind with its Villain + Foe copy
 // HV_PREFLIGHT, a player's bits (what fails for it).
-inline constexpr std::uint16_t kHvCheckNoReady = 1u << 0;       // no HV_READY yet ("Checking...")
+inline constexpr std::uint16_t kHvCheckNoReady = 1u << 0;       // no HV_READY yet, or a co-op release not known ("Checking...")
 inline constexpr std::uint16_t kHvCheckNoSpirit = 1u << 1;      // its pack has no spirit piece
 inline constexpr std::uint16_t kHvCheckKinds = 1u << 2;         // its pack lacks enemy kinds
 inline constexpr std::uint16_t kHvCheckModsPending = 1u << 3;   // no MOD_LIST yet, or one not hashed yet
 inline constexpr std::uint16_t kHvCheckModsDiffer = 1u << 4;    // its mods are not the host's (mods_same)
 inline constexpr std::uint16_t kHvCheckSeed = 1u << 5;          // its randomizer seed is not the host's (world_held)
-inline constexpr std::uint16_t kHvCheckRelease = 1u << 6;       // its co-op release is not the host's, or not known
+inline constexpr std::uint16_t kHvCheckRelease = 1u << 6;       // its co-op release is not the host's (both known)
 inline constexpr std::uint16_t kHvCheckAll = 0x7f;
 // HV_PREFLIGHT, the session's bits.
 inline constexpr std::uint8_t kHvSessionRace = 1u << 0;    // race mode is on
@@ -190,7 +191,7 @@ struct HvPlayerFacts {
 // What fails for one player against the host (kHvCheck*). The host itself is never checked against itself for mods,
 // seed or release.
 std::uint16_t hv_player_checks(const HvPlayerFacts& p, const ModList* host_mods, const std::string& host_release);
-// The whole check. heroes/villains: how many players are on each side now.
+// The whole check; with no host among the players each is checked for its own facts only. heroes/villains: how many players are on each side now.
 // place: the kept hv_place (kHvSessionPlace when it is no row of kHvPlaces).
 HvPreflight hv_preflight(const std::vector<HvPlayerFacts>& players, bool race, std::size_t heroes,
                          std::size_t villains, std::string_view place = {});

@@ -19,6 +19,8 @@
 #include "coop_rogue_result.h"
 #include "coop_rogue_screens.h"
 #include "coop_native_icon.h"
+#include "coop_pane_alpha.h"
+#include "coop_party_hud.h"
 #include "coop_ui_heap.h"
 
 namespace {
@@ -45,6 +47,7 @@ std::uint64_t PaneOf(const std::string& name) {
 
 struct FakeGame final : nui::Game {
     std::map<std::uint64_t, std::uint8_t> mem;
+    std::map<std::uint64_t, bool> back_shown;   // kPaneShow, per pane
     struct Made {
         std::uint64_t function;
         std::array<std::uint64_t, 5> x;
@@ -55,6 +58,7 @@ struct FakeGame final : nui::Game {
     bool made = false;
     int pending_fill = -1;
     std::uint64_t next_block = kBlock;
+    std::uint64_t parent = 0;   // every pane's parent, when a test gives one (CoopPaneAlpha::kParent)
 
     FakeGame() {
         nui::SetSceneLoading(false);
@@ -118,9 +122,14 @@ struct FakeGame final : nui::Game {
         }
         if (f == At(fsa::kFindPane)) {
             const std::string name = Text(x[1]);
-            if (x[0] != kLayout || name.rfind("T_", 0) != 0) return 0;
+            if (x[0] != kLayout || (name.rfind("T_", 0) != 0 && name.rfind("P_RogueHudBack_", 0) != 0)) return 0;
             Put<std::uint32_t>(PaneOf(name) + fsa::kPaneFlags, 2u << 22);
             return PaneOf(name);
+        }
+        if (f == At(CoopPaneAlpha::kParent)) return parent;
+        if (f == At(hud::addr::kPaneShow)) {
+            back_shown[x[0]] = x[1] == 1;
+            return 0;
         }
         if (f == At(fsa::kPaneSetMsg)) {
             std::uint64_t text = 0;
@@ -170,11 +179,10 @@ TEST_CASE("rogue hud: clock, wave, level and my picks") {
     const auto t = hud::TextsFor(Run(7, 5, 34, 60, 0, 754000), {"Bomb Bloom 2", "Heart Container 1"}, {});
     REQUIRE(t.size() == hud::Panes().size());
     CHECK(t[0] == "12:34");
-    CHECK(t[1] == "Wave 7");
-    CHECK(t[2] == "Level 5   34 / 60");
+    CHECK(t[1] == "Wave 7   Level 5   34 / 60");
+    CHECK(t[2].empty());   // (fix-trial-level-bar-0152: the level bar's place)
     CHECK(t[3] == "Bomb Bloom 2, Heart Container 1");
-    CHECK(hud::TextsFor(Run(0, 0, 0, 6, 0, 0), {}, {})[1] == "Get ready!");   // (the countdown)
-    CHECK(hud::TextsFor(Run(0, 0, 0, 6, 0, 0), {}, {})[2] == "Level 1   0 / 6");
+    CHECK(hud::TextsFor(Run(0, 0, 0, 6, 0, 0), {}, {})[1] == "Get ready!   Level 1   0 / 6");   // (the countdown)
     CHECK(hud::Panes() == std::vector<std::string>{"T_NumLoop_00", "T_RogueHud_00", "T_RogueHud_01", "T_RogueHud_02"});
 }
 
@@ -184,17 +192,20 @@ TEST_CASE("rogue hud: who is choosing while my world waits, in place of the wave
         const auto t = hud::TextsFor(run, {"Bomb Bloom 2"}, {}, std::nullopt,
                                      {hud::Status::Kind::choosing, std::move(names)});
         CHECK(t[0] == "12:34");   // (the other lines as ever)
-        CHECK(t[2] == "Level 5   34 / 60");
+        CHECK(t[2].empty());
         CHECK(t[3] == "Bomb Bloom 2");
         CHECK(nui::Width(t[1]) <= hud::kLineWidth);
-        return t[1];
+        const std::string level = "   Level 5   34 / 60";
+        REQUIRE(t[1].size() > level.size());
+        CHECK(t[1].substr(t[1].size() - level.size()) == level);
+        return t[1].substr(0, t[1].size() - level.size());
     };
     CHECK(line({"Saria"}) == "Saria is choosing");
     CHECK(line({"Saria", "Ruto"}) == "Saria, Ruto are choosing");
     CHECK(line(std::vector<std::string>(3, std::string(30, 'W'))) == "3 players are choosing");
     CHECK(line({}) == "Wave 7");
     CHECK(line({"On"}) == "On is choosing");   // (a name is no word of a table)
-    CHECK(hud::TextsFor(run, {}, {}, std::nullopt, hud::Status{})[1] == "Wave 7");
+    CHECK(hud::TextsFor(run, {}, {}, std::nullopt, hud::Status{})[1] == "Wave 7   Level 5   34 / 60");
 }
 
 TEST_CASE("rogue hud: who the gather waits for") {
@@ -230,9 +241,9 @@ TEST_CASE("rogue hud: a shrine's line stands in place of the wave (design-trial-
     const auto run = Run(7, 5, 34, 60, 0, 754000);
     hud::Status s{.kind = K::shrine, .line = "Shrine of Power 60 %"};
     const auto t = hud::TextsFor(run, {"Bomb Bloom 2"}, {}, std::nullopt, s);
-    CHECK(t == std::vector<std::string>{"12:34", "Shrine of Power 60 %", "Level 5   34 / 60", "Bomb Bloom 2"});
+    CHECK(t == std::vector<std::string>{"12:34", "Shrine of Power 60 %   Level 5   34 / 60", "", "Bomb Bloom 2"});
     s.line.clear();
-    CHECK(hud::TextsFor(run, {}, {}, std::nullopt, s)[1] == "Wave 7");
+    CHECK(hud::TextsFor(run, {}, {}, std::nullopt, s)[1] == "Wave 7   Level 5   34 / 60");
     s.line = std::string(400, 'W');
     CHECK(nui::Width(hud::TextsFor(run, {}, {}, std::nullopt, s)[1]) <= hud::kLineWidth);
 }
@@ -275,9 +286,10 @@ TEST_CASE("rogue result: the run line and one line per player, +N past the lines
     t = res::TextsFor(run, {{"Saria", 5}}, {}, host, "Feats: Reach wave 10 (+2 more)");
     CHECK(t[5] == "Feats: Reach wave 10 (+2 more)");
     CHECK(t[6] == "A: Again   B: Back");
-    // (the pane of each text: the feats' own, new one stands over the buttons' line, which keeps its number)
-    CHECK(res::Panes() == std::vector<std::string>{"T_Text_00", "T_RogueResult_00", "T_RogueResult_01", "T_RogueResult_02",
-                                                   "T_RogueResult_03", "T_RogueResult_05", "T_RogueResult_04"});
+    // (the pane of each text, from the top: the pack's copies in rogue_ui.RESULT_ORDER, then T_Text_00, the lowest: the
+    // run line stands right under the title and the buttons' line is the last one on the card)
+    CHECK(res::Panes() == std::vector<std::string>{"T_RogueResult_00", "T_RogueResult_01", "T_RogueResult_02", "T_RogueResult_03",
+                                                   "T_RogueResult_05", "T_RogueResult_04", "T_Text_00"});
     const auto of = [&](std::size_t n) { return res::TextsFor(run, std::vector<res::Player>(n, {"P", 1}), {}, host); };
     for (const std::size_t n : {std::size_t{0}, std::size_t{1}, std::size_t{4}, std::size_t{5}, std::size_t{9}}) {
         CHECK(of(n).size() == res::Panes().size());
@@ -575,6 +587,52 @@ TEST_CASE("rogue result F1: closed from outside (the run left the result) under 
     CHECK(pad.OnPad(kB, stick, kLater) == kB);
 }
 
+// A413: white letters on a dark back per line; the back only while the line has text. The race clock's third line is its
+// own pane (with the item buttons the Trial's third one is the small "+k" box).
+TEST_CASE("rogue hud: each line's dark back follows its text, and the race clock has its own third line") {
+    CHECK(hud::RacePanes() == std::vector<std::string>{"T_NumLoop_00", "T_RogueHud_00", "T_RogueHud_01", "T_RogueHud_03",
+                                                          "T_RogueHud_02"});
+    CHECK(hud::Backs(hud::RacePanes()) ==
+          std::vector<std::string>{"", "P_RogueHudBack_00", "P_RogueHudBack_01", "P_RogueHudBack_03", ""});
+    FakeGame g;
+    rs::Lifetime life{hud::kScreen, hud::kOwnPane};
+    hud::TextScreen screen{"race hud", hud::RacePanes(), nui::addr::kInfoOpenDirect, hud::Backs(hud::RacePanes())};
+    std::vector<std::string> texts = hud::RaceTexts("0:00", "Race to Ganon", "0/6 medallions", "");
+    std::uint64_t t = 1000;
+    for (int i = 0; i < 10 && !screen.IsOpen(); ++i, t += 16) {
+        g.Frame();
+        screen.Step(g, life.Screen(), life.Now() == rs::State::made ? std::optional(texts) : std::nullopt, t);
+        life.Step(g, true, kBuild, t);
+    }
+    REQUIRE(screen.IsOpen());
+    CHECK(g.back_shown[PaneOf("P_RogueHudBack_00")]);
+    CHECK(g.back_shown[PaneOf("P_RogueHudBack_01")]);
+    CHECK(g.back_shown.count(PaneOf("P_RogueHudBack_03")) == 1);
+    CHECK_FALSE(g.back_shown[PaneOf("P_RogueHudBack_03")]);
+    // an older pack stores "New Record!" in the Trial's third line: the race empties it, and only that one
+    REQUIRE(g.texts.count(PaneOf("T_RogueHud_02")) == 1);
+    CHECK(g.texts[PaneOf("T_RogueHud_02")].empty());
+    CHECK(g.texts[PaneOf("T_RogueHud_00")] == "Race to Ganon");
+    texts[3] = "You: Forest, 1:00";
+    for (int i = 0; i < 30; ++i, t += 16) screen.Step(g, life.Screen(), texts, t);
+    CHECK(g.back_shown[PaneOf("P_RogueHudBack_03")]);
+    CHECK(g.texts[PaneOf("T_RogueHud_03")] == "You: Forest, 1:00");
+    // a back left pale after a load is worked out again by the game, a hidden one is left alone
+    g.parent = 0x9e000000;
+    g.Put(g.parent + CoopPaneAlpha::kFlags, CoopPaneAlpha::kShown);
+    g.Put(g.parent + CoopPaneAlpha::kDrawn, 1.0f);
+    for (const char* n : {"P_RogueHudBack_00", "P_RogueHudBack_01"}) {
+        const bool lit = std::string(n) == "P_RogueHudBack_00";
+        g.Put(PaneOf(n) + CoopPaneAlpha::kFlags, CoopPaneAlpha::kOwnUsed | (lit ? CoopPaneAlpha::kShown : 0u));
+        g.Put(PaneOf(n) + CoopPaneAlpha::kOwn, 1.0f);
+        g.Put(PaneOf(n) + CoopPaneAlpha::kDrawn, 0.3f);
+    }
+    REQUIRE(g.Count(At(CoopPaneAlpha::kMarkAgain)) == 0);
+    screen.Step(g, life.Screen(), texts, t);
+    REQUIRE(g.Count(At(CoopPaneAlpha::kMarkAgain)) == 1);
+    CHECK(g.calls.back().x[0] == PaneOf("P_RogueHudBack_00"));
+}
+
 TEST_CASE("rogue hud: the text screen made, opened direct, written, never into a shown slot, closed, unloaded") {
     FakeGame g;
     rs::Lifetime life{hud::kScreen, hud::kOwnPane};
@@ -627,6 +685,24 @@ TEST_CASE("rogue hud: the text screen made, opened direct, written, never into a
     CHECK(life.Now() == rs::State::none);
 }
 
+TEST_CASE("rogue hud: after a load the text screen looks for its panes again, also at the same addresses") {
+    FakeGame g;
+    g.made = true;
+    g.List();
+    hud::TextScreen screen{"hud", hud::Panes(), nui::addr::kInfoOpenDirect};
+    const auto texts = hud::TextsFor(Run(1, 1, 0, 6, 0, 0), {}, {});
+    screen.Step(g, kOurs, texts, 1000);
+    const std::size_t asked = g.Count(At(fsa::kFindPane)), sets = g.Count(At(fsa::kPaneSetMsg));
+    REQUIRE(asked == hud::Panes().size());
+    nui::SetSceneLoading(true);
+    screen.Step(g, 0, texts, 2000);
+    nui::SetSceneLoading(false);
+    nui::SetRunningScreens(std::vector<std::uint64_t>{}, true);
+    screen.Step(g, kOurs, texts, 3000);
+    CHECK(g.Count(At(fsa::kFindPane)) == 2 * asked);   // (the panes held from before may be freed)
+    CHECK(g.Count(At(fsa::kPaneSetMsg)) == 2 * sets);
+}
+
 // kept-screen-close-0153: the run left by the pause menu's Title Screen with its screens open. No step of the text screen
 // runs while the title is up; the first one after it closes.
 TEST_CASE("rogue hud: open over a load or the title: a freed screen is never called, one still there is closed") {
@@ -666,14 +742,15 @@ namespace {
 
 // A pretend game for the bar: the HUD's layout with (or without) Pa_RogueBar_00 and its animations, float calls kept.
 struct BarGame final : nui::Game {
-    static constexpr std::uint64_t kLay = 0x94000000, kPane = 0x95000000, kPlayer = 0x96000000;
+    static constexpr std::uint64_t kLay = 0x94000000, kPane = 0x95000000, kPlayer = 0x96000000,
+                                   kRoot = 0x95100000;
     std::map<std::uint64_t, std::uint8_t> mem;
     std::map<std::string, std::uint64_t> anims;   // path -> animation
     std::map<std::uint64_t, std::int32_t> last;   // player -> its last frame
     bool has_pane = true, floats = true;
     std::uint64_t part_layout = 0;   // F14: the bar part's own layout (kPathFind's out), 0 none
     std::vector<std::pair<std::uint64_t, float>> stops;
-    std::vector<std::uint64_t> shows;
+    std::vector<std::uint64_t> shows, hides;
     std::size_t calls = 0;
 
     void Anim(const std::string& name, std::int32_t frames) {
@@ -737,6 +814,7 @@ struct BarGame final : nui::Game {
     std::optional<std::uint64_t> Call(std::uint64_t f, const std::array<std::uint64_t, 5>& x) override {
         ++calls;
         if (f == At(nui::addr::kMalloc)) return 0x90000000;
+        if (f == At(fsa::kFindPane) && x[0] == kLay && Text(x[1]) == hud::kRootPane) return kRoot;
         if (f == At(fsa::kFindPane)) return x[0] == kLay && has_pane && Text(x[1]) == hud::kBarPane ? kPane : 0;
         if (f == At(hud::addr::kAnimFind)) {
             const auto it = anims.find(Text(x[1]));
@@ -752,7 +830,7 @@ struct BarGame final : nui::Game {
             return it == last.end() ? 0 : static_cast<std::uint64_t>(static_cast<std::uint32_t>(it->second));
         }
         if (f == At(hud::addr::kPaneShow)) {
-            if (x[1] == 1) shows.push_back(x[0]);
+            (x[1] == 1 ? shows : hides).push_back(x[0]);
             return 0;
         }
         return 0;
@@ -811,6 +889,76 @@ TEST_CASE("rogue hud bar: found, its length at the gauge's last frame, fill and 
     CHECK(g.stops.size() == 5);
     bar.Step(g, BarGame::kLay, 30, 60);   // (open again: found again, shown again)
     CHECK(g.shows.size() == 2);
+}
+
+TEST_CASE("rogue hud bar: hidden while a text stands on its line, then filled and shown again") {
+    BarGame g;
+    g.Anim(hud::kBarFill, 100);
+    hud::Bar bar;
+    hud::Icons icons;
+    hud::Place place;
+    const auto step = [&](bool on, std::uint32_t xp) {
+        hud::StepParts(g, place, bar, icons, true, 0x71000000, BarGame::kLay, std::nullopt, on, xp, 60, {}, 1000);
+    };
+    step(false, 15);   // (joining: never shown)
+    CHECK(g.shows.empty());
+    step(true, 15);
+    CHECK(bar.Shown());
+    step(false, 15);
+    CHECK_FALSE(bar.Shown());
+    CHECK(g.hides == std::vector<std::uint64_t>{BarGame::kPane});
+    step(false, 15);
+    CHECK(g.hides.size() == 1);
+    step(true, 15);
+    CHECK(bar.Shown());
+    CHECK(g.shows.size() == 2);
+}
+
+TEST_CASE("rogue hud place: up right under the hearts on a narrow picture, nothing moved at 16:9 and wider") {
+    CHECK(hud::Rise(std::nullopt, 1.0f) == 0.0f);
+    CHECK(hud::Rise(790.0f, 1.0f) == 0.0f);      // (16:9, 21:9)
+    CHECK(hud::Rise(790.0f, 0.9f) == 0.0f);      // (16:10: the hearts are not higher there)
+    // Longshot's numbers for a picture of ratio r under 3:2: the HUD up by 1080 (1.5 / r - 1), a menu's layout fitted
+    // to 1.5 / (16 / 9). 1080 x 1896 (rc4 hand test, "its top and bottom 1764 canvas units"), 8:9, 4:3.
+    const float fit = 1.5f / (16.0f / 9.0f);
+    for (const float r : {1080.0f / 1896.0f, 8.0f / 9.0f, 4.0f / 3.0f}) {
+        const float ey = 1080.0f * (1.5f / r - 1.0f), hearts = 790.0f + ey, rise = hud::Rise(hearts, fit);
+        CHECK(rise > 0.0f);
+        // (as Longshot places a fitted root: its place times the fit too. The timer right under the hearts)
+        CHECK(fit * (rise + hud::kHudTop) == doctest::Approx(hearts - CoopPartyHud::kBlockGap));
+        // (the bar, at 747 of its layout, in the upper quarter of the picture)
+        CHECK((1080.0f + ey - fit * (rise + 747.0f)) / (2.0f * (1080.0f + ey)) < 0.25f);
+    }
+    CHECK(1080.0f * (1.5f / (1080.0f / 1896.0f) - 1.0f) == doctest::Approx(1764.0f));
+
+    BarGame g;
+    hud::Place place;
+    const auto matrix = [&](float scale) {
+        float m[12] = {};
+        m[0] = m[4] = m[8] = scale;
+        g.Write(BarGame::kRoot + 0x28, m, sizeof m);
+    };
+    const auto y = [&] {
+        float xy[2] = {};
+        g.Read(BarGame::kRoot + 0x6c, xy, sizeof xy);
+        return xy[1];
+    };
+    const float zero[2] = {};
+    const std::uint32_t flags = 0;
+    g.Write(BarGame::kRoot + 0x6c, zero, sizeof zero);
+    g.Write(BarGame::kRoot + 0xa8, &flags, sizeof flags);
+    matrix(0.0f);
+    place.Step(g, BarGame::kLay, 2554.0f);   // (not drawn yet: its scale not known)
+    CHECK(y() == 0.0f);
+    matrix(fit);
+    place.Step(g, BarGame::kLay, 2554.0f);
+    CHECK(y() == doctest::Approx(hud::Rise(2554.0f, fit)));
+    place.Step(g, BarGame::kLay, 2554.0f);   // (from its own place each time, never added up)
+    CHECK(y() == doctest::Approx(hud::Rise(2554.0f, fit)));
+    CHECK(place.TakeLines().size() == 1);
+    matrix(1.0f);
+    place.Step(g, BarGame::kLay, 790.0f);    // (back at 16:9)
+    CHECK(y() == 0.0f);
 }
 
 TEST_CASE("rogue hud bar: no fill animation, no bar pane or no float calls: hidden, the numbers only, said once") {
@@ -1206,9 +1354,10 @@ TEST_CASE("rogue hud parts: after a load or the title nothing is asked of the ol
     IconGame g;
     hud::Icons icons;
     hud::Bar bar;
+    hud::Place place;
     constexpr std::uint64_t kOurScreen = 0x71000000;
     const auto step = [&](std::uint64_t screen, std::uint64_t t) {
-        hud::StepParts(g, bar, icons, true, screen, IconGame::kLay, true, 15, 60, Two(), t);
+        hud::StepParts(g, place, bar, icons, true, screen, IconGame::kLay, 790.0f, true, 15, 60, Two(), t);
     };
     step(kOurScreen, 1000);
     REQUIRE(icons.Slots() == 4);
@@ -1289,4 +1438,23 @@ TEST_CASE("rogue result guard: an A tapped as the card opens does not close it, 
     CHECK(pad.OnPad(res::kPadA, stick, 3032) == 0);
     CHECK_FALSE(pad.IsOpen());
     CHECK(pad.TakeClosed());
+}
+
+TEST_CASE("rogue hud: the countdown's banner line follows the clock and is over at wave 1") {
+    using CoopRogueHud::CountdownAt;
+    CHECK(CountdownAt(5000).number == 0);   // ("get ready" for two seconds)
+    CHECK(CountdownAt(5000).ms == 2000);
+    CHECK(CountdownAt(3000).number == 3);
+    CHECK(CountdownAt(3000).ms == 1000);
+    CHECK(CountdownAt(2001).number == 3);
+    CHECK(CountdownAt(2001).ms == 1);
+    CHECK(CountdownAt(2000).number == 2);
+    CHECK(CountdownAt(1).number == 1);
+    CHECK(CountdownAt(0).ms == 0);
+    // Whenever it is looked at, a line ends where its own second ends: never past the countdown's end.
+    for (std::uint32_t left = 1; left <= CoopRogue::kCountdownMs; ++left) {
+        const auto c = CountdownAt(left);
+        CHECK(c.ms <= left);
+        CHECK(left - c.ms == (c.number == 0 ? 3000u : static_cast<std::uint32_t>(c.number - 1) * 1000u));
+    }
 }

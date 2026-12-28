@@ -15,6 +15,7 @@
 #include "coop_actor_live.h"
 #include "coop_aim_leave.h"
 #include "coop_boss_aim.h"
+#include "coop_boss_shield.h"
 #include "coop_brain_state.h"
 
 using CoopBossAim::Board;
@@ -2165,4 +2166,262 @@ TEST_CASE("boss aim refill: one ask at a time, free again only when its set came
     const Refiller::Resolve gone = [](std::uint64_t, std::uint8_t) { return Refiller::Now{kSlot, 0}; };
     CHECK_FALSE(r.Next(kMain, 5, gone, read, write).has_value());
     CHECK(r.Free());
+}
+
+// fair-aggro: Ganon at the origin faces +x. Player 1 blocks in front of him, player 2 hits him from behind.
+namespace {
+using CoopBossAim::Aggro;
+constexpr std::uint64_t kS = 1'000'000;
+struct Fight {
+    Aggro aggro;
+    Policy policy;
+    std::vector<Aggro::Player> players{{1, {3.0f, 0.0f, 0.0f}, CoopBossAim::Facing{-1.0f, 0.0f}, true},
+                                       {2, {-2.0f, 0.0f, 0.0f}, CoopBossAim::Facing{1.0f, 0.0f}, false}};
+    CoopBossAim::Mood mood;
+    Aggro::Points points{};
+    CoopBossAim::Pick See(std::uint64_t now_us, bool attacking = false) {
+        points = aggro.See(kBoss, now_us, {}, CoopBossAim::Facing{1.0f, 0.0f}, players, mood);
+        mood.points = points;
+        std::vector<Candidate> c;
+        for (const auto& p : players) c.push_back({p.player, p.at, true});
+        const auto pick = policy.Choose(kBoss, {}, c, mood, attacking);
+        REQUIRE(pick.has_value());
+        return *pick;
+    }
+};
+}  // namespace
+
+TEST_CASE("boss aim aggro: only Ganon's two halves are scored") {
+    CHECK(CoopBossAim::Scored("Enemy_DungeonBoss_Ganon"));
+    CHECK(CoopBossAim::Scored("Enemy_DungeonBoss_Ganon_SecondHalfBattle"));
+    CHECK_FALSE(CoopBossAim::Scored("Enemy_DungeonBoss_Ganondorf"));
+    CHECK_FALSE(CoopBossAim::Scored("Enemy_DungeonBoss_Gohma"));
+}
+
+TEST_CASE("boss aim aggro: the blocker in front beats a nearer player who hits from behind") {
+    Fight f;
+    f.mood.hitter = 2;
+    f.mood.hit_at = 10 * kS;
+    const auto pick = f.See(10 * kS);
+    CHECK(pick.player == 1);
+    CHECK(pick.why == CoopBossAim::Why::points);
+    CHECK_FALSE(pick.close);  // never at once: the gate waits for the attack's end
+    CHECK(f.points[1] == doctest::Approx(3.0f));
+    CHECK(f.points[2] == doctest::Approx(0.0f));
+}
+
+TEST_CASE("boss aim aggro: what each stance earns") {
+    Fight f;
+    f.players[0].facing = CoopBossAim::Facing{1.0f, 0.0f};  // shield up, his back to the boss
+    f.See(10 * kS);
+    CHECK(f.points[1] == doctest::Approx(2.0f));
+    Fight far_off;
+    far_off.players[0].at = {7.0f, 0.0f, 0.0f};
+    far_off.See(10 * kS);
+    CHECK(far_off.points[1] == doctest::Approx(0.0f));
+    Fight hits;  // hits from the front: one point on top, the same however many
+    hits.mood.hitter = 1;
+    for (std::uint64_t i = 0; i < 3; ++i) {
+        hits.mood.hit_at = 10 * kS + i;
+        hits.See(10 * kS + i);
+    }
+    CHECK(hits.points[1] == doctest::Approx(4.0f));
+}
+
+TEST_CASE("boss aim aggro: points fade over 6 s") {
+    Fight f;
+    f.See(10 * kS);
+    f.players[0].at = {-3.0f, 0.0f, 0.0f};  // walks behind him
+    f.See(13 * kS);
+    CHECK(f.points[1] == doctest::Approx(1.5f));
+    f.See(16 * kS);
+    CHECK(f.points[1] == doctest::Approx(0.0f));
+}
+
+TEST_CASE("boss aim aggro: another player needs 2 points more, and never gets the pick during an attack") {
+    Fight f;
+    f.players[1].at = {2.0f, 0.0f, 0.5f};  // in front too, nearer, no shield: 2 points to 3
+    CHECK(f.See(10 * kS).player == 1);
+    f.players[0].guarding = false;
+    f.players[1].facing = CoopBossAim::Facing{-1.0f, 0.0f};
+    f.players[1].guarding = true;
+    CHECK(f.See(14 * kS).player == 1);  // 3 to 2: he stays
+    f.players[0].at = {-3.0f, 0.0f, 0.0f};
+    CHECK(f.See(20 * kS, true).player == 1);  // 3 to 0, in an attack
+    CHECK(f.See(20 * kS + 1).player == 2);
+}
+
+TEST_CASE("boss aim aggro: a player who goes down loses the pick at once, nobody with points keeps the target") {
+    Fight f;
+    CHECK(f.See(10 * kS).player == 1);
+    std::vector<Candidate> c{{1, {3.0f, 0.0f, 0.0f}, false}, {2, {-2.0f, 0.0f, 0.0f}, true}};
+    CHECK(f.policy.Choose(kBoss, {}, c, f.mood, true)->player == 2);
+    Fight none;
+    none.players[0].at = {-3.0f, 0.0f, 0.0f};
+    CHECK(none.See(10 * kS).player == 2);  // no points: the nearest
+    none.players[1].at = {-9.0f, 0.0f, 0.0f};
+    CHECK(none.See(11 * kS).player == 2);  // and then the kept one
+}
+
+TEST_CASE("boss aim aggro: a new owner's game starts at 0, a forgotten boss too") {
+    Fight f;
+    f.See(10 * kS);
+    f.aggro.Keep({});
+    f.players[0].at = {-3.0f, 0.0f, 0.0f};
+    f.See(10 * kS + 1);
+    CHECK(f.points[1] == doctest::Approx(0.0f));
+}
+
+// fix-twinrova-sisters-aim-guest-0152: both sisters went only at the Link of the game that owns them.
+TEST_CASE("boss aim sisters: Koume, Kotake and their manager are steered, the fused Twinrova is not") {
+    for (const auto name : CoopBossAim::kSisters) {
+        CHECK(CoopBossAim::Steered(name, true));
+        CHECK_FALSE(CoopBossAim::Steered(name, true, false));  // LICHII_COOP_BOSS_SISTERS_AIM=0
+        CHECK_FALSE(CoopBossAim::Steered(name, false));
+        CHECK_FALSE(CoopBossAim::NotSteeredWhy(name).has_value());
+        CHECK_FALSE(CoopBossAim::KeepsOwnTarget(name));
+        CHECK(CoopBossAim::OnlySplitShots(name));  // no hit of theirs on a copy is sent: that player's own beam hits
+    }
+    for (const char* other : {"Enemy_DungeonBoss_Twinrova", "Enemy_DungeonBoss_Gohma", "Enemy_DungeonBoss_PhantomGanon"}) {
+        CHECK_FALSE(CoopBossAim::SistersFight(other));
+        CHECK_FALSE(CoopBossAim::OnlySplitShots(other));
+    }
+    CHECK_FALSE(CoopBossAim::Steered("Enemy_DungeonBoss_Twinrova", true));
+    CHECK(CoopBossAim::NotSteeredWhy("Enemy_DungeonBoss_Twinrova").has_value());
+}
+
+TEST_CASE("boss aim sisters: one of them picks for all three, whatever order they are read in") {
+    using CoopBossAim::kKotake, CoopBossAim::kKoume, CoopBossAim::kSistersManager;
+    const std::vector<std::string_view> all{kSistersManager, kKoume, kKotake};
+    CHECK_FALSE(CoopBossAim::FollowsRoot(kKotake, all));
+    CHECK(CoopBossAim::FollowsRoot(kKoume, all) == std::optional(kKotake));
+    CHECK(CoopBossAim::FollowsRoot(kSistersManager, all) == std::optional(kKotake));
+    CHECK(CoopBossAim::RootsFirst(all) == std::vector<std::size_t>{2, 0, 1});
+    // Kotake is beaten: Koume picks.
+    const std::vector<std::string_view> koume{kSistersManager, kKoume};
+    CHECK_FALSE(CoopBossAim::FollowsRoot(kKoume, koume));
+    CHECK(CoopBossAim::FollowsRoot(kSistersManager, koume) == std::optional(kKoume));
+    CHECK(CoopBossAim::RootsFirst(koume) == std::vector<std::size_t>{1, 0});
+    // Neither: the manager is left alone (its root has no pick).
+    const std::vector<std::string_view> alone{kSistersManager};
+    CHECK(CoopBossAim::FollowsRoot(kSistersManager, alone).has_value());
+}
+
+TEST_CASE("boss aim sisters: a beam of either sister holds all three at its player") {
+    using Read = std::pair<std::string_view, std::optional<bool>>;
+    using CoopBossAim::kKotake, CoopBossAim::kKoume, CoopBossAim::kSistersManager;
+    const auto attack = [](std::vector<Read> r) { return CoopBossAim::SistersAttack(r); };
+    CHECK(attack({Read{kSistersManager, std::nullopt}, Read{kKotake, false}, Read{kKoume, true}}) == std::optional(true));
+    CHECK(attack({Read{kKotake, true}, Read{kKoume, false}}) == std::optional(true));
+    CHECK(attack({Read{kKotake, false}, Read{kKoume, std::nullopt}}) == std::optional(false));
+    CHECK_FALSE(attack({Read{kKotake, std::nullopt}, Read{kSistersManager, true}}).has_value());
+    CHECK_FALSE(attack({}).has_value());
+
+    CHECK(CoopBossAim::SistersKeep(true, 2, true));
+    CHECK_FALSE(CoopBossAim::SistersKeep(false, 2, true));
+    CHECK_FALSE(CoopBossAim::SistersKeep(true, 2, false));  // P2 went down, died or left: another is picked
+    CHECK_FALSE(CoopBossAim::SistersKeep(true, std::nullopt, false));
+    CHECK_FALSE(CoopBossAim::SistersKeep(std::nullopt, 2, true));
+    // The others follow, and are told, whom she really goes at, not a pick that still waits at the gate.
+    CHECK(CoopBossAim::SistersShown(3, 2, true, false) == 2);
+    CHECK(CoopBossAim::SistersShown(3, 2, false, false) == 3);
+    CHECK(CoopBossAim::SistersShown(3, std::nullopt, false, false) == 3);
+    // P2 went down in a beam: slot 0 keeps them until it ends, and the other games must not turn it before that.
+    CHECK(CoopBossAim::SistersShown(3, 2, false, true) == 2);
+    CHECK(CoopBossAim::SistersShown(3, std::nullopt, false, true) == 3);
+    // Hit by her own beam, the reaction over: her sequence runs on, but she may change player before her next beam.
+    CHECK(CoopBossAim::AttackNow(kKotake, true, false) == std::optional(false));
+    CHECK(CoopBossAim::AttackNow(kKotake, false, true) == std::optional(true));
+    CHECK(CoopBossAim::AttackNow(kKoume, true, std::nullopt) == std::optional(true));
+    CHECK(CoopBossAim::AttackNow("Enemy_DungeonBoss_Gohma", true, false) == std::optional(true));
+}
+
+TEST_CASE("boss aim sisters: between beams the nearest of three is picked, no player close by takes a beam") {
+    constexpr std::uint64_t kLink = 0xa0, kP2 = 0xa2;
+    Policy p;
+    CoopBossAim::TargetGate gate;
+    const proto::Vec3 at{0, 0, 0};
+    std::vector<Candidate> c{At(0, 20.0f), At(2, 8.0f), At(3, 15.0f)};
+    auto pick = p.Choose(kBoss, at, c);
+    REQUIRE(pick);
+    CHECK(pick->player == 2);
+    CoopBossAim::TargetGate::Frame f;
+    f.want = kP2;
+    f.current = kLink;
+    f.attacking = false;
+    CHECK(gate.Judge(kBoss, 1'000'000, f) == CoopBossAim::TargetGate::Verdict::set);
+    gate.Did(kBoss, kP2, 1'000'000);
+    f.current = kP2;
+    CHECK(gate.Judge(kBoss, 1'100'000, f) == CoopBossAim::TargetGate::Verdict::none);
+    // Her beam at P2 is out and our Link runs under her: kept (Steer adopts whom slot 0 holds and picks nobody).
+    c[0].at[0] = 1.0f;
+    REQUIRE(CoopBossAim::SistersKeep(true, 2, true));
+    p.Adopt(kBoss, 2);
+    // P2 goes down in it: the pick changes now, the aim after the beam.
+    c[1].ok = false;
+    REQUIRE_FALSE(CoopBossAim::SistersKeep(true, 2, false));
+    pick = p.Choose(kBoss, at, c);
+    REQUIRE(pick);
+    CHECK(pick->player == 0);
+    f.want = kLink;
+    f.attacking = true;
+    CHECK(gate.Judge(kBoss, 9'000'000, f) == CoopBossAim::TargetGate::Verdict::held_attack);
+    f.attacking = false;
+    CHECK(gate.Judge(kBoss, 9'100'000, f) == CoopBossAim::TargetGate::Verdict::set);
+}
+
+TEST_CASE("boss aim sisters: a player whose game sends no shield state is not gone at") {
+    CoopBossShield::Table t;
+    CHECK_FALSE(t.Knows(2));
+    t.Set(2, 0u);  // no Mirror Shield worn, or an idle one: known
+    t.Set(3, std::nullopt);
+    CHECK(t.Knows(2));
+    CHECK_FALSE(t.Knows(3));
+    CHECK_FALSE(t.Knows(0));
+    CHECK_FALSE(t.Knows(200));
+    std::vector<Candidate> c{At(0, 9.0f), At(2, 5.0f), At(3, 1.0f)};
+    CoopBossAim::FilterShieldUnknown(c, 1u << 2);
+    CHECK(c[0].ok);
+    CHECK(c[1].ok);
+    CHECK_FALSE(c[2].ok);
+    t.Forget(2);
+    CHECK_FALSE(t.Knows(2));
+}
+
+TEST_CASE("boss aim: a shot for every player goes by the places they send, not by a body to aim at") {
+    using CoopBossAim::ShotPlayer;
+    using CoopBossAim::ShotsForEach;
+    const proto::Vec3 her{0.0f, 0.0f, 0.0f};
+    ShotPlayer p;
+    p.number = 2;
+    p.place = proto::Vec3{12.0f, 0.0f, 0.0f};
+    CHECK(ShotsForEach("", her, {p}).on);
+    // Run NEXT398: their real Player parked for an action (the shield held up): they still count, and it is said.
+    const auto free = ShotsForEach("", her, {p});
+    p.body = "an action: their look donor shows their pose";
+    const auto parked = ShotsForEach("", her, {p});
+    CHECK(parked.on);
+    CHECK(parked.key == free.key);  // (no new line for every action)
+    CHECK(parked.why.find("P2 counts, 12 m from her, body not aimable: an action") != std::string::npos);
+
+    const auto no = [&](auto change, std::string_view reason) {
+        ShotPlayer o = p;
+        change(o);
+        const auto got = ShotsForEach("", her, {o});
+        CHECK_FALSE(got.on);
+        CHECK(got.key.find(reason) != std::string::npos);
+        ShotPlayer third = p;
+        third.number = 3;
+        CHECK(ShotsForEach("", her, {o, third}).on);  // one who is up is enough
+    };
+    no([](ShotPlayer& o) { o.downed = true; }, "P2 downed");
+    no([](ShotPlayer& o) { o.away = true; }, "P2 away");
+    no([](ShotPlayer& o) { o.villain = true; }, "P2 a villain");
+    no([](ShotPlayer& o) { o.place.reset(); }, "P2 no place in our scene");
+    no([](ShotPlayer& o) { o.place = proto::Vec3{CoopBossAim::kAreaM + 1.0f, 0.0f, 0.0f}; }, "P2 far");
+
+    CHECK_FALSE(ShotsForEach("", her, {}).on);  // alone
+    CHECK_FALSE(ShotsForEach("down", her, {p}).on);
+    CHECK(ShotsForEach("down", her, {p}).key.find("we are down") != std::string::npos);
+    CHECK_FALSE(ShotsForEach("", std::nullopt, {p}).on);
 }

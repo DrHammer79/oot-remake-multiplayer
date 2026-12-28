@@ -19,6 +19,8 @@
 #include "coop/host/game_items.hpp"
 #include "coop/protocol/codec.hpp"
 #include "coop_dungeon.h"
+#include "coop_frame_clock.h"
+#include "coop_shown_queue.h"
 #include "coop_gold_mode.h"
 #include "coop_objects_sync.h"
 #include "coop_pickups.h"
@@ -498,9 +500,100 @@ TEST_CASE("grass: another game's cut is made through the game's call, and not se
     // the game queues the cut we asked for: it is not sent back
     GameCuts(g, 0, written);
     CHECK(grass.Look(g.Reader(), kMain, "HyruleField_Child", 3100).empty());
-    // our own cut at the same place later is sent
+    // nor when the queue shows it again; long after, the same words are a cut of ours
     GameCuts(g, 1, written);
-    CHECK(grass.Look(g.Reader(), kMain, "HyruleField_Child", 3200).size() == 1);
+    CHECK(grass.Look(g.Reader(), kMain, "HyruleField_Child", 3200).empty());
+    GameCuts(g, 2, written);
+    CHECK(grass.Look(g.Reader(), kMain, "HyruleField_Child", 70'000).size() == 1);
+}
+
+// design-sync-all-0152 S6
+TEST_CASE("grass: another game's cut waits for its swing to be drawn, a kept one does not") {
+    FakeGame g;
+    Setup(g);
+    CoopWorld::GrassSync grass;
+    (void)grass.Look(g.Reader(), kMain, "HyruleField_Child", 1000);
+    (void)grass.Look(g.Reader(), kMain, "HyruleField_Child", 3000);
+    CoopShownQueue::SetOn(true);
+    CoopShowDelay::Set(2, 200'000);
+    const std::uint64_t steady = CoopFrameClock::SteadyUs();
+    CoopShownQueue::SetClock(steady, steady);  // server time is our steady time
+    proto::GrassCut theirs = Sword();
+    theirs.player_number = 2;
+    theirs.time_us = steady;
+    grass.Receive(theirs);
+    const std::uint64_t ms = steady / 1000;
+    CHECK_FALSE(grass.Step(g, false, 0, ms + 150));
+    theirs.time_us = 0;
+    theirs.position[0] += 1.0f;
+    grass.Receive(theirs);  // the server's kept one: at once, past the one that waits
+    REQUIRE(grass.Step(g, false, 0, ms + 150));
+    REQUIRE(grass.Step(g, true, 0x2100009000, ms + 150));
+    CHECK_FALSE(grass.Step(g, true, 1, ms + 150));
+    CHECK(grass.Made() == 1);
+    REQUIRE(grass.Step(g, false, 0, ms + 201));
+    CHECK(grass.Made() == 2);
+    CoopShownQueue::SetClock(0, 0);
+    CoopShowDelay::Set(2, 0);
+    CoopShownQueue::SetOn(false);
+}
+
+// fix-grass-far-refused-0152: the game takes a slot back the same frame and gives it out again, so in one walk two
+// queue entries name one slot. The second read of another game's cut went out as ours, from wherever it was cut.
+TEST_CASE("grass: a replay of another game's cuts through reused slots sends none of them back") {
+    FakeGame g;
+    Setup(g);
+    CoopWorld::GrassSync grass;
+    (void)grass.Look(g.Reader(), kMain, "HyruleField_Child", 1000);
+    (void)grass.Look(g.Reader(), kMain, "HyruleField_Child", 3000);
+    for (int i = 0; i < 64; ++i) {
+        proto::GrassCut c = Sword();
+        c.position[0] += 200.0f + static_cast<float>(i);
+        grass.Receive(c);
+    }
+    const std::uint64_t block = 0x2100009000;
+    (void)grass.Step(g, false, 0, 3010);  // malloc
+    auto call = grass.Step(g, true, block, 3010);
+    std::size_t sent = 0;
+    std::uint64_t now = 3010;
+    for (int frame = 0; frame < 10; ++frame) {
+        for (std::uint64_t slot = 0; call; ++slot) {
+            CoopWorld::GrassSync::Slot made{};
+            REQUIRE(g.Read(block, made.data(), made.size()));
+            GameCuts(g, slot, made);  // slots 0 to 7 again each frame
+            call = grass.Step(g, true, 1, now);
+        }
+        now += 16;
+        if (frame % 2 == 1) {  // a walk every other frame: 16 entries, 8 slots
+            sent += grass.Look(g.Reader(), kMain, "HyruleField_Child", now).size();
+        }
+        call = grass.Step(g, false, 0, now);
+    }
+    CHECK(grass.Made() == 64);
+    CHECK(sent == 0);
+}
+
+TEST_CASE("world: a change the server would refuse as far from our Link is not sent") {
+    const proto::Vec3 link{100.0f, 0.0f, 0.0f};
+    proto::GrassCut cut = Sword();
+    cut.position = {170.0f, 0.0f, 0.0f};
+    CHECK(CoopWorld::ServerTakes(cut, link));
+    CHECK_FALSE(CoopWorld::ServerTakes(cut, std::nullopt));  // no Link of ours: not our cut
+    cut.position[0] = 176.0f;
+    CHECK_FALSE(CoopWorld::ServerTakes(cut, link));
+    proto::WorldMove move;
+    move.position = {176.0f, 0.0f, 0.0f};
+    CHECK_FALSE(CoopWorld::ServerTakes(move, link));
+    proto::WorldBreak broken;
+    broken.position = {179.0f, 0.0f, 0.0f};
+    CHECK(CoopWorld::ServerTakes(broken, link));
+    CHECK(CoopWorld::ServerTakes(broken, std::nullopt));
+    broken.position[0] = 181.0f;
+    CHECK_FALSE(CoopWorld::ServerTakes(broken, link));
+    proto::WorldPlace place;
+    place.position = {181.0f, 0.0f, 0.0f};
+    CHECK_FALSE(CoopWorld::ServerTakes(place, link));
+    CHECK(CoopWorld::ServerTakes(proto::SignCut{}, link));
 }
 
 TEST_CASE("grass: at most eight cuts a frame, the rest the next frame") {

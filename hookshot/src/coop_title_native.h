@@ -121,6 +121,14 @@ int MoveKey(int key, int dy);
 // - KeyStep: the typing keys (Letter, Delete, OK), round as MoveKey on a fresh press.
 // - LetterStep: Letter's letter `at` moved by `dx` among Letters(), round on a fresh press.
 int RowStep(const CoopPauseMenu::View& v, int from, int dir, bool repeat);
+// Up (-1) or Down (+1) on a page's buttons with the title's cursor on button `focused` (Back is drawn as one of them):
+// the view's row it goes to, or Back; neither when it stays. Down from the last row and a fresh Up from the first go
+// to Back; from Back, Up goes to the row over it on this page and a fresh Down to the first row.
+struct Move {
+    int row = -1;
+    bool back = false;
+};
+Move CursorMove(const CoopPauseMenu::View& v, const Look& l, int focused, int dir, bool repeat);
 int KeyStep(int key, int dy, bool repeat);
 std::size_t LetterStep(std::size_t at, int dx, bool repeat);
 // The buttons while the menu's selected row is typed into, `key` focused.

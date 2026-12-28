@@ -19,13 +19,14 @@ namespace CoopLiftPrompt {
 // The word's values (= hookshot/src/hos_coop_lift_prompt.h HOS_COOP_LIFT_PROMPT_*).
 enum class Mode : std::uint32_t {
     none = 0,     // the game's own prompt
-    carried = 1,  // 1 = no action prompt (carried, or a form whose A is not Link's)
+    carried = 1,  // 1 = no action prompt (carried, or a form or a spirit whose A is not Link's)
 };
 
 // carried: another player carries our Link (CoopLiftPlayer::Victim::Carried). form_hides: our Link is in an enemy
 // form and his picker's action is not one A gives back to Link (CoopEnemyForms::HidesPrompt; carry-form, owner 12-04).
-constexpr Mode ModeOf(bool carried, bool form_hides = false) {
-    return carried || form_hides ? Mode::carried : Mode::none;
+// spirit_hides: our Link is a Heroes vs Villains spirit and A does not reach the game (CoopHvSpirit::HidesPrompt).
+constexpr Mode ModeOf(bool carried, bool form_hides = false, bool spirit_hides = false) {
+    return carried || form_hides || spirit_hides ? Mode::carried : Mode::none;
 }
 
 // The patch 0062 guard's rule at main+0x2e73d84 (its C text in nx2/coop_copy_prompt.py; tools/hookshot/tests/
@@ -40,11 +41,13 @@ constexpr Step Guard(Mode mode, std::uint32_t action) {
     return mode == Mode::carried ? Step{0, true} : Step{action, false};
 }
 
-// The word Hookshot reads (any thread; relaxed) = ModeOf(carried, form_hides). Two writers, each every frame with
-// its own flag (a lost race between the two stores heals on the next frame): SetCarried by CoopLiftPlayerGame::Frame
-// (false when it ends), SetFormHides by the forms' calc-thread caller (false when no form is on).
+// The word Hookshot reads (any thread; relaxed) = ModeOf(carried, form_hides, spirit_hides). Three writers, each every frame with
+// its own flag (a lost race between the stores heals on the next frame): SetCarried by CoopLiftPlayerGame::Frame
+// (false when it ends), SetFormHides by the forms' calc-thread caller (false when no form is on),
+// SetSpiritHides by the spirit's (coop_hv_spirit_game.cpp; false when we are no spirit).
 void SetCarried(bool carried);
 void SetFormHides(bool form_hides);
+void SetSpiritHides(bool spirit_hides);
 Mode Get();
 const std::uint32_t* Word();  // valid for the module's life
 

@@ -218,15 +218,24 @@ of its text (`PaEnemyLocation_00`) under `N_ScaleL_00` (`tools/puppet_pack/party
 `Pa_CoopHeart_*`, `Pa_CoopGauge_*`, `Pa_CoopName_*`, the lines `Pa_CoopMore_0` and `Pa_CoopSelf_0`, and the enemy
 hearts' own set `Pa_CoopFoeName_0`, `Pa_CoopFoeHeart_00..19`, `Pa_CoopFoeGauge_0` (Settings > Map > Enemy hearts,
 the top middle; `hookshot/src/coop_party_hud.h`). A pack without the enemy set shows no enemy hearts.
-Two more, `Pa_CoopBack_0` (drawn under the players' set) and `Pa_CoopFoeBack_0` (under the enemy's line), are the game's
-black band behind a menu's message, `PaMenuMessage_00` with its picture `P_MessageBase_00`: `PaEnemyLocation_00` is light
-text with nothing dark behind it, lost on bright snow and grass. The module gives the picture the size of what shows
-(`BackingFor`) and full alpha (stored at 0.5), and hides the part's own text (`T_Message_00`). The picture
+Two more, `Pa_CoopFoeBack_0` (drawn under the enemy's line) and `Pa_CoopBack_0` (under the players' set), are dark bands the
+module never looks for: stored at alpha 0, they never show (the owner wants none there, 0.15.2). The chat's own band
+(`Pa_CoopChatBack_0` in `CoopChat_00`, Settings > You > Chat background, off by default) is the game's black band behind a
+menu's message, `PaMenuMessage_00` with its picture `P_MessageBase_00`: `PaEnemyLocation_00` is light text with nothing dark
+behind it, hard to read on bright snow and grass. The module gives the picture the size of what shows
+(`CoopChatLog::BandFor`) and full alpha (stored at 0.5), and hides the part's own text (`T_Message_00`). The picture
 (`MenuMessageBase_00`, 1467 x 240, black) stretches as one: its alpha goes from 0 at each side to 0.73 at 14% and is
 even from a quarter in; its top 33 and bottom 31 rows are clear. So it is larger than what it covers. An older pack has
 no band. Not usable for this: `PaImportantInfo_00`'s window `W_Bg_00` (`CtrlGuideBG_00`: full dark in its middle alone;
 sized to a list it showed as a dark block about 90 px wide), and the dialogue log's `PaMessageLogSplitBg_00` (a cream
 tint that darkens nothing).
+
+The top middle is shared (canvas, centre 0, y up, 3840 x 2160): the game's timer `Timer_00` (layout `MiniGameTimer_00`, class
+`UITimerScreen` `0x84c10348`; frame `W_Base_01` y 839..969), the shooting games' counter `NumDisplayMiniGame_00`
+(`UINumDisplayMiniGameScreen` `0x84c09da8`; `P_NumBaseArchery_00` y 694..814) and the Trial of Courage's HUD
+`CoopRogueHud_00` (y 261..969). The enemy hearts (y 857..1006) read those panes' boxes each frame and go under them, or
+right of the trial's HUD when under it would be the middle of the screen (`CoopPartyHud::PlaceFoe`). The banner
+`SimpleInfo_00` (y 500..636), the notes and the area titles are clear of both places, except the banner under a shooting game's counter.
 Three more copies, `Pa_CoopBar_0..2`, show `PaCoopBar_00`, the pack's copy of the game's magic gauge layout
 `PaMpGauge_00` made red: the players' health as a bar (Settings > Map > Party health). The gauge's pictures are green
 themselves, so the copy's materials get a red white colour and a red black colour (a multiply would only darken them);
@@ -254,6 +263,14 @@ them keeps the hearts.
 - A pane's `+0x78` is its alpha with its parents': 0 hidden, fading to 1 as the game shows it (seen in run
   hs-minimap-icons 20261114-105315). The matrix at `+0x28` is proven in run hs-minimap-icons 20261114-115734. Both in
   [overlay.md](overlay.md#players-on-the-map). (run)
+- `main+0x152c890` works a pane's `+0x78` out: its own alpha (`+0x74`, with flag bit 3) x its parent's `+0x78` (not with
+  flag bit 4, nor under a parent of kind 5). Only while dirty bit 5 (`+0x0`) is set and the pane is visible.
+  `main+0x152d720` passes the bit to the children when the value changed. `main+0x152d600(pane)` is the game's own "work
+  this pane's alpha and matrix out again" (dirty bits 5 and 6, as far as `+0x4` allows). `main+0x209690(pane)` gives
+  its parent. (checked)
+- A pane of ours shown just after a load stayed at the alpha the screen had while it faded in (map arrows at about 0.30,
+  own alpha 1, parent 1). Why the parent's later changes did not reach it is not known. (run)
+  `hookshot/src/coop_pane_alpha.h` has the game work such a pane out again.
 - A matrix of all 0 is a pane the game has not shown since its screen came up. (notes)
 
 ### Finding a pane
@@ -589,7 +606,9 @@ keyboard of its own. These layouts of `Common` can frame one (pane names, kind 1
   nearest shown one. `f_8088ffc0(screen, button, 0)` on the pages screen moves the focus, but after it put the focus on
   System's `Pa_Button_05`, neither B nor + closed the menu. (checked)
 - A text pane's drawn width is at +0x13c (its left at +0x134, -width/2 for centred text; +0x140 its height): the tabs'
-  words were 294.7 (Collection), 312.9, 159.0, 201.2 and 325.3 (Multiplayer) at the strip's scale. The game's tabs
+  words were 294.7 (Collection), 312.9, 159.0, 201.2 and 325.3 (Multiplayer) at the strip's scale. It is 0 for
+  left-aligned text, and on a list row's value (`PaOptionBtnLevel_00`, `T_Text_00`) it read 90.0 for every word our
+  module set, so those rows are measured with the font (`coop_text_fit.h` `FitRow`, 2026-12-25), and so is the page's title. A row that can be picked keeps its words left of the value box, value or not (the focus frame shows it). Every help fits the caption at once (4 lines) and every label fits its row: `tests/hookshot/help_fit_test.cpp` measures them all. The game's tabs
   keep a place written to their own x (+0x6c) in `N_MenuChange_00`. (checked)
 - An A that reaches the game with its cursor on one of our System buttons (`Pa_Button_05`, `Pa_Button_06`) leaves the
   System page dead to A, B, + and L/R (only Up and Down still move). After our page hides, System's cursor takes a few
@@ -822,7 +841,7 @@ keyboard of its own. These layouts of `Common` can frame one (pane names, kind 1
   pictures of a 16-letter name). The tags' rules (`TagReach`, `Avoid`) keep all of that on the picture and off the co-op
   panels, the minimap, the banner and the game's own HUD pieces while they show (`CoopMapPage::GameHudBoxes`: the item
   box, the sub item buttons, hearts, magic, d-pad, Stone of Agony, rupees and the counter under them, the horse's
-  carrots, the mini-game timer). Not kept out of: the button prompts, which move. (ours)
+  carrots, the mini-game timer) and the enemy hearts (`Hud::foe_covered`). Not kept out of: the button prompts, which move. (ours)
 - Our name tags take parts from 15 down (`hookshot/src/coop_native_tags.h` `PlanParts`, at most 15: part 0 stays the
   game's). The code mods' labels (mod API version 5, [mods.md](mods.md) "Text over the world") share the same parts
   through the same one `Balloons::Step`: after the tags, on the parts left, at most 8, the nearest first, with the

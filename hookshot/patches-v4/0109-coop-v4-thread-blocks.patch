@@ -1,0 +1,232 @@
+coop: v4 thread blocks: an ended guest thread's TLS page and thread-local region go to the next new thread
+
+Base: Longshot v4.3.1 (d5018a967) + patches-v4 0001-0108 (0103-0105 claimed; none of their lines touched). Apply with: git apply hookshot/patches-v4/0109-coop-v4-thread-blocks.patch
+
+fix-system-region-exhausted-0152 (reports/fix-system-region-exhausted-0152.md, row 2579): a game left on for 24 hours stopped
+with "system region exhausted (0x1000 bytes asked)" as the movie player made a thread. Every guest thread takes a page and
+0x200 bytes of the 96 MB system region (0x2000 with the alignment), and the region takes nothing back: about 12288 threads
+fill it, however many of them have ended.
+- host/hos_thread_blocks.h (new): the ended threads' pairs (up to 1024) under a lock of their own; a new thread takes one
+  first, zeroed and marked written as hos_sys_alloc's are, else new ones as before.
+- host/hos_thread.c setup_guest takes them; hos_thread_destroy gives them back (nn::os::DestroyThread has joined the thread
+  by then), but not for a thread that destroys itself: it still runs on them.
+- host/tests/threads: thread_destroy.c checks it (10000 threads take no more of the region), with two mutants in cuts.toml;
+  thread_lookup.c has the record's two new fields.
+
+diff --git a/host/hos_thread.c b/host/hos_thread.c
+index 0abb0d2a0..df54edd80 100644
+--- a/host/hos_thread.c
++++ b/host/hos_thread.c
+@@ -850,9 +850,9 @@ void a64_on_trap(Ctx *c, uint64_t pc, uint32_t insn, const char *why) {
+     hos_fatal(c, "%s at %#llx (insn %08x)%s", why, (unsigned long long)pc, insn, hos_mod_module_at(pc, module, sizeof module));
+ }
+ 
++#include "hos_thread_blocks.h"
+ static void setup_guest(HosThread *t) {
+-    t->tls_block = hos_sys_xalloc(0x1000, 0x1000);
+-    t->tlr = hos_sys_xalloc(0x200, 0x200);
++    hos_thread_blocks_take(&t->tls_block, &t->tlr);   /* (coop-thread-blocks: an ended thread's, or new ones) */
+     G64(t->tlr + 0x1F8) = t->guest_tt;
+     t->kernel_handle = (uint32_t)InterlockedIncrement(&next_handle);
+     G32(t->guest_tt + TT_HANDLE) = t->kernel_handle;
+@@ -1177,6 +1177,8 @@ void hos_thread_destroy(HosThread *t) {
+     if (t->handle) CloseHandle(t->handle);
+     if (t->wake) CloseHandle(t->wake);
+     hos_setjmp_forget(&t->ctx);
++    /* (coop-thread-blocks) DestroyThread joined it: nothing runs on them. A thread that destroys itself still does */
++    if (t != cur) hos_thread_blocks_give_back(&t->tls_block, &t->tlr);
+     free(t);
+ }
+ 
+diff --git a/host/hos_thread_blocks.h b/host/hos_thread_blocks.h
+new file mode 100644
+index 000000000..a66ded5f7
+--- /dev/null
++++ b/host/hos_thread_blocks.h
+@@ -0,0 +1,49 @@
++/* (coop-thread-blocks, row 2579) A guest thread's two blocks of the system region: its thread pointer's page (0x1000) and
++   its thread-local region (0x200). The region never takes memory back (hos_sys_alloc), and with the page's alignment each
++   thread took 0x2000 of its 96 MB: a game left on for a day made enough threads to end with "system region exhausted".
++   An ended thread's pair is kept here and the next new thread gets it, zeroed as a new one is. Included once, by
++   hos_thread.c, after hos.h. */
++#ifndef HOS_THREAD_BLOCKS_H
++#define HOS_THREAD_BLOCKS_H
++
++enum { HOS_THREAD_BLOCKS_SPARE = 1024 };   /* (as many as threads[] holds; a pair past it is not kept: as before) */
++static SRWLOCK thread_blocks_lock = SRWLOCK_INIT;
++static struct { uint64_t page, tlr; } thread_blocks[HOS_THREAD_BLOCKS_SPARE];
++static int nthread_blocks;
++
++static void hos_thread_blocks_take(uint64_t *page, uint64_t *tlr) {
++    int got = 0;
++    AcquireSRWLockExclusive(&thread_blocks_lock);
++    if (nthread_blocks) {
++        nthread_blocks--;
++        *page = thread_blocks[nthread_blocks].page;
++        *tlr = thread_blocks[nthread_blocks].tlr;
++        got = 1;
++    }
++    ReleaseSRWLockExclusive(&thread_blocks_lock);
++    if (!got) {
++        *page = hos_sys_xalloc(0x1000, 0x1000);
++        *tlr = hos_sys_xalloc(0x200, 0x200);
++        return;
++    }
++    memset(GP(*page), 0, 0x1000);
++    HOS_WRITTEN(GP(*page), 0x1000);
++    memset(GP(*tlr), 0, 0x200);
++    HOS_WRITTEN(GP(*tlr), 0x200);
++}
++
++/* Only once the thread has ended (joined, or never started). The caller's two fields are 0 afterwards, so a second call
++   gives nothing; a thread that never got both gives nothing. */
++static void hos_thread_blocks_give_back(uint64_t *page, uint64_t *tlr) {
++    if (*page && *tlr) {
++        AcquireSRWLockExclusive(&thread_blocks_lock);
++        if (nthread_blocks < HOS_THREAD_BLOCKS_SPARE) {
++            thread_blocks[nthread_blocks].page = *page;
++            thread_blocks[nthread_blocks].tlr = *tlr;
++            nthread_blocks++;
++        }
++        ReleaseSRWLockExclusive(&thread_blocks_lock);
++    }
++    *page = *tlr = 0;
++}
++#endif
+diff --git a/host/tests/threads/cuts.toml b/host/tests/threads/cuts.toml
+index f4df0bfb9..e8626ae78 100644
+--- a/host/tests/threads/cuts.toml
++++ b/host/tests/threads/cuts.toml
+@@ -271,6 +271,14 @@ block = "void hos_thread_destroy(HosThread *t) {"
+ name = "the wake event never closed"
+ replace = [["    if (t->wake) CloseHandle(t->wake);\n", ""]]
+ 
++[[thread_destroy.mutant]]
++name = "the blocks never given back"
++replace = [["    if (t != cur) hos_thread_blocks_give_back(&t->tls_block, &t->tlr);\n", ""]]
++
++[[thread_destroy.mutant]]
++name = "the blocks of a thread that destroys itself given back"
++replace = [["    if (t != cur) hos_thread", "    hos_thread"]]
++
+ # (vcore_*: hos_thread.c's thread record and virtual-core block, the checks of escapes, starvation and masks)
+ [vc_struct]
+ source = "host/hos_thread.c"
+diff --git a/host/tests/threads/thread_destroy.c b/host/tests/threads/thread_destroy.c
+index dfb6b2f0d..45a853968 100644
+--- a/host/tests/threads/thread_destroy.c
++++ b/host/tests/threads/thread_destroy.c
+@@ -1,16 +1,35 @@
+ /* hos_thread_destroy over counted handles: out of the registry before anything is released, its thread handle then its
+-   wake event closed once each before the record is freed (no wake leak over 10000 lifecycles), null handles skipped. */
++   wake event closed once each before the record is freed (no wake leak over 10000 lifecycles), null handles skipped.
++   Its blocks of the system region go to the next thread, zeroed (host/hos_thread_blocks.h, row 2579). */
+ #include <stdio.h>
++#include <stdint.h>
+ #include <stdlib.h>
++#include <string.h>
+ #include "c_check.h"
+ typedef struct { int closed, kind; } HostHandle;
+ typedef HostHandle *HANDLE;
+-typedef struct { HANDLE handle, wake; int ctx; } HosThread;
++typedef struct { HANDLE handle, wake; int ctx; uint64_t tls_block, tlr; } HosThread;
+ static void hos_setjmp_forget(const void *c) { (void)c; }
+-static HosThread *threads[1024], *destroying;
+-static int nthreads, threads_lock, lock_held, frees, thread_closes, wake_closes;
+-static void AcquireSRWLockExclusive(int *lock) { CHECK(lock == &threads_lock && !lock_held); lock_held = 1; }
+-static void ReleaseSRWLockExclusive(int *lock) { CHECK(lock == &threads_lock && lock_held); lock_held = 0; }
++static HosThread *threads[1024], *destroying, *cur;
++static int nthreads, threads_lock, frees, thread_closes, wake_closes;
++static int *lock_held;
++static void AcquireSRWLockExclusive(int *lock) { CHECK(!lock_held); lock_held = lock; }
++static void ReleaseSRWLockExclusive(int *lock) { CHECK(lock_held == lock); lock_held = NULL; }
++/* the system region: addresses from 0x1000 on, over an array */
++typedef int SRWLOCK;
++#define SRWLOCK_INIT 0
++static _Alignas(8) unsigned char region[0x10000];
++static uint64_t region_next = 0x1000;
++#define GP(a) ((void *)(region + (a)))
++#define HOS_WRITTEN(p, n) (marked += (int)(n))
++static int marked;
++static uint64_t hos_sys_xalloc(uint64_t size, uint64_t align) {
++    const uint64_t a = (region_next + align - 1) & ~(align - 1);
++    if (a + size > sizeof region) { fprintf(stderr, "FAIL: the region ran out: ended threads' blocks not used again\n"); exit(1); }
++    region_next = a + size;
++    return a;
++}
++#include "../../hos_thread_blocks.h"
+ static void check_unregistered(void) {
+     CHECK(!lock_held);
+     for (int i = 0; i < nthreads; i++) CHECK(threads[i] != destroying);
+@@ -50,6 +69,43 @@ static void cycle(int handles, int registered) {
+     CHECK(nthreads == 2 && threads[0] == &before && threads[1] == &after);
+     destroying = NULL;
+ }
++static HosThread *thread_new(void) {
++    HosThread *t = destroying = calloc(1, sizeof *t);
++    hos_thread_blocks_take(&t->tls_block, &t->tlr);
++    CHECK(t->tls_block && !(t->tls_block & 0xFFF) && t->tlr && !(t->tlr & 0x1FF));
++    for (int i = 0; i < 0x1000; i++) CHECK(!region[t->tls_block + i]);
++    for (int i = 0; i < 0x200; i++) CHECK(!region[t->tlr + i]);
++    memset(GP(t->tls_block), 0xA5, 0x1000);
++    memset(GP(t->tlr), 0xA5, 0x200);
++    return t;
++}
++static void end(HosThread *t) { destroying = t; hos_thread_destroy(t); }
++static void blocks(void) {
++    HosThread *a = thread_new(), *b = thread_new();
++    CHECK(a->tls_block != b->tls_block && a->tlr != b->tlr);
++    end(a), end(b);
++    CHECK(nthread_blocks == 2);
++    const uint64_t used = region_next;
++    marked = 0;
++    for (int i = 0; i < 10000; i++) end(thread_new());   /* (each once took 0x2000: 96 MB were 12288 threads) */
++    CHECK(region_next == used && nthread_blocks == 2 && marked == 10000 * 0x1200);
++    a = thread_new(), b = thread_new();                  /* two at once never share */
++    CHECK(a->tls_block != b->tls_block && a->tlr != b->tlr && region_next == used && !nthread_blocks);
++    uint64_t page = b->tls_block, tlr = b->tlr;
++    cur = b, end(b), cur = NULL;                         /* a thread that destroys itself keeps running on them */
++    CHECK(!nthread_blocks);
++    hos_thread_blocks_give_back(&page, &tlr);
++    hos_thread_blocks_give_back(&page, &tlr);            /* once only */
++    CHECK(nthread_blocks == 1 && !page && !tlr);
++    a->tlr = 0, end(a);                                  /* one without both, and one never set up, give nothing */
++    end(calloc(1, sizeof *a));
++    CHECK(nthread_blocks == 1);
++    nthread_blocks = HOS_THREAD_BLOCKS_SPARE;            /* full: not kept, nothing past the end written */
++    page = 0x3000, tlr = 0x4000;
++    hos_thread_blocks_give_back(&page, &tlr);
++    CHECK(nthread_blocks == HOS_THREAD_BLOCKS_SPARE);
++    nthread_blocks = 0;
++}
+ int main(void) {
+     for (int i = 0; i < 10000; i++) cycle(3, 1);
+     CHECK(frees == 10000 && thread_closes == 10000 && wake_closes == 10000);
+@@ -57,5 +113,6 @@ int main(void) {
+     for (int registered = 0; registered < 2; registered++)
+         for (int handles = 0; handles < 4; handles++) cycle(handles, registered);
+     CHECK(frees == 8 && thread_closes == 4 && wake_closes == 4);
++    blocks();
+     return LS_DONE();
+ }
+diff --git a/host/tests/threads/thread_lookup.c b/host/tests/threads/thread_lookup.c
+index 97ab84622..59027a174 100644
+--- a/host/tests/threads/thread_lookup.c
++++ b/host/tests/threads/thread_lookup.c
+@@ -6,7 +6,7 @@
+ #include <string.h>
+ #include "c_check.h"
+ typedef struct { int unused; } Ctx;
+-typedef struct HosThread { uint64_t guest_tt, id; void *handle, *wake; Ctx ctx; } HosThread;
++typedef struct HosThread { uint64_t guest_tt, id, tls_block, tlr; void *handle, *wake; Ctx ctx; } HosThread;
+ typedef struct { int unused; } SRWLOCK;
+ static SRWLOCK threads_lock;
+ static HosThread *threads[1024];
+@@ -21,6 +21,7 @@ static void CloseHandle(void *h) { (void)h; }
+ static void hos_fatal(Ctx *c, const char *fmt, ...) { (void)c, (void)fmt; }
+ static uintptr_t forgotten;
+ static void hos_setjmp_forget(const Ctx *c) { forgotten = (uintptr_t)c; }
++static void hos_thread_blocks_give_back(uint64_t *page, uint64_t *tlr) { *page = *tlr = 0; }
+ #include "cut/thread_lookup.inc"
+ #include "cut/thread_arg.inc"
+ static HosThread *create(uint64_t tt) {

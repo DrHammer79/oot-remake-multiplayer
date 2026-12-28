@@ -47,6 +47,14 @@ inline constexpr float kSpawnLagM = 3.0f;
 inline constexpr float kMoveSpeed = 10.0f;  // metres a second: a run, a roll, a horse
 inline constexpr std::uint64_t kMoveFrameMs = 250;
 
+// The most a place may move in a frame of `frame_ms` before it is a jump (unset: not known, kSnapM alone).
+inline float AllowedM(std::optional<std::uint64_t> frame_ms) {
+    if (!frame_ms) {
+        return kSnapM;
+    }
+    return kSnapM + kMoveSpeed * static_cast<float>(std::min(*frame_ms, kMoveFrameMs)) / 1000.0f;
+}
+
 inline std::uint64_t EaseMs(float gap) {
     const float ms = gap / kEaseSpeed * 1000.0f;
     if (!std::isfinite(ms) || ms <= static_cast<float>(kEaseMs)) {
@@ -104,10 +112,8 @@ public:
         }
         const float moved = Distance(target, *last_target_);
         last_target_ = target;
-        float allowed = kSnapM;
-        if (last_ms_ && now_ms >= *last_ms_) {
-            allowed += kMoveSpeed * static_cast<float>(std::min(now_ms - *last_ms_, kMoveFrameMs)) / 1000.0f;
-        }
+        const float allowed =
+            AllowedM(last_ms_ && now_ms >= *last_ms_ ? std::optional<std::uint64_t>(now_ms - *last_ms_) : std::nullopt);
         last_ms_ = now_ms;
         // Where the current ease draws it now.
         Vec3 now = target;
@@ -197,15 +203,131 @@ private:
     std::uint64_t ease_from_ms_ = 0;
 };
 
+// design-sync-all2-0152 S8 (LICHII_COOP_BODY_BLEND): a player is shown by two bodies, their real Player in plain
+// movement and a posed stand-in for the rest, on different clocks: the change between them was one frame, a hop of up to
+// 2.1 m. The new body starts where the last one was drawn and closes the gap in kBodyEaseMs, a long one at
+// kBodyEaseSpeed.
+inline constexpr std::uint64_t kBodyEaseMs = 150;
+inline constexpr float kBodyEaseSpeed = 10.0f;  // metres a second
+inline constexpr std::uint64_t kBodySeenMs = 250;  // the last body was drawn no longer ago than this
+// The real Player is not kept at its player's place while it eases: past this (CoopNativeKeep::kFarNowM, a stray) it is
+// not eased but put there at once, as before.
+inline constexpr float kBodyRealM = 6.0f;
+inline std::uint64_t BodyEaseMs(float gap) {
+    const float ms = gap / kBodyEaseSpeed * 1000.0f;
+    return std::isfinite(ms) && ms > static_cast<float>(kBodyEaseMs) ? static_cast<std::uint64_t>(ms) : kBodyEaseMs;
+}
+
+// One player's change of body.
+class BodyChange {
+public:
+    enum class Body : std::uint8_t { none, real, stand_in };
+
+    // Once a frame: `body` (its actor `actor`) shows the player now; none: hidden, held, carried, riding.
+    // True: another body than the one shown last frame (LastActor), so Begin may follow.
+    bool Shows(Body body, std::uint64_t actor, std::uint64_t now_ms) {
+        const bool changed = body != Body::none && body_ != Body::none && body != body_ && now_ms >= seen_ms_ &&
+                             now_ms - seen_ms_ <= kBodySeenMs;
+        if (body == Body::none || body != body_ || actor != actor_) End();
+        last_actor_ = actor_;
+        body_ = body;
+        actor_ = actor;
+        seen_ms_ = now_ms;
+        return changed;
+    }
+    std::uint64_t LastActor() const { return last_actor_; }
+    // Once a frame: how far their place (`at`) moved since the last one (0 on the first, and for a jump).
+    Vec3 Walked(const Vec3& at) {
+        Vec3 by{};
+        if (theirs_ && Distance(at, *theirs_) < kSnapM) {
+            for (std::size_t i = 0; i < 3; ++i) by[i] = at[i] - (*theirs_)[i];
+        }
+        theirs_ = at;
+        return by;
+    }
+
+    // The new body starts at `from`, turned `yaw` radians off its own facing (the short way round).
+    void Begin(const Vec3& from, float yaw, std::uint64_t now_ms) {
+        from_ = from;
+        yaw_ = std::isfinite(yaw) ? yaw : 0.0f;
+        start_ms_ = now_ms;
+        ease_ms_ = kBodyEaseMs;
+        offset_.reset();
+        easing_ = true;
+    }
+    void End() {
+        easing_ = false;
+        offset_.reset();
+    }
+    bool Easing(std::uint64_t actor) const { return easing_ && actor != 0 && actor == actor_; }
+    bool Starts(std::uint64_t now_ms) const { return easing_ && now_ms == start_ms_; }
+    const Vec3& From() const { return from_; }
+    void Lasts(float gap) { ease_ms_ = BodyEaseMs(gap); }  // on its first frame, once the gap is known
+    float Left(std::uint64_t now_ms) const {
+        if (!easing_ || now_ms < start_ms_ || now_ms - start_ms_ >= ease_ms_) return 0.0f;
+        return 1.0f - static_cast<float>(now_ms - start_ms_) / static_cast<float>(ease_ms_);
+    }
+    float YawLeft(std::uint64_t now_ms) const { return yaw_ * Left(now_ms); }
+
+    // The real Player moves by itself: `at` is where it is now. Where to put it: its own way with what is left of the
+    // gap added, on the ground plane. Its height: the stand-in's on the first frame (the whole gap in one step: on a
+    // slope or stairs its own height there is under the floor or in the air), then its own code's, as in the keep.
+    // Ends with the gap closed.
+    Vec3 StepReal(const Vec3& at, std::uint64_t now_ms) {
+        if (!easing_) return at;
+        if (!offset_) {
+            const float gap = Distance(from_, at);
+            if (!std::isfinite(gap) || gap > kBodyRealM) {
+                End();
+                return at;
+            }
+            Lasts(gap);
+            offset_ = Vec3{from_[0] - at[0], 0.0f, from_[2] - at[2]};
+            left_ = 0.0f;  // (nothing of it is in `at` yet)
+        }
+        const float left = Left(now_ms), add = left - left_;
+        Vec3 to = at;
+        if (left_ == 0.0f && left > 0.0f) to[1] = from_[1];  // its first frame
+        left_ = left;
+        to[0] += (*offset_)[0] * add;
+        to[2] += (*offset_)[2] * add;
+        if (left <= 0.0f) End();
+        return to;
+    }
+
+private:
+    Body body_ = Body::none;
+    std::uint64_t actor_ = 0, last_actor_ = 0, seen_ms_ = 0;
+    std::optional<Vec3> theirs_;  // Walked
+    bool easing_ = false;
+    Vec3 from_{};
+    float yaw_ = 0.0f;
+    std::uint64_t start_ms_ = 0, ease_ms_ = kBodyEaseMs;
+    std::optional<Vec3> offset_;  // StepReal: the whole gap
+    float left_ = 0.0f;           // StepReal: how much of it is in the body's place
+};
+
 // The drawn steps of one puppet: Step returns the snap to log, if any.
 class Meter {
 public:
     // `drawn` is where it was drawn this frame. A step past kSnapM is returned.
-    std::optional<float> Step(const Vec3& drawn) {
+    // design-sync-all-0152 S0: with `now_ms`, past what a run covers in the frame's own time (AllowedM), as Smoother
+    // judges a jump: at 7 m/s one 110 ms frame is a 0.77 m step and no snap. The place is read back from the game, so
+    // the step of a long frame may be seen in the frame after it: the longer of the two counts.
+    std::optional<float> Step(const Vec3& drawn, std::optional<std::uint64_t> now_ms = std::nullopt) {
         std::optional<float> snap;
+        std::optional<std::uint64_t> frame;
+        if (now_ms && last_ms_ && *now_ms >= *last_ms_) {
+            frame = *now_ms - *last_ms_;
+        }
+        const float allowed = AllowedM(frame ? std::max(*frame, frame_before_.value_or(0)) : frame);
+        frame_before_ = frame;
+        last_ms_ = now_ms;
+        in_time_ = false;
         if (last_) {
             const float d = Distance(drawn, *last_);
-            if (std::isfinite(d) && d > kSnapM) {
+            in_time_ = std::isfinite(d) && d > kSnapM && d <= allowed;
+            if (std::isfinite(d) && d > allowed) {
                 snap = d;
                 ++snaps_;
                 if (d < kWarpM) {
@@ -216,12 +338,22 @@ public:
         last_ = drawn;
         return snap;
     }
-    void Reset() { last_.reset(); }
+    void Reset() {
+        last_.reset();
+        last_ms_.reset();
+        frame_before_.reset();
+        in_time_ = false;
+    }
+    // The last Step was past kSnapM, but no more than its frame's time allows.
+    bool InTime() const { return in_time_; }
     int Snaps() const { return snaps_; }
     int NearSnaps() const { return near_snaps_; }  // not warps
 
 private:
     std::optional<Vec3> last_;
+    std::optional<std::uint64_t> last_ms_;
+    std::optional<std::uint64_t> frame_before_;  // the frame time of the Step before
+    bool in_time_ = false;
     int snaps_ = 0;
     int near_snaps_ = 0;
 };

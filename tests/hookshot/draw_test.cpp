@@ -953,7 +953,7 @@ TEST_CASE("dbno banner hold: why we watch and what brings us back first, then wh
     for (const char* lang : {"en", "zh-Hans", "zh-Hant"}) {
         CoopI18n::ForceLanguage(lang);
         for (const Why why : {Why::gave_up, Why::bled_out, Why::boss}) {
-            for (const Back back : {Back::quiet, Back::boss, Back::wave}) {
+            for (const Back back : {Back::quiet, Back::boss, Back::wave, Back::spent}) {
                 View v = watch;
                 v.why = why;
                 v.back = back;
@@ -970,6 +970,9 @@ TEST_CASE("dbno banner hold: why we watch and what brings us back first, then wh
     CHECK(CoopDbnoDraw::Caption(watch) == "You gave up");
     watch.back = Back::wave;
     CHECK(CoopDbnoDraw::Caption(watch) == "You gave up: back at the next wave");
+    // Heroes vs Villains, past the respawns: said also with nobody near to watch.
+    watch.back = Back::spent;
+    CHECK(CoopDbnoDraw::Caption(watch) == "You gave up: no respawns left");
 }
 
 TEST_CASE("dbno banner pace: the reviver's ring steps the banner's text ten times a second, a new caption at once") {

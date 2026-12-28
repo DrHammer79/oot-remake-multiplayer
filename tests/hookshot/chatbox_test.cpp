@@ -178,6 +178,27 @@ TEST_CASE("chat box: hidden (a game menu in front, ui-known-0130): T is the game
     CHECK(b.Key(kKeyOpen, false));
 }
 
+TEST_CASE("chat box: a scene load closes an open box, and it stays closed in the arrival's cutscene") {
+    using Covers = Box::Covers;
+    Box b;
+    REQUIRE(b.Key(kKeyOpen, false));
+    CHECK(b.Char('t'));
+    Type(b, "hello");
+    CHECK_FALSE(b.SetHidden(Box::Hidden(Covers{.native = true})));   // free play, or a cutscene with no load: it stays
+    CHECK(b.open());
+    CHECK(b.SetHidden(Box::Hidden(Covers{.native = true, .play_ui_down = true})));   // the load begins: closed
+    CHECK_FALSE(b.Key(kKeyOpen, false));   // T in the load: the game's
+    CHECK_FALSE(b.open());
+    CHECK_FALSE(b.SetHidden(Box::Hidden(Covers{.native = true})));   // the load ends, the arrival plays: still closed
+    CHECK_FALSE(b.open());
+    CHECK_FALSE(b.TakeSend());   // nothing was sent
+    CHECK(b.Key(kKeyOpen, false));   // T opens it again
+    // The other covers as before; the box ImGui draws (no native chat) is never hidden.
+    CHECK(Box::Hidden(Covers{.native = true, .menu = true}));
+    CHECK(Box::Hidden(Covers{.native = true, .talk = true}));
+    CHECK_FALSE(Box::Hidden(Covers{.play_ui_down = true, .menu = true, .talk = true}));
+}
+
 // design-chat-global-private-0143 P3 -------------------------------------------------------------------------------
 
 TEST_CASE("chat box P3: FLAG OFF (no channels) Tab / Up / Down change nothing: 0.14.2's box") {

@@ -160,6 +160,10 @@ public:
 
     std::vector<SettingRow> Settings(std::string_view name) const;
     bool Set(std::string_view name, std::string_view key, std::string_view value, std::string* problem = nullptr);
+    // Several settings of one mod at once (a made randomizer seed's: coop_rando.h Rando::Make): all or none, one save, and
+    // OnSetting is called once (with the last value that changed), so no listener sees a half changed set.
+    bool SetAll(std::string_view name, const std::vector<std::pair<std::string, std::string>>& values,
+                std::string* problem = nullptr);
     // A setting's value by the mod's id (the plugin interface); empty when there is no such setting.
     std::string Value(std::string_view id, std::string_view key) const;
     // The player's own saved value of a setting by the mod's id (not the host's, not the manifest's default): nullopt

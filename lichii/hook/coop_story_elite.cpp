@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "coop_story_elite.h"
+
+#include <algorithm>
+
+#include "coop_rogue_elite.h"
+
+namespace CoopStoryElite {
+namespace {
+
+// splitmix64's finish: the placement's own roll (apart from the extras' spot and count draws).
+std::uint64_t Roll(std::uint64_t hash) {
+    std::uint64_t z = hash ^ 0xe117e5ee0d5ULL;
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+    return z ^ (z >> 31);
+}
+
+}  // namespace
+
+unsigned ChancePct(CoopDifficulty::Preset preset) {
+    switch (preset) {
+        case CoopDifficulty::Preset::easy: return 0;
+        case CoopDifficulty::Preset::hard: return kHardChancePct;
+        default: return kNormalChancePct;
+    }
+}
+
+bool Eligible(std::string_view name, std::uint64_t hash) {
+    // (the ReDead_AlwaysRespawn and _ClimaxOnly kinds are other names: not these)
+    return (name == "Enemy_ReDead" || name == "Enemy_Gibdo") && CoopRogueElite::HasTell(name) &&
+           !CoopDifficulty::IsDesigned(hash);
+}
+
+std::optional<std::uint64_t> EliteOfArea(std::uint64_t hash, CoopDifficulty::Preset preset) {
+    const unsigned pct = ChancePct(preset);
+    const auto area = CoopDifficulty::AreaOf(hash);
+    if (pct == 0 || !area) {
+        return std::nullopt;
+    }
+    std::optional<std::uint64_t> best;
+    for (const auto& e : area->enemies) {
+        if (Eligible(e.name, e.hash) && Roll(e.hash) % 100 < pct && (!best || Roll(e.hash) < Roll(*best))) {
+            best = e.hash;
+        }
+    }
+    return best;
+}
+
+bool IsElite(std::string_view name, std::uint64_t hash, CoopDifficulty::Preset preset, unsigned players) {
+    return players >= 2 && Eligible(name, hash) && EliteOfArea(hash, preset) == hash;
+}
+
+std::uint64_t Percents(std::string_view name, std::uint64_t hash, const CoopDifficulty::Values& values, bool no_spot) {
+    std::uint16_t life = values.hp_pct;
+    std::uint16_t damage = values.damage_pct;
+    if (no_spot || CoopDifficulty::TreatmentOf(name, hash) == CoopDifficulty::Treatment::fold) {
+        const std::uint16_t count = CoopDifficulty::FoldCount(no_spot ? hash : 0, values.count_pct);
+        life = CoopDifficulty::Folded(life, count);
+        damage = CoopDifficulty::Folded(damage, count);
+    }
+    // Not capped at the sliders' most (kMaxHpPct 500): on Hard with two players a folded one has 561% already, and the
+    // cap made its elite the same as it. The percents are kept in 16 bits here and never sent.
+    const unsigned more = std::min<unsigned>(life * 3u / 2u, 0xffffu);
+    return CoopDifficulty::RoguePercents(static_cast<std::uint16_t>(more), damage);
+}
+
+std::string_view ShortName(std::string_view actor) {
+    if (actor == "Enemy_ReDead") return "ReDead";
+    if (actor == "Enemy_Gibdo") return "Gibdo";
+    return {};
+}
+
+void Board::Set(std::map<std::uint64_t, std::string> elites) {
+    std::lock_guard lock(mutex_);
+    elites_ = std::move(elites);
+}
+
+std::optional<std::string> Board::NameOf(std::uint64_t actor) const {
+    std::lock_guard lock(mutex_);
+    const auto it = elites_.find(actor);
+    return it == elites_.end() ? std::nullopt : std::optional(it->second);
+}
+
+Board& TheBoard() {
+    static Board board;
+    return board;
+}
+
+}  // namespace CoopStoryElite

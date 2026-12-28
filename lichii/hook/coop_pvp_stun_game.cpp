@@ -15,6 +15,7 @@
 #include "coop_dbno_body.h"
 #include "coop_objects.h"
 #include "coop_pvp_stun.h"
+#include "coop_status.h"
 
 namespace CoopPvpStunGame {
 namespace {
@@ -67,6 +68,7 @@ struct State {
     int answer_lines = 0;      // "Paralyze asked -> <answer>" lines this round
     bool anim_noted = false;   // the "0.5 s in" line of this round
     bool unlearnt_noted = false;
+    bool wake = false;         // the Wait due is Wake's
     std::optional<std::string> scene;  // at the round's start
 };
 
@@ -236,6 +238,15 @@ bool On() {
     return S().on.load(std::memory_order_acquire);
 }
 
+void Wake() {
+    State& s = S();
+    std::lock_guard lock(s.mutex);
+    if (!s.round.On()) {
+        s.round.Wake();
+        s.wake = true;
+    }
+}
+
 bool FormHeld() {
     return S().form_held.load(std::memory_order_acquire);
 }
@@ -329,6 +340,7 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
     if (!after_call) {
         s.pending = Pending::none;
         const auto want = s.round.Frame(now);
+        const bool wake = std::exchange(s.wake, false);
         LogEnded(s);  // (time)
         if (s.looks_any.load(std::memory_order_acquire) || s.round.On() || s.stuns.Any()) {
             ShowLooks(s, guest, now);  // phase 3 (plain stores, as the row 344 copies' looks)
@@ -341,6 +353,21 @@ std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, 
                 LOG_INFO(Core, "coop: pvp stun: {} not asked: our Link's own asking node is not known yet", Name(*want));
             }
             return std::nullopt;
+        }
+        if (std::int32_t runs = 0; wake && (!guest.Read(bn::addr::ActionVerbAt(own->bsa, static_cast<std::size_t>(own->slot)),
+                                                        &runs, sizeof(runs)) ||
+                                            runs != CoopPvpStun::kSleepParalysis)) {
+            return std::nullopt;  // (a hit or the time ended the freeze since: his action is not cut off)
+        }
+        if (wake) {
+            // The freeze is the game's own condition of his (SleepParalysis, 210 frames), which goes on when only his
+            // action is changed: his scheduler would stay in that reaction, with no control. The game's own heal ends it.
+            const int sleep = CoopStatus::TypeOf(CoopStatus::Kind::sleep_paralysis).value_or(-1);
+            const auto link = CoopObjects::OurLiveLinkActor(guest);
+            const auto state = link && sleep >= 0 ? CoopStatus::Read(guest, *link) : std::nullopt;
+            if (state && (state->active >> sleep & 1u) != 0) {
+                CoopStatus::RequestBit(guest, *link, CoopStatus::kHealRequest, sleep);
+            }
         }
         s.want = *want;
         if (s.block == 0) {

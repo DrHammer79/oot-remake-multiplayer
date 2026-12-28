@@ -58,6 +58,7 @@ struct GrassCut {
   float radius = 0.0f;                       // above 0, at most kMaxGrassCutRadius
   std::uint8_t flags = 0;
   std::array<Vec3, 3> sweep{};               // each value finite or NaN
+  std::uint64_t time_us = 0;  // server time, 0: at once (base.hpp kEventTimeRangeUs)
   bool operator==(const GrassCut& o) const;  // NaN equals NaN here
 };
 
@@ -85,6 +86,7 @@ struct WorldBreak {
   std::uint64_t hash = 0;                    // placement hash, not 0 and not ~0
   Vec3 position{};                           // where it was (finite)
   std::uint8_t flags = 0;                    // world_break bits
+  std::uint64_t time_us = 0;  // server time, 0: at once (base.hpp kEventTimeRangeUs)
   bool operator==(const WorldBreak&) const = default;
 };
 
@@ -136,6 +138,7 @@ struct WorldHit {
   std::uint64_t hash = 0;
   Vec3 at{};    // where the sword was (finite)
   Vec3 from{};  // where the player who swung stood (finite)
+  std::uint64_t time_us = 0;  // server time, 0: at once (base.hpp kEventTimeRangeUs)
   bool operator==(const WorldHit&) const = default;
 };
 
@@ -228,6 +231,7 @@ struct DoorPlay {
   std::uint8_t player_number = kPlayerSelf;
   std::uint64_t placement = 0;  // not 0 and not ~0 (a placed door)
   std::uint32_t command = 0;    // not 0
+  std::uint64_t time_us = 0;  // server time, 0: at once (base.hpp kEventTimeRangeUs)
   bool operator==(const DoorPlay&) const = default;
 };
 

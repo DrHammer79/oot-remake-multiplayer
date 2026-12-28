@@ -34,9 +34,17 @@ Tab* TheTab() {  // under g_mutex
             }
             return out;
         };
-        s.rando = [] {
+        s.rando_state = [] {
             CoopRando::Rando* r = CoopModsRuntime::Rando();
-            return r != nullptr ? r->Status() : std::string();
+            return r != nullptr ? r->State() : CoopRando::State{};
+        };
+        s.rando_make = [](const CoopRando::Draft& draft, std::string* problem) {
+            CoopRando::Rando* r = CoopModsRuntime::Rando();
+            return r != nullptr && r->Make(draft, problem);
+        };
+        s.rando_cancel = [] {
+            CoopRando::Rando* r = CoopModsRuntime::Rando();
+            return r != nullptr && r->Cancel();
         };
         s.rando_settings = [](const std::string& settings_string) {
             return CoopModsRuntime::RandoSettingsSummary(settings_string);

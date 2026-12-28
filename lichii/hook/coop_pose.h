@@ -58,6 +58,9 @@ inline constexpr std::uint32_t kFlagMask = 0xffu << kFlagShift;
 }  // namespace addr
 
 inline constexpr std::size_t kMaxBones = 512;
+// fix-playable-npc-carry-0152: the biggest skeleton read. A Character Select character's has up to 685 bones (98 of the
+// mod's 232 models are over kMaxBones); of those only the bones under kMaxBones (the wire's kMaxPoseBones) go.
+inline constexpr std::size_t kMaxSkeletonBones = 1024;
 // The floor of Link's pose stream (the 16-player work): 15 times a second, at most
 // kMaxSendBones bones. A smaller session sends more (PlanFor, puppet-smooth).
 inline constexpr int kSendHz = 15;
@@ -191,7 +194,13 @@ Quat Nlerp(const Quat& a, const Quat& b, float t);
 // a hash of the model's name ("Player_Child", "Player_Adult") above it, so a
 // puppet applies only a pose of its own model.
 std::uint32_t SkeletonId(std::uint32_t bone_count, std::string_view model_name);
+// Over 511 bones the low bits are 511 and the count goes into the hash.
 std::uint32_t BoneCountOf(std::uint32_t skeleton);
+// fix-playable-npc-carry-0152: the id of a body that names its model as Link's ("Player_Child", "Player_Adult") and has
+// not his bone count: a Character Select character. Every one of them has Link's model name, so two characters with
+// one bone count had one id; `layout` (a hash of every bone's parent and rest place) tells them apart. 0: SkeletonId.
+std::uint32_t LayoutSkeletonId(std::uint32_t bone_count, std::string_view model_name, std::uint32_t layout);
+inline constexpr std::uint32_t kLinkChildBones = 309, kLinkAdultBones = 327;
 // Row 316 (navi-316-gap): our own Navi (the actor Npc_Navi) goes as one more pose (after Link's body, in what it leaves), with the id
 // NaviSkeletonId(her bone count), so each other game writes her pose on our fairy (WriteNavi): their copy of our
 // Navi plays our Navi's own animation (wait, talk, attention, lock-on, worry, ocarina), not their own Navi's. The id
@@ -277,6 +286,20 @@ inline constexpr std::uint64_t kRampMaxMs = 600;    // kBoneRefreshMs and a pose
 inline constexpr float kRampRad = 0.35f;            // ~20 degrees a second
 inline constexpr float kRampUnit = 0.2f;            // a translation or scale part, a second
 
+// design-sync-all2-0152 S10: limbs never freeze, and bend. Past the newest pose every bone was held, then jumped to the
+// next one, while the body's place ran on and slid back; and between two poses 66 ms apart (3 players or more) a limb
+// moved in straight pieces. Now a bone turns on at its last speed, fading to none over kRunOnMs (at most kRunOnMaxRad:
+// a faster one fades sooner); what a pose that comes changes at the time drawn last dies away (kLimbHalfLifeMs, the
+// place's); and between poses a bone goes on a curve through the four around the shown time (three until the last
+// comes), never outside the two next to it. LICHII_COOP_LIMB_RUN_ON=0: held and straight, as before.
+inline constexpr std::uint64_t kRunOnMs = 100;
+inline constexpr float kRunOnMaxRad = 0.349f;            // 20 degrees
+inline constexpr std::uint64_t kLimbHalfLifeMs = 60;     // coop/presence blend.hpp kHalfLifeUs
+inline constexpr std::uint64_t kLimbSpanMs = 150;        // a longer way between two poses says no speed: held, straight
+inline constexpr std::uint64_t kLimbDrawnMs = 250;       // not drawn for longer: the next pose is shown at once
+bool LimbRunOn();
+void SetLimbRunOnForTests(std::optional<bool> on);  // nothing: as the environment says
+
 // The newest poses of one remote player, and the blend shown now.
 class Track {
 public:
@@ -284,7 +307,7 @@ public:
     // sample time through the clock offset); 0: not known, shown by arrival.
     // `sent`: the bones the sender really sent in it (the rest Fill's copies); nullptr: every bone.
     void Push(Pose pose, std::uint64_t now_ms, std::uint64_t made_ms = 0,
-              const std::vector<std::uint16_t>* sent = nullptr);
+              const std::vector<std::uint16_t>* sent = nullptr, std::vector<std::uint16_t> eased = {});
     // idle-twitch: a received pose (the bones sent) filled (Fill), its slow bones eased
     // (kRampAfterMs), and pushed. Returns how many bones are being eased.
     std::size_t Add(Pose sent, std::uint64_t now_ms, std::uint64_t made_ms);
@@ -293,6 +316,19 @@ public:
     // the two around it blended. Untimed: one interval behind, the last two
     // blended, so a 30 Hz stream plays smooth at 60 frames a second.
     std::optional<Pose> At(std::uint64_t now_ms, std::uint64_t delay_ms = kShowDelayMs) const;
+    // design-sync-all-0152 S0: why a bone of the pose At() shows then would stand still. Counting only.
+    enum class Hold : std::uint8_t {
+        at_rest,      // the poses around the shown time have it, or had room for it: its player holds it still
+        not_in_pose,  // one of them came without it, and was full: left out by the sender's budget
+        late,         // the shown time is past the newest pose: every bone is held
+    };
+    struct Shown {
+        const Track* track = nullptr;
+        std::size_t i = 0;  // the timed pose before the shown time
+        bool late = false;
+        Hold Why(std::uint16_t bone) const;
+    };
+    Shown ShownAt(std::uint64_t now_ms, std::uint64_t delay_ms = kShowDelayMs) const;
     std::uint64_t last_ms() const { return newest_ms_; }
     bool Timed() const { return !timed_.empty(); }
     std::size_t Eased() const { return ramps_.size(); }  // idle-twitch: slow bones being eased
@@ -313,7 +349,30 @@ private:
     // around the shown time that carried it (SpanBones).
     std::vector<std::optional<std::vector<std::uint16_t>>> timed_sent_;
     bool SentIn(std::size_t i, std::uint16_t bone) const;
+    // S10: per timed pose, its bones that Add eased (sorted): no sample of theirs, a straight way of our own.
+    std::vector<std::vector<std::uint16_t>> timed_eased_;
+    bool CurvedIn(std::size_t i, std::uint16_t bone) const;
     void SpanBones(Pose& out, std::uint64_t show, std::uint64_t delay_ms, std::size_t i) const;
+    // S10: the timed poses at `show`, without what is still dying away (timed_ not empty).
+    Pose Shape(std::uint64_t show, std::uint64_t delay_ms) const;
+    void CurveBones(Pose& out, std::uint64_t show, std::size_t i) const;
+    void RunOnBones(Pose& out, std::uint64_t show) const;
+    // S10: the last time At() was asked for, and per bone what the poses that came since changed there.
+    struct Drawn {
+        std::uint64_t at_ms = 0;  // 0: never
+        std::uint64_t show_ms = 0;
+        std::uint64_t delay_ms = 0;
+    };
+    struct Ease {
+        std::uint16_t bone = 0;
+        Quat turn{0.0f, 0.0f, 0.0f, 1.0f};  // shown = turn after the poses' own
+        Vec3 move{};
+    };
+    mutable Drawn drawn_;
+    std::vector<Ease> eases_;  // in bone order
+    std::uint64_t ease_ms_ = 0;  // when they were whole
+    void EaseOver(Pose& out, std::uint64_t now_ms) const;
+    void NoteChange(const Pose& was);
     // idle-twitch: when each bone was last sent (made time), and the slow ones being eased.
     struct Ramp {
         BonePose from;
@@ -330,7 +389,7 @@ private:
 // |1 - change / last change| over frames that both moved; 0 is even.
 // puppet-smooth: the change is taken per second of frame time (an uneven frame rate is not the
 // puppet's unevenness; `Raw` keeps the old per-frame number to compare with older logs), and
-// `Jumps` counts a bone shown exactly the same (a held copy) for kJumpHeldFrames frames or more that
+// `Jumps` counts a bone shown exactly the same (a held copy) for kJumpHeldMs or more that
 // then moves more than kJumpRad in one: the stair-step a bone left out of poses makes. Smooth
 // playback has about none (a bone the sender skips at a turning point, unchanged, holds one interval).
 // Only a bone that moved before its hold counts: a puppet coming into view is held on its first
@@ -340,18 +399,30 @@ struct EvenReport {
     float raw = 0.0f;     // per frame, as before puppet-smooth
     int moving = 0;       // frames that moved, of both
     float jumps_per_s = 0.0f;
+    // design-sync-all-0152 S0: the jumps by what held the bone in the frame before (Track::Hold), when Step was told.
+    // One at rest at its sender (a hit stop, a stand) is no jump then, nor one left out of the poses for over
+    // kEvenGapMs: a bone that moves comes sooner.
+    int jumps_not_in_pose = 0;
+    int jumps_late = 0;
 };
 class Evenness {
 public:
     // A report every kEvenReportMs, else nothing.
-    std::optional<float> Step(const Pose& shown, std::uint64_t now_ms, int* frames = nullptr);
+    std::optional<float> Step(const Pose& shown, std::uint64_t now_ms, int* frames = nullptr,
+                              const Track::Shown* why = nullptr);
     // The whole report of the last Step that gave one.
     const EvenReport& Last() const { return report_; }
 
 private:
     std::optional<Pose> last_;
-    static constexpr int kNotMoved = 255;  // held_: not moved since the bone list (re)started
-    std::vector<std::uint8_t> held_;  // per bone index: frames shown exactly the same, in a row
+    struct Held {
+        bool moved = false;                      // since the bone list (re)started
+        Track::Hold why = Track::Hold::at_rest;  // in the last held frame
+        std::uint64_t ms = 0;                    // how long it is shown exactly the same, in a row
+    };
+    std::vector<Held> held_;  // per bone index
+    int not_in_pose_ = 0;
+    int late_ = 0;
     std::uint64_t last_ms_ = 0;
     float last_change_ = 0.0f;
     float last_rate_ = 0.0f;
@@ -363,7 +434,10 @@ private:
     EvenReport report_;
 };
 inline constexpr float kJumpRad = 0.01f;   // ~0.6 degree in one frame after a held one
-inline constexpr int kJumpHeldFrames = 3;  // ~50 ms: longer than one 30/s interval
+inline constexpr std::uint64_t kJumpHeldMs = 50;  // longer than one 30/s interval, at any frame rate
+// A pose that came with fewer bones than this had room for more (half of the smallest budget): a bone it lacks had not
+// changed (BonePicker: every changed bone goes while it fits).
+inline constexpr std::size_t kRoomBones = kMaxSendBones / 2;
 inline constexpr float kHeldChord = 2e-6f;  // |a - b| of a held copy blended (float rounding)
 inline constexpr std::uint64_t kEvenReportMs = 5000;
 inline constexpr float kEvenMovingRad = 0.02f;  // summed over the bones
@@ -494,6 +568,16 @@ bool Drives(std::uint8_t number, std::uint64_t now_ms);
 // body that takes bones to show". Any thread.
 bool Comes(std::uint8_t number, std::uint64_t now_ms);
 inline constexpr std::uint64_t kFreshMs = 1000;
+// fix-playable-npc-carry-0152: whether a Character Select character's body takes its player's poses: only at the world
+// build (a first-SVC write left Sheik stiff, 2026-11-18). LICHII_COOP_CHARACTER_POSE=0: never, as before.
+bool CharacterPoseOn();
+// Calc thread, after OnCalcFrame: `bodies` (player, their character's look donor or puppet, drawn or parked): notes
+// whether that player's fresh poses are of that body's skeleton. One log line each time the answer changes.
+void NoteBodies(CoopPuppet::Guest& guest, const std::vector<std::pair<std::uint8_t, std::uint64_t>>& bodies,
+                std::uint64_t now_ms);
+// Any thread: NoteBodies' yes in the last kFreshMs. False for a character this game cannot make (another body stands
+// in, whose skeleton is not theirs) and for a player whose poses stopped: their AS commands show them, as before.
+bool Fits(std::uint8_t number, std::uint64_t now_ms);
 // Calc thread, after OnCalcFrame: whether a body pose of this player was
 // written on its puppet in the last kFreshMs (puppet-anim, issue #36/#41).
 // Poses that arrive but are not written (another skeleton: age, model) or a
@@ -558,6 +642,20 @@ inline constexpr std::uint64_t kSnapshotMaxMs = 250;
 // P4: another player's enemy form copy (SourceKind::form) takes their form's pose. LICHII_COOP_FORM_POSE=0 turns that
 // part off (on by default; LICHII_COOP_COPY_POSE=0 turns every copy off).
 bool FormPoseOn();
+// design-boss-copies-0152 P5 (coop_boss_bones.h), calc thread. Any body's bones under kMaxBones, each whole (a move or
+// size past the wire's range left out); nullopt: no skeleton.
+std::optional<Pose> ReadBody(CoopPuppet::Guest& guest, std::uint64_t actor);
+// The biggest turn of one bone between two poses of one skeleton, radians; nothing for two skeletons (S0, counting).
+std::optional<float> MostTurn(const Pose& a, const Pose& b);
+// `pose` prepared for `actor`'s next world builds (PublishPoses hands it over), mixed by `weight` (0 to 1) with what its
+// own animation wrote there. False: another skeleton, none, or a game without the world build's wrap (a write at the
+// first SVC would be drawn over).
+bool StageBody(CoopPuppet::Guest& guest, std::uint64_t actor, const Pose& pose, std::uint8_t number, float weight);
+// design-sync-all2-0152 S8: `to` shows player `number` from this frame on, `from` did until the last: `from`'s bones as
+// drawn are noted, and `to`'s are mixed from them to its own (its player's pose, or its own animation at the world
+// build) over kBodyBlendMs. Another skeleton: none.
+void BlendBody(CoopPuppet::Guest& guest, std::uint8_t number, std::uint64_t from, std::uint64_t to, std::uint64_t now_ms);
+inline constexpr std::uint64_t kBodyBlendMs = 120;
 // Tests only: snapshots retired and not yet freed (a reader was inside), and the published count.
 std::size_t RetiredForTests();
 

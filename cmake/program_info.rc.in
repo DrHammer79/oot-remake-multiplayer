@@ -1,0 +1,32 @@
+// Generated from cmake/program_info.rc.in (cmake/program_info.cmake); do not edit.
+#include "@COOP_VERSION_INFO_H@"
+
+1 VERSIONINFO
+FILEVERSION COOP_VERSION_NUMBERS
+PRODUCTVERSION COOP_VERSION_NUMBERS
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE @COOP_PI_TYPE@
+FILESUBTYPE 0x0L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "CompanyName", "dauro\0"
+      VALUE "ProductName", "Squadala\0"
+      VALUE "FileDescription", "@COOP_PI_DESCRIPTION@\0"
+      VALUE "LegalCopyright", "@COOP_PI_COPYRIGHT@\0"
+      VALUE "Comments", "Source: https://github.com/daurosk/oot-remake-multiplayer\0"
+      VALUE "InternalName", "@COOP_PI_FILE@\0"
+      VALUE "OriginalFilename", "@COOP_PI_FILE@\0"
+      VALUE "FileVersion", COOP_VERSION_STRING "\0"
+      VALUE "ProductVersion", COOP_VERSION_STRING "\0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

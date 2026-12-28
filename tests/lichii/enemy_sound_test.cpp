@@ -15,6 +15,7 @@
 #include "coop_link_sound.h"
 #include "coop_puppet.h"
 #include "coop_puppet_sound.h"
+#include "coop_shown_queue.h"
 
 namespace {
 
@@ -174,6 +175,24 @@ TEST_CASE("enemy sound: an owner's start is replayed on our copy with the game's
     CHECK(CountsNow().answered == 1);
     CHECK_FALSE(OnEmit(kCopyUser, kCell, g.AsRead(), 1000 + kSameMs + 1));  // later: its own, it plays
     CHECK(TakeCaught().empty());  // a copy's own start is never sent
+}
+
+// design-sync-all-0152 S6: with its owner's shown time, as the enemy itself is drawn.
+TEST_CASE("enemy sound: started when its owner is drawn at its time, and not stale by that wait") {
+    Clean clean;
+    FakeGuest g = CopyHere();
+    SetCopies({{kTheirs, kCopyActor, kCopyUser}});
+    CoopShownQueue::SetOn(true);
+    CoopShowDelay::Set(2, 500'000);
+    CoopShownQueue::SetClock(9'000'000, 1'000'000);  // server 8 s ahead of the steady clock
+    Heard(proto::EnemySound{2, kTheirs, "Enemy_Keese_Fly", 8'990'000}, 1000);
+    CHECK_FALSE(ToSearch(g, 1000));
+    CHECK_FALSE(ToSearch(g, 1480));
+    CHECK(ToSearch(g, 1490));
+    CHECK(CountsNow().stale == 0);
+    CoopShownQueue::SetClock(0, 0);
+    CoopShowDelay::Set(2, 0);
+    CoopShownQueue::SetOn(false);
 }
 
 TEST_CASE("enemy sound: not replayed over the copy's own start, nor when stale, nor without the copy") {

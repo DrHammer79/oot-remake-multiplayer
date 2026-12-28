@@ -240,20 +240,68 @@ Applied ApplyLook(CoopPuppet::Guest& guest, std::uint64_t actor, const Stun& loo
 Applied ApplyLook(CoopPuppet::Guest& guest, std::uint64_t actor, const Hurt& look) {
     return ApplyHurt(guest, actor, look);
 }
+std::optional<Stun> ReadLook(CoopPuppet::Guest& guest, std::uint64_t actor, const Stun&) {
+    return ReadStun(guest, actor);
+}
+std::optional<Hurt> ReadLook(CoopPuppet::Guest& guest, std::uint64_t actor, const Hurt&) {
+    return ReadHurt(guest, actor);
+}
+// The game's one-time red (ExecuteSetOneTimeEnemyDamageColor): the damage look with no flash colour.
+bool OneTimeRed(const Stun&) { return false; }
+bool OneTimeRed(const Hurt& look) { return look.colour == Rgba{}; }
 }  // namespace
 
 template <class T>
+bool ModelLooks<T>::WatchOwn(CoopPuppet::Guest& guest, const Want& want, std::uint64_t now_us,
+                             std::map<std::uint64_t, Own>& kept) {
+    const auto it = own_.find(want.actor);
+    if (it == own_.end() && !want.look) return false;  // no copy of another player's: its game's own business
+    const auto now = ReadLook(guest, want.actor, T{});
+    if (!now || *now == T{}) return false;  // none, or over by itself
+    if (it == own_.end()) {
+        kept[want.actor] = Own{*now, now_us, false, false};
+        return false;
+    }
+    Own own = it->second;
+    if (own.ended) {  // our 0 of the last frame is gone already: its game draws it, every frame
+        own = Own{*now, now_us, false, true};
+    } else if (*now != own.look) {
+        own = Own{*now, now_us, false, false};
+    }
+    bool wrote = false;
+    const std::uint64_t stays = own.again ? kOwnAgainUs : OneTimeRed(own.look) ? kOneTimeCutUs : kOwnStuckUs;
+    if (now_us >= own.since && now_us - own.since >= stays) {
+        wrote = ApplyLook(guest, want.actor, T{}) == Applied::written;
+        char actor[24];
+        std::snprintf(actor, sizeof actor, "%#llx", static_cast<unsigned long long>(want.actor));
+        ended_lines_.push_back(Describe(own.look) + " of our own game stayed on copy " + actor + " for " +
+                               std::to_string((now_us - own.since) / 1000) + " ms with none at its owner's: ended" +
+                               (own.again ? " (our game had set it again)" : ""));
+        own.ended = true;
+        own.since = now_us;
+    }
+    kept[want.actor] = own;
+    return wrote;
+}
+
+template <class T>
 std::size_t ModelLooks<T>::Show(CoopPuppet::Guest& guest, const std::vector<Want>& wants,
-                                const std::function<bool(std::uint64_t)>& alive) {
+                                const std::function<bool(std::uint64_t)>& alive,
+                                std::optional<std::uint64_t> now_us) {
     std::size_t writes = 0;
     std::map<std::uint64_t, T> kept;
+    std::map<std::uint64_t, Own> own;
     for (const Want& w : wants) {
         if (alive && !alive(w.actor)) continue;
         const auto had = written_.find(w.actor);
         const T want = w.look.value_or(T{});
         if (want == T{}) {
             // Its owner's look is over (or it is no copy of another player's now): the 0 only where ours was.
-            if (had != written_.end() && ApplyLook(guest, w.actor, T{}) == Applied::written) ++writes;
+            if (had != written_.end()) {
+                if (ApplyLook(guest, w.actor, T{}) == Applied::written) ++writes;
+            } else if (now_us && WatchOwn(guest, w, *now_us, own)) {
+                ++writes;
+            }
             continue;
         }
         const Applied a = ApplyLook(guest, w.actor, want);
@@ -265,6 +313,7 @@ std::size_t ModelLooks<T>::Show(CoopPuppet::Guest& guest, const std::vector<Want
         if (a != Applied::no_model) kept[w.actor] = want;
     }
     written_ = std::move(kept);
+    own_ = std::move(own);
     return writes;
 }
 
@@ -272,7 +321,12 @@ template <class T>
 std::size_t ModelLooks<T>::EndAll(CoopPuppet::Guest& guest, const std::function<bool(std::uint64_t)>& alive) {
     std::vector<Want> ends;
     for (const auto& [actor, look] : written_) ends.push_back({actor, std::nullopt});
-    return Show(guest, ends, alive);
+    // (a watched look of our own game may be a stuck one: nobody watches it from here on)
+    std::size_t writes = 0;
+    for (const auto& [actor, own] : own_) {
+        if ((!alive || alive(actor)) && ApplyLook(guest, actor, T{}) == Applied::written) ++writes;
+    }
+    return writes + Show(guest, ends, alive);
 }
 
 template <class T>

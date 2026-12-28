@@ -38,8 +38,8 @@ inline constexpr std::string_view kSkinKey = "skin";
 // otherwise (design-race-hearts-dd): the others show the rim on that player's party hearts, also in race mode.
 inline constexpr std::string_view kDefenceKey = "defence";
 // (Navi) One byte, the player's own New Game+ level (coop_ngplus.h; 1 to 9), cleared when it is off. The server reads
-// the host's (Session::ngplus_now). The 7th of "coop"'s 8 keys (kMaxModDataKeysPerMod; with rogue, trial_me,
-// trial_seats and trial_run): one more fits.
+// the host's (Session::ngplus_now). One of "coop"'s 8 keys (kMaxModDataKeysPerMod), which are all taken: skin, defence, ngplus,
+// rogue, trial_me, trial_seats, trial_run and race. The next feature shares a key or takes its own mod id (coop.trial).
 inline constexpr std::string_view kNgPlusKey = "ngplus";
 
 using Bytes = std::vector<std::uint8_t>;
@@ -145,6 +145,7 @@ bool Cleared(std::uint8_t player, std::string_view mod_id, std::string_view key)
 // The players in the session now (this game's own too), by number, with their names; empty when alone.
 std::vector<std::pair<std::uint8_t, std::string>> Players();
 std::uint8_t MyNumber();
+std::uint8_t HostNumber();   // the host's number (0 none)
 std::vector<Change> TakeChanges();
 
 }  // namespace CoopModData

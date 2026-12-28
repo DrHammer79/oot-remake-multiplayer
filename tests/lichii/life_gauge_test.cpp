@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // CoopLifeGauge (row 238, hearts-238-01112-2): when to ask the game's own heart and magic gauge refresh after co-op
-// wrote life, max life or magic. The refresh itself is a game call (coop_hook.cpp, AddLifeGaugeCaller).
+// wrote life, max life or magic. The refresh itself is a game call (coop_hook.cpp, UseLifeGaugeCaller).
 #include <doctest/doctest.h>
 
 #include "coop_life_gauge.h"

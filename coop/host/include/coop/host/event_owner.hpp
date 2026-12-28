@@ -51,6 +51,18 @@ inline bool free_ocarina_event(std::string_view setting) {
   return setting == "Dm_SY_Ocarina" || setting == "PlayOcarina_Base";
 }
 
+// carry-through-doors: the game's own event for opening a door and walking through it, in the same map: the dungeons'
+// shutters and chain-locked doors (Common_Dungeon_OpenShutter..., Common_Dungeon_OpenDoor..., the _Boss ones too: the
+// boss's intro is another request after it), the shutters that also show the enemies behind (..._OpenShutterPlusZ_...)
+// and the Forest Temple's door to its hall. Not a passage: a boss's intro, also where the boss door's own event is the
+// intro (Get_StoneOfWater_BossAppear), a camera shot of a door elsewhere (..._ShutterOpen_...), the Door of Time (a
+// story scene), a map change. Doors opened by hand (AS/Door, Push_*) ask no event.
+inline bool passage_event(std::string_view setting) {
+  return setting.starts_with("Common_Dungeon_OpenShutter") || setting.starts_with("Common_Dungeon_OpenDoor") ||
+         setting.starts_with("Common_Dungeon_OpenDungeonDoor") ||
+         setting.find("_OpenShutterPlusZ") != std::string_view::npos || setting == "ForestTemple_OpenDoor_Room01To02";
+}
+
 inline const char* whose_name(EventWhose w) {
   switch (w) {
     case EventWhose::ours: return "ours";
@@ -136,6 +148,7 @@ class EventOwnerTracker {
   void GameAsked(std::string_view name) {
     asked_ocarina_ = free_ocarina_event(name);
     asked_free_play_ = ocarina_free_play_setting(name);
+    asked_passage_ = passage_event(name);
     asked_ = true;
   }
 
@@ -153,6 +166,7 @@ class EventOwnerTracker {
       running_ = false;
       ocarina_ = false;
       free_play_ = false;
+      passage_ = false;
       by_ = By::none;
       return EventWhose::ours;
     }
@@ -160,9 +174,11 @@ class EventOwnerTracker {
       running_ = true;
       ocarina_ = asked_ && asked_ocarina_;
       free_play_ = asked_ && asked_free_play_;
+      passage_ = asked_ && asked_passage_;
     } else if (asked_) {  // taken in the run: a song's reaction ends the free play; a new free play starts one
       ocarina_ = asked_ocarina_;
       free_play_ = asked_free_play_;
+      passage_ = asked_passage_;
     }
     asked_ = false;  // a request is used by the run of the frame it was taken in, or the run it starts
     if (ocarina_) {
@@ -185,6 +201,10 @@ class EventOwnerTracker {
   // animation nor PlayOcarina_Base: the only one a downed Link's B may close (free_ocarina_out).
   bool FreePlayByRequest() const { return by_ == By::request && free_play_; }
 
+  // carry-through-doors: the running event was asked as a door or passage (passage_event) and no other one was taken
+  // in it since (a boss's intro after his door ends it).
+  bool Passage() const { return running_ && passage_; }
+
  private:
   std::string scene_;
   bool asked_ = false;
@@ -193,6 +213,8 @@ class EventOwnerTracker {
   bool ocarina_ = false;
   bool asked_free_play_ = false;
   bool free_play_ = false;
+  bool asked_passage_ = false;
+  bool passage_ = false;
   By by_ = By::none;
 };
 

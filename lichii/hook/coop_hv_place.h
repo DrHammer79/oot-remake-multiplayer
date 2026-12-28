@@ -24,8 +24,8 @@
 
 namespace CoopHvPlace {
 
-// The chat line when the move gave up (kTries, or the map change refused): "Heroes vs Villains: could not move you to
-// <name>: ..." with what this player does instead (the host has no host to /teleport to).
+// The chat line when the move gave up (kTries, or the map change refused): "Could not move you to <name>: ..."
+// with what this player does instead (the host has no host to /teleport to).
 std::string GiveUpLine(std::string_view name, bool host);
 // The host's /round start (and the Start round row) while a started setup's place is not where the host stands: the
 // server drops that round (its rounds are played there only), so the chat says why. "" when the round may start: no

@@ -22,6 +22,7 @@
 
 #include "coop/protocol/heroes_villains.hpp"
 #include "coop_aim_stick.h"
+#include "coop_dpad_slots.h"
 
 namespace CoopTitleMenu {
 
@@ -59,8 +60,8 @@ std::filesystem::path PlayerOptionsDir(const std::filesystem::path& game_dir, co
 // Whether `key` is one of them: the controller, its aim stick mode, the keyboard, the look.
 bool PlayerKey(std::string_view key);
 // Whether `key` is one of this game's own view options, "own, else the kit's"
-// (design-local-coop-remember-0143 phase 3): the HUD look, the chat key, the
-// players list, the map's players and names. Each is read only by this game's
+// (design-local-coop-remember-0143 phase 3): the HUD look, the chat key
+// and background, the players list, the map's players and names. Each is read only by this game's
 // own picture and input (the module's env at start, coop_hud, coop_hookshot).
 // LICHII_COOP_TUNICS is not one: the kit's scripts read it too (kit-paths.ps1
 // Your own Link's colour), so it stays the kit's, shared.
@@ -123,6 +124,7 @@ struct Options {
     std::string chat_key = "T";    // LICHII_COOP_CHAT_KEY
     bool show_players = false;     // LICHII_COOP_SHOW_PLAYERS (the list always shown)
     bool pvp = true;               // pvp (the host's; no line: on, row 309)
+    bool enhance = true;           // enhance = off (the host's: the fights' multiplayer changes; no line: on)
     bool party_wait = true;        // party_wait = off (the host's: wait for the party, docs/party-wait.md; no line: on)
     std::string local_layout;      // local_layout, local_fit (the Local co-op page's Layout and Picture rows;
     std::string local_fit;         // local-coop.ps1 reads them). "": no line, or a word it does not know (tile, fill)
@@ -200,10 +202,14 @@ struct Options {
     // in seat order (this game's first Link, then its extra local players); no line = every seat off (the default).
     // Never sent, and each game's own (PlayerKey).
     CoopAimStick::Modes aim_stick{};
+    // LICHII_COOP_DPAD (Settings > Controls > D-pad): what each direction does, alone and with L held, per age
+    // (coop_dpad_slots.h Write); no line = the game's own four. Never sent, and each game's own (PlayerKey).
+    CoopDpadSlots::Choices dpad{};
     // LICHII_COOP_OTHERS_MODELS (design-custom-models-0145 phase 2, "Show others' custom models"; 0: every other player as
     // without a model, ours still worn and sent; from the next start). On by default: it shows only files this PC has.
     bool others_models = true;
     bool party_bar = false;        // LICHII_COOP_PARTY_BAR (1: the other players' health as a bar instead of hearts)
+    bool chat_background = false;  // LICHII_COOP_CHAT_BACKGROUND (1: the dark band behind the chat's text; off by default)
     bool enemy_hearts = false;     // LICHII_COOP_ENEMY_HEARTS (1: the Z-targeted enemy's hearts at the top middle of the
                                    // HUD, design-enemy-health-display; off by default)
     std::string relay = kDefaultRelay;   // relay (host and join rooms through it, Host.bat's too; kDefaultRelay without a
@@ -234,7 +240,7 @@ struct Options {
     // base (WithLaunchSwitches), so a save of something else, or the one Host makes, does not change it.
     struct Live {
         bool voice = false, voice_mic = false, chat_key = false, map = false, name_tags = false, aim_stick = false,
-             enemy_hearts = false, party_bar = false, come_back = false;
+             enemy_hearts = false, party_bar = false, come_back = false, dpad = false, chat_background = false;
         bool operator==(const Live&) const = default;
     };
     Live LiveChanges(const Options& base) const;
@@ -372,6 +378,17 @@ bool SessionRuns(int state, bool launcher);
 // Write-KitLocalPlayer): "server:port password" as ReadJoin reads a typed line; nothing when its server line is unset.
 // Player 1's game hosts on 127.0.0.1 only (OOT_COOP_LOCAL_HOST), so a code or address from its Host page never reaches it.
 std::optional<std::string> LocalSeatJoinLine(std::string_view coop_ini);
+// The join line of the game that co-op's start settings named, as the Join page writes one typed there: "host[:port]
+// [password]", the port only when it is not the default. "" when the host is no address Join takes. A password Join
+// cannot take (a space in it) is left out.
+std::string StartJoinLine(std::string_view host, std::uint16_t port, std::string_view password);
+// `start_line` (StartJoinLine) as coop.ini keeps it for "Join <host> again": without its password when coop.ini does not
+// have that password already (it came by LICHII_COOP_PASSWORD only, which is never written to a file).
+std::string KeptStartLine(std::string_view coop_ini, std::string_view start_line);
+// coop.ini's last_invite as Join takes it: the password KeptStartLine left out is put back while this run knows it.
+std::string LastInvite(std::string_view coop_ini, std::string_view start_line);
+// 127.x.x.x or localhost: an address of this very PC.
+bool ThisPcAddress(std::string_view host);
 // The HOS_COOP_* state the menus show: a join told to connect is still joining until the session took it in, so
 // the Multiplayer tab and the Lobby tab agree.
 int ShownState(int state, bool host, bool in_session);
@@ -383,7 +400,14 @@ int ShownState(int state, bool host, bool in_session);
 int LauncherState(int state, bool launcher_live);
 // A refusal reason for one menu row: the part before its first ':' (the full text is in the chat and the log).
 std::string ShortReason(const std::string& reason);
-// The menus' line for a refusal: "Your friend's game turned this one away: <ShortReason>."
+// What was done to this player, as a sentence of its own ("The host took you out of the game.", "You were kicked by a
+// vote."): kicked or banned.
+// "" for every other reason, which turned a join away.
+std::string HostSentence(const std::string& reason);
+bool IsHostSentence(const std::string& line);   // (one of HostSentence's)
+// The end note's first line: HostSentence, else "Turned away: <ShortReason>".
+std::string TurnedAwayLine(const std::string& reason);
+// The menus' line for a refusal: HostSentence, else "Your friend's game turned this one away: <ShortReason>."
 std::string RefusedLine(const std::string& reason);
 
 // Friends on the host's home network or on a VPN (Radmin VPN, Hamachi, Tailscale) join by address, not by the
@@ -449,8 +473,10 @@ std::vector<std::string> VpnLines(const std::vector<LanAddress>& vpn, std::uint1
 //   save" until Link is in the game (done).
 // - own saves: race mode is on, so no host's save comes (row 378b): the line says whose save Continue plays, until
 //   Link is in the game or the session ends. Nothing waits.
-// - host none: the host has no save yet. host gone: the session ended while it
-//   waited. done: Link is in the game.
+// - host none: the host has no save yet (until the session ends or Link is in the game). host gone: the session ended
+//   while it waited (until Link is in the game). done: Link is in the game.
+// Ready ends with the session too (CoopSave's HomeFrame puts the game back on its own saves then), and every line ends
+// once this game hosts itself (the host left, the others stayed): no line outlives what it says.
 class SaveWait {
 public:
     static constexpr std::uint64_t kWaitSaveMs = 60000;    // title time with nothing coming, before "late"
@@ -464,9 +490,12 @@ public:
         bool title_up = false;          // the title's menu is up (TitleUp)
         bool in_game = false;           // Link is in the game
         bool session_live = true;       // the co-op session is on (CoopSave::SessionLive)
+        bool hosting = false;           // this game is the session's host now (CoopSave::HostsSession)
     };
 
-    void Start(std::uint64_t now_ms, std::string host);
+    // `rows_wait`: the title's co-op rows wait too (a Join from them). Not for a guest back on the title (A303): Leave
+    // and the other rows stay open to it.
+    void Start(std::uint64_t now_ms, std::string host, bool rows_wait = true);
     void Stop() { phase_ = Phase::kOff; }
     // The host has no save yet (a new game): stop waiting, say so.
     void NoSave() {
@@ -477,11 +506,13 @@ public:
         if (waiting()) phase_ = Phase::kOwnSaves;
     }
     // Waiting with nothing late yet (the title's co-op rows wait).
-    bool active() const { return phase_ == Phase::kWait; }
+    bool active() const { return phase_ == Phase::kWait && rows_wait_; }
     // Step is called: wait, late, chose, ready or own saves.
     bool watching() const {
         return waiting() || phase_ == Phase::kChose || phase_ == Phase::kReady || phase_ == Phase::kOwnSaves;
     }
+    // An end that is said until it is no longer so: host none or host gone. Step is called for it too.
+    bool told() const { return phase_ == Phase::kHostNone || phase_ == Phase::kHostGone; }
     // For the host's save: wait or late.
     bool waiting() const { return phase_ == Phase::kWait || phase_ == Phase::kLate; }
     // The player picked a file on the title while it waited: no line (their choice), until Link is in the game or
@@ -513,6 +544,7 @@ private:
     enum class Phase { kOff, kWait, kLate, kChose, kReady, kDone, kOwnSaves, kHostNone, kHostGone };
     Phase phase_ = Phase::kOff;
     std::string host_;
+    bool rows_wait_ = true;
     std::uint64_t last_ms_ = 0;          // the last look
     std::uint64_t waited_ms_ = 0;        // wait: title time with nothing coming
     std::uint64_t back_ms_ = 0;          // chose: title time since it came back
@@ -768,6 +800,7 @@ struct SkipTitleInput {
     bool session_live = false;   // CoopSave::SessionLive(): a session chose its save folder and is connected
     bool save_coming = false;    // CoopSave::HostSaveComing(): the host's save is on its way or waits for the title
     bool save_wait = false;      // the title waits for the host's save (CoopTitle's SaveWait)
+    bool trial_asked = false;    // this start is the launcher's for Trial of Courage (coop_session_request.h)
 };
 const char* SkipTitleHold(const SkipTitleInput& in);
 

@@ -56,10 +56,13 @@ $script:ProblemRoutine = 'coop: mods: .+ \([^()\s]+ [^()]*\): (?:on|off)(?:, gam
     'coop: hv preflight: .+ fail\s*$|' +
     'coop: copy ctx: .*\(seen, not refused\)\s*$|' +
     'coop: puppet: P\d+ \S+: carried: its player''s AS variables \(row 307\) are not written while carried|' +
-    'coop: boss aim guess: |coop: objects: look guess: |coop: enemy form: form (shot|water|wall|root) guess: |' +
+    # quiet-stuck-load-nolink-0152 (row 2660): no Link with no scene load and no title is a cutscene or movie, logged only
+    'coop: stuck load: no Link for \d+ s, with no scene load and no title|' +
+    'coop: boss aim guess: |coop: boss door guess: |coop: objects: look guess: |coop: enemy form: form (shot|water|wall|root) guess: |' +
+    'coop: scrubs: brother \S+ [0-9a-f]+ stunned in its owner P\d+''s game: shown here, not sent\s*$|' +
     'coop: navi: our Npc_Navi (?:is not on the actor list|is not out), sending NAVI_SAMPLE \(not sent\)\s*$|coop: drops: asked for the drops of .+ \(not sent\)\s*$|coop: objects: rolled \S+ shared as made \d+ \(not sent\)\s*$|' +
     'coop: ocarina heard: .*: note, not sent \(our command is not playing the Ocarina\)\s*$|' +
-    'coop: objects: boss copy anim .*\bgave up 0, own asks refused (?:0\b|\d+;.*: extrapolated 0%, starved 0%;)|' +
+    'coop: objects: boss copy anim .*\bgave up 0, own asks refused (?:0\b|\d+;.*: (?:extrapolated|choppy) 0%, starved 0%[;,])|' +
     'coop: boss aim: \S+ not steered \(N4 failed: .*\): one owner, it goes at the owner''s Link\s*$|' +
     # quiet-mod-label-refused-0152 (row 2194): a code mod's own bad label call, a note for the mod's author
     'coop: mod [a-z0-9][a-z0-9._-]{0,47}: label_set refused: .*\(said once\)\s*$|' +
@@ -90,7 +93,9 @@ $script:ProblemRoutine = 'coop: mods: .+ \([^()\s]+ [^()]*\): (?:on|off)(?:, gam
 # fix-client-disconnect-why-0152: why each link to the host ended, and each failed rejoin try: kept with a report (its
 # "link keeps ending" warning, the same cause again and again, is the problem).
 # filter-45 (0152): the Trial's "menu stayed open" message to the player
-$script:ProblemContext = 'coop: rogue: the menu stayed open, so your game could not save: no run\. Press Start run again and close the menu\.\s*$|' +
+# PR 543 (0152): an autosave our game took but has not made yet (a long cutscene does it too)
+$script:ProblemContext = 'warning: coop: save: our game has held an autosave ask for \d+ s: |' +
+    'coop: rogue: the menu stayed open, so your game could not save: no run\. Press Start run again and close the menu\.\s*$|' +
     'coop: link ended: |coop: rejoin try \d+ failed: |coop: look: the \S+ wardrobe''s step failed \(bad allocation\): tried again at the next step|coop: look: the look worker''s pass failed \(bad allocation\): tried again at the next one|' +
     'warning: coop: the game was not started with Start Squadala|warning: coop: memory: low: |warning: coop: this game''s network thread ran \d+ ms late|warning: coop: host: the server''s thread ran \d+ ms late|' +
     'warning: coop: no packets from the server for \d+ ms|warning: coop: connection lost; reconnecting|coop: host: player \d+ left: .*\(timed out|' +
@@ -121,7 +126,9 @@ $script:ProblemContext = 'coop: rogue: the menu stayed open, so your game could 
     # tooling-problem-filter-steam-lobby-0152 (row 2224): a refused Steam lobby join is shown to the player
     'coop: (?:host|multiplayer tab): Steam: Steam did not let this game into that lobby \(a wrong code, the host left, or not friends\)\s*$|' +
     # tooling-problem-filter-denied-liveuse-0152 (row 2233): a puppet's designed fallback to its donor's live use
-    'coop: puppet: live use: P\d+ family .* off until the scene changes \(\d+ mismatches in \d+ s\): their donor shows it\s*$'
+    'coop: puppet: live use: P\d+ family .* off until the scene changes \(\d+ mismatches in \d+ s\): their donor shows it\s*$|' +
+    # tooling-problem-filter-meg-bsa-0152 (rows 2181, 2705): the game's own AI asks this on Meg's doubles, which have no BSA
+    'coop: bosses: brain verb -?\d+ set on no BSA, skipped [^\n]*the asking node''s actor ''Enemy_MiddleBoss_Poe_Meg_Dummy'', '
 $script:ProblemPair = 'coop: puppet: P\d+: request 0x\w+ in handle slot 0x\w+ timed out before it gave an actor'
 $script:ProblemPairNeeds = 'its create timed out'
 # CENSUS lines (flag census, design-flag-census-0142): the flags the game wrote that no list of ours has. Never a problem
@@ -177,8 +184,8 @@ $script:ProblemZipsKept = 10
 
 # How much of a line a report keeps: the merge's and the look's lines end in a file's path (row 1098 lost it at 300); the
 # randomizer's, the heart check's and the 'has no Liftable' lines end in their why (rows 1224, 1229); the flags' load
-# window line ends in its reader misses, step and scene (row 2422)
-function Get-ProblemLineCut([string]$Line) { if ($Line -match 'coop: (merge|look|mods: randomizer|hearts: save check):|has no Liftable|a load window open for') { 700 } else { 300 } }
+# window line ends in its reader misses, step and scene (row 2422); the local co-op launcher's line ends in its problem
+function Get-ProblemLineCut([string]$Line) { if ($Line -match 'coop: (merge|look|mods: randomizer|hearts: save check):|local co-op: launcher:|has no Liftable|a load window open for') { 700 } else { 300 } }
 
 function Get-ProblemStateFile([string]$Kit) { Join-Path $Kit 'logs\problem-reports.json' }
 
@@ -222,7 +229,7 @@ $script:ProblemPairRx = New-Object regex $script:ProblemPair, 'Compiled'
 # dumps left out. No routine or context rule is asked about them (as problem_report.py CRASH_LINE).
 $script:ProblemCrashLineRx = New-Object regex '^\s*(?:\[[^\]]*\]\s*)+CRASH:', 'Compiled'
 $script:ProblemCrashDumpRx = New-Object regex 'CRASH:\s+(?:x\d+\b|\[x\d+)', 'Compiled'
-$script:ProblemCrashPartRx = [regex]'CRASH: (?:host backtrace|guest backtrace|host registers|thread )'   # (what follows a crash's first line)
+$script:ProblemCrashPartRx = [regex]'CRASH: (?:host backtrace|guest backtrace|host registers|host code|thread )'   # (what follows a crash's first line)
 $script:ProblemCrashFrameRx = [regex]'([^\s/\\]+)\+(0x[0-9a-fA-F]+)'
 
 # The CRASH lines of a run (masked, in order) as one group per crash: a new one starts at each first line. Each group is

@@ -69,7 +69,7 @@ constexpr bool kIn<T, List<U...>> = (std::is_same_v<T, U> || ...);
 // Every message type is in exactly one list. A new type fails here until it is put in one, and a
 // world type also goes in race_private (coop/protocol/src/race.cpp).
 using Private = List<FlagSet, FlagState, FlagSnapshot, FlagReset, FlagOrigin, SaveAsk, SavePart, ObjectPresent,
-                     ObjectOwner, HandoverAsk, HandoverState, ObjectSpawn, ObjectSample, ObjectRemove, ObjectGroup,
+                     ObjectOwner, HandoverAsk, HandoverState, ObjectSpawn, ObjectSample, ObjectPose, ObjectRemove, ObjectGroup,
                      Damage, BossRoom, BossScene, BossHeart, BossAlive, FishLure, WorldBreak, WorldMove, WorldPlace,
                      WorldHit, SignCut, GrassCut, DropSpawn, DropTake, DropAsk, DungeonEvent, StoryEnd, StoryRuns, DoorPlay, SwitchState, PickupShare,
                      PlatformClock, PlatformCounter, TimeOfDay, BombTake, BombAnswer, BombShare, LiftAsk,
@@ -83,7 +83,8 @@ using Public = List<Hello, Welcome, Refused, PlayerJoined, PlayerLeft, Ping, Pon
                     PvpResult, PvpNative, Emote, PartyWaitMode, NaviSample, NaviState, PlayerInput, PlayerForm, FormMoves, KillCredit,
                     HorseHit, PlayerName, OcarinaSound, SidePick, SideState, PossessAsk, PossessState, RoundState, SideSet, HvScore, OcarinaBend, Whisper,
                     HvReady, HvPreflight, HvSetup, MaliceState, RaiseAsk, GrabState, KillOwed, EventRing,
-                    PeerOffer, PeerLink, PeerEnd, SteamHere, SteamPath, MirrorBody, LobbyBans, LobbyBanEdit, ReportOffer>;
+                    PeerOffer, PeerLink, PeerEnd, SteamHere, SteamPath, MirrorBody, LobbyBans, LobbyBanEdit, ReportOffer, RogueWave,
+                    EnhanceMode, EnhanceFight, BossRing>;
 using Envelope = List<LocalSample, LocalMessage>;   // judged by what they carry
 
 template <std::size_t I>

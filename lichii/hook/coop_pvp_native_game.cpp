@@ -29,6 +29,7 @@
 #include "coop_hv_side_game.h"
 #include "coop_enemy_forms_game.h"  // design-forms-pvp-hit P1: a strike on us while our own enemy form is on
 #include "coop_form_copies_game.h"  // design-form-attack A3m: a Foe copy's hit on our Link (FoeCopyOf)
+#include "coop_form_freeze.h"  // Heroes vs Villains: an ice arrow freezes our form
 #include "coop_form_anchor.h"  // fix-form-target-player-0142: the lockable players for our form's ZL hold
 #include "coop_hit_replay.h"
 #include "coop_lift_player_game.h"  // design-pvp-nut-stun gate S1: a carried Link is not stunned
@@ -398,6 +399,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         g.made.Clear();
         g.casts.Clear();
         g.say_now = true;
+        CoopPvp::ForgetHurt();
         g.reset = true;  // review LOW 1: the seq gate (and the rings, mercy) start again on a new connection
         g.strikes.clear();
         g.results.clear();
@@ -1059,7 +1061,19 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                 const std::int32_t q = CoopPvpNative::FormTake(d->take, form_pair ? form_pair->max : 0);
                 CoopObjects::HurtOurForm(CoopEnemyFormsGame::OurFormActor(), q, s.at, s.from, s.kind);
                 CoopHvGame::NoteFormHit(a);  // Heroes vs Villains: the killer if the form dies of it
-                CoopEnemyFormsGame::AskReaction();  // design-forms-pvp-hit P2: the form flinches on every screen
+                // Heroes vs Villains: an ice arrow that hurt our form and left it alive freezes it, the next hit frees
+                // it (coop_form_freeze.h). A form that just froze does not flinch: the game's ice shows the hit.
+                const bool ice = CoopHvMode::InForce().on && d->take > 0 && d->result.life > 0 &&
+                                 CoopPvpNative::StrikeCondition(s.source, object_cause) ==
+                                     CoopPvpNative::BadCondition::frozen;
+                const auto froze =
+                    CoopFormFreeze::Ours().Hit(ice, CoopEnemyFormsGame::OurFormActor(), CoopStatus::BoardNowMs());
+                if (froze != CoopFormFreeze::HitResult::none) {
+                    LOG_INFO(Core, "coop: form freeze: P{}'s strike {}: {}", a, s.seq, CoopFormFreeze::HitLine(froze));
+                }
+                if (froze != CoopFormFreeze::HitResult::started) {
+                    CoopEnemyFormsGame::AskReaction();  // design-forms-pvp-hit P2: the form flinches on every screen
+                }
                 if (CoopPvpStunGame::Struck()) {
                     // design-pvp-nut-stun phase 2: a struck stunned form flinches and is free (as a Link round ends on
                     // a reaction verb)
@@ -1108,7 +1122,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                      : d->from == CoopPvpNative::CountFrom::weapon
                          ? "the game counted 0: the weapon's own BaseAttack (no count of this kind yet)"
                          : "today's sword amount: the game counted 0, a weapon our tables do not name",
-                     s.amount, d->result.life, CoopHitReplay::ReplayStrength(CoopPvpNative::KindStrength(s.kind)));
+                     s.amount, d->result.life, CoopHitReplay::ReplayStrength(CoopPvpNative::KindStrength(s.kind), CoopHitReplay::kStrengthByteEnd));
             send.emplace_back(d->result);
             if (d->replay && d->take > 0) {
                 // The chat line (PVP_HURT 243, docs 5.7).

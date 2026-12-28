@@ -52,6 +52,13 @@ inline coop::host::EventWhose Classify(bool running, bool link_bound, const std:
     return whose;
 }
 
+// carry-through-doors: the running event is a door or passage (after this frame's Classify).
+inline bool Passage() {
+    Box& b = The();
+    std::lock_guard lock(b.mutex);
+    return b.tracker.Passage();
+}
+
 // Sets reading.event_whose for this frame's reading. Returns it.
 inline coop::host::EventWhose Apply(coop::host::PlayerReading& reading) {
     Box& b = The();
@@ -59,6 +66,7 @@ inline coop::host::EventWhose Apply(coop::host::PlayerReading& reading) {
     reading.event_whose = b.tracker.Frame(
         reading.event_running.value_or(false), reading.link_bound, coop::host::name_of(reading.animation));
     reading.free_play = b.tracker.FreePlayByRequest();
+    reading.event_passage = b.tracker.Passage();
     return reading.event_whose;
 }
 

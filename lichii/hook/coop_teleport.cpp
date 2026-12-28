@@ -14,7 +14,9 @@
 
 #include "coop_boss.h"
 #include "coop_dungeon.h"
+#include "coop_hud_places.h"
 #include "coop_kill_gate.h"
+#include "coop_quests.h"
 #include "coop_rooms.h"
 
 namespace CoopTeleport {
@@ -558,11 +560,42 @@ ArrivalWatch::Act ArrivalWatch::Tick(const std::optional<std::string>& reserved_
     return Again(now_us);
 }
 
-std::optional<EntranceRespawn> PlanEntranceRespawn(const Local& local) {
+namespace {
+
+// Our spot in the room, or the room's own when the no-escape box that holds us ends before ours; nothing: neither.
+std::optional<Vec> FightSpot(const Local& local, const CoopBoss::Room& room, std::uint8_t self) {
+    for (const CoopBoss::Vec& to : {CoopBoss::ArrivalFor(room, self), room.arrive}) {
+        if (local.fight_box == nullptr || local.fight_box->Inside(to.x, to.y, to.z)) return Vec{to.x, to.y, to.z};
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+std::optional<EntranceRespawn> PlanEntranceRespawn(const Local& local, const CoopBoss::Room* fight_room,
+                                                   std::uint8_t self,
+                                                   std::optional<bool> boss_made) {
     if (!local.scene || !local.position) {
         return std::nullopt;
     }
-    const auto start = NearestStart(*local.scene, *local.position);
+    const CoopBoss::Room* const room = fight_room != nullptr && fight_room->scene == *local.scene ? fight_room
+                                       : local.fighting ? CoopBoss::RoomOfScene(*local.scene)
+                                                        : nullptr;
+    // In the fight: ours runs, or we lie in the room of one. Down outside the door is not in it: the entrance.
+    // Our game has not made the boss (`fighting` can be a guess by time): the arrival spot stands at the asker of its
+    // appear event and would start it (NEXT2-301), so where we lay in an armed no-escape
+    // box, else the entrance; Link walks in through the door, as MayMoveIn has it.
+    if (room != nullptr && CoopBoss::MayMoveIn(*room, boss_made) &&
+        (local.fighting ||
+         CoopBoss::StillInside(*room, CoopBoss::Vec{local.position->x, local.position->y, local.position->z}))) {
+        if (const auto to = FightSpot(local, *room, self)) {
+            return EntranceRespawn{EntranceRespawn::Kind::fight_arrival, *local.scene, {}, *to};
+        }
+    }
+    if (local.fight_box != nullptr) {
+        return EntranceRespawn{EntranceRespawn::Kind::in_place, *local.scene, {}, *local.position};
+    }
+    const auto start = NearestStart(*local.scene, *local.position, room);
     if (!start) {
         return std::nullopt;
     }
@@ -587,6 +620,10 @@ bool Trip::LoadDue(const Local& local) const {
     return map_event_ && requested_ && !local.loading_banc && LoadReserved(local) && *local.reserved_banc == scene_;
 }
 
+std::string Trip::Place(std::string_view scene) const {
+    return place_name_ != nullptr ? place_name_(scene) : CoopHudPlaces::Name({}, scene);
+}
+
 Trip::Actions Trip::Start(std::uint8_t number, std::string name, const Local& local, std::uint64_t now_us,
                           bool same_scene_only) {
     Actions a;
@@ -608,6 +645,10 @@ Trip::Actions Trip::Start(std::uint8_t number, std::string name, const Local& lo
     }
     if (local.event) {
         a.lines.push_back("teleport: not during a cutscene or a talk");
+        return a;
+    }
+    if (local.dying) {
+        a.lines.push_back("teleport: not during a Game Over");
         return a;
     }
     if (local.fighting) {
@@ -638,13 +679,13 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
             a.lines.push_back("teleport: next to " + name_);
         } else {
             a.move = at_;  // they left that scene meanwhile: where they were
-            a.lines.push_back("teleport: " + name_ + " has gone on to " + target.scene +
+            a.lines.push_back("teleport: " + name_ + " has gone on to " + Place(target.scene) +
                               "; you are where they were. Type /teleport again to follow");
         }
         return a;
     }
     phase_ = Phase::idle;
-    if (!local.scene || !local.position || local.event || local.fighting) {
+    if (!local.scene || !local.position || local.event || local.dying || local.fighting) {
         a.lines.push_back("teleport: stopped: your game got busy (a load, a cutscene or a fight)");
         return a;
     }
@@ -656,7 +697,7 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     }
     if (same_only_ && !same) {
         // design-unstuck-row-0143 phase 2: the fall loop's Beside never loads; the asker falls back to its own target
-        a.lines.push_back("teleport: " + name_ + " is in " + target.scene + " now: not moved there");
+        a.lines.push_back("teleport: " + name_ + " is in " + Place(target.scene) + " now: not moved there");
         return a;
     }
     // design-darklink-black-after-win-0144: never between a rematch stage and another scene (the gear swap is the
@@ -671,7 +712,7 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     }
     const auto theirs = AgeOfScene(target.scene);
     if (theirs && local.age && *theirs != *local.age) {
-        a.lines.push_back("teleport: " + name_ + " is in " + target.scene + ", a place for " + AgeName(*theirs) +
+        a.lines.push_back("teleport: " + name_ + " is in " + Place(target.scene) + ", a place for " + AgeName(*theirs) +
                           " Link; yours is " + AgeName(*local.age));
         return a;
     }
@@ -689,7 +730,7 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     }
     const auto start = NearestStart(target.scene, to);
     if (!start) {
-        a.lines.push_back("teleport: " + name_ + " is in " + target.scene +
+        a.lines.push_back("teleport: " + name_ + " is in " + Place(target.scene) +
                           ", a place /teleport cannot load (no start point known there)");
         return a;
     }
@@ -702,14 +743,17 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     event_us_ = now_us;
     // teleport-load-0130: never under a game menu (Local::menu): its load would wait for the menu, and the trip be given
     // up meanwhile. Tick asks it at the first frame with no menu.
+    // A314: nor before a load's arrival is over, nor right after an event (kEventGapUs): Tick asks it then.
     // warp-held-softlock: nor in another player's hands (Local::in_hands): Tick asks it once our Link is let go.
-    const bool event_now = map_event_ && !local.menu && !local.in_hands;
+    const bool gap = !local.plain && any_event_us_ != 0 && now_us < any_event_us_ + kEventGapUs;
+    const bool event_now = map_event_ && !local.menu && !local.in_hands && !local.landing && !gap;
     event_asks_ = event_now ? 1 : 0;
     if (map_event_ && !event_now) {
         event_us_ = now_us >= kEventAgainUs ? now_us - kEventAgainUs : 0;
     }
     settle_us_ = 0;
     menu_up_ = false;
+    event_up_ = false;
     taken_ = false;
     seen_request_ = false;
     loaded_ = false;
@@ -718,7 +762,7 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     a.scene = scene_;
     a.start = start_;
     a.start_event = event_now;  // no event runs here (Accepted refuses during one)
-    a.lines.push_back("teleport: going to " + name_ + " in " + scene_);
+    a.lines.push_back("teleport: going to " + name_ + " in " + Place(scene_));
     if (!map_event_) {
         a.lines.push_back("teleport: talk to someone or read a sign within a minute to go there");
     }
@@ -776,6 +820,9 @@ Trip::Actions Trip::Left(std::uint8_t number) {
 
 Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
     Actions a;
+    if (local.event) {
+        any_event_us_ = std::max<std::uint64_t>(now_us, 1);
+    }
     // A trip that ended (settle given up, left) in the middle of a load with
     // our request still there: emptied on the first tick outside a load, or a
     // request the game keeps taking would load the scene again and again.
@@ -823,7 +870,12 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
             menu_over_ = true;
             a.menu_wait_over = true;   // (once a stretch)
         }
-        if (menu_holds || (local.load_pending && reserved_ours)) {
+        // A322: nor while an event runs after our ask: it may be our own map change event, its load still to come.
+        const bool event_up = !local.plain && local.event && event_asks_ > 0;
+        if (event_up && !event_up_) event_up_us_ = now_us;
+        event_up_ = event_up;
+        const bool event_holds = event_up && now_us - event_up_us_ < kEventWaitUs;
+        if (menu_holds || event_holds || (local.load_pending && reserved_ours)) {
             since_us_ = now_us;
         }
         if (local.scene && *local.scene == scene_) {
@@ -842,6 +894,7 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
             a.cancel_scene = true;
             a.restore_start = !loaded_;
             requested_ = false;
+            a.gave_up = true;
             a.lines.push_back("teleport: the game did not change scene in time; stopped");
             return a;
         } else {
@@ -885,14 +938,17 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
             if (local.event) {
                 event_us_ = now_us;
             }
-            if (map_event_ && !local.menu && !local.in_hands && !local.event && !local.loading_banc && !reserved_ours &&
-                !LoadReserved(local) &&
-                now_us - event_us_ >= kEventAgainUs) {
+            // A314: nor before a load's arrival is over; the first ask not within kEventGapUs of an event's end.
+            const bool gap = any_event_us_ != 0 && now_us < any_event_us_ + kEventGapUs;
+            const bool due = event_asks_ == 0 && !local.plain ? !gap : now_us - event_us_ >= kEventAgainUs;
+            if (map_event_ && !local.menu && !local.in_hands && !local.event && !local.landing && !local.dying &&
+                !local.loading_banc && !reserved_ours && !LoadReserved(local) && due) {
                 if (event_asks_ >= kMaxEventAsks) {
                     phase_ = Phase::idle;
                     a.cancel_scene = requested_;
                     a.restore_start = a.cancel_scene && !loaded_;
                     requested_ = false;
+                    a.gave_up = true;
                     a.lines.push_back("teleport: the game did not start the map change; stand on firm ground "
                                       "(not in the air or the water) and type /teleport again");
                     return a;
@@ -918,7 +974,7 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
             settle_us_ = 0;  // still loading, or the arrival's own event (running, or still to come)
         } else if (*local.scene != scene_) {
             phase_ = Phase::idle;
-            a.lines.push_back("teleport: stopped: you left " + scene_);
+            a.lines.push_back("teleport: stopped: you left " + Place(scene_));
         } else if (settle_us_ == 0) {
             settle_us_ = now_us;
         } else if (now_us - settle_us_ >= kSettleUs) {
@@ -942,6 +998,60 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
 bool LoadReserved(const Local& local) {
     return !local.loading_banc && local.reserved_banc && !local.reserved_banc->empty() &&
            (!local.scene || *local.reserved_banc != *local.scene);
+}
+
+bool Landing::Tick(const Local& local, bool load_runs, std::uint64_t now_us) {
+    if (load_runs || local.loading_banc) {
+        at_ = At::loading;
+    }
+    if (!local.scene) {
+        if (blank_us_ == 0) blank_us_ = std::max<std::uint64_t>(now_us, 1);
+        if (now_us >= blank_us_ + kBlankUs) at_ = At::loading;
+        return at_ != At::none;
+    }
+    blank_us_ = 0;
+    if (*local.scene != scene_) {
+        if (!scene_.empty()) at_ = At::loading;
+        scene_ = *local.scene;
+    }
+    const bool free = local.link && !local.event && !load_runs && !local.loading_banc;
+    switch (at_) {
+    case At::none:
+        break;
+    case At::loading:
+        if (free) {
+            at_ = At::landed;
+            landed_us_ = now_us;
+        }
+        break;
+    case At::landed:
+        if (local.event) {
+            at_ = At::event;
+        } else if (now_us >= landed_us_ + kNoEventUs) {
+            at_ = At::none;  // (no event on this arrival)
+        }
+        break;
+    case At::event:
+        if (free) at_ = At::none;
+        break;
+    }
+    return at_ != At::none;
+}
+
+bool Dying::Tick(std::optional<std::int32_t> life, bool owed, bool event, std::uint64_t now_us) {
+    if (owed) return on_ = false;
+    if (life && *life <= 0) {
+        if (!on_) event_ = false;
+        on_ = true;
+        zero_us_ = now_us;
+    }
+    if (!on_) return false;
+    if (event) {
+        event_ = true;
+    } else if (!(life && *life <= 0) && (event_ || now_us >= zero_us_ + kNoEventUs)) {
+        on_ = false;
+    }
+    return on_;
 }
 
 bool LetGoWanted(const Local& local, bool map_held, bool travelling) {
@@ -1135,6 +1245,20 @@ MapAsk::Act MapAsk::Tick(const Local& local, bool game, std::uint64_t now_us) {
             }
             return Act::none;
         }
+        // The last load's arrival event (A314): it ends by itself and may be longer than kBusyFrames, so only the time
+        // is used up.
+        if (local.event && local.landing && !retry_) {
+            if (now_us - since_us_ >= kHoldUs) {
+                Fail("no free frame in " + std::to_string(kHoldUs / 1'000'000) + " s (the last load's arrival event runs)");
+                return Act::failed;
+            }
+            return Act::none;
+        }
+        if (local.dying && !retry_) {  // (A322: the Game Over is still to come, or its event or menu runs: only the time is used up)
+            if (now_us - since_us_ < kHoldUs) return Act::none;
+            Fail("no free frame in " + std::to_string(kHoldUs / 1'000'000) + " s (our Link's life is out)");
+            return Act::failed;
+        }
         if (local.event || local.menu || LoadReserved(local)) {
             if (--busy_left_ <= 0) {
                 Fail(std::string("no free frame for 5 s (") +
@@ -1143,6 +1267,9 @@ MapAsk::Act MapAsk::Tick(const Local& local, bool game, std::uint64_t now_us) {
                 return Act::failed;
             }
             return Act::none;
+        }
+        if (local.landing && !retry_) {
+            return Act::none;  // (A314: its arrival event is still to come; Landing ends by itself)
         }
         return Act::ask;
     }
@@ -1290,7 +1417,34 @@ std::variant<UnstuckPlan, UnstuckNo> PlanUnstuck(const UnstuckIn& in) {
     return plan;
 }
 
+namespace {
+
+std::uint64_t CooldownLeftS(const UnstuckIn& in) {
+    const std::uint64_t gone = in.now_us >= in.last_move_us ? in.now_us - in.last_move_us : 0;
+    const std::uint64_t left = gone < kUnstuckCooldownUs ? kUnstuckCooldownUs - gone : 0;
+    return (left + 999'999) / 1'000'000;
+}
+
+} // namespace
+
 std::string UnstuckLine(UnstuckNo no, const UnstuckIn& in) {
+    switch (no) {
+    case UnstuckNo::loading: return "Unstuck works once your game is loaded";
+    case UnstuckNo::event: return "No Unstuck during a cutscene or a talk";
+    case UnstuckNo::round: return "No Unstuck during a round";
+    case UnstuckNo::pvp_hit: return "No Unstuck while you are being fought";
+    case UnstuckNo::down: return "No Unstuck while you are down";
+    case UnstuckNo::carried: return "No Unstuck while you are carried";
+    case UnstuckNo::carrying: return "Put the player down first, then use Unstuck";
+    case UnstuckNo::cooldown: return "Unstuck is ready again in " + std::to_string(CooldownLeftS(in)) + " s";
+    case UnstuckNo::not_ground: return "Stand on the ground first, then use Unstuck";
+    case UnstuckNo::boss_fight: return "No Unstuck during your boss fight";
+    case UnstuckNo::no_entrance: return "Unstuck knows no entrance for this place";
+    }
+    return "Unstuck does not work right now";
+}
+
+std::string UnstuckLogText(UnstuckNo no, const UnstuckIn& in) {
     switch (no) {
     case UnstuckNo::loading: return "unstuck: wait until your game is loaded";
     case UnstuckNo::event: return "unstuck: not during a cutscene or a talk";
@@ -1300,9 +1454,7 @@ std::string UnstuckLine(UnstuckNo no, const UnstuckIn& in) {
     case UnstuckNo::carried: return "unstuck: not while carried";
     case UnstuckNo::carrying: return "unstuck: put the player down first";
     case UnstuckNo::cooldown: {
-        const std::uint64_t gone = in.now_us >= in.last_move_us ? in.now_us - in.last_move_us : 0;
-        const std::uint64_t left = gone < kUnstuckCooldownUs ? kUnstuckCooldownUs - gone : 0;
-        return "unstuck: wait " + std::to_string((left + 999'999) / 1'000'000) + " s";
+        return "unstuck: wait " + std::to_string(CooldownLeftS(in)) + " s";
     }
     case UnstuckNo::not_ground: return "unstuck: stand on the ground first";
     case UnstuckNo::boss_fight: return "unstuck: not during your boss fight";
@@ -1313,12 +1465,12 @@ std::string UnstuckLine(UnstuckNo no, const UnstuckIn& in) {
 
 std::string UnstuckDoneLine(const UnstuckPlan& plan) {
     if (plan.kind == UnstuckPlan::Kind::fight_arrival) {
-        return "unstuck: at your spot in the boss room";
+        return "You are back at your spot in the boss room";
     }
     if (plan.walk_in) {
-        return "unstuck: at the entrance of this place: walk in through the boss door";
+        return "You are back at the entrance: walk in through the boss door";
     }
-    return "unstuck: at the entrance of this place";
+    return "You are back at the entrance";
 }
 
 void UnstuckWant::Press(std::uint64_t now_us, const std::optional<std::string>& scene) {
@@ -1443,9 +1595,9 @@ bool FallHeld(const UnstuckIn& in) {
 
 std::string FallDoneLine(const UnstuckPlan& plan) {
     if (plan.kind == UnstuckPlan::Kind::fight_arrival) {
-        return "unstuck: you kept falling: at your spot in the boss room";
+        return "You kept falling: back at your spot in the boss room";
     }
-    return "unstuck: you kept falling: at the entrance";
+    return "You kept falling: back at the entrance";
 }
 
 FallRescue::Step FallRescue::Tick(bool due, bool held, const std::optional<FallOther>& partner,

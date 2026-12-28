@@ -703,6 +703,7 @@ Actions Sync::Step(const Local& local, std::uint64_t now_us) {
     } else if (room != nullptr) {
         outside_said_ = false;
     }
+    if (local.lone_villain) room = nullptr;
     const bool shut_in = local.shut_in.value_or(false);
     if (room != here_) {
         // Put there by our own pull a moment ago: inside, not on the way.

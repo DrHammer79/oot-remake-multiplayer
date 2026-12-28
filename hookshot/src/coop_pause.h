@@ -26,6 +26,10 @@
 #include "hos_coop_menu.h"
 #include "hos_coop_menu_picture.h"
 
+namespace CoopHook {
+struct Settings;
+}
+
 namespace CoopMenuHandoff {
 struct Page;
 }
@@ -34,8 +38,8 @@ namespace CoopPause {
 
 // At the module's start: whether co-op runs already (coop.ini named a server,
 // or the kit's Host.bat / Join.bat started it): the tab then shows that and
-// leaves Host and Join alone.
-void Init(bool coop_on);
+// leaves Host and Join alone. `start`: the settings it started with (coop.ini and the LICHII_COOP_* over it).
+void Init(const CoopHook::Settings& start);
 
 // The game folder's exefs_patches.txt: the mods' code patches the game was built with (read once: another build needs
 // the game started again). The - strip's slot 3 and the home of Link's look follow it (charsel-tab-0119).
@@ -133,14 +137,12 @@ CoopPauseMenu::View NativeChild(int row);
 enum class PageCopy { kCode, kAnswer, kLan, kVpn };
 void PageCopyNow(PageCopy what);
 std::string PageNote();
-// What the page's last Host, Join, Leave or Paste answer came to when co-op's menu would have said it (refused: the
-// menu's note, else co-op's status line; a Paste answer: its result), for the page's Session view; `gen` (may be null)
-// goes up with each one, so the page shows the newest once. "" none yet.
-std::string PageSays(std::uint64_t* gen);
+// What the last Host, Join or Paste answer came to, or why co-op ended by itself, is said on the menu's own Join and
+// Host pages (CoopPauseMenu::Menu::SetEnded) until a press there.
 // The page's own actions, through the menu's requests and its rules: hosting at once with the kit's settings (its
 // room name, relay, port, approval), as the menu's Host does; and leaving (or stopping hosting), as its Leave does.
 // Leave ends co-op that came with the game's start (ByLauncher) too, for this run; Host is refused while that is in a
-// game. A Host refused or failed: PageSays why.
+// game. A Host refused or failed: the page says why.
 void HostNow();
 void LeaveNow();
 // Co-op came with the game's start (Host.bat, Join.bat, coop.ini): the page's rows open the menu instead.
@@ -149,16 +151,18 @@ bool ByLauncher();
 bool HostStarted();
 // The Multiplayer page's Join view: joining with the code (or address line) on the clipboard, as the Join page's
 // paste then Join; and the last game again ("Join <host> again", its code kept in coop.ini). Refused (co-op on, the
-// code not readable) or failed: PageSays why.
+// code not readable) or failed: the page says why.
 void JoinPasteNow();
 // The page's Join view: join `room` (a room name) on the kit's relay (coop-options.ini's relay), with `password` (the
-// host's join password, "" none). No relay set, refused or failed: PageSays why.
+// host's join password, "" none). No relay set, refused or failed: the page says why.
 void JoinRoomNow(const std::string& room, const std::string& password);
 // A private game picked on the Lobby tab's Public games: the Multiplayer tab on its Join page with the room typed,
 // the Password row chosen (CoopPauseMenu::Menu::PrefillJoin).
 void OpenJoinRoom(const std::string& room);
 // A relay is set in coop-options.ini (relay = ...): a room name can be joined through it.
 bool RelaySet();
+// This start is the launcher's for Trial of Courage (coop_session_request.h Start::Trial). Any thread.
+bool TrialAsked();
 // Auto-rejoin (coop_auto_rejoin.h; coop-options.ini auto_rejoin): on or off, saved at once; and whether a dropped
 // connection is being tried again now.
 bool AutoRejoin();
@@ -177,6 +181,8 @@ bool ListRoom();
 // The kit's relay ("host" or "host:port", coop-options.ini relay), "" none: the files' setting.
 std::string Relay();
 void SetListRoom(bool on);
+// The module's start: the settings it started with (the files' then), what Save and each opening of the menu compare with.
+void StartedWith(const CoopTitleMenu::Options& options);
 // The page's own typing (the details' Router line, the browser's online list): the port when hosting, saved at once
 // (coop-options.ini server_port) and, while hosting, hosting again on it; the relay's address (relay), saved at once.
 // False when refused (not a port, not a relay address): the page's note says why.
@@ -190,12 +196,12 @@ bool SetRoomName(const std::string& name);
 // room name when Host made the last one. False: not taken (the status' message says why, `why` too). Never logged; `why` may be.
 bool SetJoinPassword(const std::string& typed, std::string* why = nullptr);
 // The page's "Games on this network": join the game at that address and port, with `password` (the Join view's,
-// "" none). Refused or failed: PageSays why.
+// "" none). Refused or failed: the page says why.
 void JoinLanNow(const std::string& address, std::uint16_t port, const std::string& password);
 void RejoinNow();
 // A last game's code is kept (coop.ini last_invite); its host's name into `host` (may be null; "" when not known).
 bool Rejoin(std::string* host);
-// The host's Paste answer (a friend's answer code from the clipboard), as the menu's row does it; PageSays what became
+// The host's Paste answer (a friend's answer code from the clipboard), as the menu's row does it; the page says what became
 // of it.
 void PasteAnswerNow();
 

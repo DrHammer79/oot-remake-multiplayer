@@ -54,6 +54,7 @@ inline constexpr std::uint64_t kOwnSteps = 20 * kStepsASecond;     // any other 
 inline constexpr std::uint64_t kShowSteps = 10 * kStepsASecond;    // after the trigger: a show it starts has ended by then
 inline constexpr std::uint64_t kPulseSteps = kStepsASecond / 2;    // the performers' flag held true
 inline constexpr std::uint64_t kAgainSteps = 30 * kStepsASecond;   // both again
+inline constexpr int kCopyLines = 60;                              // a copy's lines, per actor
 inline constexpr std::uint64_t kNoticeSteps = 20 * kStepsASecond;  // picked, no notice
 
 constexpr bool IsPerformer(std::string_view name) {
@@ -185,6 +186,8 @@ private:
         std::uint64_t alone = 0;    // steps since the session's end
         int triggers = 0;
         int pulses = 0;
+        std::string copy_line;  // a copy: its line as last said
+        int copy_said = 0;
         std::string animation;
     };
 
@@ -193,10 +196,12 @@ private:
         r.ours = ours;
         if (!ours) {
             Forget(r);
+            CopyLine(guest, r);
             return;
         }
         const bool riding = r.animation == kRide;
-        const std::uint64_t custom = made_ours || riding || r.handed || r.picked_watch || r.held != 0 ? Custom(guest, r.actor) : 0;
+        const bool waits = riding || r.animation == "Wait";  // (PR 497: the ride's verb 40 plays 'Wait' at times)
+        const std::uint64_t custom = made_ours || waits || r.handed || r.picked_watch || r.held != 0 ? Custom(guest, r.actor) : 0;
         const auto flags = custom != 0 ? Get<std::uint8_t>(guest, custom + kFlags) : std::nullopt;
         if (made_ours) {
             Forget(r);
@@ -211,7 +216,7 @@ private:
         if ((*flags & kPickAsked) != 0) {
             r.waits = 0;
             r.picked_watch = false;
-            if (riding) {
+            if (waits) {
                 Pick(guest, r, custom, *flags);
             }
             return;
@@ -245,6 +250,22 @@ private:
             }
             Say(std::string("no notice from the picked painting: ") + (valid ? "given here" : "NO PLACE to come out at"),
                 guest, r, custom, flags);
+        }
+    }
+
+    // fix-phantom-ganon-nonowner-0152: "you can't see him in the paintings" (a copy's game). Read only: whether this
+    // game's own paintings are asked, picked and shown in the ride. Said at every change of the flags, the picked place
+    // or a show: the ask alone is taken back by the pick in the same frame or the next, mostly between two walks.
+    void CopyLine(CoopPuppet::Guest& guest, Ride& r) {
+        const std::uint64_t custom = r.animation == kRide && r.copy_said < kCopyLines ? Custom(guest, r.actor) : 0;
+        const auto flags = custom != 0 ? Get<std::uint8_t>(guest, custom + kFlags) : std::nullopt;
+        if (!flags) {
+            return;
+        }
+        if (std::string line = Line("a copy", guest, r, custom, flags); line != r.copy_line) {
+            ++r.copy_said;
+            r.copy_line = line;
+            notes_.push_back(std::move(line));
         }
     }
 
@@ -311,6 +332,11 @@ private:
 
     void Say(const std::string& what, CoopPuppet::Guest& guest, const Ride& r, std::uint64_t custom,
              std::optional<std::uint8_t> flags) {
+        notes_.push_back(Line(what, guest, r, custom, flags));
+    }
+
+    std::string Line(const std::string& what, CoopPuppet::Guest& guest, const Ride& r, std::uint64_t custom,
+                     std::optional<std::uint8_t> flags) const {
         char text[96] = "flags ?";
         if (custom != 0 && flags) {
             const auto at = Get<std::array<float, 3>>(guest, custom + kAppearPos).value_or(std::array<float, 3>{});
@@ -324,7 +350,7 @@ private:
             line += std::string(p.name.ends_with("Imitation") ? ", imitation" : ", performer") + " show " +
                     (on ? std::to_string(*on) : std::string("?"));
         }
-        notes_.push_back(line + ")");
+        return line + ")";
     }
 
     std::uint64_t step_ = 0;

@@ -3,12 +3,17 @@
 
 namespace CoopPlayersOpen {
 
-void Run::Start(std::uint64_t now_ms, bool menu_up) {
+Knock KnockOnOpen(bool opened, bool asking, int our_tab, bool run_on, bool blocked) {
+    if (!opened || !asking || run_on) return Knock::kNone;
+    return our_tab >= 0 || blocked ? Knock::kWant : Knock::kRun;
+}
+
+void Run::Start(std::uint64_t now_ms, bool menu_up, std::uint64_t settle_ms) {
     on_ = true;
     opened_ = menu_up;   // (a menu in front: Minus could shut it, so never pressed; a shut strip then ends the run)
     opened_late_ = false;
     presses_ = 0, taps_ = 0;
-    started_ms_ = now_ms, press_ms_ = 0, next_ms_ = now_ms;
+    started_ms_ = now_ms, press_ms_ = 0, next_ms_ = now_ms + settle_ms;
     tap_ = Step::kWait, tap_until_ms_ = 0;
 }
 

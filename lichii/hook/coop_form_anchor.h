@@ -1,7 +1,7 @@
 // Squadala co-op: row 342 P-ANCHOR (reports/forms-design-342.md section 3): our real Link while the player is in an
 // enemy form. He stays in the world (hearts, items, the save, "the player" for scenes, the camera and Navi) but:
 // - hidden (his model bits, ef::BodyHide, and his gear pieces, CoopCharColours::HideGear),
-// - taking no hit on his sensor bodies (the game's no-hit state, ef::NoHit),
+// - taking no hit on his sensor bodies (the game's no-hit state, ef::NoHit), the area sensor apart (kAreaSensorName),
 // - his BODY no longer touching the form: the Character entity layer (the layer every enemy body is on) cleared from
 //   each ENTITY body's layer mask by the game's own layer-mask setter, kept masks given back on leave (EntityOff);
 //   every other layer is kept (ground, floor switches' player check), and his SENSOR bodies are kept, so loading
@@ -108,6 +108,8 @@ inline constexpr std::uint64_t kNoHitSetter = 0x158d40;
 // active bit 6 and the +0x120 mask test; bodies on layer 14 / 18 exempt). Read back the frame after (reviewer cond. 2).
 inline constexpr std::uint64_t kBodyFlags = 0x70;
 inline constexpr std::uint64_t kBodyNoHitBit = 1ull << 11;
+// A body's own transform, 3x4 rows at +0x80 / +0x90 / +0xa0: its place is the fourth float of each (read for the log).
+inline constexpr std::array<std::uint64_t, 3> kBodyPlace{0x8c, 0x9c, 0xac};
 inline constexpr std::uint64_t kBodyPendingNoHit = 0xf8;           // u32 in [body+0x60], bit 0 = the queued flag
 inline constexpr std::uint64_t kBodyPendingNoHitBit = 1ull << 19;  // [[body+0x60]+0x100]: a no-hit change queued
 // design-fix-492 F1b: our FORM's main body (its first entity body on entity layer Character) put on entity layer Player
@@ -683,6 +685,12 @@ public:
     // we set (one the game set itself in between keeps the game's). Nothing kept afterwards.
     std::vector<Set> Back(const std::vector<Body>& now);
     std::size_t Kept() const { return kept_.size(); }
+    bool Keeps(std::uint64_t body) const {
+        for (const Set& k : kept_) {
+            if (k.first == body) return true;
+        }
+        return false;
+    }
     void Reset() { kept_.clear(); }
 
 private:
@@ -736,9 +744,25 @@ inline constexpr std::uint64_t kSensorAttackBits =
 inline constexpr std::uint64_t kSensorObjectBit = 1ull << 0;  // LayerSensorCollection [0] Object (log only)
 // BUILD GUESS (design N5, logged by "anchor: Link's Tgt sensor ..."): his Player_Tgt_Body is the sensor on layer Player
 // whose mask holds an attack layer; Player_ForArea (also layer Player) has only HitToArea = Area, Dust, LocationArea
-// (F2), so it never matches and stays no-hit.
+// (F2) but its mask reads all on too, so it is left out by its name (kAreaSensorName below).
 inline bool IsTgtSensor(std::optional<std::uint32_t> layer, std::uint64_t mask) {
     return layer && *layer == addr::kLayerPlayer && (mask & kSensorAttackBits) != 0;
+}
+// fix-form-exit (NEXT2-390, NEXT2-401): the area sensor, Player_ForArea: what exits, caves and areas see Link by. Our
+// no-hit on it stopped a form at every exit. It cannot be told by its mask: body+0x120 is only the layers switched on,
+// all 27 (0x7ffffff) by default on every sensor; its HitToArea is a sub-layer mask, not in that word. So it is found as
+// the player's own code finds it: by the name hash of its item in the sensor list (murmur3 of "ForArea", seed 0).
+inline constexpr std::uint32_t kAreaSensorName = 0xe644ddf0;
+struct SensorItem {
+    std::uint64_t body = 0;
+    std::uint32_t name = 0;  // item +0x10 (0: unread)
+};
+std::vector<SensorItem> SensorItemsOf(CoopPuppet::Guest& guest, std::uint64_t actor);
+// Leaving: is the mask on a body ours to give back? Yes when it reads ours, and when it still reads the kept one with a
+// change waiting: that is our ask of the frame before, which would land after we left (the game's setter compares with
+// and replaces a waiting change, main+0x15b3a0). Any other mask is the game's own.
+inline bool GiveBack(const EntityOff::Body& now, std::uint64_t kept, std::uint64_t ours) {
+    return now.mask == ours || (now.mask == kept && !now.settled);
 }
 class TgtOpen {
 public:
@@ -839,7 +863,8 @@ public:
     // as under a form (Hide), with no placing; false: shown again (Show). `free` (with `hide`; fix-hv-spirit-415-0141):
     // his controller in the game's Free move state too, as under a form (MoveState: asked again when the game changes
     // it, given back to the ground when the spirit ends), so neither the ground state's snap nor a fall owns his
-    // height and the flight's speed (X up, B down) is his. Next then gives its calls.
+    // height and the flight's speed (X up, B down) is his; and his area sensor (kAreaSensorName) keeps its hit, opened as
+    // under a form (attack layers off, read back), so exits and areas see him. Next then gives its calls.
     void BeginHidden(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t link, bool hide, bool free = false);
     // The next game call this frame (none: nothing more this frame).
     std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest);
@@ -869,6 +894,7 @@ public:
     // Hidden Link's own life went down while formed (the mirror's N3 loss, coop_enemy_forms_game.cpp MirrorHearts):
     // with his Tgt open that may be an attack that reached him, so it closes for the session (logged). True: closed.
     bool TgtLoss(std::int32_t lost);
+    TgtOpen::St AreaState() const { return area_.State(); }  // (fix-form-exit)
     TgtOpen::St TgtState() const { return tgt_.State(); }
     // design-form-world-parity-0143 phase 4, before Begin (that Begin only; not set: off): our no-hit bit on the live
     // form's hurt sensors (its sensor bodies on layer Player) this frame (ef::HitSpacing says when). Off: ours taken
@@ -962,6 +988,11 @@ public:
     // none was read or it is in the list already; `entities`: the entity bodies read.
     static std::vector<EntityOff::Body> BodiesWithControllerOf(CoopPuppet::Guest& guest, std::uint64_t actor,
                                                                 std::size_t* entities, bool* controller);
+    // carry-doors-2: an actor's sensor bodies on one of `layers` (bits: PhiveConfig LayerSensorCollection), read as above,
+    // and those `also` names on any layer (the ones whose masks are owed back: the layer may have changed since).
+    static std::vector<EntityOff::Body> SensorsOnLayers(CoopPuppet::Guest& guest, std::uint64_t actor,
+                                                        std::uint64_t layers,
+                                                        const std::function<bool(std::uint64_t)>& also = {});
     std::optional<std::int32_t> LinkState(CoopPuppet::Guest& guest) const { return StateNow(guest); }
     // design-fix-492 F1b: whether our form's main body goes on entity layer Player (addr::kFormPressesSwitches; the
     // unit test turns it on).
@@ -1015,6 +1046,12 @@ private:
     std::optional<float> aim_set_;                  // SetAim (fix-form-attack-direction-0141), this Begin's only
     // design-forms-known-issues-0141 phase 1 (the ZL hold)
     bool zl_set_ = false;                                // SetZl, this Begin's only
+    bool zl_now_ = false;                                // this Begin's ZL (Hide: Link may stand out)
+    // fix-form-exit: his area sensor's steps (as his Tgt's: attack layers off, read back, then our no-hit off)
+    TgtOpen area_;
+    bool area_loss_said_ = false;                        // TgtLoss's line for it, once a spell
+    bool area_said_ = false;                             // the switch-on line, once a spell
+    int area_open_frames_ = 0;                           // frames it was open this spell (AreaCheck's lines)
     std::optional<std::array<float, 3>> target_set_, target_at_;  // SetLockTarget, and this frame's
     LockReach reach_;                                    // SetLockR
     struct Hold {
@@ -1074,6 +1111,8 @@ private:
     Gap gap_;
     bool hidden_ = false;
     bool spirit_free_ = false;  // BeginHidden's `free` this frame (fix-hv-spirit-415-0141)
+    bool area_open_set_ = false, area_open_ = false;  // A402: his area sensor keeps its hit (the next / this Begin)
+    std::string spirit_area_said_;                    // the last "area sensors" line (said when it changes)
     int frees_ = 0;  // Free asks made (logged: the first few; more than one a spell = the game set it back)
     // fix-hv-link-never-shown-0143 (line L3): frames this spell whose model bits the game had set again while we held
     // Link hidden (hidden again that frame; logged: the first few, the count on "anchor: off").
@@ -1098,6 +1137,8 @@ private:
     static std::optional<EntityOff::Body> BodyRead(CoopPuppet::Guest& guest, std::uint64_t body);
     // This frame's Tgt read (remembered body, else the first candidate on his sensor list) and its step's calls.
     TgtOpen::Do TgtStep(CoopPuppet::Guest& guest);
+    TgtOpen::Do AreaStep(CoopPuppet::Guest& guest);        // fix-form-exit: the area sensor's step this frame
+    void AreaCheck(CoopPuppet::Guest& guest);              // its flag and place against Link's, a moment after (log)
     // design-form-world-parity-0143 phase 4
     bool form_no_hit_set_ = false;               // SetFormNoHit, this Begin's only
     CoopEnemyForms::NoHit form_no_hit_;          // the form's hurt sensors that are keys of its no-hit map, our bit

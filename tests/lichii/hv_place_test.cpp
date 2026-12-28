@@ -125,21 +125,21 @@ TEST_CASE("hv place: three tries, then the chat line, a refused ask gives up at 
         now += 500;
     }
     CHECK(asks == CoopHvPlace::kTries);
-    CHECK(chat == "Heroes vs Villains: could not move you to Water Temple: /teleport to the host");
+    CHECK(chat == "Could not move you to Water Temple: /teleport to the host");
     CHECK_FALSE(m.Waiting());
     Mover r;
     r.Setup(started(1, "IceCavern", "IceCavern_FromZoraFountain"));
     (void)r.Frame(at("ZoraFountain", 0));
     REQUIRE(r.Frame(at("ZoraFountain", CoopHvPlace::kSettleMs)).ask);
     const Mover::Step refused = r.Refused();
-    CHECK(refused.chat == "Heroes vs Villains: could not move you to Ice Cavern: /teleport to the host");
+    CHECK(refused.chat == "Could not move you to Ice Cavern: /teleport to the host");
     CHECK_FALSE(r.Waiting());
     // The host has no host to teleport to: it goes there itself.
     Mover h;
     h.Setup(started(1, "IceCavern", "IceCavern_FromZoraFountain"), true);
     (void)h.Frame(at("ZoraFountain", 0));
     REQUIRE(h.Frame(at("ZoraFountain", CoopHvPlace::kSettleMs)).ask);
-    CHECK(h.Refused().chat == "Heroes vs Villains: could not move you to Ice Cavern: go there yourself; the others are sent there");
+    CHECK(h.Refused().chat == "Could not move you to Ice Cavern: go there yourself");
 }
 
 TEST_CASE("hv place: a round outside the setup's place is not started silently (the host is told)") {
@@ -148,7 +148,7 @@ TEST_CASE("hv place: a round outside the setup's place is not started silently (
     CHECK(RoundOutsideLine("FireTemple", "FireTemple", "Fire Temple").empty());   // there
     CHECK(RoundOutsideLine("FireTemple", "", "Fire Temple").empty());           // no scene read: the server decides
     CHECK(RoundOutsideLine("FireTemple", "DeathMountainCrater", "Fire Temple") ==
-          "round: this setup's rounds are played in Fire Temple: go there first");
+          "This setup's rounds are in Fire Temple: go there first");
 }
 
 TEST_CASE("hv place: in play with no Link's actor yet (the first frames after a load): no ask, settled after he stands") {

@@ -11,6 +11,10 @@
 #include <utility>
 #include <vector>
 
+#include "coop_hv_place.h"
+#include "coop_hv_setup.h"
+#include "coop_hv_side.h"
+#include "coop_hv_spirit.h"
 #include "coop_native_ui.h"
 
 namespace ui = CoopNativeUi;
@@ -454,6 +458,127 @@ TEST_CASE("native ui: a line the held line says is never a page, every other pag
     CHECK(f.waiting() == 0);
 }
 
+TEST_CASE("chat feed: the match's loss line waits for free play while other lines go on") {
+    ui::ChatFeed f;
+    f.Update({}, 1000);
+    ui::ChatIn loss{"The Villains stopped the Heroes!", true, 0, 0};
+    loss.keep = loss.hold = true;
+    f.Update({loss, {"Saria: hi", false, 0, 0}}, 1000);
+    CHECK(f.Holds());
+    const auto chat = f.Next(1000, true);   // the Game Over is up
+    REQUIRE(chat);
+    CHECK(chat->text == "hi");
+    CHECK_FALSE(f.Next(20000, true));
+    // A full queue drops the others, not the loss line.
+    std::vector<ui::ChatIn> burst;
+    for (int i = 0; i < 40; ++i) burst.push_back({"P" + std::to_string(i) + ": x", false, 0, 0});
+    f.Update(burst, 20000);
+    CHECK(f.waiting() == ui::ChatFeed::kWaiting);
+    CHECK(f.Holds());
+    // Back in play long after: shown, once.
+    const auto line = f.Next(100000);
+    REQUIRE(line);
+    CHECK(line->keep);
+    CHECK(line->text == "The Villains stopped the Heroes!");
+    CHECK_FALSE(f.Holds());
+    // Not for ever: the player quit at the Game Over.
+    f.Update({loss}, 400000);
+    CHECK_FALSE(f.Next(400000 + ui::ChatFeed::kKeepMs + 1, true));
+    CHECK(f.waiting() == 0);
+}
+
+// Issue 475: only the loss line was kept, so the win line behind long pages went stale after 20 s, unread.
+TEST_CASE("chat feed: the win line comes even behind more than 20 s of pages, and does not wait for free play") {
+    ui::ChatFeed f;
+    f.Update({}, 1000);
+    std::vector<ui::ChatIn> in;
+    for (int i = 0; i < 8; ++i) in.push_back({"P" + std::to_string(i) + " " + std::string(60, 'x'), true, 0, 0});
+    ui::ChatIn win{"The Heroes beat the game!", true, 0, 0};
+    win.keep = true;
+    in.push_back(win);
+    f.Update(in, 1000);
+    bool seen = false;
+    std::uint64_t at = 0;
+    for (std::uint64_t t = 1000; t < 60000 && !seen; t += 100) {
+        const auto page = f.Next(t, true);
+        if (page && page->text == win.text) seen = true, at = t;
+    }
+    CHECK(seen);
+    CHECK(at > 1000 + ui::ChatFeed::kStaleMs);
+}
+
+TEST_CASE("chat feed: a new side takes the old side's waiting lines and its page away, others stay") {
+    ui::ChatFeed f;
+    f.Update({}, 1000);
+    const auto own = [](const char* text, bool fresh) {
+        ui::ChatIn c{text, true, 0, 0};
+        c.topic = 1;
+        c.fresh = fresh;
+        return c;
+    };
+    f.Update({own("You were taken out: you are a Villain now.", true), own("Run into an enemy to take it over.", false),
+              {"Ruto joined", true, 0, 0}}, 1000);
+    CHECK(f.Next(1000)->text == "You were taken out: you are a Villain now.");
+    f.Update({own("You are a Hero now.", true)}, 2000);
+    CHECK_FALSE(f.Busy(2000));   // (the page up is wrong now)
+    CHECK(f.Next(2000)->text == "Ruto joined");
+    CHECK(f.Next(9000)->text == "You are a Hero now.");
+    CHECK(f.waiting() == 0);
+}
+
+// The lines the mode tells unasked: one banner page each, never cut mid-sentence (pictures of 2026-12-23).
+TEST_CASE("chat feed: every Heroes vs Villains line is one banner page") {
+    namespace pr = coop::protocol;
+    std::vector<std::string> all;
+    const auto add = [&](std::vector<std::string> l) { all.insert(all.end(), l.begin(), l.end()); };
+    const auto name = [](std::uint8_t) { return std::string("Sixteen-Letters1"); };
+    for (const bool staged : {false, true}) {
+        for (int reason = 0; reason <= 8; ++reason) {
+            for (const auto side : {pr::HvSide::villain, pr::HvSide::hero}) {
+                for (const auto was : {pr::HvSide::villain, pr::HvSide::hero}) {
+                    CoopHvSide::Book b;
+                    b.OnSides({{{1, was, {}}, {2, was, {}}}}, 1, name, staged);
+                    const auto r = static_cast<pr::SideReason>(reason);
+                    add(b.OnSides({{{1, side, r}, {2, side, r}}}, 1, name, staged));
+                }
+            }
+        }
+    }
+    for (const auto goal : {pr::RoundGoal::banish, pr::RoundGoal::survive}) {
+        for (const auto winner : {pr::RoundWinner::none, pr::RoundWinner::heroes, pr::RoundWinner::villains}) {
+            for (const bool rounds : {false, true}) {
+                CoopHvSide::Book b;
+                pr::RoundState r;
+                r.phase = pr::RoundPhase::running;
+                r.goal = goal;
+                r.seconds_left = 3600;
+                add(b.OnRound(r, 1, rounds));
+                r.phase = pr::RoundPhase::ended;
+                r.winner = winner;
+                const auto end = b.OnRound(r, 1, rounds);
+                CHECK(CoopHvSide::EndLine(end.at(0)));
+                CHECK(CoopHvSide::EndLine("Your side won."));   // (follows it)
+                add(end);
+            }
+        }
+    }
+    pr::HvScore score;
+    for (std::uint8_t p = 1; p <= 16; ++p) score.players.push_back({p, 12, 12});
+    add(CoopHvSide::Book{}.OnScore(score, name));
+    for (const auto was : {pr::HvStage::off, pr::HvStage::staged, pr::HvStage::started}) {
+        for (const auto now : {pr::HvStage::off, pr::HvStage::staged, pr::HvStage::started}) {
+            add({CoopHvSetup::PlayerLine(was, 1, pr::HvSetup{now, 2, 0, {}, {}})});
+        }
+    }
+    add({CoopHvPlace::GiveUpLine("Bottom of the Well", true), CoopHvPlace::GiveUpLine("Bottom of the Well", false),
+         CoopHvPlace::RoundOutsideLine("a", "b", "Bottom of the Well"), std::string(CoopHvSpirit::kButtonsLine),
+         std::string(CoopHvSpirit::kClimbLine), std::string(CoopHvSpirit::kRaiseLine)});
+    for (const std::string& line : all) {
+        CAPTURE(line);
+        if (!line.empty()) CHECK(ui::BannerPages(line, ui::kBannerWideWidth).size() == 1);
+    }
+}
+
 TEST_CASE("native ui: the typed line: the end that fits the banner line, a caret, (not sent)") {
     const auto t = ui::TypingLine("you", "hello", false);
     CHECK(t.speaker == "you");
@@ -528,6 +653,26 @@ TEST_CASE("native ui: chat-box-340: the banner and the chat window, two screens 
     w.g.Put<std::uint64_t>(kScreens + 8, kBanner);
     CHECK(ui::TalkScreen(w.g) == 0);
     CHECK(ui::BannerScreen(w.g) == kBanner);
+}
+
+TEST_CASE("native ui: a notice hidden behind a result card keeps the rest of its time") {
+    World w;
+    ui::Banner b;
+    ui::ChatFeed f;
+    f.Update({}, 1000);
+    f.Update({{"Saria joined", true, 0, 0}, {"Mido joined", true, 0, 0}}, 1000);
+    const auto page = f.Next(1000);
+    REQUIRE(page);
+    REQUIRE(b.Show(w.g, w.ring, *page, 1000));
+    const auto time = static_cast<std::uint64_t>(page->seconds * 1000.0f);
+    b.Hold(10000);   // (the card was up for 10 s)
+    f.Hold(10000);
+    b.Step(w.g, w.ring, std::nullopt, 1000 + 10000 + time - 100);
+    CHECK(b.showing());
+    CHECK(f.Busy(1000 + 10000 + time - 100));
+    b.Step(w.g, w.ring, std::nullopt, 1000 + 10000 + time);
+    CHECK_FALSE(b.showing());
+    CHECK_FALSE(f.Busy(1000 + 10000 + time));
 }
 
 TEST_CASE("native ui: a chat line on the game's banner, as f_83419b10 puts one up, in the speaker's colour") {
@@ -1510,6 +1655,48 @@ TEST_CASE("native ui: chat-box-340: the chat window never covers a text not ours
     CHECK(w.g.CallsTo(kClose).empty());
 }
 
+TEST_CASE("chat-row-stuck: a chat window up when a load begins is shut after it, the game's own text never") {
+    for (const bool ended_in_load : {false, true}) {
+        for (const bool games : {false, true}) {
+            CAPTURE(ended_in_load);
+            CAPTURE(games);
+            TalkWorld w;
+            ui::TalkWindow t;
+            REQUIRE(t.Show(w.g, w.ring, Line("Saria", "hi there"), 1000));
+            w.TalkUp();
+            REQUIRE(t.Step(w.g, w.ring, 1100));
+            w.g.Put<std::uint64_t>(kScreens + 16, 0);   // the load: the window is not listed
+            if (ended_in_load) t.End(w.g, w.ring);
+            CHECK_FALSE(t.Step(w.g, w.ring, 1200));
+            CHECK(w.g.CallsTo(kClose).empty());
+            w.g.Put<std::uint64_t>(kScreens + 16, kTalk);   // back, still open
+            if (games) w.g.Put<std::uint64_t>(kMsgBox + ui::addr::kBoxText, 0x12345678);
+            CHECK_FALSE(t.Step(w.g, w.ring, 9000));
+            CHECK_FALSE(t.Step(w.g, w.ring, 9100));
+            CHECK(w.g.CallsTo(kClose).size() == (games ? 0u : 1u));   // once
+        }
+    }
+}
+
+TEST_CASE("chat-row-stuck: a name's colour is put back only on a box that is still the screen's own") {
+    for (const bool new_box : {false, true}) {
+        CAPTURE(new_box);
+        TalkWorld w;
+        ui::TalkWindow t;
+        REQUIRE(t.Show(w.g, w.ring, Line("Saria", "hi there", 0xFF0000), 1000));
+        w.TalkUp();
+        const auto set = w.g.CallsTo(At(ui::addr::kSetColour0)).size();
+        REQUIRE(set == 1);
+        w.g.Put<std::uint64_t>(kScreens + 16, 0);
+        t.End(w.g, w.ring);
+        CHECK(w.g.CallsTo(At(ui::addr::kSetColour0)).size() == set);   // no screen: its box may be freed
+        w.g.Put<std::uint64_t>(kScreens + 16, kTalk);
+        if (new_box) w.g.Put<std::uint64_t>(kNamePane + 0x1000 + 8, kNameBox + 0x10000);
+        CHECK_FALSE(t.Step(w.g, w.ring, 9000));
+        CHECK(w.g.CallsTo(At(ui::addr::kSetColour0)).size() == set + (new_box ? 0 : 1));
+    }
+}
+
 TEST_CASE("native ui: chat-box-340: no chat window (an older pack): nothing shown, nothing called") {
     World w;   // (the banner only)
     w.g.panes[{kLayout, At(ui::addr::kNameT_Text_00)}] = kPane;
@@ -1717,4 +1904,24 @@ TEST_CASE("native ui: host-approval-unanswered P2: a knock is held, let go a few
     CHECK(KnockHoldOn(t0, t0 + kKnockHoldMs + kKnockFreeMs));          // (held again)
     CHECK(KnockHoldOn(t0, t0 - 5));                                    // (a clock read before the start: held)
     CHECK(kKnockFreeMs < 20000);   // (shorter than kStaleMs: no waiting chat line goes stale in a free spell)
+}
+
+TEST_CASE("native ui: a timed banner line takes the banner at once and lets go by itself") {
+    using CoopNativeUi::CuedBanner;
+    using CoopNativeUi::HeldSource;
+    using CoopNativeUi::PickHeld;
+    CoopNativeUi::EndCue();
+    CHECK(!CuedBanner(100));
+    CoopNativeUi::CueBanner("3", 2000);
+    CHECK(CuedBanner(1000) == std::optional<std::string>("3"));
+    CoopNativeUi::CueBanner("2", 3000);   // (the next one replaces it, never waits for it)
+    CHECK(CuedBanner(1999) == std::optional<std::string>("2"));
+    CHECK(!CuedBanner(3000));
+    CHECK(!CuedBanner(1000));   // (over is over)
+    CoopNativeUi::CueBanner("Wave 1", 9000);
+    CoopNativeUi::EndCue();
+    CHECK(!CuedBanner(4000));
+    CHECK(PickHeld(false, false, false, true) == HeldSource::kCue);
+    CHECK(PickHeld(false, true, true, true) == HeldSource::kCue);     // (seconds long: a knock waits)
+    CHECK(PickHeld(true, false, false, true) == HeldSource::kDbno);   // (down but not out keeps the banner)
 }

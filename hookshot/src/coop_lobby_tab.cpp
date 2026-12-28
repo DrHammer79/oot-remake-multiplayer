@@ -106,6 +106,13 @@ std::string DayText(std::int32_t day) {
     return out;
 }
 
+// The Players page's title. In Chinese "Players" alone is the number of players (the Host page's row), so the page asks
+// for its own line; English shows "Players".
+std::string PlayersTitle() {
+    const std::string list = CoopI18n::Tr("Player list");
+    return list == "Player list" ? std::string("Players") : list;
+}
+
 std::string WhyWords(const proto::LobbyBanRow& row) {
     // (what matched, never which id: design-perma-ban-0144 4.5; the banned player's name as it is)
     if (row.why == proto::BanWhy::pc_seen_with) {
@@ -378,8 +385,8 @@ std::vector<Tab::Line> Tab::Lines() const {
 
     switch (page_) {
     case Page::kTop: {
-        action(CoopI18n::Tr("Players") + " (" + std::to_string(lobby_.players.size()) + ")", Act::kOpenPlayers,
-               CoopI18n::Tr("Who is in the game and where they are. Pick a player to mute them, go to them, or (host) kick them."),
+        action(CoopI18n::Tr("Players (" + std::to_string(lobby_.players.size()) + ")"), Act::kOpenPlayers,
+               CoopI18n::Tr("Who is in the game and where. Pick a player to mute, go to or (host) kick them."),
                true);
         const int fresh = NewCount();
         action(fresh > 0 ? CoopI18n::TrAround("Chat (", std::to_string(fresh), " new)") : CoopI18n::Tr("Chat"),
@@ -392,7 +399,7 @@ std::vector<Tab::Line> Tab::Lines() const {
         // today's turned-away players while there are some.
         if (ShowBans()) {
             action(CoopI18n::Tr("Banned players") + " (" + std::to_string(lobby_.bans.total) + ")", Act::kOpenBans,
-                   CoopI18n::Tr("Who you banned: they stay out of every game you host, under any name. Pick one to unban them."),
+                   CoopI18n::Tr("Who you banned: kept out of every game you host. Pick one to unban them."),
                    true);
             if (const std::size_t turned = TurnedRows().size(); turned > 0) {
                 action(CoopI18n::Tr("Turned away") + " (" + std::to_string(turned) + ")", Act::kOpenTurned,
@@ -419,11 +426,12 @@ std::vector<Tab::Line> Tab::Lines() const {
         const std::size_t first = static_cast<std::size_t>(page) * kPlayersPerPage;
         for (std::size_t i = first; i < all.size() && i < first + kPlayersPerPage; ++i) {
             const Player& pl = *all[i];
-            std::string name = pl.name + pl.mark;
-            if (pl.self) name += CoopI18n::Tr(" (you)");
-            if (pl.host) name += CoopI18n::Tr(" (host)");
+            std::string marks = pl.mark;
+            if (pl.self) marks += CoopI18n::Tr(" (you)");
+            if (pl.host) marks += CoopI18n::Tr(" (host)");
             Line l;
-            l.row.name = std::move(name);
+            l.row.name = pl.name + marks;
+            l.row.name_tail = std::move(marks);   // (a long name is cut before them)
             l.row.value = pl.place;
             l.row.own_name = l.row.own_value = true;   // (a player's name; the place already in the table's words)
             l.row.tint = CoopMenuTint::Player(pl.number);
@@ -458,7 +466,7 @@ std::vector<Tab::Line> Tab::Lines() const {
         const std::string why = "This is you: pick another player to mute them or go to them.";
         std::string muted;
         if (p->host_mutes != 0) {
-            muted = " The host muted their " + MutedWords(p->host_mutes) + " for everyone.";
+            muted = "The host muted their " + MutedWords(p->host_mutes) + " for everyone.";
         }
         {
             Line l;
@@ -470,17 +478,16 @@ std::vector<Tab::Line> Tab::Lines() const {
             out.push_back(std::move(l));
         }
         toggle("Mute their voice", (p->own_mutes & kVoice) != 0, Act::kOwnVoice,
-               self ? why : "You stop hearing them. Only in your game: nobody is told." + muted, self);
+               self ? why : !muted.empty() ? muted : "You stop hearing them. Only in your game: nobody is told.", self);
         toggle("Mute their chat", (p->own_mutes & kChat) != 0, Act::kOwnChat,
-               self ? why : "Their chat lines stop showing in your game. Nobody is told." + muted, self);
+               self ? why : !muted.empty() ? muted : "Their chat lines stop showing in your game. Nobody is told.", self);
         if (lobby_.public_game) {   // fix-public-automod-0144: the server's /votekick (public games only)
             Line vote;
             vote.row.name = "Vote to kick";
             vote.row.fixed = self;
             vote.act = Act::kVoteKick;
             vote.help = self ? why
-                             : "Starts a vote to kick them, or adds yours: they leave when most other players agree "
-                               "within 60 seconds. As /votekick in the chat.";
+                             : "Starts a vote to kick them, or adds yours: they leave if most agree in 60 seconds.";
             out.push_back(std::move(vote));
         }
         if (Rules()) {   // (host-only rows are absent for a guest, never dim; Phase 3: an admin id's too, official game)
@@ -527,9 +534,9 @@ std::vector<Tab::Line> Tab::Lines() const {
         if (!lobby_.hosting || lobby_.asking.empty()) return out;
         const std::string& who = lobby_.asking.front();
         action(CoopI18n::TrAround("Let in ", who), Act::kAllow,
-               CoopI18n::TrAround("", who, " asks to join your game. Lets them in, as /allow in the chat does."), true);
+               CoopI18n::TrAround("", who, " asks to join your game. Lets them in."), true);
         action(CoopI18n::TrAround("Refuse ", who), Act::kDeny,
-               CoopI18n::TrAround("Turns ", who, " away, as /deny in the chat does. They can ask again."), true);
+               CoopI18n::TrAround("Turns ", who, " away. They can ask again."), true);
         if (lobby_.asking.size() > 1) {
             note(CoopI18n::TrAround("+", std::to_string(lobby_.asking.size() - 1), " more asks"), true);
         }
@@ -559,7 +566,7 @@ std::vector<Tab::Line> Tab::Lines() const {
             l.ban_number = r->number;
             l.ban_name = r->name;
             l.help = ok ? CoopI18n::Tr("Let in anyway") + (day.empty() ? "" : CoopI18n::Tr(" on ") + day) +
-                              CoopI18n::Tr(", although the ban list matches them. Press to take it back.")
+                              CoopI18n::Tr(": the ban list matches them. Press to take it back.")
                         : CoopI18n::Tr("Banned") + (day.empty() ? "" : CoopI18n::Tr(" on ") + day) +
                               CoopI18n::Tr(". Press to unban them.");
             out.push_back(std::move(l));
@@ -611,7 +618,8 @@ std::vector<Tab::Line> Tab::Lines() const {
             l.ban_number = r->number;
             l.ban_name = r->name;
             l.help = can ? CoopI18n::Tr("Turned away: ") + WhyWords(*r) + CoopI18n::Tr(". Press to let them in anyway.")
-                         : CoopI18n::Tr("Their game is an older version that cannot prove who it is, so it cannot be let in past a ban.");
+                         : CoopI18n::Tr("Their older version cannot prove who it is, so a ban cannot be lifted "
+                                        "for it.");
             out.push_back(std::move(l));
         }
         return out;
@@ -1060,8 +1068,8 @@ void Tab::Decide(const Line& line) {
         Request r;
         r.kind = line.act == Act::kAllow ? Request::Kind::kAllow : Request::Kind::kDeny;
         r.name = lobby_.asking.front();
-        request_ = std::move(r);
         note_ = (line.act == Act::kAllow ? "Letting in " : "Refusing ") + r.name + ".";
+        request_ = std::move(r);
         return;
     }
     case Act::kToMultiplayer: {
@@ -1230,7 +1238,7 @@ View Tab::view() const {
     // (the page's own title over the left column: the top page keeps the tab's name; a player's page is his name)
     switch (page_) {
     case Page::kTop: break;
-    case Page::kPlayers: v.title = CoopI18n::Tr("Players"); break;
+    case Page::kPlayers: v.title = PlayersTitle(); break;
     case Page::kPlayer:
     case Page::kQuestion:
         if (const Player* p = Shown()) v.title = p->name;

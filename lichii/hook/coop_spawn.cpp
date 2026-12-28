@@ -10,11 +10,16 @@
 #include "coop_body_count.h"  // row 953: the game's actor count and our live copies
 #include "coop_caller_orders.h"
 
+#include "coop_boss_group.h"  // boss-group-hits: TheBombs
 #include "coop_every.h"
 #include "coop_frame_clock.h"  // row 392: the time the copies' places are for
+#include "coop_navi_state.h"  // issue 85: FindIndex, an arrow's own type
+#include "coop_npc_anim.h"  // issue 85: kSlotPlayFrame
 #include "coop_pose.h"  // anim-sync-all P1: DrivesCopyActor
 #include "coop_link_sound.h"  // row 343: NoteOurCastField
+#include "coop_puppet_sound.h"  // Events: what an effect user runs
 #include "coop_objects_sync.h"  // QuatOf
+#include "coop_rogue_effects_make.h"  // Trial of Courage P1b: effect copies (N4), their blast in reach
 #include "coop_shot_reflect.h"
 #include "coop_weapon_look.h"  // weapon looks P5: a copy's look keys
 
@@ -31,6 +36,8 @@
 namespace {
 // Row 392: a copy's velocity is the slope of the path it is shown on, over this much of it.
 constexpr std::uint64_t kSlopeUs = 10'000;
+// Issue 85: an arrow this fast (m/s) was let go; a nocked one moves with its archer (a gallop is slower).
+constexpr float kFlewMps = 25.0f;
 coop::protocol::Vec3 Slope(const coop::protocol::Vec3& now, const coop::protocol::Vec3& before) {
     coop::protocol::Vec3 v{};
     for (std::size_t i = 0; i < 3; ++i) {
@@ -50,6 +57,9 @@ static_assert(CoopProjectiles::HeldPath::kKeep == CoopProjectiles::Track::kKeep)
 namespace CoopSpawn {
 
 namespace proto = coop::protocol;
+
+// The AS slot array's entry size; an entry's first 8 bytes point to the slot (docs/puppet.md).
+constexpr std::uint64_t kAsSlotEntry = 0x48;
 
 namespace {
 
@@ -174,6 +184,10 @@ bool Fused(std::string_view name) {
     return info != nullptr && info->fused;
 }
 
+// Where a slot of our block keeps an emit's locator and handle.
+constexpr std::uint64_t kSlotLocator = 0x160;
+constexpr std::uint64_t kSlotEmitHandle = 0x168;
+static_assert(kSlotEmitHandle + 0x10 <= Director::kSlotSize);
 } // namespace
 
 bool IsShared(std::string_view name) {
@@ -189,6 +203,56 @@ bool Explodes(std::string_view name) {
 bool Animated(std::string_view name) {
     return Explodes(name) || name == "Shootable_Hook" || name == "Shootable_HookLong";
 }
+std::vector<AsPlay> PlaysOf(const Copy& copy, bool driven) {
+    std::vector<AsPlay> out;
+    if (copy.act != Act::show || (driven && !PoseStandIn(copy.actor))) {
+        return out;
+    }
+    if (copy.animation && !copy.animation->name.empty()) {
+        out.push_back({0, !driven});  // (driven: its bones are the owner's; only its material counts)
+    }
+    for (const proto::SlotAnimation& s : copy.slots) {
+        if (!s.animation.name.empty()) {
+            out.push_back({s.slot, true});
+        }
+    }
+    return out;
+}
+
+void SlotPath::Add(std::uint64_t at_us, std::vector<proto::SlotAnimation> slots) {
+    if (!samples_.empty() && at_us <= samples_.back().first) {
+        return;
+    }
+    if (samples_.size() >= kKeep) {
+        samples_.erase(samples_.begin());
+    }
+    samples_.emplace_back(at_us, std::move(slots));
+}
+
+std::vector<proto::SlotAnimation> SlotPath::At(std::uint64_t at_us) const {
+    if (samples_.empty()) {
+        return {};
+    }
+    const auto after = std::find_if(samples_.begin(), samples_.end(), [at_us](const auto& s) { return s.first > at_us; });
+    if (after == samples_.begin()) {
+        return after->second;
+    }
+    const auto before = std::prev(after);
+    auto out = before->second;
+    if (after == samples_.end()) {
+        return out;
+    }
+    const float part = float(at_us - before->first) / float(after->first - before->first);
+    for (proto::SlotAnimation& s : out) {
+        for (const proto::SlotAnimation& next : after->second) {
+            if (next.slot == s.slot && next.animation.name == s.animation.name) {
+                s.animation.frame += (next.animation.frame - s.animation.frame) * part;
+            }
+        }
+    }
+    return out;
+}
+
 bool Flies(std::string_view name) {
     const Kind* k = Find(name);
     return (k != nullptr && k->flies) || CoopEnemyShots::IsEnemyShot(name);
@@ -368,6 +432,10 @@ void Sync::Apply(std::uint64_t now_us) {
             r.effect = std::string(OwnMadeEffect(s->actor, s->flags));  // design-farore-puppet: played once
             r.rogue_effect = (s->flags & proto::object_spawn::effect) != 0;  // Trial of Courage P1b (N4)
             r.look = s->state.shot_look.value_or(0);  // weapon looks P5: its owner's look keys
+            r.arrow_type = s->state.arrow_type;
+            if (PoseStandIn(s->actor)) {
+                TakeSlots(r, s->state);
+            }
             copies_.emplace(s->id, std::move(r));
         } else if (const auto* p = std::get_if<proto::ObjectSample>(&m)) {
             auto it = copies_.find(p->id);
@@ -386,6 +454,12 @@ void Sync::Apply(std::uint64_t now_us) {
             }
             if (p->state.shot_look) {
                 r.look = *p->state.shot_look;  // weapon looks P5 (a made one's bits may come in a later sample)
+            }
+            if (p->state.arrow_type) {
+                r.arrow_type = p->state.arrow_type;
+            }
+            if (PoseStandIn(r.actor)) {
+                TakeSlots(r, p->state);
             }
             if (const auto at = Fused(r.actor) ? CoopProjectiles::BlowAt(p->state.time.server_time_us, p->state.fuse)
                                                : std::nullopt) {
@@ -412,6 +486,10 @@ void Sync::Apply(std::uint64_t now_us) {
             }
             Remote& r = it->second;
             r.way = r.track.Empty() ? Vec3{} : r.track.Last().velocity;
+            if (Explodes(r.actor) && !r.blasted && g->reason != proto::RemoveReason::picked_up) {
+                CoopBossGroup::TheBombs().Note(r.player, Finite(g->position) ? g->position : r.Position(),
+                                               CoopEvery::NowUs() / 1000);  // boss-group-hits: their bomb's end
+            }
             r.track.Stop(Finite(g->position) ? g->position : r.Position());
             r.removed = g->reason;
             r.got_us = now_us;
@@ -467,12 +545,16 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             r.address = it->second;
             copy_addresses_.insert(r.address);
             r.live = true;
-        } else if (r.live && !r.blasted && !r.in_our_round && Explodes(r.actor) &&  // (a stand-in's going is no blast)
+            r.ended = false;
+        } else if (r.ended = r.live; r.live && !r.blasted && !r.in_our_round && Explodes(r.actor) &&  // (a stand-in's going is no blast)
                    (!r.removed || *r.removed == proto::RemoveReason::exploded)) {
             // Our copy bomb went off by itself (its own fuse, or a hit): its
             // blast may hurt this game's enemies. Not one the owner removed
             // as gone: the director deleted that one, nothing went off.
             CoopProjectiles::TheBlasts().Add(r.track.At(now_us, false), now_us);
+            if (!r.removed) {  // boss-group-hits: their bomb went off or was eaten here first
+                CoopBossGroup::TheBombs().Note(r.player, r.track.At(now_us, false), CoopEvery::NowUs() / 1000);
+            }
             r.blasted = true;
         }
     }
@@ -630,6 +712,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             m.seen_at = now_us;
             m.missed = 0;
             m.animation = s.animation;
+            m.slots = s.slots;
+            if (s.arrow_type) {
+                m.arrow_type = s.arrow_type;
+            }
             if (s.actor_id != CoopLiftPlayer::held::kNoId) {
                 m.actor_id = s.actor_id;  // row 390: our Lifter's word on its hold (Hands)
             }
@@ -663,7 +749,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // Issue 169: a change of hands goes at once; a held or animated
             // bomb goes at the full rate (its fuse's frames, the hands' moves).
             // Issue 166: a bounce goes at once too.
-            const bool hands_changed = m.held != m.sent_held;
+            // Issue 85: another arrow kind picked with this one nocked goes at once too, before it can fly.
+            const bool hands_changed = m.held != m.sent_held || m.arrow_type != m.sent_arrow_type;
             const bool busy = m.held || m.animation.has_value();
             if (hands_changed || (bounced && !m.made_up) ||
                 (now_us - m.sent_at >= kSampleEveryUs &&
@@ -685,6 +772,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                     out.state.animation = m.animation;
                 }
                 if (m.look != 0) out.state.shot_look = m.look;  // weapon looks P5 (a late joiner's copy too)
+                if (!m.slots.empty()) out.state.slots = m.slots;
+                out.state.arrow_type = m.sent_arrow_type = m.arrow_type;
                 send.emplace_back(std::move(out));
                 m.sent_at = now_us;
                 m.sent_position = at;
@@ -753,6 +842,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             m.rotation = CoopObjects::QuatOf(*s.rotation);
         }
         m.animation = s.animation;
+        m.slots = s.slots;
+        m.arrow_type = m.sent_arrow_type = s.arrow_type;
         m.vtable = s.vtable;
         m.flower = s.flower;
         m.actor_id = s.actor_id;  // row 390
@@ -798,6 +889,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         m.look = LookOf(s.address, m);  // weapon looks P5: the keys its copies wear
         if (m.look != 0) out.state.shot_look = m.look;
+        if (!m.slots.empty()) out.state.slots = m.slots;
+        out.state.arrow_type = m.arrow_type;
         m.sent_held = m.held;
         send.emplace_back(std::move(out));
         mine_[s.address] = std::move(m);
@@ -846,6 +939,12 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         } else {
             out.reason = proto::RemoveReason::gone;
         }
+        const auto* gone = CoopProjectiles::Find(m.name);
+        if (gone != nullptr && out.reason == proto::RemoveReason::hit && !m.shot_at && m.top_speed < kFlewMps &&
+            (gone->kind == CoopProjectiles::Kind::arrow || gone->kind == CoopProjectiles::Kind::seed)) {
+            // Issue 85: put away without a shot while its archer ran or rode: it landed nowhere, no burst.
+            out.reason = proto::RemoveReason::gone;
+        }
         if (m.made_up && out.reason == proto::RemoveReason::hit) {
             // A made-up flight's end is a guess: the copies are not held there
             // (issue 166 landing), they go at once.
@@ -886,6 +985,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         if (bomb_share_) {
             CoopBombShare::TheOwnBombs().Note(m.id, false);
+        }
+        if (Explodes(m.name) && out.reason != proto::RemoveReason::picked_up) {
+            // boss-group-hits: ours (one eaten under a second after it was made says gone, not exploded)
+            CoopBossGroup::TheBombs().Note(self, m.position, CoopEvery::NowUs() / 1000);
         }
         out.epoch = m.epoch;
         out.position = m.made_up ? ShotPlace(m, now_us) : m.position;
@@ -962,8 +1065,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         // bomb stand-in) is no pose target.
         if (!r.held && PoseStandIn(r.actor)) c.pose_of = r.player;
         // #239: as late as its sender's puppet (that player's show delay; 100 ms on a LAN, as before).
-        const std::uint64_t behind = std::max(CoopProjectiles::Track::kBehindUs, CoopShowDelay::Us(r.player));
-        const std::uint64_t held_behind = std::max(CoopProjectiles::kHeldBehindUs, CoopShowDelay::Us(r.player));
+        const std::uint64_t behind = CoopShowDelay::BehindUs(r.player, CoopProjectiles::Track::kBehindUs);
+        const std::uint64_t held_behind = CoopShowDelay::BehindUs(r.player, CoopProjectiles::kHeldBehindUs);
         if ((r.held || r.explode_once_made) && !r.held_path.Empty()) {
             // Issue 169: in the puppet's hands, shown as late as the puppet
             // (and blown up there when it went off in them).
@@ -981,6 +1084,24 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 c.velocity = Slope(c.position,
                                    r.track.Shown(now_us - kSlopeUs, info != nullptr && info->ballistic, behind));
             }
+        }
+        if (info != nullptr && info->kind == CoopProjectiles::Kind::arrow &&
+            (!r.flew || r.element == CoopProjectiles::Element::none)) {
+            // Issue 85: the arrow's own type, as its owner's game made it, played as it is let go (the game's Shoot
+            // key), not while nocked; a type that comes after the let-go still counts.
+            const bool flew = r.flew;
+            r.element = CoopProjectiles::ElementOf(r.arrow_type.value_or(0));
+            r.flew = r.flew || r.removed == proto::RemoveReason::hit ||  // (gone: put away without a shot)
+                     (c.velocity && Distance(*c.velocity, Vec3{}) >= kFlewMps);
+            if (r.flew && !flew) {
+                bomb_notes_.push_back("shots: P" + std::to_string(r.player) + "'s arrow, copy " +
+                                      std::to_string(r.key) + ", let go: type " +
+                                      (r.arrow_type ? std::to_string(*r.arrow_type) : std::string("not sent")) +
+                                      ", element " + std::to_string(int(r.element)));
+            }
+        }
+        if (info != nullptr && r.flew) {
+            c.look_keys |= CoopWeaponLook::ArrowKey(info->kind, r.element);
         }
         if (r.rotation) {
             c.rotation = CoopPuppet::QuatToMatrix(*r.rotation);
@@ -1006,6 +1127,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             const std::int64_t age = std::int64_t(now_us) - std::int64_t(r.animation_at) - late;
             a.frame = CoopObjects::FrameAfter(a.frame, a.rate, age);
             c.animation = std::move(a);
+        }
+        if (!r.held) {
+            c.slots = r.slot_path.At(now_us - std::min(now_us, behind));  // issue 85: as late as its tip
         }
         // (taken for our boss's mouth: it flies on along its owner's path until it is ours, Adopt)
         if (r.taking && !r.mouth) {
@@ -1041,7 +1165,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // Issue 166: the copy reaches the spot now (it is shown kBehindUs
             // late): it plays the shootable's own hit effect there, through
             // the game's own emit (the director; once for a copy).
-            r.effect = std::string(CoopProjectiles::HitEffect(info->kind));
+            r.effect = std::string(CoopProjectiles::HitEffect(info->kind, r.element));
             // ... and its landing sound on its own sound user, after it.
             r.sound = std::string(CoopProjectiles::HitSound(info->kind));
             r.effect_asked = true;
@@ -1057,7 +1181,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             r.effect_asked = true;
             ++hit_effects_asked_;
             const std::uint64_t at_us = r.got_us + behind;
-            carriers_.push_back({next_key_++, r.actor, r.Position(), std::string(CoopProjectiles::HitEffect(info->kind)),
+            carriers_.push_back({next_key_++, r.actor, r.Position(),
+                                 std::string(CoopProjectiles::HitEffect(info->kind, r.element)),
                                  at_us, at_us + CoopProjectiles::kImpactLifeUs, 0});
             if (carriers_.size() > CoopProjectiles::kMaxImpacts) {  // (never the shot copies' slots)
                 carriers_.erase(carriers_.begin(),
@@ -1102,6 +1227,11 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 bomb_notes_.push_back(CoopSeen::Shot(kind, r.player,
                                                      r.seen_live_us != 0 ? (now_us - r.seen_live_us) / 1000 : 0,
                                                      r.seen_reach));
+                if (kind != "boomerang") {
+                    bomb_notes_.push_back("shots: P" + std::to_string(r.player) + "'s " + std::string(kind) +
+                                          ", copy " + std::to_string(r.key) + ": its owner's AS slots" +
+                                          (r.slots_seen.empty() ? " none but slot 0" : r.slots_seen));
+                }
             }
         }
         if (explode && r.explode_once_made && !made) {
@@ -1183,6 +1313,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         c.position = f.position;
         c.place = false;
         c.effect = f.cast;
+        c.field = true;
+        if (f.player == kBossRingPlayer && f.cast != kFireRingWarning && f.cast != kIceRingWarning) {
+            c.sound = f.cast;  // (its sound user has the start and the end)
+        }
         copies.push_back(std::move(c));
     }
 }
@@ -1216,9 +1350,26 @@ void Sync::CastFields(const std::vector<Seen>& fields) {
     our_fields_ = std::move(now);
 }
 
+std::string_view BossRingStandIn(std::string_view key) {
+    if (key == kFireRingWarning || key == kFireRingBurning || key == kFireRingEnd) return kFireRingActor;
+    if (key == kIceRingWarning || key == kIceRingBurning || key == kIceRingEnd) return kIceRingActor;
+    return {};
+}
+
+std::array<float, 2> RingPieceAt(int i) {
+    if (i <= 0 || i >= kRingPieces) {
+        return {0.0f, 0.0f};
+    }
+    const bool inner = i <= 6;
+    const float angle = 6.2831853f * static_cast<float>(inner ? i - 1 : i - 7) / (inner ? 6.0f : 12.0f);
+    const float radius = inner ? 2.0f : 4.0f;
+    return {radius * std::cos(angle), radius * std::sin(angle)};
+}
+
 void Sync::ShowFieldCasts(std::uint64_t now_us) {
     for (FieldCast& cast : TakeFieldCasts()) {
-        const std::string_view actor = CastFieldStandIn(cast.key);
+        const bool ring = cast.player == kBossRingPlayer;
+        const std::string_view actor = ring ? BossRingStandIn(cast.key) : CastFieldStandIn(cast.key);
         if (actor.empty() || cast.player == 0) {
             continue;
         }
@@ -1235,6 +1386,17 @@ void Sync::ShowFieldCasts(std::uint64_t now_us) {
         }
     }
     std::erase_if(fields_, [now_us](const Field& f) { return now_us >= f.until_us; });
+}
+
+void Sync::TakeSlots(Remote& r, const proto::ObjectState& state) {
+    const std::vector<proto::SlotAnimation> slots = state.slots.value_or(std::vector<proto::SlotAnimation>{});
+    r.slot_path.Add(state.time.server_time_us, slots);
+    for (const proto::SlotAnimation& s : slots) {
+        const std::string said = " " + std::to_string(s.slot) + " '" + s.animation.name + "'";
+        if (!s.animation.name.empty() && r.slots_seen.size() < 400 && r.slots_seen.find(said) == std::string::npos) {
+            r.slots_seen += said;
+        }
+    }
 }
 
 std::optional<float> Sync::FuseOf(const Own& m, std::uint64_t now_us) const {
@@ -1256,6 +1418,8 @@ std::uint8_t Sync::LookOf(std::uint64_t address, const Own& m) const {
 proto::ObjectState Sync::StateOf(const Own& m, std::uint64_t now_us) const {
     proto::ObjectState out;
     if (m.look != 0) out.shot_look = m.look;  // weapon looks P5
+    if (!m.slots.empty()) out.slots = m.slots;
+    out.arrow_type = m.arrow_type;
     out.time = {now_us, m.sequence};
     out.position = m.position;
     out.velocity = m.velocity;
@@ -1434,7 +1598,7 @@ void Sync::Adopt(std::uint64_t now_us) {
         if (r.mouth) {
             // design-boss-weak-points-0153: the copy is shown `behind` late; it is ours once it is shown where its
             // thrower let go of it, so nothing jumps. It was moved by place writes: its body gets the flight's speed.
-            const std::uint64_t behind = std::max(CoopProjectiles::Track::kBehindUs, CoopShowDelay::Us(r.player));
+            const std::uint64_t behind = CoopShowDelay::BehindUs(r.player, CoopProjectiles::Track::kBehindUs);
             if (now_us < r.track.Last().time_us + behind) {
                 ++it;
                 continue;
@@ -1730,6 +1894,12 @@ void Director::SetEnemies(std::uint64_t main_base, std::vector<Copy> copies) {
     next_enemies_ = std::move(copies);
 }
 
+void Director::SetTells(std::uint64_t main_base, std::vector<Tell> tells) {
+    std::lock_guard lock(mutex_);
+    next_tell_base_ = tells.empty() ? 0 : main_base;
+    next_tells_ = std::move(tells);
+}
+
 void Director::SetDrops(std::uint64_t main_base, std::vector<Copy> copies) {
     std::lock_guard lock(mutex_);
     next_drop_base_ = main_base;
@@ -1883,6 +2053,13 @@ std::set<std::uint64_t> Sync::EffectCopyAddresses() const {
         }
     }
     return out;
+}
+
+bool Sync::EffectBlastNear() const {
+    return link_ && std::any_of(copies_.begin(), copies_.end(), [this](const auto& c) {
+        const Remote& r = c.second;
+        return r.rogue_effect && !r.ended && Explodes(r.actor) && CoopRogueMake::InBlastReach(*link_, r.Position());
+    });
 }
 
 std::map<std::uint64_t, std::uint64_t> Director::Live() const {
@@ -2042,6 +2219,29 @@ std::optional<CoopPuppet::Call> Director::Step(CoopPuppet::Guest& guest, bool af
     namespace addr = CoopPuppet::addr;
     if (!after_call) {
         NewFrame(guest, now_ms);
+    } else if (pending_ == Pending::tell_kill) {
+        if (telling_) {
+            told_.erase(telling_->id);
+            Say("elite " + Hex(telling_->id) + ": its tell " + telling_->key + " put out (no elite any more)");
+        }
+        pending_ = Pending::none;
+    } else if (pending_ == Pending::tell_search || pending_ == Pending::tell_emit) {
+        // coop_story_elite.h: no slot is this call's.
+        if (telling_ && pending_ == Pending::tell_search) {
+            tell_found_ = (result & 1) != 0;
+            if (!tell_found_) {
+                Say("elite " + Hex(telling_->id) + ": its effect user has no " + telling_->key + "; no tell");
+            }
+        } else if (telling_) {
+            if (const auto it = told_.find(telling_->id); it != told_.end()) {
+                std::uint64_t handle = 0;
+                if (ReadValue(guest, TellBase() + kSlotEmitHandle, handle)) {
+                    it->second.handle = handle;
+                }
+            }
+            Say("elite " + Hex(telling_->id) + ": wears its tell " + telling_->key + " (the game's own emit)");
+        }
+        pending_ = Pending::none;
     } else if (pending_ != Pending::none) {
         Slot& slot = slots_[pending_slot_];
         const std::uint64_t handle = SlotBase(pending_slot_) + 0x110;
@@ -2093,17 +2293,30 @@ std::optional<CoopPuppet::Call> Director::Step(CoopPuppet::Guest& guest, bool af
                 if (on_made_) {
                     on_made_(slot.key);  // (issue 337: the CrawlAnchor live; SetOnMade)
                 }
+                // fix-create-oom-guard-v4-0152: made after the wait: the next drop's wait is the first again. (One asked
+                // before the drop and made during the wait, a small shot, says nothing of the room for a body.)
+                if (create_gate_->WaitLeft(scene_now_, now_ms) == 0) {
+                    create_gate_->Room(scene_now_);
+                }
             }
             slot.request = 0;
             break;
-        case Pending::drop:
+        case Pending::drop: {
             WriteValue(guest, handle, std::uint64_t{0});
             slot.request = 0;
-            Ended(slot, "the game dropped the request", slot.actor + ": request dropped", false);
+            // fix-create-oom-guard-v4-0152 (row 2571): the game has no actor memory here, and each create into a full
+            // heap is another try at its unchecked effect-user path (a write at guest 0): every create waits.
+            const auto gate = create_gate_->Dropped(scene_now_, now_ms);
+            Ended(slot, "the game dropped the request",
+                  slot.actor + ": request dropped; every create in '" + scene_now_ + "' waits " +
+                      std::to_string(gate.wait_ms / 1000) + " s (drop " + std::to_string(gate.drops) + " here)",
+                  false);
             break;
+        }
         case Pending::search:
             // (the game's search answers a bool: the key is in the user's table)
             emit_found_ = (result & 1) != 0;
+            ring_piece_ = 0;
             if (emit_look_) {
                 if (!emit_found_ && look_notes_ < 8) {
                     ++look_notes_;
@@ -2112,6 +2325,22 @@ std::optional<CoopPuppet::Call> Director::Step(CoopPuppet::Guest& guest, bool af
                         std::to_string(slot.key) + " wears no such look");
                 }
                 break;
+            }
+            if (const Copy* c = Wanted(slot.key); c != nullptr && c->field && !emit_sound_) {
+                if (!emit_found_ && slot.emit_asks == 1) {
+                    Say(slot.actor + ": copy " + std::to_string(slot.key) + ": '" + c->effect +
+                        "' not found in its effect user; nothing to see (asked again)");
+                }
+                break;
+            }
+            if (!emit_found_ && !emit_sound_ && !slot.plain_hit) {
+                if (const Copy* c = Wanted(slot.key); c != nullptr && c->effect.starts_with("Coop_ArrowHit_")) {
+                    // Issue 85: a pack without the element's burst: the game's plain one instead.
+                    slot.plain_hit = true;
+                    slot.emitted = false;
+                    emits_.push_back(pending_slot_);
+                    break;
+                }
             }
             if (!emit_found_ && emit_notes_ < 8) {
                 ++emit_notes_;
@@ -2132,6 +2361,27 @@ std::optional<CoopPuppet::Call> Director::Step(CoopPuppet::Guest& guest, bool af
                     Say(slot.actor + ": copy " + std::to_string(slot.key) +
                         " played its landing sound through the game's own emit");
                 }
+            } else if (const Copy* c = Wanted(slot.key); c != nullptr && c->field) {
+                const bool runs = EffectRuns(guest, slot, c->effect);
+                const bool ring = !BossRingStandIn(c->effect).empty();
+                if (ring && runs) {
+                    emit_found_ = PlaceRingPiece(guest, slot);  // (the next piece: the same key, found already)
+                    if (emit_found_) {
+                        break;  // (said once, with the last piece)
+                    }
+                }
+                // (a copy whose emits keep making nothing: the first; WatchField says the last)
+                if (runs || slot.emit_asks == 1) {
+                    std::uint32_t serial = 0;
+                    ReadValue(guest, SlotBase(pending_slot_) + kSlotEmitHandle + 4, serial);
+                    Say(slot.actor + ": copy " + std::to_string(slot.key) + ": '" + c->effect + "' found, emit " +
+                        std::to_string(slot.emit_asks) + (runs ? " made its effect" : " made NO effect (asked again)") +
+                        (ring && runs ? ", " + std::to_string(slot.pieces) + " of " + std::to_string(kRingPieces) +
+                                            " pieces placed"
+                                      : std::string()) +
+                        ", handle " + Hex(serial) + ", flags before " + Hex(emit_flags_) + "; " +
+                        FieldReport(guest, slot));
+                }
             } else if (++emits_done_ <= 8) {
                 Say(slot.actor + ": copy " + std::to_string(slot.key) +
                     " played its hit effect through the game's own emit");
@@ -2150,7 +2400,15 @@ std::optional<CoopPuppet::Call> Director::Step(CoopPuppet::Guest& guest, bool af
             return emit;
         }
     }
+    if (std::exchange(tell_found_, false)) {
+        if (auto emit = TellEmit(guest)) {
+            return emit;
+        }
+    }
     if (auto search = NextEmit(guest)) {
+        return search;
+    }
+    if (auto search = NextTell(guest, now_ms)) {
         return search;
     }
     if (calls_ < kMaxCallsPerFrame) {
@@ -2239,6 +2497,26 @@ std::vector<FieldCast>& FieldCastInbox() {  // under FieldCastMutex
 }
 } // namespace
 
+namespace {
+std::mutex g_field_seen_mutex;
+std::map<std::string, std::uint64_t, std::less<>> g_field_seen;
+}  // namespace
+
+void NoteFieldSeen(const std::string& key, std::uint64_t now_us) {
+    std::lock_guard lock(g_field_seen_mutex);
+    g_field_seen[key] = now_us;
+}
+
+bool FieldSeen(std::string_view key, std::uint64_t now_us) {
+    std::lock_guard lock(g_field_seen_mutex);
+    const auto it = g_field_seen.find(key);
+    return it != g_field_seen.end() && now_us < it->second + kFieldSeenUs;
+}
+
+bool RingBurnSeen(bool ice, std::uint64_t now_us) {
+    return FieldSeen(ice ? kIceRingBurning : kFireRingBurning, now_us);
+}
+
 void PushFieldCast(FieldCast cast) {
     std::lock_guard lock(FieldCastMutex());
     auto& inbox = FieldCastInbox();
@@ -2284,6 +2562,11 @@ std::set<std::string> StandInsIn(std::string_view manifest) {
         const std::string name(CastFieldStandIn(key));
         if (manifest.find("\"" + name + "\"") != std::string_view::npos) {
             out.insert(name);
+        }
+    }
+    for (const std::string_view ring : {kFireRingActor, kIceRingActor}) {
+        if (manifest.find("\"" + std::string(ring) + "\"") != std::string_view::npos) {
+            out.insert(std::string(ring));
         }
     }
     // Issue 166: the impact actors (its "impacts").
@@ -2336,12 +2619,19 @@ std::optional<CoopPuppet::Call> Director::NextPlay(CoopPuppet::Guest& guest) {
     constexpr std::size_t kNameMax = kNameCell - 1;
     constexpr float kFrameSlack = 3.0f;
     while (!plays_.empty()) {
-        const std::size_t i = plays_.back();
+        const auto [i, play] = plays_.back();
         plays_.pop_back();
-        const Slot& slot = slots_[i];
+        Slot& slot = slots_[i];
         const Copy* c = Wanted(slot.key);
-        if (slot.phase != Phase::live || c == nullptr || !c->animation ||
-            c->animation->name.empty() || c->animation->name.size() > kNameMax) {
+        const proto::Animation* owner = nullptr;
+        if (c != nullptr && play.slot == 0) {
+            owner = c->animation ? &*c->animation : nullptr;
+        } else if (c != nullptr) {
+            const auto it = std::find_if(c->slots.begin(), c->slots.end(),
+                                         [n = play.slot](const auto& s) { return s.slot == n; });
+            owner = it != c->slots.end() ? &it->animation : nullptr;
+        }
+        if (slot.phase != Phase::live || owner == nullptr || owner->name.empty() || owner->name.size() > kNameMax) {
             continue;
         }
         std::uint64_t at = slot.taken;
@@ -2354,9 +2644,9 @@ std::optional<CoopPuppet::Call> Director::NextPlay(CoopPuppet::Guest& guest) {
         const std::uint64_t controller = at;
         std::int32_t count = 0;
         std::uint64_t array = 0, slot0 = 0, name_at = 0;
-        if (controller == 0 || !ReadValue(guest, controller + addr::kSlotCount, count) || count < 1 ||
+        if (controller == 0 || !ReadValue(guest, controller + addr::kSlotCount, count) || count <= play.slot ||
             !ReadValue(guest, controller + addr::kSlots, array) || array == 0 ||
-            !ReadValue(guest, array, slot0) || slot0 == 0) {
+            !ReadValue(guest, array + kAsSlotEntry * play.slot, slot0) || slot0 == 0) {
             continue;  // no animations (a stand-in without them)
         }
         std::array<char, 64> text{};
@@ -2365,7 +2655,8 @@ std::optional<CoopPuppet::Call> Director::NextPlay(CoopPuppet::Guest& guest) {
             guest.Read(name_at, text.data(), text.size() - 1)) {
             playing = text.data();
         }
-        const auto& want = *c->animation;
+        const auto& want = *owner;
+        const bool say = PoseStandIn(slot.copy_of) && play.slot < 16;
         if (playing != want.name) {
             const std::uint64_t b = SlotBase(i);
             auto cell = name_cells_.find(want.name);
@@ -2387,6 +2678,7 @@ std::optional<CoopPuppet::Call> Director::NextPlay(CoopPuppet::Guest& guest) {
             const std::uint64_t name_ptr = block_ + kSlots * kSlotSize + cell->second * kNameCell;
             std::memcpy(request.data() + 0x00, &slot.taken, 8);
             std::memcpy(request.data() + 0x08, &name_ptr, 8);
+            request[0x10] = play.slot;
             std::memcpy(request.data() + 0x14, &want.rate, 4);
             std::memcpy(request.data() + 0x18, &unset, 4);
             std::memcpy(request.data() + 0x1c, &unset, 4);
@@ -2394,17 +2686,31 @@ std::optional<CoopPuppet::Call> Director::NextPlay(CoopPuppet::Guest& guest) {
                 continue;
             }
             CoopPuppet::Call call;
+            if (say && (slot.as_said & (1u << play.slot)) == 0) {
+                slot.as_said |= 1u << play.slot;
+                Say(slot.actor + ": copy " + std::to_string(slot.key) + " AS slot " + std::to_string(play.slot) +
+                    ": plays '" + want.name + "'");
+            }
             call.function = base_ + addr::kPlayAs;
             call.x[0] = b;
             return call;
         }
+        if (say && (slot.as_said & (1u << (16 + play.slot))) == 0) {
+            slot.as_said |= 1u << (16 + play.slot);
+            Say(slot.actor + ": copy " + std::to_string(slot.key) + " AS slot " + std::to_string(play.slot) +
+                ": shows '" + playing + "'" + (play.by_frame ? " by its owner's frame" : ""));
+        }
+        if (!play.by_frame) {
+            continue;
+        }
+        // A hook tip's other slots by their playing frame (the walk sends it): the chain's length, so tighter.
         float frame = 0.0f;
-        if (ReadValue(guest, slot0 + addr::kSlotFrame, frame) && std::isfinite(frame) &&
-            std::fabs(frame - want.frame) > kFrameSlack) {
+        if (ReadValue(guest, slot0 + (play.slot == 0 ? addr::kSlotFrame : CoopNpcAnim::kSlotPlayFrame), frame) &&
+            std::isfinite(frame) && std::fabs(frame - want.frame) > (play.slot == 0 ? kFrameSlack : 1.0f)) {
             CoopPuppet::Call call;
             call.function = base_ + addr::kSetAsFrame;
             call.x[0] = controller;
-            call.x[1] = 0;  // slot 0
+            call.x[1] = play.slot;
             call.s0 = want.frame;
             return call;
         }
@@ -2449,12 +2755,23 @@ constexpr std::uint64_t kComponentXLink = 0x68;
 constexpr std::uint64_t kXLinkELinkUser = 0x70;
 constexpr std::uint64_t kXLinkSLinkUser = 0x78;  // (CoopPuppetSound: the same search and emit play it)
 constexpr std::uint64_t kUserResource = 0x58;
+constexpr std::uint64_t kUserFlags = 0x18;  // u32: 2 or 8 set: the game's emit makes nothing; 4: it has made one
+constexpr std::uint64_t kUserEnd = 0x140;   // (as far as FieldReport looks for its root matrix)
+constexpr std::uint64_t kFieldRetryMs = 100;      // an emit that made no effect is asked for again after this
+constexpr std::uint64_t kFieldShortMs = 300;      // an effect gone sooner than this was not seen
+constexpr int kFieldShortLives = 3;               // ... and is asked for again this often
 constexpr std::uint64_t kResourceAccessor = 0x18;
 constexpr std::uint64_t kXLinkSearch = 0x43db00;
 constexpr std::uint64_t kXLinkEmit = 0x440630;
-constexpr std::uint64_t kSlotLocator = 0x160;
-constexpr std::uint64_t kSlotEmitHandle = 0x168;
-static_assert(kSlotEmitHandle + 0x10 <= Director::kSlotSize);
+constexpr std::uint64_t kXLinkKill = 0x7cc120;  // (&handle), as CoopPuppetSound and CoopPuppetFlame call it
+// An effect the emit made (an event of the game's xlink2), as the game's own callers place it.
+constexpr std::uint64_t kEventPools = 0x4c7e260;    // -> the events' start, one per pool
+constexpr std::uint64_t kEventStrides = 0x4c7e268;  // -> an event's size, one per pool
+constexpr std::uint64_t kEventId = 0x20;
+constexpr std::uint64_t kEventSize = 0xd4;     // vec3
+constexpr std::uint64_t kEventMatrix = 0xe0;   // 3x4, rows
+constexpr std::uint64_t kEventFlags = 0x1ac;   // u32: what was set on it since its last calc
+constexpr std::uint32_t kEventPlaced = 0x28;   // its own size and its own matrix
 } // namespace
 
 std::uint64_t Director::XLinkUser(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint64_t at) const {
@@ -2497,6 +2814,11 @@ std::optional<CoopPuppet::Call> Director::NextEmit(CoopPuppet::Guest& guest) {
             slot.looked |= look;
         } else {
             (effect ? slot.emitted : slot.sounded) = true;
+            if (effect) {
+                slot.emit_ms = last_frame_ms_;
+                slot.effect_ms = 0;
+                ++slot.emit_asks;
+            }
         }
         if ((look != 0 && (looks != look || !c->effect.empty() || !c->sound.empty())) ||
             (effect && !slot.sounded && !c->sound.empty())) {
@@ -2507,10 +2829,14 @@ std::optional<CoopPuppet::Call> Director::NextEmit(CoopPuppet::Guest& guest) {
         const std::uint64_t user =
             !same ? 0 : (look != 0 || effect) ? ELinkUser(guest, slot.taken) : SLinkUser(guest, slot.taken);
         const std::uint64_t key = NameCellOf(guest, look != 0 ? std::string(CoopWeaponLook::KeyName(look))
-                                                    : effect  ? c->effect
+                                                    : effect  ? (slot.plain_hit ? std::string(CoopProjectiles::HitEffect(
+                                                                                      CoopProjectiles::Kind::arrow))
+                                                                                : c->effect)
                                                               : c->sound);
         const std::uint64_t b = SlotBase(i);
-        const std::array<std::uint8_t, 0x18> zero{};
+        // The locator, then the handle as the game's own nodes start one: u8 0xff, u16 0xffff at +2, the rest 0.
+        std::array<std::uint8_t, 0x18> zero{};
+        zero[8] = zero[10] = zero[11] = 0xff;
         if (user == 0 || key == 0 || !ReadValue(guest, user + kUserResource, resource) || resource == 0 ||
             !ReadValue(guest, resource + kResourceAccessor, accessor) || accessor == 0 ||
             !guest.Write(b + kSlotLocator, zero.data(), zero.size())) {
@@ -2547,6 +2873,236 @@ std::optional<CoopPuppet::Call> Director::NextEmit(CoopPuppet::Guest& guest) {
     return std::nullopt;
 }
 
+bool Director::EffectRuns(CoopPuppet::Guest& guest, const Slot& slot, const std::string& key) const {
+    for (const auto& [event, name] : CoopPuppetSound::Events(guest, ELinkUser(guest, slot.taken))) {
+        if (name == key) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The user's flags, all it runs, where the actor is, and where the user's root matrix is (the pointers in it that lead
+// to a 3x4 matrix, by their offset): an effect that runs unseen may be drawn somewhere else.
+std::string Director::FieldReport(CoopPuppet::Guest& guest, const Slot& slot) const {
+    const auto place = [](float x, float y, float z) {
+        char text[64];
+        std::snprintf(text, sizeof text, "%.1f %.1f %.1f", x, y, z);
+        return std::string(text);
+    };
+    const std::uint64_t user = ELinkUser(guest, slot.taken);
+    std::uint32_t flags = 0;
+    Vec3 at{};
+    ReadValue(guest, user + kUserFlags, flags);
+    ReadValue(guest, slot.taken + CoopPuppet::addr::kActorPosition, at);
+    std::string out = "flags " + Hex(flags) + ", runs [" + CoopPuppetSound::Playing(guest, user) + "], actor at " +
+                      place(at[0], at[1], at[2]);
+    int found = 0;
+    for (std::uint64_t o = 0; user != 0 && o < kUserEnd && found < 3; o += 8) {
+        std::uint64_t p = 0;
+        std::array<float, 12> m{};
+        if (!ReadValue(guest, user + o, p) || p == 0 || (p & 3) != 0 || !ReadValue(guest, p, m)) {
+            continue;
+        }
+        bool matrix = true;
+        for (std::size_t row = 0; row < 3; ++row) {
+            const float* r = &m[row * 4];
+            const float length = r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
+            matrix = matrix && std::isfinite(length) && length > 1e-4f && length < 1e4f && std::isfinite(r[3]);
+        }
+        if (matrix) {
+            ++found;
+            out += ", matrix at user+" + Hex(o) + ": " + place(m[3], m[7], m[11]);
+        }
+    }
+    return out + (found == 0 ? ", no matrix" : "");
+}
+
+// The game's own check of a handle: s8 pool, s16 index at +2, u32 id at +4 (its field node, main+0x287a468).
+std::uint64_t Director::EmittedEvent(CoopPuppet::Guest& guest, std::uint64_t handle) const {
+    std::int8_t pool = -1;
+    std::int16_t index = -1;
+    std::uint32_t id = 0, live = 0;
+    std::uint64_t pools = 0, strides = 0, start = 0, stride = 0;
+    if (!ReadValue(guest, handle, pool) || pool < 0 || pool > 1 || !ReadValue(guest, handle + 2, index) || index < 0 ||
+        !ReadValue(guest, handle + 4, id) || !ReadValue(guest, base_ + kEventPools, pools) || pools == 0 ||
+        !ReadValue(guest, base_ + kEventStrides, strides) || strides == 0 ||
+        !ReadValue(guest, pools + 8 * static_cast<std::uint64_t>(pool), start) || start == 0 ||
+        !ReadValue(guest, strides + 8 * static_cast<std::uint64_t>(pool), stride)) {
+        return 0;
+    }
+    const std::uint64_t event = start + stride * static_cast<std::uint64_t>(index);
+    return ReadValue(guest, event + kEventId, live) && live == id ? event : 0;
+}
+
+// What the game's field node does after each of its emits: size 1, the actor's turn with the piece's own place, and the
+// flags that say both are set. Without them the effect runs and nothing is seen (NEXT312, NEXT319). Not done here: the
+// node's ray to the ground under each piece (all are at the ring's height) and its random wait before each.
+bool Director::PlaceRingPiece(CoopPuppet::Guest& guest, Slot& slot) {
+    if (ring_piece_ == 0) {
+        slot.pieces = 0;
+    }
+    const std::uint64_t handle = SlotBase(pending_slot_) + kSlotEmitHandle;
+    const std::uint64_t event = EmittedEvent(guest, handle);
+    Vec3 at{};
+    CoopPuppet::Mat3 turn{};
+    std::uint32_t flags = 0;
+    if (event != 0 && ReadValue(guest, slot.taken + CoopPuppet::addr::kActorPosition, at) &&
+        ReadValue(guest, slot.taken + CoopPuppet::addr::kActorRotation, turn) &&
+        ReadValue(guest, event + kEventFlags, flags)) {
+        const auto [x, z] = RingPieceAt(ring_piece_);
+        const std::array<float, 12> matrix{turn[0], turn[1], turn[2], at[0] + x,  //
+                                           turn[3], turn[4], turn[5], at[1],      //
+                                           turn[6], turn[7], turn[8], at[2] + z};
+        if (WriteValue(guest, event + kEventSize, Vec3{1.0f, 1.0f, 1.0f}) &&
+            WriteValue(guest, event + kEventMatrix, matrix) &&
+            WriteValue(guest, event + kEventFlags, flags | kEventPlaced)) {
+            ++slot.pieces;
+        }
+    }
+    if (++ring_piece_ >= kRingPieces) {
+        return false;
+    }
+    const std::array<std::uint8_t, 0x10> empty{0xff, 0, 0xff, 0xff};  // (as NextEmit starts one)
+    return guest.Write(handle, empty.data(), empty.size());
+}
+
+void Director::WatchField(CoopPuppet::Guest& guest, Slot& slot, const Copy& copy, std::uint64_t now_ms) {
+    if (!slot.emitted || slot.effect_ended) {
+        return;
+    }
+    const std::uint64_t age = now_ms - std::min(now_ms, slot.emit_ms);
+    const auto say = [&](const std::string& what) {
+        Say(slot.actor + ": copy " + std::to_string(slot.key) + ": '" + copy.effect + "' " + what + "; " +
+            FieldReport(guest, slot));
+    };
+    if (EffectRuns(guest, slot, copy.effect)) {
+        slot.effect_ms = std::max<std::uint64_t>(now_ms, 1);
+        // (a ring with no piece placed runs and shows nothing: it must hurt nobody)
+        if (slot.pieces != 0 || BossRingStandIn(copy.effect).empty()) {
+            NoteFieldSeen(copy.effect, CoopEvery::NowUs());
+        }
+        if (age >= (slot.effect_notes == 0 ? 500u : 2000u) && slot.effect_notes < 2) {
+            ++slot.effect_notes;
+            say("runs " + std::to_string(age) + " ms after its emit");
+        }
+        return;
+    }
+    if (slot.effect_ms == 0) {
+        if (age >= kFieldRetryMs && slot.emit_asks >= kFieldEmits) {
+            if (!slot.emits_spent) {
+                slot.emits_spent = true;
+                say("does not run after " + std::to_string(slot.emit_asks) + " emits; not asked again");
+            }
+        } else if (age >= kFieldRetryMs) {
+            slot.emitted = false;  // (the emit made nothing: its file still loading, its user not awake)
+        }
+        return;
+    }
+    const std::uint64_t ran = slot.effect_ms - std::min(slot.effect_ms, slot.emit_ms);
+    if (ran < kFieldShortMs && slot.short_lives < kFieldShortLives && slot.emit_asks < kFieldEmits) {
+        ++slot.short_lives;
+        say("was gone after " + std::to_string(ran) + " ms (asked again)");
+        slot.emitted = false;
+        return;
+    }
+    slot.effect_ended = true;
+    say("ended after " + std::to_string(ran) + " ms");
+}
+
+// coop_story_elite.h: one of the game's own actors' tells, asked once per body, by the same search and emit as a
+// copy's effect (in the tells' own bytes after the name cells).
+std::optional<CoopPuppet::Call> Director::NextTell(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
+    // Kept while its body is there, whatever one walk names: the light lasts as long as the body, so a second emit
+    // would lay another over it. Not named for kTellEndMs: put out below, and asked again when it is named again.
+    std::erase_if(told_, [&](const auto& t) {
+        std::uint64_t vtable = 0;
+        return !ReadValue(guest, t.second.tell.actor, vtable) || vtable != t.second.tell.vtable;
+    });
+    if (block_ == 0) {
+        return std::nullopt;
+    }
+    for (auto it = told_.begin(); it != told_.end(); ++it) {
+        Told& told = it->second;
+        if (std::any_of(tells_.begin(), tells_.end(), [&](const Tell& t) { return t.id == it->first; })) {
+            told.unnamed_ms = 0;
+            continue;
+        }
+        if (told.unnamed_ms == 0) {
+            told.unnamed_ms = std::max<std::uint64_t>(now_ms, 1);
+        }
+        if (now_ms - std::min(now_ms, told.unnamed_ms) < kTellEndMs) {
+            continue;
+        }
+        if (!told.handle) {
+            told_.erase(it);  // (never started: the search found nothing, or no emit; a handle of zeros could name another's)
+            break;
+        }
+        const std::array<std::uint64_t, 2> handle{*told.handle, 0};
+        if (!guest.Write(TellBase() + kSlotEmitHandle, handle.data(), sizeof handle)) {
+            continue;
+        }
+        if (EmittedEvent(guest, TellBase() + kSlotEmitHandle) == 0) {
+            told_.erase(it);  // (it ended by itself: nothing to put out)
+            break;
+        }
+        telling_ = told.tell;  // (told_ keeps it until the call was made: else asked again)
+        CoopPuppet::Call call;
+        call.function = base_ + kXLinkKill;
+        call.x[0] = TellBase() + kSlotEmitHandle;
+        pending_ = Pending::tell_kill;
+        return call;
+    }
+    for (const Tell& t : tells_) {
+        if (const auto it = told_.find(t.id); it != told_.end() && it->second.tell.actor == t.actor) {
+            continue;
+        }
+        std::uint64_t vtable = 0, resource = 0, accessor = 0;
+        if (!ReadValue(guest, t.actor, vtable) || vtable != t.vtable) {
+            continue;
+        }
+        const std::uint64_t user = ELinkUser(guest, t.actor);
+        const std::uint64_t key = NameCellOf(guest, t.key);
+        const std::array<std::uint8_t, 0x18> zero{};
+        if (user == 0 || key == 0 || !ReadValue(guest, user + kUserResource, resource) || resource == 0 ||
+            !ReadValue(guest, resource + kResourceAccessor, accessor) || accessor == 0 ||
+            !guest.Write(TellBase() + kSlotLocator, zero.data(), zero.size())) {
+            continue;  // (not ready yet: asked again)
+        }
+        told_[t.id] = Told{t};
+        telling_ = t;
+        CoopPuppet::Call call;
+        call.function = base_ + kXLinkSearch;
+        call.x[0] = accessor;
+        call.x[1] = TellBase() + kSlotLocator;
+        call.x[2] = key;
+        pending_ = Pending::tell_search;
+        return call;
+    }
+    return std::nullopt;
+}
+
+std::optional<CoopPuppet::Call> Director::TellEmit(CoopPuppet::Guest& guest) {
+    std::uint64_t vtable = 0, locator = 0;
+    if (!telling_ || !ReadValue(guest, telling_->actor, vtable) || vtable != telling_->vtable) {
+        return std::nullopt;  // (gone between the two calls)
+    }
+    const std::uint64_t user = ELinkUser(guest, telling_->actor);
+    const std::array<std::uint8_t, 0x10> empty{0xff, 0, 0xff, 0xff};  // (as the game's nodes start a handle)
+    if (user == 0 || !ReadValue(guest, TellBase() + kSlotLocator, locator) || locator == 0 ||
+        !guest.Write(TellBase() + kSlotEmitHandle, empty.data(), empty.size())) {
+        return std::nullopt;
+    }
+    CoopPuppet::Call call;
+    call.function = base_ + kXLinkEmit;
+    call.x[0] = user;
+    call.x[1] = TellBase() + kSlotLocator;
+    call.x[2] = TellBase() + kSlotEmitHandle;
+    call.x[3] = 0;
+    pending_ = Pending::tell_emit;
+    return call;
+}
+
 std::optional<CoopPuppet::Call> Director::EmitCall(CoopPuppet::Guest& guest, std::size_t i) {
     const Slot& slot = slots_[i];
     std::uint64_t vtable = 0, locator = 0;
@@ -2565,6 +3121,8 @@ std::optional<CoopPuppet::Call> Director::EmitCall(CoopPuppet::Guest& guest, std
         }
         return std::nullopt;
     }
+    emit_flags_ = 0;
+    ReadValue(guest, user + kUserFlags, emit_flags_);
     CoopPuppet::Call call;
     call.function = base_ + kXLinkEmit;
     call.x[0] = user;
@@ -2624,7 +3182,10 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
     } else if (pending_ == Pending::create) {
         started_.erase(slots_[pending_slot_].key);
         slots_[pending_slot_].key = 0;
+    } else if ((pending_ == Pending::tell_search || pending_ == Pending::tell_emit) && telling_) {
+        told_.erase(telling_->id);  // (as above: asked again)
     }
+    tell_found_ = false;
     pending_ = Pending::none;
     std::uint64_t base = 0;
     {
@@ -2635,7 +3196,9 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
                : next_ride_base_ != 0  ? next_ride_base_
                : next_form_base_ != 0  ? next_form_base_
                : next_form_copy_base_ != 0 ? next_form_copy_base_
-                                           : next_rogue_base_;
+               : next_rogue_base_ != 0     ? next_rogue_base_
+                                           : next_tell_base_;
+        tells_ = next_tells_;
         copies_ = next_;
         copies_ms_ = next_ms_;
         copies_.insert(copies_.end(), next_enemies_.begin(), next_enemies_.end());
@@ -2648,8 +3211,10 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
     // Row 479 (design-forms-0433 F3): a list emptied with base 0 (the last form, form copy, ride, drop or puppet
     // list gone) is not a new game. While a slot is in use the base is kept, so every live copy goes through the
     // normal delete (Next) and every creating one through the normal drop; once no slot is in use it may go to 0.
+    // (coop_story_elite.h: the same while a tell is still to be put out.)
     if (base == 0 && base_ != 0 &&
-        std::any_of(slots_.begin(), slots_.end(), [](const Slot& slot) { return slot.key != 0; })) {
+        (!told_.empty() ||
+         std::any_of(slots_.begin(), slots_.end(), [](const Slot& slot) { return slot.key != 0; }))) {
         base = base_;
     }
     if (base != base_) {
@@ -2660,6 +3225,8 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
         started_.clear();
         remade_.clear();
         slots_.assign(kSlots, Slot{});
+        told_.clear();
+        telling_.reset();
         name_cells_.clear();
         effect_fails_.clear();
         no_effects_.clear();
@@ -2686,6 +3253,7 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
     if (!scene_now_.empty()) {
         if (!last_scene_.empty() && scene_now_ != last_scene_) {
             scene_changed = true;
+            told_.clear();  // (new bodies, one maybe where the old one was)
         } else if (scene_went_empty_) {
             if (const auto [n, names] = being_made(); n != 0) {
                 Say("the scene went unknown and came back as " + scene_now_ + " while " + std::to_string(n) +
@@ -2695,6 +3263,9 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
         last_scene_ = scene_now_;
         scene_went_empty_ = false;
     } else if (!last_scene_.empty()) {
+        if (!scene_went_empty_) {
+            told_.clear();  // (a load, into the same scene too)
+        }
         scene_went_empty_ = true;
     }
     const bool in_world = InWorld();
@@ -2959,10 +3530,12 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
                     }
                 }
                 // anim-sync-all P1: a copy its player's poses drive (CoopPose::WriteCopies: their horse) plays no AS
-                // command, as a puppet under its pose (puppet.md "Pose"); when they stop, the command again.
-                if (c->animation && c->act == Act::show && !c->animation->name.empty() &&
-                    !CoopPose::DrivesCopyActor(slot.taken, now_ms)) {
-                    plays_.push_back(i);  // issue 169: the fuse's blink
+                // command, as a puppet under its pose (puppet.md "Pose"); when they stop, the command again. Not so a
+                // hook tip (PlaysOf). Issue 169: the fuse's blink.
+                if (c->animation || !c->slots.empty()) {
+                    for (const AsPlay& play : PlaysOf(*c, CoopPose::DrivesCopyActor(slot.taken, now_ms))) {
+                        plays_.emplace_back(i, play);
+                    }
                 }
                 if (c->act == Act::explode && !slot.exploded) {
                     // A bomb's life is 1; at 0 the game runs its own explosion.
@@ -2984,6 +3557,9 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
         if (slot.phase == Phase::live) {
             // Issue 166: the hit effect and the landing sound, once each (also for an actor that is
             // not placed: Copy::real); weapon looks P5: its owner's look keys, once each.
+            if (const Copy* c = Wanted(slot.key); c != nullptr && c->field) {
+                WatchField(guest, slot, *c, now_ms);
+            }
             if (const Copy* c = Wanted(slot.key);
                 c != nullptr && c->act == Act::show &&
                 ((!slot.emitted && !c->effect.empty()) || (!slot.sounded && !c->sound.empty()) ||
@@ -3165,7 +3741,7 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
         return Due(c, now_ms);
     });
     if (block_ == 0) {
-        if (!any_new || allocating_ || now_ms < retry_ms_) {
+        if ((!any_new && tells_.empty()) || allocating_ || now_ms < retry_ms_) {
             return std::nullopt;
         }
         CoopPuppet::Call c;
@@ -3244,9 +3820,12 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
         }
     }
     std::uint64_t manager = 0, create_default = 0;
+    // fix-create-oom-guard-v4-0152: a create was dropped here a moment ago (ours, a body's or a Navi's): no copy is asked
+    // for until the wait is over. Our own form or spirit fairy is asked once a press and never again: it does not wait.
+    const bool full = create_gate_->WaitLeft(scene_now_, now_ms) != 0;
     // design-copy-giveup-retry-0141: a slot whose create ended without an actor, its wait over, is asked again.
-    const auto retry = std::find_if(slots_.begin(), slots_.end(), [this](const Slot& s) {
-        return s.key != 0 && s.phase == Phase::waiting && s.retry_played_ms >= s.retry_after_ms &&
+    const auto retry = std::find_if(slots_.begin(), slots_.end(), [this, full](const Slot& s) {
+        return !full && s.key != 0 && s.phase == Phase::waiting && s.retry_played_ms >= s.retry_after_ms &&
                Wanted(s.key) != nullptr;
     });
     // Row 622: no create while our Link is not in the world (a load, the title): asked once he is.
@@ -3272,10 +3851,11 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
         return CreateIn(guest, *Wanted(retry->key), i, manager, create_default, now_ms, retry->tries + 1);
     }
     for (const Copy& copy : copies_) {
-        if (!Due(copy, now_ms)) {
+        if (!Due(copy, now_ms) || (full && (copy.key & kFormKeyBit) == 0)) {
             continue;
         }
         if (CoopProjectiles::IsImpact(copy.actor) || copy.actor == CastFieldStandIn("DinFire") ||
+            copy.actor == kFireRingActor || copy.actor == kIceRingActor ||
             copy.actor == StandIn("Weapon_Boomerang")) {
             // (design-trial-cool-abilities-0152 P2: boomerang_orbit asks for the pack's boomerang model by its name)
             // Issue 166: ours only; a pack without them never gets the create (row 343: nor the cast fields',
@@ -3500,7 +4080,6 @@ Director& TheDirector() {
 #include "coop_quest.h"  // LiveStep (audit-minigames-coop-0152)
 #include "coop_core_switches.h"
 #include "coop_svc.h"
-#include "coop_rogue_effects_make.h"  // Trial of Courage P1b: effect copies (N4)
 #include "coop_rogue_items_game.h"   // weapon looks P5: LookBits
 
 namespace CoopSpawn {
@@ -3582,6 +4161,7 @@ public:
             if (active_) {
                 sync_.Reset();
                 CoopRogueMake::TheEffectCopies().Set({});  // Trial of Courage P1b: no copies of effect actors now
+                CoopRogueMake::TheBlastShield().SetOthers(false);
                 CoopShotReflect::TheQueue().Reset();
                 CoopProjectiles::TheLures().Set({});
                 CoopPose::SetSources(CoopPose::SourceKind::shot, {});  // anim-sync-all P2
@@ -3672,6 +4252,7 @@ public:
             CoopWeakPoint::TheShotEnds().Add(end);
         }
         CoopRogueMake::TheEffectCopies().Set(sync_.EffectCopyAddresses());  // P1b (N4): read by the Life step
+        CoopRogueMake::TheBlastShield().SetOthers(sync_.EffectBlastNear());
         for (const std::int32_t dropped : CoopRogueMake::TheEffectCopies().TakeDropped()) {
             LOG_INFO(Core, "coop: rogue: a copy of another player's effect hit our Link: dropped {} (PvP off)", dropped);
         }
@@ -3705,7 +4286,7 @@ public:
         TheDirector().SetDoomed(sync_.Doom());
         TheDirector().SetBlowOwn(sync_.BlowOwn());
         for (const auto& note : sync_.BombNotes()) {
-            if (note.starts_with("seen: ")) {
+            if (note.starts_with("seen: ") || note.starts_with("shots: ")) {
                 LOG_INFO(Core, "coop: {}", note);  // a proof line (coop_seen.h)
             } else {
                 LOG_INFO(Core, "coop: bombs: {}", note);
@@ -3990,6 +4571,12 @@ private:
     // Issue 169: an actor's AS slot 0 (command, frame, rate), as the objects
     // sync reads an enemy's (docs/puppet.md "Animation").
     static std::optional<coop::protocol::Animation> Slot0(Core::Memory::Memory& memory, u64 actor) {
+        return SlotAt(memory, actor, 0, CoopPuppet::addr::kSlotFrame);
+    }
+
+    // Its AS slot `index` (nothing when it plays nothing), the frame read at `frame_at`.
+    static std::optional<coop::protocol::Animation> SlotAt(Core::Memory::Memory& memory, u64 actor, s32 index,
+                                                           u64 frame_at) {
         namespace addr = CoopPuppet::addr;
         u64 at = actor;
         for (const u64 step : addr::kControllerPath) {
@@ -4001,12 +4588,13 @@ private:
         }
         const auto count = Get<s32>(memory, at + addr::kSlotCount);
         const auto array = Get<u64>(memory, at + addr::kSlots);
-        const auto slot = array && *array != 0 ? Get<u64>(memory, *array) : std::nullopt;
-        if (!count || *count < 1 || !slot || *slot == 0) {
+        const auto slot = array && *array != 0 ? Get<u64>(memory, *array + kAsSlotEntry * static_cast<u64>(index))
+                                               : std::nullopt;
+        if (!count || *count <= index || !slot || *slot == 0) {
             return std::nullopt;
         }
         const auto text = Get<u64>(memory, *slot + addr::kSlotName);
-        const auto frame = Get<float>(memory, *slot + addr::kSlotFrame);
+        const auto frame = Get<float>(memory, *slot + frame_at);
         const auto rate = Get<float>(memory, *slot + kAsSlotRate);
         std::array<char, 64> buf{};
         if (!text || *text == 0 || !frame || !rate || !std::isfinite(*frame) || !std::isfinite(*rate) ||
@@ -4041,6 +4629,48 @@ private:
     }
 
     // The shared made actors on the list. False when the list changed under us.
+    // Issue 85: a NormalArrow's own type, where the game's effects read it: its ELink user's value of the property
+    // ShootableArrow_ArrowType. The place of that name is looked up once per effect object. nullopt: not readable.
+    std::optional<std::uint8_t> ArrowType(Core::Memory::Memory& memory, u64 actor) {
+        namespace na = CoopNaviState::addr;
+        const auto holder = Get<u64>(memory, actor + na::kActorXLinkRef);
+        const auto xlink = holder && *holder != 0 ? Get<u64>(memory, *holder + na::kXLinkObject) : std::nullopt;
+        const auto user = xlink && *xlink != 0 ? Get<u64>(memory, *xlink + na::kELinkUser) : std::nullopt;
+        const auto values = user && *user != 0 ? Get<u64>(memory, *user + na::kUserValues) : std::nullopt;
+        if (!values || *values == 0) {
+            return std::nullopt;
+        }
+        auto index = arrow_type_index_.find(*xlink);
+        if (index == arrow_type_index_.end()) {
+            const auto found = CoopNaviState::FindIndex(
+                [&memory](u64 at, void* out, std::size_t n) {
+                    if (at < 0x1000 || !memory.IsValidVirtualAddressRange(at, n)) {
+                        return false;
+                    }
+                    memory.ReadBlockUnsafe(at, out, n);
+                    return true;
+                },
+                *xlink, "ShootableArrow_ArrowType");
+            if (!found) {
+                if (!arrow_type_missing_said_) {
+                    arrow_type_missing_said_ = true;
+                    LOG_INFO(Core, "coop: shots: our arrow {:#x} has no ShootableArrow_ArrowType: sent without its type",
+                             actor);
+                }
+                return std::nullopt;
+            }
+            if (arrow_type_index_.size() >= 64) {
+                arrow_type_index_.clear();
+            }
+            index = arrow_type_index_.emplace(*xlink, *found).first;
+        }
+        const auto value = Get<s32>(memory, *values + 4 * static_cast<u64>(index->second));
+        if (!value || *value < 0 || *value > 0xff) {
+            return std::nullopt;
+        }
+        return static_cast<std::uint8_t>(*value);
+    }
+
     bool Walk(Core::Memory::Memory& memory, std::vector<Seen>& out, std::vector<Seen>& fields) {
         const auto manager = Get<u64>(memory, main_ + CoopPuppet::addr::kActorManagerPtr);
         const auto lists =
@@ -4092,6 +4722,16 @@ private:
                     if (Animated(s.name)) {
                         // Issue 169: the fuse's blink; issue 85: the hook's chain.
                         s.animation = Slot0(memory, a);
+                    }
+                    if (PoseStandIn(s.name)) {  // issue 85: what uncovers its chain
+                        for (s32 k = 1; k <= static_cast<s32>(coop::protocol::kMaxObjectSlots); ++k) {
+                            if (auto anim = SlotAt(memory, a, k, CoopNpcAnim::kSlotPlayFrame)) {
+                                s.slots.push_back({static_cast<std::uint8_t>(k), std::move(*anim)});
+                            }
+                        }
+                    }
+                    if (s.name == "NormalArrow") {
+                        s.arrow_type = ArrowType(memory, a);
                     }
                     if (CoopEnemyShots::IsEnemyShot(s.name) || CoopEnemyShots::IsTrailRock(s.name)) {
                         s.vtable = Get<u64>(memory, a).value_or(0);  // checked again at a delete
@@ -4147,6 +4787,8 @@ private:
     Kernel::KProcess* process_ = nullptr;
     u64 main_ = 0;
     std::unordered_map<u64, std::string> names_;
+    std::unordered_map<u64, std::int32_t> arrow_type_index_;  // ArrowType: by effect object
+    bool arrow_type_missing_said_ = false;
 };
 
 Glue& TheGlue() {
@@ -4166,6 +4808,7 @@ Director& TheDirector() {
                 CoopDbno::Body::AnchorLive(static_cast<std::uint32_t>(key - CoopDbno::Body::kAnchorKey));
             }
         });
+        director.SetCreateGate(CoopCreateGate::Shared());  // fix-create-oom-guard-v4-0152: one gate with the bodies
         return true;
     }();
     (void)wired;
@@ -4189,6 +4832,12 @@ std::set<std::string> PackStandIns() {
         names.merge(StandInsIn(text));
     }
     return names;
+}
+
+bool BossRingsHere(bool ice) {
+    static const bool fire_here = PackStandIns().contains(std::string(kFireRingActor));
+    static const bool ice_here = PackStandIns().contains(std::string(kIceRingActor));
+    return fire_here && (!ice || ice_here);
 }
 
 void UseDirector() {
@@ -4226,6 +4875,14 @@ void Frame(Core::System& system, coop::host::Session* session,
 void NoTeller() {
     if (On()) {
         TheDirector().ForgetOurLink();
+    }
+}
+
+void SoloTell(const std::optional<std::string>& scene, std::uint64_t link) {
+    if (On()) {
+        TheDirector().SetScene(scene.value_or(std::string{}));
+        TheDirector().SetInEvent(CoopObjects::LocalEvent());
+        TheDirector().SetOurLink(scene && !scene->empty() ? link : 0);
     }
 }
 

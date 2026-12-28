@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
+#include <map>
 #include <ostream>
 #include <optional>
 #include <set>
@@ -12,6 +14,7 @@
 
 #include "coop_boss_beaten.h"
 #include "coop_boss_scenes.h"
+#include "coop_live_events.h"
 
 namespace proto = coop::protocol;
 using CoopBossScenes::Actions;
@@ -1939,8 +1942,9 @@ TEST_CASE("fix-ganon-p2-starter-0144 P1: Ganon's settings name the body whose pe
     CHECK(CoopBossScenes::StarterBody("InsideGanonCastle_Dungeon_Boss_GetMasterSword") == "Enemy_DungeonBoss_Ganon");
     CHECK(CoopBossScenes::StarterBody("InsideGanonCastle_Dungeon_BossDie_2") == "Enemy_DungeonBoss_Ganon_SecondHalfBattle");
     CHECK(CoopBossScenes::StarterBody("InsideGanonCastle_Dungeon_BossBind0") == "Enemy_DungeonBoss_Ganon_SecondHalfBattle");
-    for (const char* s : {"SageOfSpirit_BossChange", "SageOfSpirit_BossEnd", "InsideGanonCastle_Dungeon_BossDie_1",
-                          "Dm_FinalBattle_BossOut", "Dm_FinalBattle_BossIn", "InsideTheDekuTree_BossDie", ""}) {
+    for (const char* s : {"SageOfSpirit_BossChange", "InsideGanonCastle_Dungeon_BossDie_1", "SageOfSpirit_MiddleBossEnd",
+                          "Dm_FinalBattle_BossOut", "Dm_FinalBattle_BossIn", "InsideTheDekuTree_BossDie_DreamWorld",
+                          "InsideTheDekuTree_BossAppear", "Dm_Deku_BossOut", ""}) {
         CHECK(CoopBossScenes::StarterBody(s).empty());
     }
 }
@@ -1977,6 +1981,24 @@ TEST_CASE("fix-held-intro-asker-0153: a boss's held appear setting is asked thro
                           "SageOfSpirit_BossChange", "InsideGanonCastle_Dungeon_BossBind0", ""}) {
         CAPTURE(s);
         CHECK_FALSE(CoopBossScenes::StarterAsker(s));
+    }
+}
+
+TEST_CASE("guest-black-0153: every room boss's death setting is asked by its own body, never by name alone") {
+    // Its flow warps Link to an anchor it finds through the starter's links and waits for that (IsWaitEnd).
+    const std::pair<const char*, const char*> kDeaths[] = {
+        {"InsideTheDekuTree_BossDie", "Enemy_DungeonBoss_Gohma"},
+        {"Get_StoneOfFire_DefeatBoss", "Enemy_DungeonBoss_Dodongo"},
+        {"Get_StoneOfWater_DestroyBoss", "Enemy_DungeonBoss_Barinade"},
+        {"ForestTemple_SageOfForest_PhantomGanonDefeat", "Enemy_DungeonBoss_PhantomGanon"},
+        {"SageOfFire_DefeatBoss", "Enemy_DungeonBoss_Volvagia"},
+        {"Demo_SageOfWater_BossDefeat", "Enemy_DungeonBoss_Morpha"},
+        {"ShadowTemple_BossWin", "Enemy_DungeonBoss_BongoBongo"},
+        {"SageOfSpirit_BossEnd", "Enemy_DungeonBoss_Twinrova"},
+    };
+    for (const auto& [setting, body] : kDeaths) {
+        CAPTURE(setting);
+        CHECK(CoopBossScenes::StarterBody(setting) == body);
     }
 }
 
@@ -2193,7 +2215,8 @@ TEST_CASE("boss-door-2: an ask our save has played already is not held: asked ag
     CHECK(CoopBossScenes::PlayedAsks([](std::string_view) { return false; }) == 0);
     CHECK(only("SageOfFire_BossAppear") == kIntroBit);
     CHECK(only("Dm_FireTemple_BossIn") == kIntroBit);
-    CHECK(only("SageOfFire_DefeatBoss") == kDeathBit);
+    CHECK(only("Dm_FireTemple_BossOut") == kDeathBit);
+    CHECK(only("SageOfFire_DefeatBoss") == 0);  // through Volvagia's performer: never dropped
     CHECK(only("Get_StoneOfFire_AppearBoss") == 1u << 1);
     CHECK(only("Dm_InsideGanonCastle_BossIn") == 1u << 8);
     CHECK(only("SageOfSpirit_BossChange") == 1u << 10);
@@ -2594,6 +2617,40 @@ TEST_CASE("build-boss-rally-pd (review): the owner that held and started the int
     CHECK(a.phase(kVolv) == Phase::outro);
 }
 
+TEST_CASE("fix-boss-end-black-0153: a new session's clock starts low: the shared death still starts at T") {
+    // NEXT2-234: a server's clock starts at 0. After a first hosting of 14 minutes the third one's held death waited for
+    // the first one's time: the owner's scene never started.
+    Director d;
+    Local link = FireAt(VolvRoom(), 1);
+    link.boss_made = true;
+    link.boss_ours = true;
+    link.boss_alive = true;
+    d.Tick(link, {}, 840'000'000);
+    d.Reset();  // out of the session (CoopBossGame's gate)
+
+    SUBCASE("the owner's held ask") {
+        d.Tick(link, {}, 180'000'000);
+        Actions out = d.Tick(link, {Request{"Dm_FireTemple_BossOut", false}}, 180'100'000);
+        REQUIRE(out.send.size() == 1);
+        CHECK_FALSE(out.play);
+        out = d.Tick(link, {}, 180'350'000);
+        CHECK(out.play == std::optional<std::string>("Dm_FireTemple_BossOut"));
+    }
+    SUBCASE("the other player's join") {
+        link.self = 2;
+        link.boss_ours = false;
+        link.boss_alive = false;  // our copy reads dead already
+        d.Tick(link, {}, 180'000'000);
+        proto::BossScene death = Scene(1, kVolv, proto::BossSceneKind::outro_start, VolvRoom(), kFire);
+        death.start_in_ms = 250;
+        d.Receive(death);
+        Actions out = d.Tick(link, {}, 180'100'000);
+        CHECK_FALSE(out.play);
+        out = d.Tick(link, {}, 180'350'000);
+        CHECK(out.play.has_value());
+    }
+}
+
 TEST_CASE("build-boss-rally-pd (review R4): a held death not taken at T + 1 s is asked again at once, logged") {
     Director a;
     Local owner = FireAt(VolvRoom(), 1);
@@ -2836,8 +2893,9 @@ TEST_CASE("E2: the owner's mid-fight stage change is asked at T by every member,
     b.Receive(start);
     out = b.Tick(copy, {}, 5'000'000);
     CHECK_FALSE(out.play);
-    CHECK((out.hold & bit) == 0);  // the owner's start is known: nothing of ours held
+    CHECK((out.hold & bit) != 0);  // the owner's start is known, not come: our copy's own ask waits for it too
     out = b.Tick(copy, {}, 5'150'000);
+    CHECK((out.hold & bit) == 0);
     CHECK(out.play == std::optional<std::string>(sword));
 
     // A copy's game whose own Ganon asks it before the owner's: refused (held), the owner is asked to start it.
@@ -2876,6 +2934,192 @@ TEST_CASE("E2: the owner's mid-fight stage change is asked at T by every member,
     out = s.Tick(At(at, 1, true, field), Took(sword.c_str()), 1'100'000);
     REQUIRE(out.send.size() == 1);
     CHECK(out.send[0].start_in_ms == 0);
+}
+
+TEST_CASE("fix-stage-change-start-0152: in the fight, a stage change is asked at its shared start, not on hearing it") {
+    // The sisters' merge and Ganon's sword moment (Zelda's bind is a row of the same kind).
+    struct Row {
+        std::uint8_t fight, stage;
+        const char* scene;
+        Vec at;
+    };
+    for (const Row& row : {Row{7, 10, "TwinrovaStage", {0.0f, 140.0f, -158.0f}},
+                           Row{9, 11, "FinalBattleField", {27.2f, 100.0f, -0.3f}}}) {
+        CAPTURE(row.scene);
+        const std::string stage(CoopBossScenes::Bosses()[row.stage].intro);
+        const auto start_of = [&](std::uint8_t b, std::uint8_t player, std::uint16_t in_ms) {
+            proto::BossScene s = Scene(player, b, proto::BossSceneKind::intro_start, row.at, row.scene);
+            s.start_in_ms = in_ms;
+            return s;
+        };
+        const auto local = [&](std::uint8_t self, bool ours) {
+            Local l = At(row.at, self, false, row.scene);
+            l.others = true;
+            l.rtt_ms = 100;
+            l.boss_ours = ours;
+            l.boss_made = true;
+            return l;
+        };
+        const auto fighting = [&](Director& d, const Local& l, std::uint8_t starter) {
+            d.Receive(start_of(row.fight, starter, 0));
+            d.Tick(l, {}, 1'000'000);
+            Local in_event = l;
+            in_event.event = true;
+            d.Tick(in_event, Took(std::string(CoopBossScenes::Bosses()[row.fight].intro).c_str()), 1'100'000);
+            d.Tick(in_event, {}, 1'200'000);
+            d.Receive(Scene(starter, row.fight, proto::BossSceneKind::intro_end, row.at, row.scene));
+            d.Tick(l, {}, 20'000'000);
+            REQUIRE(d.phase(row.fight) == Phase::fight);
+        };
+        // The copy's game hears "in 272 ms": nothing before that time less its round trip, and one ask then.
+        Director copy;
+        const Local c = local(1, false);
+        fighting(copy, c, 2);
+        copy.Receive(start_of(row.stage, 2, 272));
+        CHECK_FALSE(copy.Tick(c, {}, 30'000'000).play);
+        CHECK_FALSE(copy.Tick(c, {}, 30'100'000).play);
+        CHECK(copy.Tick(c, {}, 30'172'000).play == std::optional<std::string>(stage));
+        CHECK_FALSE(copy.Tick(c, {}, 30'300'000).play);
+        // The owner's game holds its own ask: nothing before the start either; refused then, it is asked again on the
+        // next tick, not 1 s later; taken, no more.
+        Director owner;
+        const Local o = local(2, true);
+        fighting(owner, o, 3);
+        owner.Tick(o, {}, 30'000'000);
+        Actions out = owner.Tick(o, {Request{stage, false}}, 30'050'000);
+        REQUIRE(out.send.size() == 1);
+        CHECK_FALSE(out.play);
+        CHECK_FALSE(owner.Tick(o, {Request{stage, false}}, 30'200'000).play);
+        CHECK(owner.Tick(o, {}, 30'300'000).play == std::optional<std::string>(stage));
+        CHECK(owner.Tick(o, {Request{stage, false}}, 30'320'000).play == std::optional<std::string>(stage));
+        CHECK_FALSE(owner.Tick(o, {Request{stage, false}, Request{stage, true}}, 30'340'000).play);
+        CHECK(owner.HoldsOn());
+    }
+}
+
+TEST_CASE("fix-stage-change-start-0152: a copy's own ask of a stage change is held until its shared start, none lost") {
+    struct Row {
+        std::uint8_t stage;
+        const char* scene;
+        Vec at;
+    };
+    for (const Row& row : {Row{10, "TwinrovaStage", {0.0f, 140.0f, -158.0f}},
+                           Row{11, "FinalBattleField", {27.2f, 100.0f, -0.3f}},
+                           Row{12, "FinalBattleField", {27.2f, 100.0f, -0.3f}}}) {
+        const std::string stage(CoopBossScenes::Bosses()[row.stage].intro);
+        CAPTURE(stage);
+        const auto refused = [&](const Actions& a) {
+            CoopBossScenes::HeldAsks().store(a.hold);
+            const bool no = CoopBossScenes::RefuseAsk(stage);
+            CoopBossScenes::HeldAsks().store(0);
+            return no;
+        };
+        Local l = At(row.at, 1, false, row.scene);
+        l.others = true;
+        l.rtt_ms = 100;
+        l.boss_ours = false;
+        l.boss_made = true;
+        proto::BossScene start = Scene(2, row.stage, proto::BossSceneKind::intro_start, row.at, row.scene);
+        start.start_in_ms = 272;
+        Director d;
+        d.Receive(start);
+        CHECK(refused(d.Tick(l, {}, 30'000'000)));
+        // Its own AI asks in the wait: refused, nothing sent or asked for it.
+        Actions out = d.Tick(l, {Request{stage, false}}, 30'100'000);
+        CHECK(refused(out));
+        CHECK(out.send.empty());
+        CHECK_FALSE(out.play);
+        // The time comes: let through, and asked by us, so an ask made only once is not lost.
+        out = d.Tick(l, {Request{stage, false}}, 30'172'000);
+        CHECK_FALSE(refused(out));
+        CHECK(out.play == std::optional<std::string>(stage));
+        // Our Link out of the starter's area: we will not ask it at that time, so our game's own ask is not held.
+        // (design-final-intro-late-0153: the area of Ganon's sword moment, row 11, is the whole last field: there a
+        // Link far from the starter is held too and joins at the time; only another scene is out of it.)
+        Director away;
+        Local far = l;
+        far.position = Vec{row.at.x + 200.0f, row.at.y, row.at.z};
+        away.Receive(start);
+        if (row.stage == 11) {
+            CHECK(refused(away.Tick(far, {}, 30'000'000)));
+            out = away.Tick(far, {}, 30'172'000);
+            CHECK_FALSE(refused(out));
+            CHECK(out.play == std::optional<std::string>(stage));
+            Director elsewhere;
+            far.scene = "HyruleField";
+            elsewhere.Receive(start);
+            CHECK_FALSE(refused(elsewhere.Tick(far, {}, 30'000'000)));
+        } else {
+            CHECK_FALSE(refused(away.Tick(far, {}, 30'000'000)));
+        }
+    }
+}
+
+TEST_CASE("fix-stage-change-start-0152: the merge's one ask through a sister waits for the shared start, not lost") {
+    Director d;
+    Local l = Sisters(1, true, false);
+    l.others = true;
+    l.rtt_ms = 100;
+    d.Tick(l, {}, 1'000'000);
+    int sets = 0;
+    for (std::uint64_t t = 2'000'000; t <= 15'500'000; t += 500'000) sets += d.Tick(l, {}, t).merge_flag ? 1 : 0;
+    REQUIRE(sets == 3);
+    proto::BossScene start = Scene(2, kMergeRow, proto::BossSceneKind::intro_start, kSpiritRoom, "SpiritTemple");
+    start.start_in_ms = 600;
+    d.Receive(start);
+    CHECK_FALSE(d.Tick(l, {}, 15'900'000).body_ask);
+    CHECK_FALSE(d.Tick(l, {}, 16'100'000).body_ask);  // due (15 s), but it would be refused now
+    Actions out = d.Tick(l, {}, 16'400'000);
+    CHECK(out.play == std::optional<std::string>("SageOfSpirit_BossChange"));
+    CHECK_FALSE(out.body_ask);
+    CHECK(d.Tick(l, {}, 16'420'000).body_ask);  // still there to be asked
+}
+
+TEST_CASE("fix-stage-change-start-0152: the starter gone in the wait, no start time (an older game), a session's end: no stuck hold") {
+    for (const std::uint8_t row : {std::uint8_t{10}, std::uint8_t{12}}) {
+        const std::string stage(CoopBossScenes::Bosses()[row].intro);
+        CAPTURE(stage);
+        const std::uint32_t bit = 1u << row;
+        const char* scene = row == 10 ? "TwinrovaStage" : "FinalBattleField";
+        const Vec at = row == 10 ? Vec{0.0f, 140.0f, -158.0f} : Vec{27.2f, 100.0f, -0.3f};
+        Local l = At(at, 1, false, scene);
+        l.others = true;
+        l.rtt_ms = 100;
+        l.boss_ours = false;
+        l.boss_made = true;
+        proto::BossScene start = Scene(2, row, proto::BossSceneKind::intro_start, at, scene);
+        start.start_in_ms = 600;
+        // The starter leaves before the time, and its boss becomes ours: our ask still comes at that time, once.
+        Director d;
+        d.Receive(start);
+        CHECK((d.Tick(l, {}, 30'000'000).hold & bit) != 0);
+        CHECK_FALSE(d.Tick(l, {Request{stage, false}}, 30'100'000).play);
+        proto::PlayerLeft left;
+        left.player_number = 2;
+        d.Receive(left);
+        l.boss_ours = true;
+        CHECK_FALSE(d.Tick(l, {Request{stage, false}}, 30'200'000).play);
+        Actions out = d.Tick(l, {}, 30'500'000);
+        CHECK(out.play == std::optional<std::string>(stage));
+        CHECK((out.hold & bit) == 0);
+        CHECK(d.HoldsOn());
+        // Nobody else in the session any more, in the wait: nothing held, and the ask still comes.
+        Director alone;
+        l.boss_ours = false;
+        alone.Receive(start);
+        alone.Tick(l, {}, 30'000'000);
+        Local solo = l;
+        solo.others = false;
+        CHECK(alone.Tick(solo, {}, 30'100'000).hold == 0);
+        CHECK(alone.Tick(solo, {}, 30'500'000).play == std::optional<std::string>(stage));
+        // An older game's start names no time: asked on hearing it, nothing held.
+        Director old;
+        start.start_in_ms = 0;
+        old.Receive(start);
+        out = old.Tick(l, {}, 30'000'000);
+        CHECK(out.play == std::optional<std::string>(stage));
+        CHECK((out.hold & bit) == 0);
+    }
 }
 
 TEST_CASE("E2: a held stage change not taken at T + 1 s is asked again at once, never dropped") {
@@ -2937,6 +3181,42 @@ TEST_CASE("fix-phantom-intro-replay-0152: the room's second ask of the intro in 
     CHECK_FALSE(CoopBossScenes::RefuseAsk("Dm_ForestTemple_BossOut"));  // (his death still plays)
     CHECK_FALSE(CoopBossScenes::RefuseAsk("SageOfFire_BossAppear"));    // (another boss's)
     CoopBossScenes::RefusedDeaths().store(0);
+}
+
+TEST_CASE("hv-spirit-all-doors: a lone Villain's intro asks are refused and start no fight") {
+    const std::uint32_t forest = 1u << kPhantom;
+    CoopBossScenes::LoneRooms().store(forest);
+    CHECK(CoopBossScenes::RefuseAsk(kPhantomSetting));
+    CHECK(CoopBossScenes::RefuseAsk("Dm_ForestTemple_BossIn"));
+    CHECK_FALSE(CoopBossScenes::RefuseAsk("Dm_ForestTemple_BossOut"));
+    CHECK_FALSE(CoopBossScenes::RefuseAsk("SageOfFire_BossAppear"));
+    CoopBossScenes::LoneRooms().store(0);
+    CHECK_FALSE(CoopBossScenes::RefuseAsk(kPhantomSetting));
+    CHECK(CoopBossScenes::LoneAsk("InsideTheDekuTree_BossArea_ShutIn", 1u));
+    CHECK(CoopBossScenes::LoneAsk("InsideTheDekuTree_BossAppear", 1u));
+    CHECK_FALSE(CoopBossScenes::LoneAsk("InsideTheDekuTree_BossArea_ShutIn", forest));
+
+    // Ganondorf's too (no room: his row's bit); his death and Ganon's intro never.
+    CHECK(CoopBossScenes::LoneAsk("Dm_InsideGanonCastle_BossIn", 1u << 8));
+    CHECK_FALSE(CoopBossScenes::LoneAsk("InsideGanonCastle_Dungeon_BossDie_1", 1u << 8));
+    CHECK_FALSE(CoopBossScenes::LoneAsk("Dm_FinalBattle_BossIn", 1u << 8));
+
+    // The refused ask never reaches the Director, which would start the fight for the area with it.
+    const auto starts = [](bool drop) {
+        Director d;
+        Local l = PhantomAt(false, std::nullopt);
+        l.others = true;
+        l.lone_villain = true;
+        d.Tick(l, {}, 1'000'000);
+        std::vector<Request> asks{{kPhantomSetting, false}, {"Dm_Other", false}};
+        if (drop) {
+            CoopBossScenes::DropLoneAsks(asks, 1u << kPhantom);
+            CHECK(asks.size() == 1);
+        }
+        return !d.Tick(l, asks, 1'100'000).send.empty();
+    };
+    CHECK(starts(false));  // (why it is dropped)
+    CHECK_FALSE(starts(true));
 }
 
 TEST_CASE("fix-phantom-intro-replay-0152: a first ask in the fight, or one after a reload, still plays (report #30)") {
@@ -3802,6 +4082,89 @@ TEST_CASE("boss-fight-reset: Ganondorf has no room, the places of the players te
     CHECK(c.phase(kGanondorf) == Phase::none);
 }
 
+TEST_CASE("A402: a flying spirit's game starts no story scene, exits, boss scenes and our own asks pass") {
+    auto& spirit = CoopLiveEvents::TheSpiritStory();
+    const auto refuse = [](std::string_view name) { return CoopBossScenes::RefuseStory(name, false); };
+    const std::string_view deku = "KokiriForest_Meet_DekuTree_MeetDekuTree_01";
+    // A Hero, or solo: nothing is refused.
+    CHECK_FALSE(refuse(deku));
+    CHECK_FALSE(refuse("Get_StoneOfWater_MeetRuto"));
+
+    spirit.Set(true);
+    CHECK(refuse(deku));
+    CHECK(refuse(deku));  // (asked again: refused again, said once)
+    CHECK(refuse("Get_StoneOfWater_MeetRuto"));
+    CHECK(refuse("Dm_WaterTemple_0010"));
+    CHECK(spirit.TakeRefused() ==
+          std::vector<std::string>{std::string(deku), "Get_StoneOfWater_MeetRuto", "Dm_WaterTemple_0010"});
+    CHECK_FALSE(refuse("Dm_SY_BancChangeGo"));       // an exit, a warp
+    CHECK_FALSE(refuse("Dm_Ending"));
+    CHECK_FALSE(refuse("Dm_ForestTemple_BossOut"));  // (a boss's own: its own rules)
+    CHECK_FALSE(refuse("DodongoCavern_Gimmick_EyeSwitch"));
+    spirit.Ours("Dm_Kokiri_0150");  // a Hero's scene, asked by the module
+    CHECK_FALSE(refuse("Dm_Kokiri_0150"));
+    CHECK(spirit.TakeRefused().empty());
+    spirit.Taken("Dm_Kokiri_0150");  // the game took it: the next ask is the game's own
+    CHECK(refuse("Dm_Kokiri_0150"));
+    CHECK(spirit.WasRefused("Dm_Kokiri_0150"));
+    // The manager runs an event or waits for one: every ask passes (a scene's next part, the arrival waited for).
+    CHECK_FALSE(CoopBossScenes::RefuseStory("Dm_Kokiri_0150", true));
+    CHECK_FALSE(spirit.WasRefused("Dm_Kokiri_0150"));
+
+    spirit.Set(false);
+    CHECK_FALSE(refuse(deku));
+    spirit.Set(true);
+    CHECK(refuse("Dm_Kokiri_0150"));  // (a new spirit time: forgotten)
+    spirit.Set(false);
+}
+
+TEST_CASE("A402: no arrival event, way out or boss shutter is a story scene, the story settings of other names are") {
+    struct Arrival {
+        std::string_view scene, start, event;
+    };
+    static constexpr Arrival kArrivals[] = {
+#include "coop_arrival_events.inc"
+    };
+    for (const auto& a : kArrivals) {
+        CAPTURE(a.event);
+        CHECK_FALSE(CoopBossScenes::StoryName(a.event));
+    }
+    for (const std::string_view name :
+         {"Get_StoneOfWater_BossAppear", "Get_StoneOfWater_DestroyBoss", "Get_StoneOfFire_AppearBoss",
+          "Get_StoneOfFire_Complete", "Get_StoneOfFire_EscapeDungeon", "Get_StoneOfWater_Complete",
+          "Get_StoneOfFire_EmitLight", "SageOfWater_SageRoom", "SageOfSpirit_BossStart"}) {
+        CAPTURE(name);
+        CHECK_FALSE(CoopBossScenes::StoryName(name));
+    }
+    for (const std::string_view name : {"SageOfFire_CityIn", "SageOfSpirit_MeetNabooru", "Meet_Darunia_PlayOcarina",
+                                        "Get_StoneOfFire_MeetDarnia", "Dm_DeathMtCrater_0000_FromTop"}) {
+        CAPTURE(name);
+        CHECK(CoopBossScenes::StoryName(name));
+        CHECK(CoopBossScenes::ArrivalStory(name) == (name == "Dm_DeathMtCrater_0000_FromTop"));
+    }
+    // Jabu-Jabu's boss shutter: refused only to a Villain alone there, before any Hero.
+    CHECK(CoopBossScenes::LoneAsk("Get_StoneOfWater_BossAppear", 1u << 2));
+    CHECK_FALSE(CoopBossScenes::LoneAsk("Get_StoneOfWater_BossAppear", 1u << 3));
+    CHECK_FALSE(CoopBossScenes::RefuseAsk("Get_StoneOfWater_BossAppear"));
+}
+
+TEST_CASE("A402: the event manager is busy while an event runs or is waited for") {
+    std::map<std::uint64_t, std::uint64_t> words{{0x1068, 0}, {0x10c0, 0x2000}, {0x2000, 0}};
+    const auto read = [&](std::uint64_t at, void* out, std::size_t n) {
+        const auto it = words.find(at);
+        if (it == words.end()) return false;
+        std::memcpy(out, &it->second, n);
+        return true;
+    };
+    CHECK_FALSE(CoopLiveEvents::ManagerBusy(read, 0x1000));
+    words[0x2000] = 'G';  // (a name)
+    CHECK(CoopLiveEvents::ManagerBusy(read, 0x1000));
+    words[0x2000] = 0;
+    words[0x1068] = 0x5000;
+    CHECK(CoopLiveEvents::ManagerBusy(read, 0x1000));
+    CHECK(CoopLiveEvents::ManagerBusy(read, 0x9000));  // (not readable: nothing refused by a guess)
+}
+
 namespace {
 constexpr const char* kGohmaAppear = "InsideTheDekuTree_BossAppear";
 constexpr std::uint32_t kGohmaIntroBit = 1u << (kGohma + 16);
@@ -4379,4 +4742,32 @@ TEST_CASE("fix-copy-end-boss-made-0153: away as his intro ends, then on the walk
     CHECK(d.Tick(PhantomAt(false, true), {}, 23'100'000).refuse_deaths == kPhantomIntro);
     CHECK(d.Tick(away, {}, 24'000'000).refuse_deaths == kPhantomIntro);
     CHECK(d.Tick(away, {}, 60'000'000).refuse_deaths == kPhantomIntro);
+}
+
+TEST_CASE("guest-black-0153: a dropped ask of a room boss's death takes the death flow alone, once, all eight") {
+    for (std::uint8_t i = 0; i < 8; ++i) {
+        CAPTURE(i);
+        const CoopBoss::Room* room = CoopBoss::RoomByIndex(i);
+        REQUIRE(room != nullptr);
+        const Vec at{room->centre_x, (room->y_low + room->y_high) / 2, room->centre_z};
+        const std::string scene(room->scene);
+        const auto local = [&](bool event) {
+            Local l = At(at, 2, event, scene);
+            l.boss_ours = false;
+            return l;
+        };
+        Director b;
+        b.Receive(Scene(1, i, proto::BossSceneKind::outro_start, at, scene));
+        const auto asked = b.Tick(local(false), {}, 1'000'000).play;
+        REQUIRE(asked);
+        CHECK_FALSE(CoopBossScenes::StarterBody(*asked).empty());
+        CHECK_FALSE(b.Tick(local(false), {}, 4'050'000).play);
+        CHECK_FALSE(b.DeathMayRun(i));
+        b.Lost(*asked);
+        CHECK(b.DeathMayRun(i));  // the beaten set waits from the drop on
+        CHECK_FALSE(b.Tick(local(true), {}, 4'100'000).play);  // another event runs: held
+        CHECK(b.Tick(local(false), {}, 9'000'000).play == std::optional<std::string>(std::string(room->outro)));
+        b.Lost(*asked);
+        CHECK_FALSE(b.Tick(local(false), {}, 9'100'000).play);
+    }
 }

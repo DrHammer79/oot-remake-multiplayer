@@ -665,19 +665,26 @@ class CountStore : public FakeStore {
 };
 
 struct CountPeer {
-  static SessionSettings settings() {
+  static SessionSettings settings(bool real_time) {
     SessionSettings s;
     s.shared = SharedFlags({kChest, kDoor, kKey, kKeys, kBag, kHearts});
+    if (real_time) {
+      s.clock = [] {
+        return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                              std::chrono::steady_clock::now().time_since_epoch()).count());
+      };
+    }
     return s;
   }
-  CountPeer(std::uint16_t port, const std::string& name)
-      : client(config_for(port, name, 300)), session(client, settings()) {
+  CountPeer(std::uint16_t port, const std::string& name, bool real_time = false)
+      : client(config_for(port, name, 300)), session(client, settings(real_time)) {
     test::make_game(memory);
     session.share_containers(kHearts);
     REQUIRE(client.start());
   }
   void step() {
     last = session.frame(no_link ? std::optional<PlayerReading>() : PlayerReader(memory).read(), &store);
+    for (const auto& r : last.received) told_gain |= static_cast<int>(r.after.value) > static_cast<int>(r.before.value);
     session.service();
   }
   bool up() { return last.connected && client.synced(); }
@@ -687,6 +694,7 @@ struct CountPeer {
   CountStore store;
   FrameReport last;
   bool no_link = false;
+  bool told_gain = false;  // a find notice
 };
 
 struct CountGame {
@@ -694,10 +702,11 @@ struct CountGame {
   coop::server::EnetServer server{any_port()};
   std::vector<std::unique_ptr<CountPeer>> peers;
 
-  explicit CountGame(int players) {
+  // `real_time`: the watcher's frames are 1/60 s, not calls (a change sent again after 2 s is then 120 of them).
+  explicit CountGame(int players, bool real_time = false) {
     REQUIRE(server.start());
     for (int i = 0; i < players; ++i) {
-      peers.push_back(std::make_unique<CountPeer>(server.port(), "P" + std::to_string(i + 1)));
+      peers.push_back(std::make_unique<CountPeer>(server.port(), "P" + std::to_string(i + 1), real_time));
       REQUIRE(until([&] { return peers.back()->up(); }));
       if (i == 0) REQUIRE(until([&] { return peers[0]->last.hosting && server.session().flag_count() == 6; }));
     }
@@ -816,6 +825,31 @@ TEST_CASE("session counts: the host leaves with a guest's key on its way: the ne
     g.peers.erase(g.peers.begin());
     CHECK(g.settled(3));
     g.find(0, -1);  // and play goes on
+    CHECK(g.settled(2));
+  }
+}
+
+TEST_CASE("session counts: one door opened by two, the host gone before it answers: the next host gets its key back once") {
+  for (const int opener : {1, 2}) {  // 1 hosts next
+    CAPTURE(opener);
+    CountGame g(3, true);
+    g.find(0, 2);
+    REQUIRE(g.settled(2));
+    for (auto& p : g.peers) p->told_gain = false;
+    CountPeer& b = *g.peers[static_cast<std::size_t>(opener)];
+    g.find(0, -1);
+    g.peers[0]->step();
+    for (int i = 0; i < 20; ++i) g.server.service(1);  // the server has the host's use, the others have not heard
+    g.find(opener, -1);
+    b.step();
+    b.session.give_back(kKeys);
+    b.step();
+    CHECK(b.client.counts_owed() == 1);
+    g.peers[0]->client.stop();
+    g.peers.erase(g.peers.begin());
+    CHECK(g.settled(1));
+    for (auto& p : g.peers) CHECK_FALSE(p->told_gain);
+    g.find(0, 1);  // and play goes on
     CHECK(g.settled(2));
   }
 }

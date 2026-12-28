@@ -95,7 +95,9 @@ flags, give items), so it is for test copies with a throwaway save.
 
 ### Messages
 
-One JSON object per line (UTF-8, `\n`), at most 64 KB a line. A request has `cmd` and an optional `id` (any JSON value,
+One JSON object per line (UTF-8, `\n`), at most 64 KB a line. A line that is not a JSON object, or a longer one, gets one
+`bad_request` reply and the connection is closed: a web page open on the same PC can reach the port too, and nothing
+after its request's first line is read. A request has `cmd` and an optional `id` (any JSON value,
 given back). Requests are answered in order, one reply each. Every reply carries:
 
 | Field | Meaning |

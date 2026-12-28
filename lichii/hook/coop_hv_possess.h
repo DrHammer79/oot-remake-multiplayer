@@ -169,6 +169,8 @@ inline constexpr std::uint64_t kCarriedOffBits =
 
 class CarriedBodies {
 public:
+    // `bits`: the layers taken off (coop_held_bodies.h: every one).
+    explicit CarriedBodies(std::uint64_t bits = kCarriedOffBits) : off_(bits) {}
     // `carried`: the form is on (the enemy inside it); false: the end. `now`: the enemy's entity bodies read now.
     // The layer-mask setter calls to make this frame.
     std::vector<CoopFormAnchor::EntityOff::Set> Step(bool carried,
@@ -177,6 +179,7 @@ public:
     }
     // Masks still kept: give them back (Step false) before the put-back.
     bool Kept() const { return off_.Kept() != 0; }
+    bool Keeps(std::uint64_t body) const { return off_.Keeps(body); }
     // The enemy is gone: nothing to give back.
     void Reset() {
         off_.Reset();
@@ -214,7 +217,7 @@ public:
     }
 
 private:
-    CoopFormAnchor::EntityOff off_{kCarriedOffBits};
+    CoopFormAnchor::EntityOff off_;
     std::deque<CoopFormAnchor::EntityOff::Set> chain_;
     bool back_ = false;
 };
