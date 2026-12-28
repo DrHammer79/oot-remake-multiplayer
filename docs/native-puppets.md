@@ -302,7 +302,8 @@ her param, own file in the puppet pack), and on the owner game a "lifted" state 
   On the carried player's game (`Follower`), a set-down followed within 5 s by an event of the carrier's moves our Link
   past the door once that event is over, if the carrier went through. That is read off the door (`Crossing`): the
   dungeon door by our Link when it was set down, and the carrier's places within 6 m of it while the event runs, on
-  which side they are. Where the carrier stands at the event's end does not count: a door's event may hold a scene
+  which side they are. The event must start with the carrier right before that door, and only a place straight behind
+  it counts, so the next door in the wall or a scene past an open door moves nobody. Where the carrier stands at the event's end does not count: a door's event may hold a scene
   (`ForestTemple_OpenDoor_Room01To02` has `Dm_ForestTemple_0010`, the Poe Sisters, as its child event), which is long
   and may leave Link far off; the 20 s and 15 m limits of before then left the carried player at the door. Nor does the
   event's name: Darunia's door, Dark Link's and the trial doors of Ganon's Castle have a scene's own name, no `passage`.

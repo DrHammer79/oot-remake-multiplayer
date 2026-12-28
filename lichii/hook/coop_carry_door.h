@@ -261,6 +261,8 @@ inline std::optional<Door> ReadDoorPlace(const CoopDbno::Body::GuestRead& read, 
 inline constexpr float kPastM = 1.0f;       // this far behind the door: through it (its event walks Link 3.5 m on)
 inline constexpr float kBackM = 0.3f;       // this far before it again: back
 inline constexpr float kPastHighM = 2.0f;   // a place by the door is on its floor
+inline constexpr float kWayM = 1.0f;        // this far beside the way is still through the door (its event walks straight on)
+inline constexpr float kStartM = 3.0f;      // whoever opens the door stands this near before it when the event starts
 
 // Whether someone went through the door found at the start, from their places by it. A place further off says nothing: a
 // scene inside the door's event may set them anywhere, and a missed door is never taken for a crossing.
@@ -279,9 +281,17 @@ public:
         const Spot s = SpotAt(*door_, p);
         if (!(std::hypot(s.beside, s.before) <= kDoorWalkM && std::abs(s.above) <= kPastHighM)) return;
         const float before = s.before * side_;
-        if (before <= -kPastM) past_ = p;
-        else if (before >= kBackM) past_.reset();
+        if (before >= kBackM) past_.reset();
+        else if (before <= -kPastM && InWay(s)) past_ = p;  // (not beside it: the next door, or a wall between)
     }
+    // Before the door, where whoever opens it stands.
+    bool Before(const Vec3& p) const {
+        if (!door_) return false;
+        const Spot s = SpotAt(*door_, p);
+        const float before = s.before * side_;
+        return before >= -kBackM && before <= kStartM && InWay(s) && std::abs(s.above) <= kPastHighM;
+    }
+    bool Behind(const Vec3& p) const { return door_ && SpotAt(*door_, p).before * side_ <= -kPastM; }
     bool Started() const { return started_; }
     bool HasDoor() const { return door_.has_value(); }
     // The last place by the door on its other side: they went through (and did not come back).
@@ -303,6 +313,7 @@ public:
     }
 
 private:
+    bool InWay(const Spot& s) const { return std::abs(s.beside) <= door_->kind.half + kWayM; }
     std::optional<Door> door_;
     std::optional<Vec3> past_;
     Vec3 from_{}, last_{};
@@ -582,19 +593,28 @@ public:
         // An event of ours may move us (a scene we joined): only what we walk ourselves counts.
         if (n.busy && n.us) from_ = *n.us;
         if (!n.busy && n.us && Flat(*n.us, from_) > kWalkedM) return End("we are not where we were set down any more");
-        // Any event of his with a door known: not every door's event is a passage by its name (a scene's own door).
-        if (!began_ && (n.carrier_passage || (crossing_.HasDoor() && n.carrier_event && !n.carrier_dead))) {
-            began_ = true;
+        // Any event of his with a door known: not every door's event is a passage by its name (a scene's own door). It
+        // must start before that door: one that starts elsewhere (the next door, or on past an open one) is not its.
+        const bool in_event = n.carrier_event || n.carrier_passage;
+        if (!in_event) {
+            stood_ = n.carrier;
+            elsewhere_ = false;
+        } else if (!began_ && !elsewhere_ && (n.carrier_passage || (crossing_.HasDoor() && !n.carrier_dead))) {
+            began_ = !crossing_.HasDoor() || crossing_.Before(stood_ ? *stood_ : *n.carrier);
+            elsewhere_ = !began_;
             began_us_ = now_us;
         }
         if (!began_) {
             return now_us - since_us_ >= kDoorSoonUs ? End("the carrier opened no door in 5 s") : std::nullopt;
         }
-        if (n.carrier_passage) to_.reset();
+        if (n.carrier_passage) {
+            passage_ = true;
+            to_.reset();
+        }
         if (!to_) {
-            crossing_.See(*n.carrier);
             if (n.carrier_dead) died_ = true;
-            if (n.carrier_event || n.carrier_passage) {  // (a boss's intro: its own pull may bring us in first)
+            else crossing_.See(*n.carrier);  // (where he died may be no floor)
+            if (in_event) {  // (a boss's intro: its own pull may bring us in first)
                 over_us_ = 0;
                 return now_us - began_us_ >= kSceneMaxUs ? End("the carrier is still in an event after 3 minutes")
                                                          : std::nullopt;
@@ -605,8 +625,9 @@ public:
             if (died_ && gone > kFarM) return End("the carrier went down and is far off now");
             if (crossing_.Past()) {
                 to_ = crossing_.Past();  // just past the door, wherever a scene left him
-            } else if (gone >= kThroughM && gone <= kFarM && (!crossing_.HasDoor() || crossing_.Beyond(*n.carrier))) {
-                to_ = n.carrier;
+            } else if (gone >= kThroughM && gone <= kFarM &&
+                       (!crossing_.HasDoor() || (passage_ && crossing_.Beyond(*n.carrier)))) {
+                to_ = n.carrier;  // (a hitch: a door's own event, and no place of his behind it came)
             } else {
                 return End("the carrier did not go through");
             }
@@ -614,7 +635,12 @@ public:
         if (n.busy || !n.us) {
             return now_us - over_us_ >= kThroughMaxUs ? End("an event or menu of ours did not end in 20 s") : std::nullopt;
         }
-        if (Flat(*to_, *n.us) < kThroughM || (Flat(*n.us, at_) > kWalkedM && crossing_.Beyond(*n.us))) {
+        // With the door known its plane says it: just before it we may be nearer than 1.5 m to the place just behind.
+        const bool there = crossing_.HasDoor()
+                               ? crossing_.Behind(*n.us) ||
+                                     (Flat(*n.us, at_) > kWalkedM && Flat(*n.us, *n.carrier) < kWalkedM)
+                               : Flat(*to_, *n.us) < kThroughM;
+        if (there) {
             return End("we are past the door already");
         }
         const auto to = to_;
@@ -641,7 +667,9 @@ private:
     }
     std::uint8_t by_ = 0;
     Vec3 at_{}, from_{};  // where we were set down; where we stood when an event of ours last had us
-    bool began_ = false, died_ = false;
+    std::optional<Vec3> stood_;  // the carrier's last place outside an event
+    bool began_ = false, died_ = false, passage_ = false;
+    bool elsewhere_ = false;  // the event he is in did not start at the door
     Crossing crossing_;
     std::optional<Vec3> to_;
     std::optional<std::string> said_;

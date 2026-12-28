@@ -684,6 +684,67 @@ TEST_CASE("carry door: with the door known, a carrier who did not go through bri
     CHECK(c.f.TakeSaid());
 }
 
+TEST_CASE("carry door: an event that is not this door's brings nobody") {
+    AtHall c;
+    SUBCASE("he walked on past the open door, and a scene starts there") {
+        for (float z = 26.9f; z > 22.0f; z -= 0.1f) {
+            c.n.carrier = cd::Vec3{0, 100, z};
+            c.Run(1);
+        }
+        c.n.carrier_event = true;
+        c.Run(30);
+    }
+    SUBCASE("he goes through the next door in the same wall") {
+        for (float x = 0.0f; x < 4.0f; x += 0.1f) {
+            c.n.carrier = cd::Vec3{x, 100, 26.9f};
+            c.Run(1);
+        }
+        c.Door(true);
+        for (float z = 26.9f; z > 22.0f; z -= 0.1f) {
+            c.n.carrier = cd::Vec3{4, 100, z};
+            c.Run(1);
+        }
+    }
+    SUBCASE("a scene that starts before the door sets him beside it, past its plane") {
+        c.n.carrier_event = true;
+        c.Run(30);
+        c.n.carrier = cd::Vec3{5, 100, 22};
+        c.Run(30);
+    }
+    c.Door(false);
+    c.Run(200);
+    CHECK_FALSE(c.to);
+    CHECK(c.f.By() == 0);
+}
+
+TEST_CASE("carry door: right before the door is not past it, however near the place behind it is") {
+    AtHall c;
+    c.n.us = cd::Vec3{0, 100, 25.8f};
+    c.Door(true);
+    c.Run(10);
+    c.n.carrier = cd::Vec3{0, 100, 24.45f};
+    c.Run(10);
+    c.Door(false);
+    c.Run(20);
+    REQUIRE(c.to);
+    CHECK((*c.to)[2] == doctest::Approx(24.45f));
+}
+
+TEST_CASE("carry door: the place where the carrier died is not where we are put") {
+    AtHall c;
+    c.Walk();
+    c.n.carrier_dead = true;
+    c.n.carrier = cd::Vec3{0, 98.5f, 21};
+    c.Run(30);
+    c.n.carrier_dead = false;
+    c.n.carrier = cd::Vec3{0, 100, 14};
+    c.Door(false);
+    c.Run(20);
+    REQUIRE(c.to);
+    CHECK((*c.to)[1] == doctest::Approx(100));
+    CHECK((*c.to)[2] == doctest::Approx(22.0f).epsilon(0.01));
+}
+
 TEST_CASE("carry door: another dungeon door a few metres off is not the one we were set down at") {
     Carried c;
     c.n.door = HallDoor();
