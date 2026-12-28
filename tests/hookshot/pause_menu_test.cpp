@@ -8770,3 +8770,28 @@ TEST_CASE("pause tab: a guest's Your game has no Who can join row") {
     REQUIRE(m.page() == Page::kYourGame);
     for (const std::string& name : Names(m)) CHECK(name != "Who can join");
 }
+
+TEST_CASE("pause tab: a host only this PC reaches has no row that gives a code or an address out") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    Session s = Hosting(1, "");
+    s.this_pc_only = true;
+    for (const Page page : {Page::kHost, Page::kInvite, Page::kConnection}) {
+        m.Open(page);
+        m.SetSession(s);
+        for (const auto& row : m.view().rows) {
+            CHECK(row.name != "Code");
+            CHECK(row.name != "Same network");
+            CHECK(row.name.find("Copy") == std::string::npos);
+            CHECK(row.name != "Paste answer code");
+        }
+    }
+    m.Open(Page::kWhoCanJoin);
+    m.SetSession(s);
+    SelectRow(m, "Who can join");
+    CHECK(m.view().help == "Only this PC can join.");
+    m.Open(Page::kMain);
+    m.SetSession(s);
+    SelectRow(m, "Your game");
+    CHECK(m.view().help.find("invite code") == std::string::npos);
+}
