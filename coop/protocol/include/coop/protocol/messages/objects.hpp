@@ -105,7 +105,7 @@ enum class ObjectComponent : std::uint16_t {
   // A boss's final rally volley: who has sent a ball back (ObjectState::rally_done). Older builds skip it by its
   // length (no version change).
   rally_done = 44,
-  // Issue 85: a player's arrow: the game's own arrow type it was made with (its ELink property ShootableArrow_ArrowType:
+  // Issue 85: a player's arrow: the game's own arrow type it was made with (its actor parameter ShootableArrow_ArrowType:
   // 0 plain, 1 fire, 2 ice, 6 light, others passed on unread), so its copies fly and burst in that element: u8. On the
   // spawn and every sample once its owner read it, 0 too. Older builds skip it by its length.
   arrow_type = 49,
