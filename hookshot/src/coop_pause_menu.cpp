@@ -5405,7 +5405,7 @@ void Menu::WhoCanJoinLines(std::vector<Line>& out) const {
                                               : kind == kKindPublic ? "Anyone (public list)"
                                                                     : "Friends with the code"),
                        Act::kGameKind,
-                       kind == HostedKind() ? std::string(KindHelp(kind)) : std::string(kNextHostNote)});
+                       RoleOf(session_) != Role::kHost || kind == HostedKind() ? std::string(KindHelp(kind)) : std::string(kNextHostNote)});
     std::vector<Line> rules;
     HostRuleLines(rules, false);
     for (const Line& l : rules) {
