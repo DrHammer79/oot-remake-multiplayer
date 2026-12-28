@@ -61,6 +61,10 @@ inline constexpr std::uint64_t kHurtEveryUs = 3'000'000;
 inline constexpr std::uint64_t kTouchAgainUs = 1'000'000;
 // A ring this close to its end holds no place against the owner's next one (a follower's rings run a little late).
 inline constexpr std::uint64_t kLateUs = 2'000'000;
+// A long ring is told again this often, for a player who came in after it was placed: their game shows it from there on,
+// its warning first. Not in its last seconds; the game that leads then also says when it went out.
+inline constexpr std::uint64_t kTellAgainUs = 5'000'000;
+inline constexpr std::uint64_t kTellLastUs = 5'000'000;
 inline constexpr float kPlaceSpreadM = 6.0f;     // a random place is at most this far from the player it is put round
 
 // How a fight's rings run. every_us 0: one ring at a time, at a player's place, kPauseUs after the last one, one hit
@@ -209,6 +213,8 @@ private:
         bool asked = false;                    // another game asked for a touch since our last step
         std::optional<std::uint64_t> told_us;  // we, leading, last said "touched"
         std::optional<std::uint64_t> we_asked_us;
+        std::uint64_t placed_us = 0;           // its place was last told then (the game that leads: kTellAgainUs)
+        bool told_again = false;               // ... more than once
         bool settled = false;                  // our Link's part is done: hurt, or not to be hurt
     };
     struct Height {

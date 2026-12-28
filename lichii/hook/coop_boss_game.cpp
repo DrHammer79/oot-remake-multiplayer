@@ -2308,12 +2308,17 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                 if (c.player == 0) c.ok = false;  // (the others' downed Links are no candidates: UnfightablePlayers)
             }
         }
+        std::uint32_t helpless = CoopBossAim::HeldPlayers().load(std::memory_order_relaxed);
+        for (const auto& c : candidates) {
+            if (c.player < 32 && CoopPuppet::FightStanceOf(c.player).helpless) helpless |= 1u << c.player;
+        }
         for (const auto& r : helper_reads) {
             const auto at = PlaceOf(guest, r.key);
             if (!at) continue;
             steered.push_back(r.key);
-            helpers.push_back({r.key, *at, candidates, CoopBossAim::TheBoard().MoodOf(r.key, now_us).hitter,
-                               CoopGanonHelpers::KindOf(r.actor).has_value()});
+            const bool ganons = CoopGanonHelpers::KindOf(r.actor).has_value();
+            helpers.push_back({r.key, *at, candidates, CoopBossAim::TheBoard().MoodOf(r.key, now_us).hitter, ganons});
+            if (ganons) CoopBossAim::SpareHelpless(helpers.back().candidates, *at, helpless);
             of.push_back(&r);
         }
         for (const std::uint64_t key : CoopBossAim::TakeAnew()) TheHelperShare().Anew(key);

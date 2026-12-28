@@ -1655,6 +1655,31 @@ TEST_CASE("boss helpers: Ganon's keep their player whoever hits them, until that
     CHECK(share.Choose(keese)[2]->player == 0);
 }
 
+TEST_CASE("boss helpers: Ganon's spare a player who is held or frozen while another one can fight") {
+    const coop::protocol::Vec3 at{};
+    std::vector<Candidate> c{At(0, 1.0f), At(2, 12.0f)};
+    CoopBossAim::SpareHelpless(c, at, 0);
+    CHECK((c[0].ok && c[1].ok));
+    CoopBossAim::SpareHelpless(c, at, 1u << 2 | 1u);  // everyone: as before
+    CHECK((c[0].ok && c[1].ok));
+    CoopBossAim::SpareHelpless(c, at, 1u);
+    CHECK((!c[0].ok && c[1].ok));
+    std::vector<Candidate> far{At(0, 1.0f), At(2, 90.0f)};  // nobody else is near enough to be chosen
+    CoopBossAim::SpareHelpless(far, at, 1u);
+    CHECK(far[0].ok);
+
+    // A Keese leaves the one who is held, and keeps its new player when they are free again.
+    HelperShare share;
+    std::vector<HelperShare::Helper> keese{Small(1, 0.0f, {At(0, 1.0f), At(2, 12.0f)})};
+    keese[0].steady = true;
+    const auto first = share.Choose(keese)[0]->player;
+    CoopBossAim::SpareHelpless(keese[0].candidates, at, 1u << first);
+    const auto then = share.Choose(keese)[0]->player;
+    CHECK(then != first);
+    for (auto& k : keese[0].candidates) k.ok = true;
+    CHECK(share.Choose(keese)[0]->player == then);
+}
+
 TEST_CASE("boss helpers: a hit by the player it goes at already is told once too") {  // run NEXT2-204: no "hit it" line
     HelperShare share;
     const std::vector<Candidate> players{At(0, 1.0f), At(2, 12.0f)};

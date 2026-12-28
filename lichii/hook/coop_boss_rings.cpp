@@ -182,7 +182,7 @@ void Rings::Start(std::uint32_t id, Kind kind, const Vec3& at, std::uint64_t now
     r.id = id;
     r.kind = kind;
     r.at = at;
-    r.start_us = now_us;
+    r.start_us = r.placed_us = now_us;
     rings_.push_back(r);
     turn_ = kind == Kind::fire ? Kind::ice : Kind::fire;
     waited_us_ = 0;
@@ -256,7 +256,7 @@ void Rings::Take(const proto::BossRing& m, std::uint64_t now_us) {
         return;
     }
     Ring* const r = Find(m.id);
-    if (r == nullptr) return;   // (we came in after it started: not ours)
+    if (r == nullptr) return;   // (we came in after it started and were not told of it yet: not ours)
     if (m.what == proto::BossRingWhat::touched) {
         r->touched = true;
         if (RulesOf(*boss_).every_us != 0 && r->settled) r->settled = r->judged_whose = r->kept = false;
@@ -320,7 +320,19 @@ Out Rings::Step(const In& in) {
         }
         const std::uint64_t age = in.now_us - std::min(in.now_us, r.start_us);
         const bool seen = in.seen && std::ranges::find(in.not_seen, r.id) == in.not_seen.end();
-        if (!r.out_us && age >= kWarnUs + rules.burn_us) GoOut(r, in.now_us, false);
+        if (!r.out_us && age >= kWarnUs + rules.burn_us) {
+            GoOut(r, in.now_us, false);
+            // (a game that was told of it late would burn it on: it ends with ours)
+            if (in.judged.lead && r.told_again) {
+                out.send.push_back({0, proto::BossRingWhat::cancelled, r.kind, r.id, *boss_, r.at});
+            }
+        }
+        if (rules.every_us != 0 && in.judged.lead && !r.out_us && in.now_us - std::min(in.now_us, r.placed_us) >= kTellAgainUs &&
+            age + kTellLastUs <= kWarnUs + rules.burn_us) {
+            r.placed_us = in.now_us;
+            r.told_again = true;
+            out.send.push_back({0, proto::BossRingWhat::place, r.kind, r.id, *boss_, r.at});
+        }
         if (!r.out_us && age >= kWarnUs + (in.judged.lead ? 0 : kFollowUs)) r.look = Look::burning;
         const bool inside = in_ring(r);
         const bool may_again = !r.touched || (rules.every_us != 0 && r.settled);

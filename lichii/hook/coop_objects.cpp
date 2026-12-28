@@ -4405,6 +4405,7 @@ public:
                             WriteLife(system.ApplicationMemory(), r, w);
                         }
                     }
+                    GanonHelpersEnd(system);  // (after ReleaseOurs: no copy of his is held any more)
                     for (const std::string& note : sync_.TakeNotes()) {
                         LOG_INFO(Core, "coop: objects: {}", note);
                     }
@@ -7358,9 +7359,10 @@ private:
             hands_fight_ = hands_over_ = false;
             ganon_helpers_.Reset();
             CoopGanonHelpers::TheDives().Walk({}, 0);
+            CoopBossAim::HeldPlayers().store(0, std::memory_order_relaxed);
             ganon_lowered_.clear();
+            ganon_there_.clear();
             ganon_said_ = {};
-            ganon_turn_.Forget();
             ganon_fights_.Forget();
             CoopBossPieces::TheFastGanons().Set({});  // his attacks are the game's own again
             CoopBossPieces::TheGanonDamage().store(100);
@@ -11020,7 +11022,7 @@ private:
         const P::Read read = [&r](u64 at, void* out, std::size_t n) { return ReaderGuest(r).Read(at, out, n); };
         const P::Write write = PiecesWrite();
         const P::FightCalls fight = GanonCalls();
-        std::set<u64> ganons, alive;
+        std::set<u64> alive;
         std::map<u64, u16> fast;     // his bodies whose attacks play faster (coop_boss_pieces.h kGanonSteps)
         unsigned ganon_players = 0;  // the players of his fight
         for (const Seen& s : seen) {
@@ -11036,7 +11038,6 @@ private:
             if (!ganon_fights_.Step(id->value, s.life && s.life->life < s.life->max, fight)) {
                 continue;
             }
-            ganons.insert(s.address);
             // How many are in the fight: the server's count at his first lost life (his room, as his life is scaled).
             // Before that, and never fewer, the count the changes came on with (taken as the second player came in).
             const unsigned players = std::max<unsigned>(
@@ -11045,12 +11046,6 @@ private:
             ganon_players = std::max(ganon_players, players);
             if (const u16 speed = P::GanonStepFor(players).speed_pct; speed > 100) {
                 fast[s.address] = speed;
-            }
-            if (const std::size_t n = ganon_turn_.Set(s.address, P::kGanonTurnKeys.data(), P::kGanonTurnKeys.size(),
-                                                      P::Tuner::Mode::times, P::kGanonTurn, SteadyNowMs(), read,
-                                                      write)) {
-                LOG_INFO(Core, "coop: ganon: turns at {}% ({} of his turn speeds set)",
-                         static_cast<int>(P::kGanonTurn * 100.0f + 0.5f), n);
             }
         }
         // (A load ends the answers by itself, Fights::Scene. Not here at once: a scene not read for a frame, as in a
@@ -11068,11 +11063,6 @@ private:
         if (P::TheGanonDamage().exchange(hurts) != hurts) {
             LOG_INFO(Core, "coop: ganon: his hits on players take {}% on top of the difficulty's ({} players)", hurts,
                      ganon_players);
-        }
-        for (const u64 address : ganon_turn_.Actors()) {
-            if (!ganons.contains(address)) {
-                ganon_turn_.Restore(address, read, write);
-            }
         }
         // A Like Like's hold: longer only while two players who can act are near it (the catch and a friend).
         std::optional<std::vector<std::pair<u8, std::array<float, 3>>>> fit;  // (asked for only with one here)
@@ -11094,8 +11084,8 @@ private:
                 continue;
             }
             holders.insert(s.address);
-            if (like_hold_.Set(s.address, P::kHoldKeys.data(), P::kHoldKeys.size(), P::Tuner::Mode::value,
-                               P::kHoldFrames, SteadyNowMs(), read, write) != 0) {
+            if (like_hold_.Set(s.address, P::kHoldKeys.data(), P::kHoldKeys.size(), P::kHoldFrames,
+                               SteadyNowMs(), read, write) != 0) {
                 LOG_INFO(Core, "coop: like like: a friend is near: holds its catch up to {} s",
                          static_cast<int>(P::kHoldFrames / 60.0f));
             }
@@ -11140,7 +11130,7 @@ private:
             CoopBossPieces::TheFastGanons().Set({});
             LOG_INFO(Core, "coop: ganon: attacks at the game's own speed again (no session or scene)");
         }
-        if ((!ganon_turn_.Any() && !like_hold_.Any()) || !Ready(system)) {
+        if (!like_hold_.Any() || !Ready(system)) {
             return;
         }
         Reader r(system.ApplicationMemory());
@@ -11148,7 +11138,7 @@ private:
         const CoopBossPieces::Read read = [&r](u64 at, void* out, std::size_t size) {
             return ReaderGuest(r).Read(at, out, size);
         };
-        const std::size_t n = ganon_turn_.RestoreAll(read, PiecesWrite()) + like_hold_.RestoreAll(read, PiecesWrite());
+        const std::size_t n = like_hold_.RestoreAll(read, PiecesWrite());
         LOG_INFO(Core, "coop: boss pieces: no session: the game's own values again ({} put back)", n);
     }
     CoopBossPieces::Write PiecesWrite() {
@@ -11524,7 +11514,9 @@ private:
             if (std::exchange(ganon_scene_, false)) {
                 ganon_helpers_.Reset();
                 G::TheDives().Walk({}, 0);
+                CoopBossAim::HeldPlayers().store(0, std::memory_order_relaxed);
                 ganon_lowered_.clear();
+                ganon_there_.clear();
                 ganon_said_ = {};
             }
             return;
@@ -11533,6 +11525,7 @@ private:
         G::Look look;
         std::vector<G::Helpers::Seen> helpers;
         std::vector<G::Dives::Keese> dives;
+        std::vector<G::Point> grabbing;  // his ReDeads that play their attack
         std::map<u64, s32> life;
         for (const Seen& s : seen) {
             const G::Point at{s.position[0], s.position[1], s.position[2]};
@@ -11565,13 +11558,19 @@ private:
                 dives.push_back({s.address, s.bsa_component, ours ? board.OwnedAt(s.address) : board.AimedAt(s.address), ours,
                                  s.animation && s.animation->name.starts_with("Attack_")});
             }
+            if (*kind == G::Kind::redead && !dead && s.animation && s.animation->name.find("Attack") != std::string::npos) {
+                grabbing.push_back(at);
+            }
             life[s.address] = s.life ? s.life->life : 0;
         }
+        ganon_there_ = life;
         G::TheDives().Walk(dives, SteadyNowMs());
         if (const u64 held = G::TheDives().Held(); held != 0 && !std::exchange(ganon_held_said_, true)) {
             LOG_INFO(Core, "coop: ganon: a Keese's dive waits, another one dives at the same player");
         }
-        const auto add = [&look](const G::Point& at, CoopDbno::State state) {
+        std::vector<std::pair<std::uint8_t, G::Point>> places;  // (0: our own Link, as the helpers' share counts)
+        const auto add = [&look, &places](std::uint8_t number, const G::Point& at, CoopDbno::State state) {
+            places.push_back({number, at});
             look.all.push_back(at);
             if (state != CoopDbno::State::out) {
                 ++look.players;
@@ -11581,11 +11580,12 @@ private:
             }
         };
         if (player_) {
-            add({(*player_)[0], (*player_)[1], (*player_)[2]}, CoopDbno::OurState());
+            add(0, {(*player_)[0], (*player_)[1], (*player_)[2]}, CoopDbno::OurState());
         }
         for (const auto& [number, p] : sync_.OtherPlacesHere(server_now_us)) {
-            add({p[0], p[1], p[2]}, CoopDbno::StateOfPlayer(number));
+            add(number, {p[0], p[1], p[2]}, CoopDbno::StateOfPlayer(number));
         }
+        CoopBossAim::HeldPlayers().store(G::Held(grabbing, places), std::memory_order_relaxed);
         for (const auto& p : CoopBossRings::Here()) {
             look.rings.push_back({p[0], p[1], p[2]});
         }
@@ -11643,6 +11643,33 @@ private:
             enemies.push_back(std::move(c));
         }
         std::erase_if(ganon_lowered_, [&life](u64 a) { return !life.contains(a); });
+    }
+    // The session ended with our Link still in his fight: every helper here is our own game's alone now, and none of
+    // them belongs in the game's own fight. Each goes by its own death, through its Life step.
+    void GanonHelpersEnd(Core::System& system) {
+        CoopBossAim::HeldPlayers().store(0, std::memory_order_relaxed);
+        const std::map<u64, s32> there = std::exchange(ganon_there_, {});
+        ganon_helpers_.Reset();
+        CoopGanonHelpers::TheDives().Walk({}, 0);
+        ganon_lowered_.clear();
+        ganon_said_ = {};
+        Reader r(system.ApplicationMemory());
+        std::size_t gone = 0;
+        for (const auto& [address, life] : there) {
+            if (life <= 0) {
+                continue;
+            }
+            LifeWrite w;
+            w.address = address;
+            w.life = 0;
+            w.hurt = life;
+            w.direct = true;
+            WriteLife(system.ApplicationMemory(), r, w);
+            ++gone;
+        }
+        if (gone != 0) {
+            LOG_INFO(Core, "coop: ganon: the session ended: his {} helpers here go", gone);
+        }
     }
     void BroodRestore(Core::System& system) {
         if (!brood_params_.Any()) {
@@ -14975,6 +15002,7 @@ private:
     CoopBongoHands::Hands hands_;           // Bongo Bongo's small hands in a multiplayer fight
     std::vector<LifeWrite> hands_go_;       // those to take off, for this walk's life writes
     CoopGanonHelpers::Helpers ganon_helpers_;   // Ganon's helpers in a multiplayer fight
+    std::map<u64, s32> ganon_there_;             // every one in the last walk, any game's, and its life
     std::set<u64> ganon_lowered_;               // ... those of ours whose life was brought down
     CoopGanonHelpers::Amounts ganon_said_;      // (log only)
     bool ganon_scene_ = false;
@@ -14984,7 +15012,6 @@ private:
     bool hands_over_ = false;               // he is dead or gone: those left go, while we are in his scene
     std::string hands_scene_;
     CoopGohmaBrood::Scaler brood_params_;   // her larvae's speeds and rests, put back after the fight
-    CoopBossPieces::Tuner ganon_turn_;      // his turn speeds, put back after the fight
     CoopBossPieces::OpenFights ganon_fights_;
     CoopBossPieces::Tuner like_hold_;       // how long a Like Like keeps its catch, while a friend is near
     CoopDifficulty::Horde horde_;    // difficulty: the night horde we made beside our own rolls

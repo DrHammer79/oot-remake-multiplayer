@@ -408,7 +408,8 @@ off: the game's own fight. Not proven in game yet.
   a blade bounces off, by the game's own guard type on his Life (the one a shield gives: recoil, spark, clang), in the
   hitter's own game. The down opens it for 6 s or 10 life, whichever is first; then it closes and his owner's game asks
   one jump attack of his when he is up. 60 s without an opening: it opens by itself once for the same 6 s, so no light
-  arrows is no dead end. The lock-on point on the tail (`Tail_Attention`) is there only while it is open, by the game's
+  arrows is no dead end. A game that came in later counts those 60 s from another moment than his owner: its tail opens too
+  with the first life he loses there, and whoever owns him next goes on with its own count. The lock-on point on the tail (`Tail_Attention`) is there only while it is open, by the game's
   own valid switch. Every game works open or closed out from his animation and life; what a hit takes is the owner's
   answer. Alone, everyone else down, or the option off: the game's own tail. His hands and third eye are weak points in
   stage 2 only and do nothing for the tail; in stage 2 the game itself keeps the tail shut until the end.
@@ -416,13 +417,8 @@ off: the game's own fight. Not proven in game yet.
   Log: `coop: boss tail:`. Test: `tests/lichii/boss_tail_test.cpp`.
 - **Stage 2 (sword lost):** same.
 - Who he goes at, both stages: "Ganon's target" below.
-- **Turns faster (Multiplayer fights on; not yet seen in a game):** with two or more players there (an open fight: a game that
-  loads first is alone until the next is in, up to his first lost life), his own
-  turn speeds are 15% higher in both stages: `Enemy_DungeonBoss_Ganon.action.root`'s floats `BasicAttackMaxRotSpeed`,
-  `ClimaxBasicAttackMaxRotSpeed`, `WalkRotateSpeed` and `RunRotateSpeed`, on his own AI board in every game of the
-  fight. Written once, put back when he is dead or gone or the session ends (`coop_boss_pieces.h`; test:
-  `tests/lichii/boss_pieces_test.cpp`). His turn on the spot is an animation and keeps its speed.
-- **Attacks faster (Multiplayer fights on; not yet seen in a game):** his attack animations play at 120 / 125 / 130% with
+- **Attacks faster (Multiplayer fights on; not yet seen in a game):** with two or more players there (an open fight: a game
+  that loads first is alone until the next is in, up to his first lost life) his attack animations play at 120 / 125 / 130% with
   2 / 3 / 4 or more players in his fight, never faster (`kGanonSteps`, `kGanonMostSpeed` in `coop_boss_pieces.h`: the one
   table to tune). Only the rate in the game's own play request is changed as an attack starts (main+0x2022a0 and
   main+0xace1b0, +0x14; `IsGanonAttack` has the names), in both stages; an attack already running keeps its rate. A copy
@@ -452,13 +448,13 @@ Not run in a game yet. With "Multiplayer fights" on and two or more players in G
 | 8 | 5 | 3 | 9 |
 | 16 | 12 | 4 | 10 |
 
-- **When**: that many are the most alive too; a wave only fills up what is missing. The first Stalfos and ReDeads come once his first down is over, then a wave each 70 s. The first Keese come 35 s after the first wave, then each 45 s, never from 10 s before to 20 s after the others. One enemy at a time, 1.5 s apart (0.75 s from 8 players). None comes while he is down; a wave due then comes when he is up. The place where the opening of his tail is to be asked is `GanonTailOpen` in `coop_objects.cpp`; it says "he is down" today.
+- **When**: that many are the most alive too; a wave only fills up what is missing. The first Stalfos and ReDeads come once his first down is over, then a wave each 70 s. The first Keese come 35 s after the first wave, then each 45 s, never from 10 s before to 20 s after the others. One enemy at a time, 1.5 s apart (0.75 s from 8 players). None comes while he is down; a wave due then comes when he is up. The place where the opening of his tail is to be asked is `GanonTailOpen` in `coop_objects.cpp`; it says "he is down, or his tail is open".
 - **Where**: on ground a player has stood on in this fight, 8 m from every player and from him (5 m if there is no such place), not in a fire ring, ReDeads 6 m apart. Each comes with an effect of its own kind.
 - **Life**: 8 for a Stalfos (18 in the game) and a ReDead (12), taken off through the game's own Life step. A Keese has 1.
-- **Who they go at**: a Stalfos or Keese takes the player with the fewest helpers, any one on a tie, and keeps them until they are down or gone (`CoopBossAim::HelperShare`, `steady`). Each game shares out the helpers it runs. At most three Keese for each player who is up, and 1 s from the start of one Keese's dive at a player to the next one's: until then the ask for the dive is answered "slot busy" (`Dives`), a dive that runs is never cut. A player a ReDead holds or freezes stays a target. A ReDead takes whoever is near, as in the game.
+- **Who they go at**: a Stalfos or Keese takes the player with the fewest helpers, any one on a tie, and keeps them until they are down or gone (`CoopBossAim::HelperShare`, `steady`). Each game shares out the helpers it runs. At most three Keese for each player who is up, and 1 s from the start of one Keese's dive at a player to the next one's: until then the ask for the dive is answered "slot busy" (`Dives`), a dive that runs is never cut. A player who is frozen (`FightStanceOf`), or at a ReDead that plays its attack (within 2.5 m: held), is spared while another one can be chosen (`CoopBossAim::SpareHelpless`); the Keese then stays with its new player. A ReDead takes whoever is near, as in the game.
 - **The leash**: a Keese 12 m from everyone, or with nobody in reach for 8 s, is given a player anew; 10 s later it goes and leaves nothing. A Stalfos or ReDead that far off for 15 s, or a Stalfos that does not move for as long, goes and another one comes.
-- **Drops**: one enemy of a wave may leave what the game rolls for it, the others leave nothing.
-- **The end**: when he dies, his fight ends, the option goes off or fewer than two players are left, each game takes off those it runs.
+- **Drops**: one enemy of a wave may leave what the game rolls for it, the others leave nothing. One co-op takes away leaves nothing in any game: every game follows the same leash and end rules for the others' helpers too (`Helpers::Told`).
+- **The end**: when he dies, his fight ends, the option goes off or fewer than two players are left, each game takes off those it runs. When the session ends or the connection is lost with a Link still in the fight, that game takes off every helper it has (`GanonHelpersEnd`); one that was just being made then (under 1 s) may still come.
 - **How it is shared**: the game that runs him makes them (key bit 51 under a rogue key, 26 slots of their own); they are ordinary shared enemies with the mark `kExtraBit` in their id, `kDropsBit` for the one that may leave something. No message of their own. Every game keeps the same clock by his downs and the helpers it sees, so a new owner goes on with it. The server lets one game have 32 made enemies alive outside a Trial for this (24 before).
 
 Test: `tests/lichii/ganon_helpers_test.cpp`.
@@ -1180,6 +1176,9 @@ into a fire within 3 s pays nothing for it until the 3 s are over. No other figh
 - **Ganon's places:** the game that owns him picks a random player who is up and a place up to 6 m from them, 8 m or more
   from every other ring that warns or burns. No clear place: it looks again the next frame. The others are told the place
   (`BOSS_RING` place) and keep the same 5 s, so a new owner does too.
+- **A player who comes in later:** the game that leads tells each of Ganon's rings again every 5 s, not in its last 5 s. A game
+  that has it does nothing; one that has not shows it with its warning first and pays for it as everyone does. It ends for
+  all with the leading game's (`BOSS_RING` cancelled). Not the short rings of the other fights.
 - **Long flames:** a burning ring's flames are started anew every 4 s, the old start lapsing after 5 s. Not seen in a game:
   whether the floor flickers, and whether the game has effects and copy slots enough for three rings.
  Code: `lichii/hook/coop_boss_rings.{h,cpp}` (rules), `coop_boss_rings_game.{h,cpp}` (hook side).

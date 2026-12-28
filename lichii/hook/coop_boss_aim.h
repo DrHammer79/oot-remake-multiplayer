@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -285,6 +286,12 @@ private:
     std::map<std::uint64_t, std::uint8_t> last_;
     std::map<std::uint64_t, std::uint8_t> hit_;  // helper -> the hitter it goes at (Pick::hit_new)
 };
+
+// Ganon's helpers spare a player who cannot act now (`helpless`: bit n = player n, 0 our own Link): out of `candidates`
+// while another one who can may be chosen from `at`. Nobody else: as before.
+void SpareHelpless(std::span<Candidate> candidates, const coop::protocol::Vec3& at, std::uint32_t helpless);
+// Any thread: the players one of Ganon's ReDeads holds now (the same bits; the objects walk).
+std::atomic<std::uint32_t>& HeldPlayers();
 
 // Any thread: these helpers' players are to be chosen anew (a Keese of Ganon's that reaches nobody); the calc thread takes them.
 void AskAnew(std::uint64_t key);

@@ -164,3 +164,39 @@ TEST_CASE("ganon tail: the owner asks an attack after an opening, when he is up"
         CHECK(asked == kNumbers.attack_asks);
     }
 }
+
+TEST_CASE("ganon tail: a copy whose clock is another than its owner's opens with the first life he loses") {
+    Fight f;
+    f.look.ours = false;
+    f.See();
+    f.For(20'000);
+    CHECK(f.Is() == State::closed);
+    f.look.life -= 2;
+    CHECK(f.See().starts_with("open: he loses life"));
+    CHECK(f.Is() == State::open);
+    f.look.life -= kNumbers.open_life - 2;  // (that first hit is part of this opening's share)
+    f.See();
+    CHECK(f.Is() == State::closed);
+    f.look.life -= 2;  // the last hits of the same opening, told late
+    f.See();
+    CHECK(f.Is() == State::closed);
+
+    Fight owner;  // the owner knows its own openings: what he loses there otherwise opens nothing
+    owner.See();
+    owner.For(20'000);
+    owner.look.life -= 2;
+    owner.See();
+    CHECK(owner.Is() == State::closed);
+}
+
+TEST_CASE("ganon tail: the owner leaves in the middle, and it still opens by itself in time") {
+    Fight f;
+    f.look.ours = false;
+    f.See();
+    f.For(30'000);
+    f.look.ours = true;  // ours now: the wait goes on
+    f.For(kNumbers.unopened_ms - 30'000 - 100);
+    CHECK(f.Is() == State::closed);
+    f.See();
+    CHECK(f.Is() == State::open);
+}

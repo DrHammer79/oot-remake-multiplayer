@@ -46,6 +46,16 @@ std::int32_t LifeOf(Kind k) {
     return k == Kind::stalfos ? kNumbers.stalfos_life : k == Kind::redead ? kNumbers.redead_life : 0;
 }
 
+std::uint32_t Held(const std::vector<Point>& grabbing, const std::vector<std::pair<std::uint8_t, Point>>& players) {
+    std::uint32_t bits = 0;
+    for (const auto& [number, at] : players) {
+        if (number < 32 && std::any_of(grabbing.begin(), grabbing.end(), [&](const Point& g) { return Far(g, at) <= kHeldM; })) {
+            bits |= 1u << number;
+        }
+    }
+    return bits;
+}
+
 void Trail::See(const Point& at) {
     const std::pair<int, int> cell{static_cast<int>(std::floor(at[0] / kCellM)),
                                    static_cast<int>(std::floor(at[2] / kCellM))};
@@ -141,9 +151,10 @@ void Helpers::Leash(const Look& look, const std::vector<Seen>& seen, std::uint64
     const Numbers& n = kNumbers;
     std::map<std::uint64_t, Track> tracks;
     for (const Seen& s : seen) {
-        if (s.dead || !s.ours) {
-            continue;
+        if (s.dead) {
+            continue;  // (another game's keeps what we knew of it as it died: lost_)
         }
+        const std::uint64_t early = s.ours ? 0 : n.mark_ms;
         const auto was = tracks_.find(s.address);
         Track t = was == tracks_.end() ? Track{now_ms, now_ms, 0, s.at, now_ms} : was->second;
         float near = std::numeric_limits<float>::max();
@@ -164,17 +175,26 @@ void Helpers::Leash(const Look& look, const std::vector<Seen>& seen, std::uint64
         bool go = false;
         if (s.kind == Kind::keese) {
             if (t.anew_ms != 0) {
-                go = now_ms - t.anew_ms >= n.leash_go_ms;
+                go = now_ms - t.anew_ms + early >= n.leash_go_ms;
             } else if (now_ms - t.near_ms >= n.leash_ms || now_ms - t.reach_ms >= n.leash_ms) {
                 t.anew_ms = now_ms;
-                did.anew.push_back(s.address);
+                if (s.ours) {
+                    did.anew.push_back(s.address);
+                }
             }
         } else {
             // (a ReDead stands still until somebody is near: no fault of its own)
-            go = now_ms - t.near_ms >= n.mob_leash_ms ||
-                 (s.kind == Kind::stalfos && now_ms - t.stood_ms >= n.mob_leash_ms);
+            go = now_ms - t.near_ms + early >= n.mob_leash_ms ||
+                 (s.kind == Kind::stalfos && now_ms - t.stood_ms + early >= n.mob_leash_ms);
         }
-        if (go && !told_.contains(s.address)) {
+        if (!s.ours) {
+            // Its own game takes it away by the same rule, a moment from now.
+            if (go) {
+                lost_.insert(s.address);
+            } else {
+                lost_.erase(s.address);
+            }
+        } else if (go && !told_.contains(s.address)) {
             told_[s.address] = now_ms;
             did.go.push_back(s.address);
             did.why = s.kind == Kind::keese ? "it reached nobody" : "too far off or stuck: made anew";
@@ -236,20 +256,25 @@ Helpers::Did Helpers::Walk(const Look& look, const std::vector<Seen>& seen, std:
             Came(s.kind, now_ms);
         }
     }
-    known_ = std::move(alive);
+    const std::set<std::uint64_t> before = std::exchange(known_, std::move(alive));
     for (const Made& m : made_) {
         if (!known_.contains(m.address)) {
             there.push_back({m.address, m.kind, m.at, false, true});
         }
     }
-    std::erase_if(told_, [&](const auto& t) {
-        return std::none_of(seen.begin(), seen.end(), [&](const Seen& s) { return s.address == t.first; });
-    });
+    const auto gone = [&](std::uint64_t address) {
+        return std::none_of(seen.begin(), seen.end(), [&](const Seen& s) { return s.address == address; });
+    };
+    std::erase_if(told_, [&](const auto& t) { return gone(t.first); });
+    std::erase_if(lost_, gone);
 
     if (over_) {
         queue_.clear();
         did.why = "the fight is over";
         for (const Seen& s : seen) {
+            if (!s.ours) {
+                lost_.insert(s.address);  // (also one that died just now: its game knew first)
+            }
             if (!s.ours || s.dead) {
                 continue;
             }
@@ -304,6 +329,17 @@ Helpers::Did Helpers::Walk(const Look& look, const std::vector<Seen>& seen, std:
                 did.go.push_back(s.address);
                 did.why = "too many for those who are up";
                 --have;
+            }
+        }
+        // Another game's: which of them go is its own choice, so none of them leaves anything meanwhile.
+        const auto here = [&](const Seen& s) {
+            return s.kind == Kind::keese && (!s.dead || before.contains(s.address)) && !told_.contains(s.address);
+        };
+        if (static_cast<std::size_t>(std::count_if(seen.begin(), seen.end(), here)) > n.keese_a_player * look.up.size()) {
+            for (const Seen& s : seen) {
+                if (!s.ours && here(s)) {
+                    lost_.insert(s.address);
+                }
             }
         }
     }

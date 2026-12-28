@@ -657,6 +657,23 @@ std::uint64_t Draw(std::uint64_t key, std::uint8_t player) {
 }
 }  // namespace
 
+void SpareHelpless(std::span<Candidate> candidates, const proto::Vec3& at, std::uint32_t helpless) {
+    const auto out = [helpless](const Candidate& c) { return c.player < 32 && (helpless >> c.player & 1u) != 0; };
+    if (helpless == 0 || std::none_of(candidates.begin(), candidates.end(), [&](const Candidate& c) {
+            return c.ok && !out(c) && Distance(c.at, at) <= kAreaM;
+        })) {
+        return;
+    }
+    for (Candidate& c : candidates) {
+        if (out(c)) c.ok = false;
+    }
+}
+
+std::atomic<std::uint32_t>& HeldPlayers() {
+    static std::atomic<std::uint32_t> held{0};
+    return held;
+}
+
 void AskAnew(std::uint64_t key) {
     std::lock_guard lock(g_anew_mutex);
     if (g_anew.size() < 64) g_anew.push_back(key);

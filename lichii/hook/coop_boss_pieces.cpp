@@ -150,7 +150,7 @@ bool Tuner::Ours(const Entry& e, const Read& read) {
            *now == std::bit_cast<std::uint32_t>(e.wrote);
 }
 
-std::size_t Tuner::Set(std::uint64_t actor, const std::string_view* keys, std::size_t count, Mode mode, float by,
+std::size_t Tuner::Set(std::uint64_t actor, const std::string_view* keys, std::size_t count, float value,
                        std::uint64_t now_ms, const Read& read, const Write& write) {
     if (actor == 0) {
         return 0;
@@ -177,7 +177,7 @@ std::size_t Tuner::Set(std::uint64_t actor, const std::string_view* keys, std::s
             if (!was || !std::isfinite(*was) || *was <= 0.0f) {
                 continue;
             }
-            const float to = mode == Mode::times ? *was * by : by;
+            const float to = value;
             if (to == *was || !write(*at, to)) {
                 continue;
             }

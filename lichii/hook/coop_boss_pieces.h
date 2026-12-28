@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Small things that fights played together get while the host's Enhancement option is on (docs/boss-multiplayer.md):
-// - Ganon turns 15% faster (his own turn speeds, as his AI reads them).
 // - Ganon's attacks play faster and hurt more, by how many players are in his fight (kGanonSteps).
 // - A Like Like holds its catch up to 8 seconds instead of 5.5 while a friend is near to free them.
 // Solo, with the option off or with one player there, nothing is written: the game's own values.
@@ -30,10 +29,6 @@ using Write = std::function<bool(std::uint64_t address, float value)>;
 inline constexpr std::array<std::string_view, 2> kGanon{"Enemy_DungeonBoss_Ganon",
                                                         "Enemy_DungeonBoss_Ganon_SecondHalfBattle"};
 bool IsGanon(std::string_view actor);
-// Enemy_DungeonBoss_Ganon.action.root: how fast he turns in an attack, in the last part's attack, walking, running.
-inline constexpr std::array<std::string_view, 4> kGanonTurnKeys{"BasicAttackMaxRotSpeed", "ClimaxBasicAttackMaxRotSpeed",
-                                                                "WalkRotateSpeed", "RunRotateSpeed"};
-inline constexpr float kGanonTurn = 1.15f;
 
 // How much harder his attacks are, by the players in his fight: the one table to tune (percent of the game's own).
 // The count is the fight's, fixed by the server for every game alike, as his life is: a player who joins, leaves or
@@ -120,10 +115,9 @@ std::optional<std::uint64_t> FloatAt(const Read& read, std::uint64_t in, std::st
 // The floats we changed, by actor, with what they were.
 class Tuner {
 public:
-    enum class Mode { times, value };
-    // Sets every key of `keys` on `actor`'s boards (its own value times `by`, or `by`). Looks at the boards only when
+    // Sets every key of `keys` on `actor`'s boards to `value`. Looks at the boards only when
     // the actor is new, ours were overwritten, or (nothing found) every kRetryMs. Answers how many floats it wrote now.
-    std::size_t Set(std::uint64_t actor, const std::string_view* keys, std::size_t count, Mode mode, float by,
+    std::size_t Set(std::uint64_t actor, const std::string_view* keys, std::size_t count, float value,
                     std::uint64_t now_ms, const Read& read, const Write& write);
     std::size_t Restore(std::uint64_t actor, const Read& read, const Write& write);
     std::size_t RestoreAll(const Read& read, const Write& write);

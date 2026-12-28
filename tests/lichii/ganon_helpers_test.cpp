@@ -376,3 +376,103 @@ TEST_CASE("ganon helpers: a second Keese's dive at the same player waits a secon
     CHECK_FALSE(d.Any());
     CHECK_FALSE(d.Holds(13, kDive, kFly, 6'500));
 }
+
+namespace {
+// Another game of the same fight: it sees what `a` has, all of it the other's.
+struct Other {
+    Fight b;
+    explicit Other(const Fight& a) : b(a.look.players) {
+        b.look.ours = false;
+        b.Begin();
+    }
+    void Copy(const Fight& a) {
+        b.seen = a.seen;
+        for (auto& s : b.seen) s.ours = false;
+    }
+};
+}  // namespace
+
+TEST_CASE("ganon helpers: one another game takes off for its leash leaves nothing here either, one beaten by a hit may") {
+    Fight a(2);
+    a.Begin();
+    Other o(a);
+    a.Run(50'000);
+    REQUIRE(a.Count(Kind::keese) == 3);
+    a.follow = o.b.follow = false;
+    std::erase_if(a.seen, [](const auto& s) { return s.kind != Kind::keese; });
+    a.look.closed = o.b.look.closed = false;  // (no wave comes in the middle)
+    for (auto& s : a.seen) s.at = a.look.up.front();
+    const std::uint64_t near = a.seen[0].address, far = a.seen[1].address;
+    a.seen[1].at = {40.0f, 2.0f, 40.0f};
+    bool went = false;
+    for (int i = 0; i < 400 && !went; ++i) {
+        o.Copy(a);
+        o.b.Step();
+        CHECK_FALSE(o.b.h.Told(near));
+        if (i < 100) CHECK_FALSE(o.b.h.Told(far));  // (long before it is due)
+        a.Step();
+        went = std::none_of(a.seen.begin(), a.seen.end(), [far](const auto& s) { return s.address == far; });
+    }
+    REQUIRE(went);
+    // Here it lies dead now: known since before it died, and as long as it is there.
+    for (auto& s : o.b.seen) s.dead = s.address == far || s.address == near;
+    for (int i = 0; i < 20; ++i) o.b.Step();
+    CHECK(o.b.h.Told(far));
+    CHECK_FALSE(o.b.h.Told(near));  // (a player beat it)
+    std::erase_if(o.b.seen, [far](const auto& s) { return s.address == far; });
+    o.b.Step();
+    CHECK_FALSE(o.b.h.Told(far));
+}
+
+TEST_CASE("ganon helpers: at the end of the fight another game's leave nothing here, also when they die in the same walk") {
+    for (const bool same_walk : {false, true}) {
+        CAPTURE(same_walk);
+        Fight a(2);
+        a.Begin();
+        Other o(a);
+        a.Run(20'000);
+        REQUIRE(a.seen.size() == 2);
+        o.Copy(a);
+        o.b.Step();
+        CHECK_FALSE(o.b.h.Told(a.seen[0].address));
+        o.b.look.here = false;
+        o.b.look.dead = true;
+        for (auto& s : o.b.seen) s.dead = same_walk;
+        o.b.Step();
+        CHECK(o.b.h.Told(a.seen[0].address));
+        CHECK(o.b.h.Told(a.seen[1].address));
+        CHECK(o.b.goes == 0);  // (theirs to take off)
+    }
+}
+
+TEST_CASE("ganon helpers: a Keese too many after a player went down leaves nothing in the other games") {
+    Fight a(4);
+    a.Begin();
+    Other o(a);
+    a.Run(50'000);
+    REQUIRE(a.Count(Kind::keese) == 5);
+    o.Copy(a);
+    o.b.Step();
+    std::vector<std::uint64_t> keese;
+    for (const auto& s : a.seen) {
+        if (s.kind == Kind::keese) keese.push_back(s.address);
+    }
+    for (const auto k : keese) CHECK_FALSE(o.b.h.Told(k));
+    o.b.look.up.resize(1);
+    for (auto& s : o.b.seen) s.dead = s.address == keese[0] || s.address == keese[1];  // (both words in one walk)
+    o.b.Step();
+    CHECK(o.b.h.Told(keese[0]));
+    CHECK(o.b.h.Told(keese[1]));
+    o.b.Step();
+    CHECK(o.b.h.Told(keese[0]));        // (they still lie there)
+    CHECK_FALSE(o.b.h.Told(keese[2]));  // three are left: these stay, and may be beaten
+}
+
+TEST_CASE("ganon helpers: who a ReDead holds is the player at its attack") {
+    const std::vector<std::pair<std::uint8_t, Point>> players{{0, {0, 0, 0}}, {2, {1.0f, 0, 0}}, {3, {9.0f, 0, 0}}, {40, {0, 0, 0}}};
+    CHECK(Held({}, players) == 0);
+    CHECK(Held({{1.5f, 0, 0}}, players) == 0b101u);
+    CHECK(Held({{10.0f, 0, 0}}, players) == 0b1000u);
+    CHECK(Held({{5.0f, 0, 0}}, players) == 0);
+    CHECK(Held({{9.0f, 6.0f, 0}}, players) == 0);
+}

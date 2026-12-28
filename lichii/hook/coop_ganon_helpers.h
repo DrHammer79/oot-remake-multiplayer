@@ -74,6 +74,7 @@ struct Numbers {
     std::uint64_t leash_go_ms = 10'000;     // still nothing after this long more: it goes
     std::uint64_t mob_leash_ms = 15'000;    // a Stalfos or ReDead that far off, or a Stalfos that is stuck: made anew
     float stuck_m = 0.5f;
+    std::uint64_t mark_ms = 1'000;          // another game's is known to go this long before it is due (Told)
     // The place.
     float clear_m = 8.0f;                   // from every player and from him
     float clear_least_m = 5.0f;             // when no place is that clear
@@ -154,7 +155,8 @@ public:
     std::vector<Made> Bind(const std::map<std::uint64_t, std::uint64_t>& live);
     void Keep(const std::vector<std::uint64_t>& actors);  // the whole walk: one of ours not in it is gone
     bool Waiting(std::string_view name) const;            // one of this name is asked and not bound yet
-    bool Told(std::uint64_t address) const { return told_.contains(address); }  // we took it away: it leaves nothing
+    // Co-op takes it away, here or in the game that runs it (every game knows the same rules): it leaves nothing.
+    bool Told(std::uint64_t address) const { return told_.contains(address) || lost_.contains(address); }
     const std::vector<Made>& All() const { return made_; }
     bool Over() const { return over_; }
     void Reset() { *this = {}; }
@@ -182,6 +184,7 @@ private:
     std::set<std::uint64_t> known_;
     std::map<std::uint64_t, Track> tracks_;
     std::map<std::uint64_t, std::uint64_t> told_;  // told to go: when last
+    std::set<std::uint64_t> lost_;                 // another game's, about to be told to go there (or gone so)
     std::uint64_t next_key_ = 1;
     std::uint64_t body_ = 0;
     std::uint64_t here_ms_ = 0;
@@ -196,6 +199,11 @@ private:
     std::uint64_t step_next_ = 0;
     std::uint64_t spot_since_ = 0;
 };
+
+// The players a ReDead holds, by its attack: bit n for the n-th of `players`. (One it froze says so itself:
+// CoopPuppet::FightStanceOf.) Its catch is run in the held player's game; the others see its animation and place.
+inline constexpr float kHeldM = 2.5f;
+std::uint32_t Held(const std::vector<Point>& grabbing, const std::vector<std::pair<std::uint8_t, Point>>& players);
 
 // Not all at once: a Keese's dive at a player another one began to dive at less than dive_gap_ms ago waits. Its AI's ask for
 // the dive (verb BasicAttack, the wrap of the action request) is answered "slot busy", so it flies on and asks again; a

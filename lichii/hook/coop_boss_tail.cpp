@@ -43,6 +43,7 @@ std::string Tail::See(const Look& look, std::uint64_t now_ms) {
     std::lock_guard lock(mutex_);
     const bool same = look.actor == look_.actor;
     const std::uint64_t step = same && seen_ms_ != 0 ? std::min(now_ms - seen_ms_, kMaxStepMs) : 0;
+    const std::int32_t lost = same ? look_.life - look.life : 0;
     look_ = look;
     seen_ms_ = now_ms;
     if (!same) Reset();
@@ -69,6 +70,12 @@ std::string Tail::See(const Look& look, std::uint64_t now_ms) {
         Open(look.life);
         return std::string(new_down ? "open: he is down" : "open by itself: nobody opened it for a long time") +
                ", life " + std::to_string(look.life);
+    }
+    // A copy: only the owner's word takes his life while ours is closed, so his tail is open there. A game that came in
+    // later counts the long wait from another moment than the owner; it is open here from now on too.
+    if (!look.ours && lost > 0 && in_state_ms_ >= kNumbers.late_ms) {
+        Open(look.life + lost);
+        return "open: he loses life in his owner's game, life " + std::to_string(look.life);
     }
     if (attack_) {
         attack_ms_ += step;

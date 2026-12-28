@@ -5,6 +5,11 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <cstdint>
+#include <set>
+#include <vector>
+
 using namespace CoopBossRings;
 namespace proto = coop::protocol;
 using What = proto::BossRingWhat;
@@ -639,11 +644,13 @@ struct Ganon : Party {
 TEST_CASE("boss rings, Ganon: at most three at once, 5 s or more between two, never one over another") {
     Ganon p;
     std::vector<std::uint64_t> placed;
+    std::set<std::uint32_t> ids;
     std::size_t most = 0, seen = 0;
     for (int i = 0; i < 2400; ++i) {   // two minutes
         p.run(50'000);
         for (; seen < p.sent.size(); ++seen) {
-            if (p.sent[seen].what == What::place) placed.push_back(p.in_a.now_us);
+            // (a long ring's place is told again: only its first one is a new ring)
+            if (p.sent[seen].what == What::place && ids.insert(p.sent[seen].id).second) placed.push_back(p.in_a.now_us);
         }
         const auto views = p.a.views();
         std::vector<Vec3> live;
@@ -693,7 +700,7 @@ TEST_CASE("boss rings, Ganon: who stands in a ring loses hearts once in 3 s, ove
     }
 }
 
-TEST_CASE("boss rings, Ganon: a new owner keeps the 5 s, and a player who comes in later has no part in old rings") {
+TEST_CASE("boss rings, Ganon: a new owner keeps the 5 s, and a player not told of a ring yet has no part in it") {
     Ganon p;
     p.until_rings(1);
     const std::uint64_t first = p.in_a.now_us;
@@ -707,6 +714,67 @@ TEST_CASE("boss rings, Ganon: a new owner keeps the 5 s, and a player who comes 
     joiner.Take({1, What::touched, Kind::fire, p.a.views()[0].id, 9, {}}, in.now_us);
     CHECK(joiner.Step(in).hurt_quarters == 0);
     CHECK(joiner.views().empty());
+}
+
+TEST_CASE("boss rings, Ganon: a player who comes in while rings burn is shown them, pays for them, and they end together") {
+    Ganon p;
+    p.until_rings(1);
+    const auto ring = p.a.views()[0];
+    p.run(kWarnUs + 1'000'000);
+    REQUIRE(p.a.look() == Look::burning);
+    Rings joiner;
+    In in = p.in_b;
+    in.ours = ring.at;
+    int hurt = 0;
+    std::uint64_t shown_us = 0, burns_us = 0, paid_us = 0, gone_a = 0, gone_joiner = 0;
+    const std::uint64_t from = p.in_a.now_us;
+    joiner.Step(in);
+    CHECK(joiner.views().empty());
+    const auto look_of = [&ring](const Rings& r) {
+        for (const auto& v : r.views()) {
+            if (v.id == ring.id) return v.look;
+        }
+        return Look::none;
+    };
+    for (std::size_t told = p.sent.size(); gone_joiner == 0 && p.in_a.now_us < from + 40'000'000;) {
+        p.run(50'000);
+        in.now_us = p.in_a.now_us;
+        for (; told < p.sent.size(); ++told) joiner.Take(p.sent[told], in.now_us);
+        const Out out = joiner.Step(in);
+        for (const auto& m : out.send) {
+            p.a.Take(m, p.in_a.now_us);
+            p.b.Take(m, p.in_b.now_us);
+        }
+        hurt += out.hurt_quarters;
+        const Look look = look_of(joiner);
+        if (shown_us == 0 && look != Look::none) {
+            shown_us = in.now_us;
+            CHECK(look == Look::warning);   // (nobody is burnt by a fire that was not there a moment ago)
+        }
+        if (burns_us == 0 && look == Look::burning) burns_us = in.now_us;
+        if (paid_us == 0 && hurt != 0) paid_us = in.now_us;
+        const auto over = [](Look l) { return l == Look::none || l == Look::going_out; };
+        if (gone_a == 0 && over(look_of(p.a))) gone_a = in.now_us;
+        if (burns_us != 0 && over(look)) gone_joiner = in.now_us;
+    }
+    REQUIRE(shown_us != 0);
+    CHECK(shown_us - from <= kTellAgainUs);
+    REQUIRE(burns_us != 0);
+    REQUIRE(paid_us != 0);
+    CHECK(paid_us >= burns_us);
+    CHECK(hurt >= QuartersOf(9));
+    REQUIRE(gone_a != 0);
+    REQUIRE(gone_joiner != 0);
+    CHECK(gone_joiner - gone_a <= 200'000);
+}
+
+TEST_CASE("boss rings: a short ring is told once") {
+    Party p;
+    p.in_a.may_be_hurt = p.in_b.may_be_hurt = false;
+    p.to_ring();
+    p.run(kWarnUs + kBurnUs + kOutUs + 500'000);
+    CHECK(std::ranges::count(p.sent, What::place, &proto::BossRing::what) == 1);
+    CHECK(std::ranges::count(p.sent, What::cancelled, &proto::BossRing::what) == 0);
 }
 
 TEST_CASE("boss rings, Ganon: the flames are seen ring by ring") {
