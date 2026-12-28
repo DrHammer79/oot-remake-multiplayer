@@ -9530,8 +9530,10 @@ private:
                 }
                 // Row 138 (2)(7): whether our own hit took life (its life the walk before, and now).
                 bool own_hit_took_life = false;
+                std::optional<s32> test_life_before;  // TEST BUILD ONLY (shield-charge-cmd)
                 {
                     const auto last = hit_lives_.find(a);
+                    if (last != hit_lives_.end()) test_life_before = last->second;
                     own_hit_took_life = own_hit_life.has_value() &&
                                         CoopBossNative::OwnHitTookLife(
                                             last != hit_lives_.end() ? std::optional<s32>(last->second) : std::nullopt,
@@ -9679,6 +9681,17 @@ private:
                             CoopBossSistersHold::TheHold().Hit(s.name, CoopBossAim::TheBoard().Self(),
                                                                own_hit_took_life, CoopEvery::NowUs() / 1000);
                         }
+                    }
+                    // TEST BUILD ONLY (shield-charge-cmd, never for a PR): our own hit on our own Twinrova.
+                    if (own_hit_life && s.name == "Enemy_DungeonBoss_Twinrova" && sync_.Ours(a) == true) {
+                        const s32 before = test_life_before.value_or(-1);
+                        const s32 after = life_read.value_or(-1);
+                        LOG_INFO(Core, "coop: test twinrova hit: P{} types word {} amount {} life {} -> {} (ours: {})",
+                                 CoopBossAim::TheBoard().Self(),
+                                 s.hit_record ? std::to_string((*s.hit_record)[CoopHitReplay::kRecTypes])
+                                              : std::string("no record"),
+                                 before < 0 || after < 0 ? -1 : before - after, before, after,
+                                 s.boss_hit_ours.value_or(false) ? "yes" : "no");
                     }
                     if (own_hit_life) {
                         s.hit_at = NewOwnHitAt(r, a, *own_hit_life, s.position, own_hit_took_life);

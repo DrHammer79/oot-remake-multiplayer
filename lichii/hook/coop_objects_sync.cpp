@@ -8320,6 +8320,16 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 }
                 continue;
             }
+            // TEST BUILD ONLY (shield-charge-cmd, never for a PR): the hit another player landed on our Twinrova.
+            if (damage->player_number != self && o->name == "Enemy_DungeonBoss_Twinrova") {
+                const std::int32_t before = o->life ? *o->life : -1;
+                notes_.emplace_back(
+                    "test twinrova hit: P" + std::to_string(damage->player_number) + " types word " +
+                    (damage->hit_record ? std::to_string((*damage->hit_record)[CoopHitReplay::kRecTypes])
+                                        : std::string("no record")) +
+                    " amount " + std::to_string(damage->amount) + " life " + std::to_string(before) + " -> " +
+                    std::to_string(before < 0 ? -1 : std::max(0, before - damage->amount)) + " (asked)");
+            }
             if (damage->player_number != self) {  // boss-group-hits: that player has hit our boss
                 CoopBossGroup::TheCounter().Hit(o->name, damage->player_number, damage->amount > 0,
                                                 CoopEvery::NowUs() / 1000);
