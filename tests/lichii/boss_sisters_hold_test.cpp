@@ -209,3 +209,34 @@ TEST_CASE("sisters: Mirror Shield owners among the players up") {
     t.Forget(2);
     CHECK(t.Owners(0x000F, 1) == 0x0001);
 }
+
+TEST_CASE("sisters: after one has sent a beam back, the other going down, leaving or losing the shield, or 90 s") {
+    CoopBossSistersHold::Hold hold;
+    std::uint16_t who = 0x0003;
+    std::uint64_t now = 1'000;
+    bool stopped = false;
+    const auto see = [&](std::uint64_t ms) {
+        now += ms;
+        hold.See("Enemy_DungeonBoss_Koume", {0x100, 0, 12, true, true, who, stopped}, now);
+        hold.See("Enemy_DungeonBoss_Kotake", {0x200, 1, 12, true, true, who, stopped}, now);
+    };
+    see(100);
+    CHECK(hold.Step(0x200, 1, 4, now) == 0);
+    hold.Hit("Enemy_DungeonBoss_Kotake", 1, false, now);
+    see(100);
+    CHECK(hold.Guarded(1) == 0x200);
+    // Down, gone and no shield all leave the player out of the mask (the shield's table: the blast test).
+    SUBCASE("the other one drops out") {
+        who = 0x0001;
+        see(100);
+    }
+    SUBCASE("90 s of game time, standing still while paused") {
+        stopped = true;
+        for (int i = 0; i < 200; ++i) see(1'000);
+        CHECK(hold.Guarded(1) == 0x200);
+        stopped = false;
+        for (int i = 0; i < 91; ++i) see(1'000);
+    }
+    CHECK(hold.Guarded(1) == 0);
+    CHECK(hold.Step(0x200, 1, 4, now) == 4);
+}

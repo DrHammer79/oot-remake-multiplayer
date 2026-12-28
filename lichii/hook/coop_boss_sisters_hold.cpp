@@ -33,6 +33,7 @@ void Hold::NextStep() {
     step_ = 2;
     done_ = said_done_ = 0;
     cuts_ = 0;
+    idle_.Restart();
     if (on_ && Count(players_) >= 2) {
         log_.push_back("sisters' last step: held at 1 life until every player up with a Mirror Shield has sent a beam "
                        "back (player mask " + std::to_string(players_) + ")");
@@ -57,6 +58,7 @@ void Hold::See(std::string_view boss, const Look& look, std::uint64_t now_ms) {
             cuts_ = 0;
             step_ = 1;
             on_ = false;
+            idle_ = {};
         }
     }
     s.seen_ms = now_ms;
@@ -66,6 +68,13 @@ void Hold::See(std::string_view boss, const Look& look, std::uint64_t now_ms) {
     on_ = on_ || look.on;
     players_ = look.players;
     if (Fallen(0) || Fallen(1)) NextStep();
+    // The owner of a standing sister: once a beam has come back, the rest have 90 s of game time.
+    const bool ours = (sisters_[0].ours && !Fallen(0)) || (sisters_[1].ours && !Fallen(1));
+    if (idle_.Tick(now_ms, ours && !Met() && (done_ != 0 || cuts_ > 0), look.stopped)) {
+        done_ |= players_;
+        idle_.Restart();
+        log_.push_back("sisters: 90 s with no new beam: the rest count as done (mask " + std::to_string(done_) + ")");
+    }
     const bool limited = s.ours && s.life > 0 && !Met();
     guarded_[*index].store(limited ? s.actor : 0, std::memory_order_release);
     Say();
@@ -82,6 +91,7 @@ void Hold::Hit(std::string_view boss, std::uint8_t player, bool took_life, std::
     if ((done_ & bit) != 0) return;
     done_ |= bit;
     cuts_ = 0;
+    idle_.Restart();
     Say();
 }
 
@@ -160,6 +170,7 @@ void Hold::Forget() {
     players_ = done_ = said_done_ = 0;
     cuts_ = 0;
     step_ = 1;
+    idle_ = {};
     lines_.clear();
     log_.clear();
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_boss_native.h"
 #include "coop/protocol/animation_words.hpp"
+#include "coop_boss_blast.h"
+#include "coop_every.h"
 #include "coop_brain_state.h"
 #include "coop_enemy_base.h"
 #include "coop_hit_window.h"  // design-boss-copies-0152 P7
@@ -1701,6 +1703,12 @@ Request ProvokeInstead(const Request& reaction) {
 Table::Reaction Table::JudgeReaction(Entry& e, const Request& request, bool changed, bool can_swap,
                                     bool can_repeat) {
     const std::int32_t verb = Get<std::int32_t>(request, addr::kReqVerb);
+    // twinrova-everyone: her fall waits for enough blasts. Her Provoke takes its place, so the ask still ends.
+    if (verb == addr::kInterruptWeakPointHit && e.name == "Enemy_DungeonBoss_Twinrova" &&
+        CoopBossBlast::TheRound().Held(CoopEvery::NowUs() / 1000)) {
+        if (changed) Note(e.name + ": her fall (verb 139) held, too few have landed a blast");
+        return can_swap ? (changed ? Reaction::swapped_first : Reaction::swapped) : Reaction::left_out;
+    }
     if (verb != addr::kVerbSmallHit && verb != addr::kVerbMediumHit) {
         if (Get<std::int32_t>(request, addr::kReqSlot) == 0) {
             e.reaction_since.reset();

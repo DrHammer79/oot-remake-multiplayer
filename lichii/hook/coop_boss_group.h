@@ -11,6 +11,7 @@
 #ifndef COOP_BOSS_GROUP_H
 #define COOP_BOSS_GROUP_H
 
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <mutex>
@@ -49,6 +50,32 @@ inline constexpr std::uint64_t kFitKeepMs = 3000;  // who is up was not said thi
 // again this often lets the fight go on. Someone may be waited for whose hits never count: a guest's split-screen player
 // (his hits come as that guest's), a standing host, a hit no game could name. A boss must always be able to die.
 inline constexpr std::uint8_t kLetOffTries = 3;
+
+// twinrova-everyone: the fight must never stick. Once someone has tried, a player who has not done their part within
+// this much game time counts as done.
+inline constexpr std::uint64_t kIdleDoneMs = 90'000;
+inline constexpr std::uint64_t kIdleTickMs = 1'000;  // (a hitch or a load counts as no more than this)
+
+struct IdleClock {
+    std::uint64_t last_ms = 0;
+    std::uint64_t waited_ms = 0;
+    void Restart() { waited_ms = 0; }
+    // Each walk. `waiting`: the fight waits for someone (else the clock starts over). `stopped`: paused or an event.
+    // True once the wait has lasted kIdleDoneMs.
+    bool Tick(std::uint64_t now_ms, bool waiting, bool stopped) {
+        const std::uint64_t passed = last_ms != 0 && now_ms > last_ms ? now_ms - last_ms : 0;
+        last_ms = now_ms;
+        if (!waiting) {
+            waited_ms = 0;
+        } else if (!stopped) {
+            waited_ms += passed < kIdleTickMs ? passed : kIdleTickMs;
+        }
+        return waited_ms >= kIdleDoneMs;
+    }
+};
+
+// Our own game is paused or plays an event (the frame's reading of our Link): that clock stands. Any thread.
+inline std::atomic<bool> g_clock_stopped{false};
 
 // How many of `group` players must hit: half, rounded up; all of them at the last opening.
 unsigned Need(unsigned group, bool last);

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_shield_shots.h"
 
+#include "coop_boss_blast.h"
+#include "coop_every.h"
+
 #include <algorithm>
 #include <cmath>
 #include <iterator>
@@ -109,6 +112,7 @@ void Shields::OnDone(const CoopBossShooter::Seen& seen, std::uint64_t x0, std::u
         }
     } else if (seen.kind == Kind::shoot) {
         if ((x0 & 0xff) != 0) {
+            CoopBossBlast::TheRound().Fired(0, CoopEvery::NowUs() / 1000);  // twinrova-everyone
             const auto it = prepared_.find(seen.key);
             out_ = {seen.key, seen.asked >= 0 || it == prepared_.end() ? seen.asked : it->second};
             own_aim_.reset();
@@ -147,6 +151,13 @@ void Shields::Receive(std::uint8_t number, const std::optional<coop::protocol::S
     if (seqs_[number] && (!shots || shots->calls.seq < *seqs_[number])) {
         over_[number] = true;
         gone_[number] = gone_[number] || !shots;
+    }
+    if (shots) {  // twinrova-everyone: a shoot we have not seen yet is that player's shot
+        for (const auto& call : shots->calls.recent) {
+            if (call.kind == coop::protocol::BossShooterKind::shoot && call.seq > seqs_[number].value_or(0)) {
+                CoopBossBlast::TheRound().Fired(number, CoopEvery::NowUs() / 1000);
+            }
+        }
     }
     seqs_[number] = shots ? std::optional(shots->calls.seq) : std::nullopt;
     if (!shots) {

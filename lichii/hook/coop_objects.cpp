@@ -52,6 +52,7 @@
 #include "coop_hv_side_game.h"
 #include "coop_hv_seek.h"
 #include "coop_smooth_stats.h"  // design-sync-smoothness-0152 P0
+#include "coop_boss_blast.h"
 #include "coop_boss_bones.h"  // design-boss-copies-0152 P5
 #include "coop_actor_live.h"  // fix-crash-gohma-fight-update-0152
 #include "coop_made_diff.h"  // fix-title-stuck-quiet-0144: the always-on made count (Collect)
@@ -9658,6 +9659,7 @@ private:
                     // boss-group-hits: who has hit him at this opening, our own Link too (his hit, or his shot's that
                     // moved no hit id).
                     s.boss_group = CoopBossGroup::TheCounter().Out(s.name);
+                    if (s.name == "Enemy_DungeonBoss_Twinrova") s.boss_group = CoopBossBlast::TheRound().Out();
                     s.own_shot_end = CoopBossNative::TheTable().OwnShotNear(s.position);
                     if (const auto* rule = CoopBossGroup::RuleOf(s.name);
                         rule != nullptr && rule->counts == CoopBossGroup::Counts::no_life) {
@@ -15874,8 +15876,28 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
                  CoopBossFights::TheFights().On(s.name),
                  // twinrova-everyone: only who owns the Mirror Shield can send a beam back.
                  CoopBossShield::TheTable().Owners(CoopBossDown::PlayersUpNear(s.position, link),
-                                                   CoopBossAim::TheBoard().Self())},
+                                                   CoopBossAim::TheBoard().Self()),
+                 CoopBossGroup::g_clock_stopped.load()},
                 CoopEvery::NowUs() / 1000);
+        }
+        // twinrova-everyone: the fused Twinrova stays up until enough have landed a Mirror Shield blast.
+        if (s.life && s.name == "Enemy_DungeonBoss_Twinrova") {
+            const std::uint64_t now_ms = CoopEvery::NowUs() / 1000;
+            CoopBossBlast::Round::Look look;
+            look.actor = s.address;
+            look.life = s.life->life;
+            look.max = s.life->max;
+            look.down = s.animation && s.animation->name.starts_with("Down_") && s.animation->name != "Down_BeamGuard";
+            look.ours = std::find(g_bosses_ours.begin(), g_bosses_ours.end(), s.address) != g_bosses_ours.end();
+            look.on = CoopBossFights::TheFights().On(s.name);
+            look.self = CoopBossAim::TheBoard().Self();
+            look.eligible = CoopBossShield::TheTable().Owners(CoopBossDown::PlayersUpNear(s.position, link), look.self);
+            look.stopped = CoopBossGroup::g_clock_stopped.load();
+            CoopBossBlast::TheRound().See(look, now_ms);
+            if (CoopBossBlast::TheRound().TakeFall(now_ms)) {
+                LOG_INFO(Core, "coop: boss: Twinrova: the count is full and she stands: her fall {}",
+                         CoopBossNative::TheTable().KnockDown(s.address) ? "asked" : "not possible now");
+            }
         }
         // Every boss body's death as our walk reads it (the LANE1 checks look for this line in each game).
         // Once per body: by its own last reading (row 191: several eggs share the name).

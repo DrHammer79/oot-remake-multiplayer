@@ -222,6 +222,10 @@ off: the game's own fight. Not proven in game yet.
   (`PLAYER_SAMPLE` component 16; a build without it does not count, and neither does a split-screen seat, whose hits
   arrive under its game's first Link). Who is paused, loading, in a cutscene, down or in another room is not up. With
   fewer than two such players nothing is held.
+  The fused Twinrova: she stays up until half of those players (all of them in the last round) have landed a Mirror
+  Shield blast; a blast counts only for a player whose own shield shot. In both phases, once a beam or blast has come,
+  whoever has still not done their part after 90 s of game time counts as done (the clock stands while paused or in an
+  event).
 
 ### Phantom Ganon (Forest Temple, adult)
 - **Stage 1, paintings:** he rides out of a painting toward his target; the others can shoot him. With turns each

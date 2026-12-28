@@ -20,6 +20,7 @@
 
 #include "coop_actor_live.h"  // fix-crash-gohma-fight-update-0152
 #include "coop_boss.h"
+#include "coop_boss_blast.h"
 #include "coop_boss_beaten.h"
 #include "coop_boss_rings_game.h"
 #include "coop_caller_orders.h"
@@ -3044,6 +3045,7 @@ void ForgetFights(bool guest) {
         CoopBossFights::ForgetFights();
         CoopBossGroup::TheCounter().Forget();
         CoopBossSistersHold::TheHold().Forget();
+        CoopBossBlast::TheRound().Forget();
         CoopBossAim::TheBoard().Forget();
         CoopBossAsk::TheBook().Forget("the host loaded a save");  // design-boss-event-flag-0142 P1
     }

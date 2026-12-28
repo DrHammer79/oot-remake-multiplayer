@@ -88,6 +88,7 @@
 #include "coop_rogue_prop_game.h"
 #include "coop_rogue_items_game.h"
 #include "coop_actor_events.h"
+#include "coop_boss_blast.h"
 #include "coop_boss_down.h"
 #include "coop_boss_sisters_hold.h"
 #include "coop_boss_group.h"
@@ -5529,6 +5530,14 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                               CoopBossGroup::TheCounter().Enough(CoopBossDown::TheBudget().BossOf(boss),
                                                                  CoopEvery::NowUs() / 1000)),
                           "this down's share is used up");
+            }
+        }
+        // twinrova-everyone: the fused Twinrova takes nothing until enough have landed a blast.
+        if (const std::uint64_t boss = CoopBossBlast::TheRound().Guarded();
+            *sum > 0 && boss != 0 && !finishing && is_life_of(boss)) {
+            if (const auto life = life_now()) {
+                take_only(*life, CoopBossBlast::TheRound().Step(*life, *sum, CoopEvery::NowUs() / 1000),
+                          "not enough players have landed a blast");
             }
         }
         // boss-group-hits: Koume and Kotake keep 1 life until enough players have sent a beam back.

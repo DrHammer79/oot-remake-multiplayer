@@ -5,9 +5,13 @@
 // Players are numbers from 1; a set of them is a mask, bit n - 1: player n. `eligible`: up in her room and owning the
 // Mirror Shield (CoopBossShield::Table::Owners). Who went down, left or has no shield is not waited for; a blast they
 // landed before stays counted towards the half.
+// A blast counts only for a player whose own shield shot just before (Fired): the other game's replay of a hit comes
+// back as that game's own (NEXT440), and its player shot nothing.
 #ifndef COOP_BOSS_BLAST_H
 #define COOP_BOSS_BLAST_H
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <mutex>
 #include <optional>
@@ -15,6 +19,7 @@
 #include <vector>
 
 #include "coop/protocol/messages.hpp"
+#include "coop_boss_group.h"
 
 namespace CoopBossBlast {
 
@@ -22,6 +27,7 @@ inline constexpr std::int32_t kLastLife = 14;  // one down takes up to 14 of her
 // Enough have landed and she still stands this long: the owner asks for the fall itself (the last missing player left,
 // or the completing blast did not bring her down).
 inline constexpr std::uint64_t kFallGraceMs = 2'000;
+inline constexpr std::uint64_t kFiredMs = 4'000;  // a shot lands within this of its shield's shoot
 
 class Round {
 public:
@@ -33,15 +39,23 @@ public:
         bool ours = false;
         bool on = false;    // this fight has the multiplayer changes
         std::uint16_t eligible = 0;
+        std::uint8_t self = 0;  // our player number
+        bool stopped = false;   // our game is paused or plays an event
     };
     // The object walk, each time, in every game.
     void See(const Look& look, std::uint64_t now_ms);
-    // `player`'s blast hit her (the owner's game). One count per player and round; none while she is down.
-    void Blast(std::uint8_t player);
-    // The fall (verb 139) is held back: too few have landed a blast.
-    bool Held() const;
-    // What a hit may take from her `life` while she stands: nothing while held, else never her last.
-    std::int32_t Step(std::int32_t life, std::int32_t hurt) const;
+    // `player`'s Mirror Shield shot (0: our own shield).
+    void Fired(std::uint8_t player, std::uint64_t now_ms);
+    // A hit that took life came as `player`'s (the owner's game). It counts when their shield just shot. One count per
+    // player and round; none while she is down.
+    void Blast(std::uint8_t player, std::uint64_t now_ms);
+    // The fall (verb 139) is held back: too few have landed a blast, and no shot in the air completes the count.
+    bool Held(std::uint64_t now_ms) const;
+    // Her Life step with `hurt` > 0 (the owner's game, our own blast is counted here): what it may take from her `life`
+    // while she stands: nothing while held, else never her last.
+    std::int32_t Step(std::int32_t life, std::int32_t hurt, std::uint64_t now_ms);
+    // Our boss whose Life step Step guards; 0: none.
+    std::uint64_t Guarded() const;
     // The owner asks for the fall now (true once per kFallGraceMs).
     bool TakeFall(std::uint64_t now_ms);
 
@@ -53,17 +67,23 @@ public:
 
 private:
     bool Met() const;  // the count is full (also with nobody or one player who counts)
-    bool HeldLocked() const;
+    bool HeldLocked(std::uint64_t now_ms) const;
+    bool FiredLately(std::size_t index, std::uint64_t now_ms) const;
+    void BlastLocked(std::uint8_t player, std::uint64_t now_ms);
     void Say();
     mutable std::mutex mutex_;
     std::uint64_t actor_ = 0;
     std::uint16_t eligible_ = 0;
     std::uint16_t done_ = 0;
+    std::array<std::uint64_t, 17> fired_{};  // when [player]'s shield last shot, [0] ours; 0: none unused
+    std::uint8_t self_ = 0;
     std::uint8_t round_ = 1;  // component 52 `opening`
     bool last_ = false;
     bool down_ = false;
     bool ours_ = false;
     bool on_ = false;
+    bool tried_ = false;  // a blast has landed this round, counted or held
+    CoopBossGroup::IdleClock idle_;
     bool log_on_ = false;
     std::uint64_t met_ms_ = 0;  // since when she stands with the count full (0: not)
     std::uint32_t said_ = 0;

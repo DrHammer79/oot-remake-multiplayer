@@ -20,11 +20,19 @@ struct Fight {
     bool on = true;
     std::uint64_t now = 100'000;
     std::uint64_t actor = 0x100;
+    std::uint8_t self = 0;
+    bool stopped = false;
 
     void See(std::uint64_t ms = 100) {
         now += ms;
-        round.See({actor, life, 48, down, ours, on, who}, now);
+        round.See({actor, life, 48, down, ours, on, who, self, stopped}, now);
     }
+    void Blast(std::uint8_t player) {  // their shield shoots and the hit lands
+        round.Fired(player == self ? 0 : player, now);
+        round.Blast(player, now);
+    }
+    bool Held() { return round.Held(now); }
+    std::int32_t Step(std::int32_t at, std::int32_t hurt) { return round.Step(at, hurt, now); }
     void DownAndUp(std::int32_t to) {
         down = true;
         See();
@@ -38,17 +46,17 @@ struct Fight {
 TEST_CASE("blast: half in a round, a held blast takes nothing, the count starts again when she gets up") {
     Fight f;
     f.See();
-    CHECK(f.round.Held());
-    f.round.Blast(1);
-    f.round.Blast(1);  // one count per player
-    CHECK(f.round.Held());
-    CHECK(f.round.Step(48, 4) == 0);
-    f.round.Blast(2);
-    CHECK_FALSE(f.round.Held());
-    CHECK(f.round.Step(48, 4) == 4);
-    CHECK(f.round.Step(4, 4) == 3);  // never her last
+    CHECK(f.Held());
+    f.Blast(1);
+    f.Blast(1);  // one count per player
+    CHECK(f.Held());
+    CHECK(f.Step(48, 4) == 0);
+    f.Blast(2);
+    CHECK_FALSE(f.Held());
+    CHECK(f.Step(48, 4) == 4);
+    CHECK(f.Step(4, 4) == 3);  // never her last
     f.DownAndUp(34);
-    CHECK(f.round.Held());
+    CHECK(f.Held());
     CHECK(f.round.Out()->done == 0);
     CHECK(f.round.Out()->opening == 2);
     CHECK_FALSE(f.round.Out()->last());
@@ -61,15 +69,15 @@ TEST_CASE("blast: the last round needs everyone, by player, with the banner") {
     f.DownAndUp(14);
     CHECK(f.round.Out()->last());
     f.round.TakeLines();
-    f.round.Blast(3);  // not one who counts
-    f.round.Blast(1);
-    CHECK(f.round.Held());
+    f.Blast(3);  // not one who counts
+    f.Blast(1);
+    CHECK(f.Held());
     const auto lines = f.round.TakeLines();
     REQUIRE(lines.size() == 2);
     CHECK(lines[0] == "Twinrova: 1/2 (everyone)");
     CHECK(lines[1] == "Still to do: P2");
-    f.round.Blast(2);
-    CHECK_FALSE(f.round.Held());
+    f.Blast(2);
+    CHECK_FALSE(f.Held());
 }
 
 TEST_CASE("blast: down or gone, no shield, the shield mid-round, nobody") {
@@ -77,32 +85,30 @@ TEST_CASE("blast: down or gone, no shield, the shield mid-round, nobody") {
     f.who = 0x0003;
     f.See();
     f.DownAndUp(6);
-    f.round.Blast(1);
+    f.Blast(1);
     f.See();
     CHECK_FALSE(f.round.TakeFall(f.now));
 
     SUBCASE("the last missing one goes down or leaves: the owner asks for the fall") {
         f.who = 0x0001;
         f.See();
-        CHECK_FALSE(f.round.Held());
-        CHECK_FALSE(f.round.TakeFall(f.now));  // the grace first
-        f.See(kFallGraceMs);
+        CHECK_FALSE(f.Held());
         CHECK(f.round.TakeFall(f.now));
         CHECK_FALSE(f.round.TakeFall(f.now));
     }
     SUBCASE("a player without the shield is not waited for, and counts once they have it") {
         f.who = 0x0007;  // player 3 gets it now
         f.See();
-        f.round.Blast(2);
-        CHECK(f.round.Held());
-        f.round.Blast(3);
-        CHECK_FALSE(f.round.Held());
+        f.Blast(2);
+        CHECK(f.Held());
+        f.Blast(3);
+        CHECK_FALSE(f.Held());
     }
     SUBCASE("nobody counts: the game's own way, and no fall is asked") {
         f.who = 0;
         f.See();
-        CHECK_FALSE(f.round.Held());
-        CHECK(f.round.Step(6, 2) == 2);
+        CHECK_FALSE(f.Held());
+        CHECK(f.Step(6, 2) == 2);
         f.See(kFallGraceMs);
         CHECK_FALSE(f.round.TakeFall(f.now));
     }
@@ -112,9 +118,9 @@ TEST_CASE("blast: option off holds nothing and says nothing") {
     Fight f;
     f.on = false;
     f.See();
-    f.round.Blast(1);
-    CHECK_FALSE(f.round.Held());
-    CHECK(f.round.Step(48, 4) == 4);
+    f.Blast(1);
+    CHECK_FALSE(f.Held());
+    CHECK(f.Step(48, 4) == 4);
     CHECK_FALSE(f.round.Out());
     CHECK(f.round.TakeLines().empty());
     CHECK(f.round.TakeLog().empty());
@@ -123,7 +129,7 @@ TEST_CASE("blast: option off holds nothing and says nothing") {
 TEST_CASE("blast: a new owner goes on with the count, a new fight starts at none") {
     Fight owner;
     owner.See();
-    owner.round.Blast(1);
+    owner.Blast(1);
     Fight next;
     next.ours = false;
     next.See();
@@ -131,8 +137,8 @@ TEST_CASE("blast: a new owner goes on with the count, a new fight starts at none
     next.ours = true;
     next.See();
     CHECK(next.round.Out()->done == 0x0001);
-    next.round.Blast(2);
-    CHECK_FALSE(next.round.Held());
+    next.Blast(2);
+    CHECK_FALSE(next.Held());
     next.actor = 0x200;  // Try Again
     next.See();
     CHECK(next.round.Out()->done == 0);
@@ -152,12 +158,12 @@ TEST_CASE("blast: a split-screen seat, another room or loading, and an older bui
     f.See();
     f.DownAndUp(14);
     f.round.TakeLines();
-    f.round.Blast(2);  // the guest's machine, whichever of its Links shot
+    f.Blast(2);  // the guest's machine, whichever of its Links shot
     const auto lines = f.round.TakeLines();
     REQUIRE(lines.size() == 2);
     CHECK(lines[1] == "Still to do: P1");
-    f.round.Blast(1);
-    CHECK_FALSE(f.round.Held());
+    f.Blast(1);
+    CHECK_FALSE(f.Held());
 }
 
 TEST_CASE("sisters: the same players are the only ones waited for") {
@@ -174,4 +180,81 @@ TEST_CASE("sisters: the same players are the only ones waited for") {
     CHECK(hold.Step(0x200, 1, 4, 3'000) == 0);
     hold.Hit("Enemy_DungeonBoss_Kotake", 1, false, 3'000);
     CHECK(hold.Step(0x200, 1, 4, 5'000) == 4);
+}
+
+TEST_CASE("blast: only a player whose own shield shot counts, so a replayed hit credits nobody") {
+    Fight f;
+    f.self = 1;  // the owner
+    f.who = 0x0007;
+    f.See();
+    f.round.Fired(0, f.now);        // our shield shoots
+    CHECK(f.Step(48, 0) == 0);      // the guard's hits of 0 count nothing
+    CHECK(f.round.Out()->done == 0);
+    CHECK(f.Step(48, 3) == 0);      // ours lands: counted, 1 of 2, held
+    CHECK(f.round.Out()->done == 0x0001);
+    f.round.Blast(2, f.now);        // the other game sends the replay back as its player's: they shot nothing
+    CHECK(f.round.Out()->done == 0x0001);
+    CHECK(f.Held());
+    f.round.Fired(2, f.now);        // now player 2's shield shoots: one short, the shot in the air is not held
+    CHECK_FALSE(f.Held());
+    f.round.Blast(2, f.now);
+    CHECK(f.round.Out()->done == 0x0003);
+    CHECK_FALSE(f.Held());
+}
+
+TEST_CASE("blast: a shot that missed stops counting") {
+    Fight f;
+    f.who = 0x0003;
+    f.See();
+    f.DownAndUp(14);  // everyone
+    f.round.Fired(1, f.now);
+    f.See(CoopBossBlast::kFiredMs + 1);
+    f.round.Blast(1, f.now);
+    CHECK(f.round.Out()->done == 0);
+    CHECK(f.round.Guarded() == 0x100);
+    f.down = true;
+    f.See();
+    CHECK(f.round.Guarded() == 0);
+}
+
+// The others are done, then the last missing one drops out: the wait ends at that moment, with no further blast.
+TEST_CASE("blast: after the others are done, the last one goes down, leaves or loses the shield") {
+    CoopBossShield::Table t;
+    t.SetOwnOwned(true);
+    t.SetOwned(2, true);
+    Fight f;
+    f.self = 1;
+    std::uint16_t up = 0x0003;
+    f.who = t.Owners(up, 1);
+    f.See();
+    f.DownAndUp(14);
+    f.Blast(1);
+    f.See();
+    CHECK(f.Held());
+    SUBCASE("goes down") { up = 0x0001; }
+    SUBCASE("leaves") { t.Forget(2); }
+    SUBCASE("no Mirror Shield") { t.SetOwned(2, false); }
+    f.who = t.Owners(up, 1);
+    f.See();
+    CHECK_FALSE(f.Held());
+    CHECK(f.round.TakeFall(f.now));
+}
+
+TEST_CASE("blast: a player who never fires counts after 90 s of game time, not while the game stands") {
+    Fight f;
+    f.who = 0x0003;
+    f.See();
+    f.DownAndUp(14);
+    for (int i = 0; i < 200; ++i) f.See(1'000);  // nobody has tried: no clock
+    CHECK(f.Held());
+    f.Blast(1);
+    for (int i = 0; i < 89; ++i) f.See(1'000);
+    f.stopped = true;
+    for (int i = 0; i < 200; ++i) f.See(1'000);
+    f.stopped = false;
+    CHECK(f.Held());
+    f.See(1'000);
+    f.See(1'000);
+    CHECK_FALSE(f.Held());
+    CHECK(f.round.TakeFall(f.now));
 }

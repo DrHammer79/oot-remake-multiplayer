@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "coop_boss_blast.h"
 #include "coop_boss_aim.h"  // design-boss-target-steer-0142 P1
 #include "coop_boss_bones.h"  // design-boss-copies-0152 P5
 #include "coop_hit_window.h"  // P7
@@ -7917,6 +7918,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (sample->state.boss_group) {
                 CoopBossGroup::TheCounter().In(o->name, *sample->state.boss_group);  // (kept for a hand-over)
                 CoopBossSistersHold::TheHold().In(o->name, *sample->state.boss_group);
+                if (o->name == "Enemy_DungeonBoss_Twinrova") CoopBossBlast::TheRound().In(*sample->state.boss_group);
             }
             if (sample->state.brain) {
                 // Row 149: the owner's blackboard move state (a full list replaces ours, a delta changes it).
@@ -8319,6 +8321,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     o->stun_in_place.reset();
                 }
                 continue;
+            }
+            if (damage->player_number != self && damage->amount > 0 && o->name == "Enemy_DungeonBoss_Twinrova") {
+                CoopBossBlast::TheRound().Blast(damage->player_number, CoopEvery::NowUs() / 1000);  // twinrova-everyone
             }
             if (damage->player_number != self) {  // boss-group-hits: that player has hit our boss
                 CoopBossGroup::TheCounter().Hit(o->name, damage->player_number, damage->amount > 0,

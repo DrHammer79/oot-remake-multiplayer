@@ -73,6 +73,7 @@
 #include "coop_race_clock.h"
 #include "coop_race_mode.h"
 #include "coop_own_file.h"
+#include "coop_boss_blast.h"
 #include "coop_boss_beaten.h"
 #include "coop_boss_group.h"
 #include "coop_boss_shield.h"  // twinrova-everyone: our own Mirror Shield
@@ -3694,7 +3695,11 @@ public:
             chat_.Add(std::move(line), true);
         }
         for (auto& line : CoopBossSistersHold::TheHold().TakeLog()) LOG_INFO(Core, "coop: boss: {}", line);
+        for (auto& line : CoopBossBlast::TheRound().TakeLog()) LOG_INFO(Core, "coop: boss: {}", line);
         for (auto& line : CoopBossSistersHold::TheHold().TakeLines()) {  // "Koume and Kotake: 1/2"
+            chat_.Add(std::move(line), true);
+        }
+        for (auto& line : CoopBossBlast::TheRound().TakeLines()) {  // "Twinrova: 1/2"
             chat_.Add(std::move(line), true);
         }
         for (auto& line : CoopBossGroup::TheCounter().TakeLines()) {  // "King Dodongo: 2/4"
@@ -4665,6 +4670,8 @@ private:
         coop::host::PlayerReader reader(memory, &drawn_state_, &as_vars_memo_);
         auto reading = reader.read();
         if (reading) CoopBossShield::TheTable().SetOwnOwned(reading->mirror_owned);  // twinrova-everyone
+        CoopBossGroup::g_clock_stopped.store(!reading || reading->world_still || reading->event_running.value_or(false) ||
+                                             (reading->in_menu.value_or(false) && !reading->menu_world_runs));
         if (!reading) {
             ++read_misses_;
             read_miss_step_ = reader.miss() != nullptr ? reader.miss() : "the place read but not plausible";
