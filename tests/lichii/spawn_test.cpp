@@ -5649,6 +5649,23 @@ TEST_CASE("spawn: our arrow goes with its own type, a new one at once, and a typ
     const auto samples = Of<proto::ObjectSample>(send);
     REQUIRE(samples.size() == 1);
     CHECK(samples[0].state.arrow_type == std::optional<std::uint8_t>(6));
+    // Issue 566: our own note of the shot, which names its hit, has the type of now too (light, then ice).
+    const auto noted = [] {
+        const auto shot = CoopProjectiles::TheOwnShots().Find(0x5000, CoopEvery::NowUs());
+        return shot ? static_cast<proto::DamageCause>(shot->cause) : proto::DamageCause::unknown;
+    };
+    CHECK(noted() == proto::DamageCause::light_arrow);
+    arrow.arrow_type = std::uint8_t{2};
+    ours.Tick(kScene, 1, now += kMs, {arrow, Made(0x6000, 5.0f)}, live, send, copies);
+    CHECK(noted() == proto::DamageCause::ice_arrow);
+    // Its flight's record keeps the type (the PVP_HIT path's cause), read after the arrow left the list.
+    std::optional<std::uint8_t> flown;
+    for (int i = 0; i < 10 && !flown; ++i) {
+        send.clear();
+        ours.Tick(kScene, 1, now += 33 * kMs, {Made(0x6000, 5.0f)}, live, send, copies);
+        for (const auto& f : ours.Flights()) flown = f.arrow_type;
+    }
+    CHECK(flown == std::optional<std::uint8_t>(2));
 
     CoopSpawn::Sync theirs;  // the type comes only with the last sample, the arrow already flying
     theirs.Tick(kScene, 2, now, {}, live, send, copies);

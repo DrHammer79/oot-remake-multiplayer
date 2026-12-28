@@ -91,6 +91,10 @@ proto::DamageCause CauseOf(Kind kind, Element element) {
     return proto::DamageCause::unknown;
 }
 
+proto::DamageCause CauseOf(Kind kind, std::optional<std::uint8_t> arrow_type) {
+    return CauseOf(kind, ElementOf(arrow_type.value_or(0)));
+}
+
 const char* NameOf(Kind kind) {
     switch (kind) {
     case Kind::bomb: return "bomb";

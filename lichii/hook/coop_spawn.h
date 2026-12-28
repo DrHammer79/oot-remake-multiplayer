@@ -461,6 +461,7 @@ public:
         // Link read), so a 'gone' line tells the floor from a body.
         Vec3 last_at{};
         std::optional<float> over_feet;
+        std::optional<std::uint8_t> arrow_type;  // issue 566: Seen::arrow_type, the newest read (its hit's element)
     };
     // The ones that left in the last Tick.
     const std::vector<Flight>& Flights() const { return flights_; }
