@@ -43,3 +43,12 @@ TEST_CASE("hv seek: a Hero's hit on a real enemy of a kind that can be a disguis
     CHECK_FALSE(m.Costs(true, proto::HvSide::hero, "Enemy_Stalfos", 11999));
     CHECK(m.Costs(true, proto::HvSide::hero, "Enemy_Stalfos", 12000));
 }
+
+TEST_CASE("hv seek: a Hero gets no heart gauge for an enemy a Villain could be hiding as") {
+    // NEXT2-415: the gauge is already off for a disguise (a player's copy), so a real one showing it gave the hider away.
+    CHECK(CoopHvSeek::HidesGauge(true, "Enemy_Dekubaba"));
+    CHECK(CoopHvSeek::HidesGauge(true, "CoopForm_Dekubaba"));
+    CHECK(CoopHvSeek::HidesGauge(true, "CoopFormFoe_Dekubaba"));
+    CHECK_FALSE(CoopHvSeek::HidesGauge(true, "Enemy_Gohma"));
+    CHECK_FALSE(CoopHvSeek::HidesGauge(false, "Enemy_Dekubaba"));
+}

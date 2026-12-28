@@ -18335,7 +18335,8 @@ TEST_CASE("steam guest links: poses by the server from one side: that side's pos
 namespace {
 struct GuardHarness : Harness {
   std::vector<std::string> lines;
-  GuardHarness() : Harness(guard_config(lines)) {
+  // reliable: the session's own budget of reliable messages a second (SessionConfig), 0 its default.
+  explicit GuardHarness(std::uint32_t reliable = 0) : Harness(guard_config(lines, reliable)) {
     join(1, "Link");
     join(2, "Zelda");
     join(3, "Grief");
@@ -18344,8 +18345,9 @@ struct GuardHarness : Harness {
     receive(3, present_in("Graveyard", {}), kChannelOwnership);
     clear();
   }
-  static SessionConfig guard_config(std::vector<std::string>& lines) {
+  static SessionConfig guard_config(std::vector<std::string>& lines, std::uint32_t reliable) {
     SessionConfig config;
+    if (reliable != 0) config.reliable_per_second = reliable;
     config.log = [&lines](const std::string& line) { lines.push_back(line); };
     return config;
   }
@@ -18944,6 +18946,52 @@ TEST_CASE("fix-placed-announce-burst-0151: a scene load's 60 placed announces ar
   CHECK(h.session.stats().placed_announce_refused == 1);
   CHECK(h.said("too fast") == 0);
   CHECK(h.said("too many alive") == 0);
+}
+
+TEST_CASE("fix-placed-announce-residual-0152: a dungeon's rooms walked through at once have all their placed announces taken") {
+  // The Fire Temple: one scene, rooms of placed enemies that load and unload. The burst followed the room it was in
+  // while the rooms before were still counted: 'too fast (live 12)'.
+  GuardHarness h(5000);
+  const auto room = [](std::uint64_t first, std::uint64_t count) {
+    std::vector<ObjectId> ids;
+    for (std::uint64_t i = 0; i < count; ++i) ids.push_back(placed(first + i));
+    return ids;
+  };
+  const auto enter = [&h](const std::vector<ObjectId>& ids) {
+    h.receive(3, present_in("Graveyard", ids), kChannelOwnership);
+    for (const ObjectId& oid : ids) {
+      h.receive(3, ObjectSpawn{0, oid, "Enemy_TorchSlug", 0, state_at(3, 1)}, kChannelOwnership);
+    }
+  };
+  enter(room(1, 40));
+  enter(room(101, 12));
+  enter(room(201, 30));
+  CHECK(messages_to<ObjectSpawn>(h, 1).size() == 82);
+  // Back and forth through a door: nobody else had the room, so it was forgotten and is named again.
+  h.clear();
+  for (int n = 0; n < 5; ++n) {
+    enter(room(1, 40));
+    enter(room(101, 12));
+  }
+  CHECK(messages_to<ObjectSpawn>(h, 1).size() == 5 * 52);
+  CHECK(h.session.stats().placed_announce_refused == 0);
+  CHECK(h.said("too fast") == 0);
+}
+
+TEST_CASE("fix-placed-announce-residual-0152: made-up placements listed in turns end at the visit's bound") {
+  GuardHarness h(5000);
+  const std::size_t bound = coop::protocol::spawn_guard::kPlacedVisitMax;
+  std::uint64_t next = 1;
+  for (int n = 0; n < 15; ++n) {  // 1500 names, 100 listed at a time
+    std::vector<ObjectId> ids;
+    for (int i = 0; i < 100; ++i) ids.push_back(placed(next++));
+    h.receive(3, present_in("Graveyard", ids), kChannelOwnership);
+    for (const ObjectId& oid : ids) {
+      h.receive(3, ObjectSpawn{0, oid, "Enemy_Moblin", 0, state_at(3, 1)}, kChannelOwnership);
+    }
+  }
+  CHECK(messages_to<ObjectSpawn>(h, 1).size() == bound);
+  CHECK(h.session.stats().placed_announce_refused == 1500 - bound);
 }
 
 TEST_CASE("fix-placed-announce-burst-0151: a game-made enemy or enemy shot far from its Link is taken, a player shot not") {

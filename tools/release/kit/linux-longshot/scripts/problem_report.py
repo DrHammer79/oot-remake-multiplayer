@@ -1487,25 +1487,31 @@ def devlost_lines(path, logs):
 # "other". tools/release/tests/fixtures/crash-hints.txt holds the wording for both kits' tests.
 CRASH_HINTS = {
     "overlay": "Last time the game closed by itself in the graphics driver or an overlay (OBS game capture, Overwolf); not caused by co-op. Close OBS game capture (use Window or Display capture instead) and other overlays, update the GPU driver, then play.",
+    "steam-overlay": "Last time the game closed by itself and Steam's overlay was in the crash. If it happens again, turn that overlay off for this game: in Steam, Properties > Launch Options, put DISABLE_VK_LAYER_VALVE_steam_overlay_1=1 before %command% (Steam's overlay then does not open in the game).",
     "device-lost": "Last time the game closed by itself: the graphics driver reset (\"device lost\"); not caused by co-op. Update the GPU driver and close overlays such as OBS game capture or Overwolf; on a small graphics card do not run two games at once.",
     "other": "The game closed by itself last time; a report was made.",
 }
 _OVERLAY_DLL_RE = re.compile(r"(?<![\w.-])(?:nvoglv64|(?:ow-)?graphics-hook64)\.dll\b", re.I)
+# (fix-linux-overlay-crash-0152: Steam's overlay layer in the host backtrace; its switch is in the layer's own manifest)
+_STEAM_OVERLAY_RE = re.compile(r"(?<![\w.-])steamoverlayvulkanlayer\.so\+0x")
 
 
 def crash_hint_id(path):
-    """The hint id of one crash record: "overlay", "device-lost" or "other" (the record is data: only matched)."""
-    overlay = False
+    """The hint id of one crash record: "overlay", "steam-overlay", "device-lost" or "other" (the record is data: only matched)."""
+    overlay = steam = False
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             for _, line in zip(range(400), f):
                 if _OVERLAY_DLL_RE.search(line):
                     overlay = True
                     break
+                steam = steam or bool(_STEAM_OVERLAY_RE.search(line))
     except OSError:
         return "other"
     if overlay:
         return "overlay"
+    if steam:
+        return "steam-overlay"
     return "device-lost" if devlost_record(path) is not None else "other"
 
 

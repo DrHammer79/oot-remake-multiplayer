@@ -22,9 +22,16 @@ inline bool Active(const coop::protocol::HvSettings& s, bool round_running) {
     return s.on && s.rounds && s.seek && round_running;
 }
 
-// In a seek round a Hero sees no name, map mark or spirit fairy of a Villain.
+// In a seek round a Hero sees no name, map mark, spirit fairy or hearts of a Villain.
 inline bool Hides(bool active, coop::protocol::HvSide viewer, coop::protocol::HvSide other) {
     return active && viewer == coop::protocol::HvSide::hero && other == coop::protocol::HvSide::villain;
+}
+
+// The enemy heart gauge of a Hero in a seek round (`seeking`: Hides for a Villain): none for an enemy of a kind a
+// Villain could be hiding as, nor for a form copy. A disguise is a player's copy and has no gauge, so a real one
+// must have none either.
+inline bool HidesGauge(bool seeking, std::string_view name) {
+    return seeking && (coop::protocol::hv_kind(name) || name.starts_with("CoopForm"));
 }
 
 // The Lens shows the hiders' names for kLensShowsMs from its first use in a round, then not again.
