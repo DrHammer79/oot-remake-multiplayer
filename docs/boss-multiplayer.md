@@ -394,8 +394,8 @@ off: the game's own fight. Not proven in game yet.
 - **Turns faster (Multiplayer fights on; not yet seen in a game):** with two or more players there (an open fight: a game that
   loads first is alone until the next is in, up to his first lost life), his own
   turn speeds are 15% higher in both stages: `Enemy_DungeonBoss_Ganon.action.root`'s floats `BasicAttackMaxRotSpeed`,
-  `ClimaxBasicAttackMaxRotSpeed`, `WalkRotateSpeed` and `RunRotateSpeed`, on his own AI board in every game of the
-  fight. Written once, put back when he is dead or gone or the session ends (`coop_boss_pieces.h`; test:
+  `ClimaxBasicAttackMaxRotSpeed`, `WalkRotateSpeed` and `RunRotateSpeed`, in every game of the
+  fight. They stand in his parameter files (`DungeonBossGanon`, `MovementParam`), not on his AI board. Written once, put back when he is dead or gone or the session ends (`coop_boss_pieces.h`; test:
   `tests/lichii/boss_pieces_test.cpp`). His turn on the spot is an animation and keeps its speed.
 
 ### Wolfos: howl and flank (multiplayer fights)
@@ -539,8 +539,10 @@ own death. Dark Link runs his own AI in each game (the mirror), so two co-op cas
   "held here" (`object_presence::grabbed_here`, as for a carried Cucco), so the server runs it in that game at once. This works with the
   Multiplayer fights off too.
 - **It holds longer only while a friend is near (Multiplayer fights on; not yet seen in a game):** with two players who can act
-  within 30 m of it (not downed, away or gone), `GachaInputFrame` on its own `Enemy_LikeLike.action.BasicAttack.module`
-  board is 480 frames (8 s) instead of 330 (5.5 s). It lets go by itself then. The game reads the time as a hold
+  within 30 m of it (not downed, away or gone), `GachaInputFrame` of its `Enemy_LikeLike.action.BasicAttack.module`
+  is 480 frames (8 s) instead of 330 (5.5 s). The value is not on the AI board: the board takes it from the
+  Like Like's `RestraintParam` file, and the bind's pointer (+0x8) says where. Going by the game's data, every Like
+  Like uses that one file, so while one has a friend near, all in that game hold longer. The last one puts it back. It lets go by itself then. The game reads the time as a hold
   starts, so a hold that has begun keeps its time when the friend leaves. Otherwise the game's own value
   (`coop_boss_pieces.h`; tests: `tests/lichii/boss_pieces_test.cpp`, `objects_test.cpp`).
 - **The one caught always gets free:** that module ends a hold by this one timer or by its catch being off it, and the

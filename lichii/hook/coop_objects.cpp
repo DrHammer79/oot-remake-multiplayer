@@ -10975,6 +10975,8 @@ private:
                                                       write)) {
                 LOG_INFO(Core, "coop: ganon: turns at {}% ({} of his turn speeds set)",
                          static_cast<int>(P::kGanonTurn * 100.0f + 0.5f), n);
+            } else if (ganon_turn_.Missed(s.address)) {
+                LOG_WARNING(Core, "coop: ganon: his turn speeds are not found: as in the game");
             }
         }
         // (A load ends the answers by itself, Fights::Scene. Not here at once: a scene not read for a frame, as in a
@@ -11009,6 +11011,8 @@ private:
                                P::kHoldFrames, SteadyNowMs(), read, write) != 0) {
                 LOG_INFO(Core, "coop: like like: a friend is near: holds its catch up to {} s",
                          static_cast<int>(P::kHoldFrames / 60.0f));
+            } else if (like_hold_.Missed(s.address)) {
+                LOG_WARNING(Core, "coop: like like: a friend is near, but its hold time is not found: as in the game");
             }
         }
         for (const u64 address : like_hold_.Actors()) {

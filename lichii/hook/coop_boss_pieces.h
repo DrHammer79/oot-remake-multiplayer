@@ -4,8 +4,10 @@
 // - A Like Like holds its catch up to 8 seconds instead of 5.5 while a friend is near to free them.
 // Solo, with the option off or with one player there, nothing is written: the game's own values.
 //
-// They are floats on the actor's own AI board (an AI graph's blackboard, coop_pivot.h `ai`), written per
-// actor, so nothing else in the game reads them. Each is put back by Tuner only while it is still what we wrote.
+// They are floats an AI graph's blackboard names (coop_pivot.h `ai`). A key is kept on the board itself (per actor) or,
+// as all of these are, taken from a parameter file (Like Like: RestraintParam; Ganon: DungeonBossGanon, MovementParam):
+// that value is in the file's object, one for every actor that uses the file, and stays when the actor is gone. So it is
+// changed once however many use it, and put back when the last one is done. Only while it is still what we wrote.
 #pragma once
 
 #include <array>
@@ -67,8 +69,16 @@ inline constexpr std::uint64_t kCount = 0x40;
 inline constexpr std::uint64_t kValues = 0x48;
 inline constexpr std::uint64_t kBindCount = 0xb0;
 inline constexpr std::uint64_t kBinds = 0xb8;
+inline constexpr std::uint64_t kBindParam = 0x8;   // in a bind: where the parameter file's value is; 0: none
+inline constexpr std::uint64_t kSharedF32 = 0x48;  // in [board + ai::kBoardShared]: a bit per float a file gives
 }  // namespace board
-// Where board `in` keeps its float `name` itself; none when it does not name it, takes it from another board, or a read fails.
+struct FloatPlace {
+    std::uint64_t at = 0;
+    bool param = false;  // in a parameter file's object: other actors read the same one
+};
+// Where the float `name` of board `in` is, as the game's own getter finds it; none when the board does not name it, takes
+// it from another board, or a read fails.
+std::optional<FloatPlace> FindFloat(const Read& read, std::uint64_t in, std::string_view name);
 std::optional<std::uint64_t> FloatAt(const Read& read, std::uint64_t in, std::string_view name);
 
 // The floats we changed, by actor, with what they were.
@@ -83,20 +93,33 @@ public:
     std::size_t RestoreAll(const Read& read, const Write& write);
     std::vector<std::uint64_t> Actors() const;
     bool Any() const { return !actors_.empty(); }
-    void Forget() { actors_.clear(); }
+    // Whether Set found no float for `actor`: true once per actor, for the log.
+    bool Missed(std::uint64_t actor);
+    void Forget() {
+        actors_.clear();
+        params_.clear();
+    }
     static constexpr std::uint64_t kRetryMs = 500;
 
 private:
     struct Entry {
         std::uint64_t board = 0, file = 0, at = 0;
         float was = 0, wrote = 0;
+        bool param = false;
+    };
+    struct Param {  // a parameter file's float we changed, by its address
+        float was = 0, wrote = 0;
+        std::set<std::uint64_t> users;
     };
     struct Actor {
         std::uint64_t looked_ms = 0;
+        bool said = false;
         std::vector<Entry> entries;
     };
-    static bool Ours(const Entry& e, const Read& read);
+    bool Ours(const Entry& e, const Read& read) const;
+    bool PutBack(std::uint64_t actor, const Entry& e, const Read& read, const Write& write);
     std::map<std::uint64_t, Actor> actors_;
+    std::map<std::uint64_t, Param> params_;
 };
 
 }  // namespace CoopBossPieces
