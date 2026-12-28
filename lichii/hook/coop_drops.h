@@ -95,7 +95,7 @@ struct MakerRow {
     bool moved_by_other = false;  // another game's live moves placed it within kQuietUs (WorldSync MovedByOther)
     bool died_by_word = false;    // its roller's word said it dead first: an owner's OBJECT_REMOVE dead, a mover's break
     std::string name;             // its actor kind (design-child-ids-0142 P2: a copy maker's own fill, CoopChildProbe)
-    bool no_loot = false;         // co-op takes it away itself (Gohma's extra larvae at her death): nothing drops
+    bool no_loot = false;         // co-op takes it away itself (Gohma's extra larvae at her death): its rolls are stopped
     std::uint8_t awaited = 0;     // design-child-ids-0142 P2: the owner's slot words for its children not yet bound here
     bool operator==(const MakerRow&) const = default;
 };
@@ -108,7 +108,8 @@ enum class Verdict : std::uint8_t {
     owned,           // 5: we own it: pass, we roll
     lifeless,        // 6: a copy of a lifeless kind dies by our hand: pass, we roll
     copy,            // 7: any other copy: stop
-    no_loot,         // 0: co-op took it away, no player killed it: stop, a supply too
+    no_loot,         // 0: co-op took it away, no player killed it: stop its rolls, a supply too
+                     // (only those tied to it: a Deku seed with no maker was still seen once, 2026-12-28)
 };
 inline Verdict VerdictOf(const MakerRow* row) {
     if (row == nullptr) return Verdict::unshared;
