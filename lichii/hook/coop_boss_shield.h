@@ -73,6 +73,23 @@ public:
         if (down) e.broken.store(true, std::memory_order_relaxed);
         e.down.store(down, std::memory_order_relaxed);
     }
+    // twinrova-everyone: who owns the Mirror Shield (PLAYER_SAMPLE component 16; our own Link's by SetOwnOwned).
+    // Never said (an older build, unread): no.
+    void SetOwned(std::uint8_t number, std::optional<bool> owned) {
+        if (number == 0 || number >= kNumbers) return;
+        entries_[number].owned.store(owned.value_or(false), std::memory_order_relaxed);
+    }
+    void SetOwnOwned(std::optional<bool> owned) { own_owned_.store(owned.value_or(false), std::memory_order_relaxed); }
+    // Of `players` (bit n - 1: player n), those who own it. self: our own number.
+    std::uint16_t Owners(std::uint16_t players, std::uint8_t self) const {
+        std::uint16_t out = 0;
+        for (std::uint8_t n = 1; n < kNumbers; ++n) {
+            const bool owned = n == self ? own_owned_.load(std::memory_order_relaxed)
+                                         : entries_[n].owned.load(std::memory_order_relaxed);
+            if (owned) out |= static_cast<std::uint16_t>(players & (1u << (n - 1)));
+        }
+        return out;
+    }
     // That player left: the number may be another player's next.
     void Forget(std::uint8_t number) {
         if (number == 0 || number >= kNumbers) return;
@@ -82,6 +99,7 @@ public:
         e.down.store(false, std::memory_order_relaxed);
         e.away.store(false, std::memory_order_relaxed);
         e.broken.store(false, std::memory_order_relaxed);
+        e.owned.store(false, std::memory_order_relaxed);
     }
     void Clear() {
         for (std::size_t n = 1; n < kNumbers; ++n) Forget(static_cast<std::uint8_t>(n));
@@ -94,8 +112,10 @@ private:
         std::atomic<bool> down{false};    // not up (DBNO_STATE)
         std::atomic<bool> away{false};    // dead, loading, paused, in a menu or a cutscene (PLAYER_STATUS)
         std::atomic<bool> broken{false};  // the cycle was cut by a down, a death or a load: 0 until it reads 0 once
+        std::atomic<bool> owned{false};   // twinrova-everyone
     };
     std::array<Entry, kNumbers> entries_{};
+    std::atomic<bool> own_owned_{false};
 };
 
 inline Table& TheTable() {

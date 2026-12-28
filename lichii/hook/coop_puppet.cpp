@@ -11888,6 +11888,7 @@ void OnEvent(const coop::net::Event& event) {
             }
             if (newest) {
                 CoopBossShield::TheTable().Set(sample->player_number, sample->shield_state);
+                CoopBossShield::TheTable().SetOwned(sample->player_number, sample->mirror_owned);
                 CoopShieldShots::TheShields().Receive(sample->player_number, sample->shield_shots,
                                                       sample->shield_shot_bodies);
             }

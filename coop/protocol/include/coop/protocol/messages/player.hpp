@@ -36,6 +36,7 @@ enum class SampleComponent : std::uint16_t {
   status = 13,  // design-enemy-status-looks P1 (protocol 27): StatusLook, the sender's shown body's bad condition
   shield_shots = 14,  // twinrova-beam-both (PLACEHOLDER number, the maintainer may renumber): ShieldShots, what the sender's Mirror Shield shot (older builds skip it)
   shield_shot_bodies = 15,  // twinrova-beam-both (PLACEHOLDER number): BossShooterBodies, the newest of them (older builds skip it)
+  mirror_owned = 16,  // twinrova-everyone (PLACEHOLDER number): u8, 1 = the sender is adult and owns the Mirror Shield (older builds skip it)
 };
 
 // twinrova-beam-both: the beams the sender's Mirror Shield sent back: its Shooter's calls, laid out as a boss's
@@ -343,6 +344,9 @@ struct PlayerSample {
   // fix-twinrova-0140 (component 11, no bump): the sender's Link's Mirror Shield state, as the game's main+0x3062350
   // returns it (coop/host/mirror_shield.hpp; 0 with no shield). Nothing: an older sender or a failed read.
   std::optional<std::uint32_t> shield_state;
+  // twinrova-everyone: an adult Link who owns the Mirror Shield (worn or not). Nothing: an older sender or unread;
+  // such a player is not waited for.
+  std::optional<bool> mirror_owned;
   // build-pvp-shield-block-p1 (component 12, no bump): the sender's Link's guard as its game has it, kGuardState* bits
   // (bit 0 the game's guard bit, EquipmentUser +0x13a0 bit 5; bit 1 the Z-target stance). Other bits: never written, dropped on read.
   // Nothing: an older sender or a failed read.

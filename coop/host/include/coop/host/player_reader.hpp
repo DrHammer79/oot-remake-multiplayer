@@ -58,6 +58,8 @@ struct PlayerReading {
   // fix-twinrova-0140: the Link's Mirror Shield state (coop/host/mirror_shield.hpp), sent in PLAYER_SAMPLE component
   // 11; nothing when no Link was found or a read failed.
   std::optional<std::uint32_t> shield_state;
+  // twinrova-everyone: PLAYER_SAMPLE component 16.
+  std::optional<bool> mirror_owned;
   // build-pvp-shield-block-p1: the Link's guard, protocol::kGuardState* bits (the game's guard bit, the Z-target
   // stance), sent in PLAYER_SAMPLE component 12; 0 in an event or at Game Over (no guard to judge there); nothing
   // when no Link was found or a read failed.

@@ -704,6 +704,14 @@ std::optional<PlayerReading> PlayerReader::read() {
     };
     reading.shield_state = mirror_shield::state_of(read, *link);
   }
+  // twinrova-everyone: owning it counts, worn or not; a child cannot use it. The same count drop_lost reads.
+  if (reading.age == protocol::Age::child) {
+    reading.mirror_owned = false;
+  } else if (reading.age) {
+    if (const auto n = GameFlags(memory_).get_int(protocol::flag_hash("PouchData.Weapon_Shield_Mirror.StockNum"))) {
+      reading.mirror_owned = *n > 0;
+    }
+  }
   if (const auto life = read_life()) reading.dead = *life <= 0;
   reading.guard_state = read_guard_state(reading.animation);
   if (reading.guard_state && (reading.event_running.value_or(false) || reading.dead.value_or(false))) {

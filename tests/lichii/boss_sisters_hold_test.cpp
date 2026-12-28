@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // boss-group-hits, Koume and Kotake: half have sent a beam back before the first falls, everyone before the last.
+// (`up`: who is up AND owns the Mirror Shield; CoopBossShield::Table::Owners makes that mask.)
 #include "../../lichii/hook/coop_boss_sisters_hold.h"
 
 #include <doctest/doctest.h>
+
+#include "../../lichii/hook/coop_boss_shield.h"
 
 using CoopBossSistersHold::Hold;
 using coop::protocol::BossGroup;
@@ -44,13 +47,17 @@ TEST_CASE("sisters: each falls once half have sent a beam back, the count starts
     f.hold.Hit(kName[0], 4, true, f.now);  // a late beam at the fallen one
     for (int i = 0; i < 5; ++i) f.Beam(1, 2);
     CHECK(f.life[1] == 1);
+    f.Beam(1, 1);  // half of four is not enough for the last one
+    CHECK(f.life[1] == 1);
     REQUIRE(f.hold.Out(kName[1]));
     CHECK(f.hold.Out(kName[1])->opening == 2);
     CHECK(f.hold.Out(kName[1])->flags == BossGroup::kTurns);
-    CHECK(f.hold.Out(kName[1])->done == 0x0002);
+    CHECK(f.hold.Out(kName[1])->done == 0x0003);
     f.hold.Hit(kName[1], 4, false, f.now + 5'000);  // an arrow: no beam was cut
-    CHECK(f.hold.Out(kName[1])->done == 0x0002);
-    f.Beam(1, 3);  // (at 1 life the beam takes nothing and counts all the same: she falls to the next)
+    CHECK(f.hold.Out(kName[1])->done == 0x0003);
+    f.Beam(1, 3);
+    CHECK(f.hold.Out(kName[1])->flags == BossGroup::kTurns);
+    f.Beam(1, 4);  // the fourth: everyone  // (at 1 life the beam takes nothing and counts all the same: she falls to the next)
     CHECK(f.hold.Out(kName[1])->flags == 0);
     f.Beam(1, 1);
     CHECK(f.life[1] <= 0);
@@ -87,6 +94,9 @@ TEST_CASE("sisters: an idle player is waited for, one who left is not") {
     f.up = 0x0003;  // the host kicks player 3
     f.See();
     f.Beam(1, 1);
+    CHECK(f.life[1] == 1);  // the last one still waits for player 2
+    f.Beam(1, 2);
+    f.Beam(1, 1);
     CHECK(f.life[1] <= 0);
 }
 
@@ -102,11 +112,51 @@ TEST_CASE("sisters: a player whose beams never count does not keep her up for go
     f.now += 5'000;
     f.Beam(0, 1);
     CHECK(f.life[0] <= 0);
-    f.now += 5'000;
-    f.life[1] = 1;
+    for (int i = 0; i < CoopBossSistersHold::kLetOffBeams + 3; ++i) {  // the last one has no give-up count
+        f.now += 5'000;
+        f.life[1] = 1;
+        f.See();
+        f.Beam(1, 1);
+        CHECK(f.life[1] == 1);
+    }
+}
+
+TEST_CASE("sisters: the last one and who counts") {
+    Fight f;
+    f.up = 0x0003;
+    f.life[0] = 0;
     f.See();
-    f.Beam(1, 1);  // the last one waits again
-    CHECK(f.life[1] == 1);
+    f.life[1] = 1;
+    f.Beam(1, 1);
+    const auto lines = f.hold.TakeLines();
+    REQUIRE(lines.size() == 2);
+    CHECK(lines[0] == "Koume and Kotake: 1/2 (everyone)");
+    CHECK(lines[1] == "Still to do: P2");
+    CHECK(f.hold.TakeLog().size() == 1);
+
+    SUBCASE("the missing one goes down or leaves: the next beam ends it") {
+        f.up = 0x0001;
+        f.See();
+        f.Beam(1, 1);
+        CHECK(f.life[1] <= 0);
+    }
+    SUBCASE("a player without the shield is not in the mask, and counts once they have it") {
+        f.up = 0x0007;  // player 3 gets the shield mid-round
+        f.See();
+        f.Beam(1, 2);
+        CHECK(f.life[1] == 1);
+        f.Beam(1, 3);
+        f.Beam(1, 1);
+        CHECK(f.life[1] <= 0);
+    }
+    SUBCASE("nobody counts: the game's own way") {
+        f.up = 0;
+        f.See();
+        CHECK(f.hold.Guarded(1) == 0);
+        CHECK_FALSE(f.hold.Out(kName[1]));
+        f.Beam(1, 2);
+        CHECK(f.life[1] <= 0);
+    }
 }
 
 TEST_CASE("sisters: a new owner and a joiner go on with the count, a new fight starts at none") {
@@ -146,4 +196,16 @@ TEST_CASE("sisters: who joins after the first fell goes on with the last one") {
     f.hold.See(kName[1], {f.actor[1], 12, 12, true, true, f.up}, f.now);  // now ours
     CHECK(f.hold.Out(kName[1])->done == 0x0002);
     CHECK(f.hold.Step(f.actor[1], 12, 12, f.now) == 11);
+}
+
+TEST_CASE("sisters: Mirror Shield owners among the players up") {
+    CoopBossShield::Table t;
+    t.SetOwnOwned(true);
+    t.SetOwned(2, true);
+    t.SetOwned(3, false);
+    t.SetOwned(4, std::nullopt);  // an older build
+    CHECK(t.Owners(0x000F, 1) == 0x0003);
+    CHECK(t.Owners(0x0004, 1) == 0);
+    t.Forget(2);
+    CHECK(t.Owners(0x000F, 1) == 0x0001);
 }

@@ -97,6 +97,7 @@
 #include "coop_boss_look.h"
 #include "coop_burn_look_game.h"
 #include "coop_boss_sisters.h"
+#include "coop_boss_shield.h"  // twinrova-everyone: who owns the Mirror Shield
 #include "coop_boss_sisters_hold.h"
 #include "coop_painting_ride.h"
 #include "coop_brain_state.h"
@@ -15870,7 +15871,10 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
                 s.name,
                 {s.address, s.life->life, s.life->max,
                  std::find(g_bosses_ours.begin(), g_bosses_ours.end(), s.address) != g_bosses_ours.end(),
-                 CoopBossFights::TheFights().On(s.name), CoopBossDown::PlayersUpNear(s.position, link)},
+                 CoopBossFights::TheFights().On(s.name),
+                 // twinrova-everyone: only who owns the Mirror Shield can send a beam back.
+                 CoopBossShield::TheTable().Owners(CoopBossDown::PlayersUpNear(s.position, link),
+                                                   CoopBossAim::TheBoard().Self())},
                 CoopEvery::NowUs() / 1000);
         }
         // Every boss body's death as our walk reads it (the LANE1 checks look for this line in each game).

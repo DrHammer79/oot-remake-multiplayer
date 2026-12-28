@@ -39,6 +39,16 @@ const Rule* RuleOf(std::string_view boss) {
 
 unsigned Need(unsigned group, bool last) { return last ? group : (group + 1) / 2; }
 
+std::optional<std::string> StillToDo(std::uint16_t missing) {
+    if (missing == 0 || Count(missing) > 3) return std::nullopt;
+    std::string out;
+    for (unsigned n = 1; n <= 16; ++n) {
+        if ((missing >> (n - 1) & 1u) == 0) continue;
+        out += (out.empty() ? "Still to do: P" : ", P") + std::to_string(n);
+    }
+    return out;
+}
+
 void Counter::Fit(std::string_view boss, std::uint16_t players, std::uint64_t now_ms) {
     if (RuleOf(boss) == nullptr) return;
     std::lock_guard lock(mutex_);

@@ -52,6 +52,8 @@ inline constexpr std::uint8_t kLetOffTries = 3;
 
 // How many of `group` players must hit: half, rounded up; all of them at the last opening.
 unsigned Need(unsigned group, bool last);
+// twinrova-everyone: "Still to do: P2, P4" for one to three players; nothing for none or more.
+std::optional<std::string> StillToDo(std::uint16_t missing);
 
 class Counter {
 public:

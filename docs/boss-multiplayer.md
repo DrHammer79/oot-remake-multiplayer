@@ -216,8 +216,10 @@ off: the game's own fight. Not proven in game yet.
   component 52, so a new owner goes on with it.
 - **Koume and Kotake** (`coop_boss_sisters_hold.h`): no sister falls before half of the players up (rounded up) have
   each sent a beam back; until then she keeps 1 life and goes on attacking, and the server hands her on after each
-  attack to a player who has not done it (`group_wait`). After the first falls the count starts again for the other.
-  Six beams in a row with nobody new end the wait here too.
+  attack to a player who has not done it (`group_wait`). Six beams in a row with nobody new end the wait here too.
+  After the first falls the count starts again for the other, and she waits for **every** such player, with no
+  give-up count. In both steps only players up in the room who are adult and own the Mirror Shield count
+  (`PLAYER_SAMPLE` component 16; a build without it does not count); with fewer than two such players nothing is held.
 
 ### Phantom Ganon (Forest Temple, adult)
 - **Stage 1, paintings:** he rides out of a painting toward his target; the others can shoot him. With turns each

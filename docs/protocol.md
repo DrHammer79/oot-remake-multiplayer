@@ -373,6 +373,7 @@ Protocol 10 also keeps 360 to 364 for `cutscene-snap` (issue 194); none is used 
 | 13 | `status` | design-enemy-status-looks P2 (protocol 27): the sender's shown body's bad condition (its Link, or its form's actor), the same 4 bytes as object component 34 `status` (below); sent only while one is on | 4 |
 | 14 | `shield_shots` | twinrova-beam-both (no protocol bump): what the sender's Mirror Shield shot (a beam sent back): the calls laid out as object component 30 `shooter` (below), then u8 aimed (0 or 1) and 3 x f32, the beam's target in the world (finite; not written when aimed is 0). Sent in every sample while a Mirror Shield is worn and another player is seen; a new call or target sends a sample at once. An older build skips it and shows no beam ([dungeons-boss.md](dungeons-boss.md), "Mirror Shield beams") | as 30, + 1 or + 13 |
 | 15 | `shield_shot_bodies` | the same: what builds those calls' params, laid out as object component 39 `shooter_body`; only while such a call is recent | as 39 |
+| 16 | `mirror_owned` | twinrova-everyone (no protocol bump, PLACEHOLDER number): u8, 1 = the sender is adult and owns the Mirror Shield, worn or not (`PouchData.Weapon_Shield_Mirror.StockNum` above 0), 0 = not. Sent when it was read; a change sends a sample. Twinrova's group rules wait only for players who said 1 ([dungeons-boss.md](dungeons-boss.md)); a sample without it (an older build) counts as not; an older build skips it | 1 |
 
 The `time` component is required in every sample; the others are sent only when the sender has them.
 

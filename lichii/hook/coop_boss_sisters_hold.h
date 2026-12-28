@@ -2,7 +2,8 @@
 // boss-group-hits, Koume and Kotake: who has sent a beam back at them. Only a beam sent back hurts them and they have
 // no openings, so CoopBossGroup's count per opening does not fit. The rule: no sister falls before half of the players
 // up in the room (rounded up) have each sent a beam back. Two steps: until the first falls (a beam at either sister
-// counts), then the count starts again for the last one.
+// counts), then the count starts again for the last one. twinrova-everyone: the last one waits for EVERY such player,
+// with no give-up count. A player counts only while up in the room and owning the Mirror Shield (Look::players).
 //
 // Until then a beam still hits and stuns her, she only keeps 1 life. Her moves are the game's own: she goes on
 // attacking, and the server lets her go at the players who are still to do it (server/boss_parts.hpp, `group_wait`).
@@ -43,7 +44,7 @@ public:
         std::int32_t max = 0;
         bool ours = false;
         bool on = false;            // this fight has the multiplayer changes
-        std::uint16_t players = 0;  // who is up in the room now: bit n - 1, player n
+        std::uint16_t players = 0;  // who is up in the room now and owns the Mirror Shield: bit n - 1, player n
     };
     // The object walk, each time.
     void See(std::string_view boss, const Look& look, std::uint64_t now_ms);
@@ -57,6 +58,7 @@ public:
     std::optional<coop::protocol::BossGroup> Out(std::string_view boss) const;  // component 52
     void In(std::string_view boss, const coop::protocol::BossGroup& in);
     std::vector<std::string> TakeLines();  // banner notices
+    std::vector<std::string> TakeLog();    // log lines
     void Forget();
 
 private:
@@ -82,6 +84,7 @@ private:
     std::uint8_t step_ = 1;  // 1: both stand, 2: one has fallen (component 52 `opening`)
     std::uint16_t said_done_ = 0;
     std::vector<std::string> lines_;
+    std::vector<std::string> log_;
 };
 
 Hold& TheHold();

@@ -311,3 +311,9 @@ TEST_CASE("boss group: the banner says how many have hit") {
     CHECK(lines[0] == "Queen Gohma: 1/4 (everyone must hit)");
     CHECK(lines[1] == "Queen Gohma: 2/4 (everyone must hit)");
 }
+
+TEST_CASE("group: still-to-do names one to three players") {
+    CHECK_FALSE(CoopBossGroup::StillToDo(0));
+    CHECK_FALSE(CoopBossGroup::StillToDo(0x000F));
+    CHECK(*CoopBossGroup::StillToDo(0x000A) == "Still to do: P2, P4");
+}

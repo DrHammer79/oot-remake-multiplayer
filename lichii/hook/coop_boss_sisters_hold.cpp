@@ -22,7 +22,9 @@ std::optional<std::size_t> IndexOf(std::string_view boss) {
 }
 
 bool Hold::Met() const {
-    if (!on_ || Count(players_) < 2 || cuts_ >= kLetOffBeams) return true;
+    if (!on_ || Count(players_) < 2) return true;
+    if (step_ >= 2) return (players_ & ~done_) == 0;  // the last one: every player who counts, by player
+    if (cuts_ >= kLetOffBeams) return true;
     return Count(done_) >= CoopBossGroup::Need(Count(players_), false);  // (who went down since stays counted)
 }
 
@@ -31,6 +33,10 @@ void Hold::NextStep() {
     step_ = 2;
     done_ = said_done_ = 0;
     cuts_ = 0;
+    if (on_ && Count(players_) >= 2) {
+        log_.push_back("sisters' last step: held at 1 life until every player up with a Mirror Shield has sent a beam "
+                       "back (player mask " + std::to_string(players_) + ")");
+    }
 }
 
 void Hold::See(std::string_view boss, const Look& look, std::uint64_t now_ms) {
@@ -125,15 +131,25 @@ void Hold::In(std::string_view boss, const coop::protocol::BossGroup& in) {
 void Hold::Say() {
     if (!on_ || Count(players_) < 2 || done_ == said_done_ || (Fallen(0) && Fallen(1))) return;
     said_done_ = done_;
-    const unsigned need = CoopBossGroup::Need(Count(players_), false);
-    const unsigned have = Count(done_);
+    const bool everyone = step_ >= 2;
+    const unsigned need = everyone ? Count(players_) : CoopBossGroup::Need(Count(players_), false);
+    const unsigned have = Count(everyone ? static_cast<std::uint16_t>(done_ & players_) : done_);
     if (need < 2 || have == 0 || have > need) return;
-    lines_.push_back("Koume and Kotake: " + std::to_string(have) + "/" + std::to_string(need));
+    lines_.push_back("Koume and Kotake: " + std::to_string(have) + "/" + std::to_string(need) +
+                     (everyone ? " (everyone)" : ""));
+    if (everyone) {
+        if (auto todo = CoopBossGroup::StillToDo(static_cast<std::uint16_t>(players_ & ~done_))) lines_.push_back(*todo);
+    }
 }
 
 std::vector<std::string> Hold::TakeLines() {
     std::lock_guard lock(mutex_);
     return std::exchange(lines_, {});
+}
+
+std::vector<std::string> Hold::TakeLog() {
+    std::lock_guard lock(mutex_);
+    return std::exchange(log_, {});
 }
 
 void Hold::Forget() {
@@ -145,6 +161,7 @@ void Hold::Forget() {
     cuts_ = 0;
     step_ = 1;
     lines_.clear();
+    log_.clear();
 }
 
 Hold& TheHold() {
