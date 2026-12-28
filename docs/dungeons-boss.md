@@ -1415,7 +1415,9 @@ the bullet is 1 m or more from her actor's place; after 30 frames of waiting it 
 frames for her hand, from x y z`, or `not turned: still at her body`). Her shoot asks record -1, "the first prepared
 one": the wait, the aim and the log all read the key's record in state 1 (the line says `asked -1 = record R`). Reading
 record -1 itself answered nothing, so an earlier wait never ran (seen in a run's log, 2026-12-27: at her body at the
-prepare, away from it 4 frames later). This wait has unit tests and is not yet played in the game. The owner's own shoot call does not wait. The owner's body for the copies is read first, so the wire carries her own way.
+prepare, away from it 4 frames later). Played by its author in two games (2026-12-27): the player who does not own her lost life in 6 of 6 volleys, all 12 shots
+turned after 2 to 4 frames; with the switch off, in 0 of 6. Not checked in a game: a catch on the Mirror Shield, a player
+behind her, more than two players. The owner's own shoot call does not wait. The owner's body for the copies is read first, so the wire carries her own way.
 On when our Link is up and another living player is within 40 m of her (Heroes vs Villains: villains never count), by the
 place they send: she is not steered, so FIGHT KEEP does not keep their body in place while they hold the shield up. The
 log says `a shot for every player: yes` or `no` with each player's reason when it changes.
