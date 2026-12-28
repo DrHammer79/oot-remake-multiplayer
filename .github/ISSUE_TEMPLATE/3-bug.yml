@@ -14,8 +14,8 @@ body:
       label: Where you played
       options:
         - An old emulator kit (Lichii / Fritchii, retired)
-        - Hookshot (experimental)
-        - The Linux kit (experimental)
+        - The Windows kit (Longshot)
+        - The Linux kit (Longshot, experimental)
         - Not sure
     validations:
       required: true

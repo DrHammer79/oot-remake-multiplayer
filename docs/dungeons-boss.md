@@ -1070,8 +1070,9 @@ is out, its target; every other game makes the calls on the shield their copy we
      every game once it is spent (add-hit takes no hit of type 0), and takes back an ask with nothing stored. Log:
      `Enemy_DungeonBoss_Twinrova: blast: stored one spent`.
   Of all the game's damage extensions only hers makes a hit of a stored value; the Dodongos' makes one of the bomb they
-  hold, and one other handles a bomb that grows back (read, not played). Read from main and covered by unit tests; not
-  yet shown gone in a game.
+  hold, and one other handles a bomb that grows back (read, not played). Seen gone in a two-player game: four charged
+  blasts, two of each player, each took her life down once, the same in both games. Not played: the sisters' and a
+  Beamos' beams, three or more players.
 - **Late.** A player who comes while a beam is out does not see that one, and sees the next.
 - **End.** A beam that ends by itself makes no sleep call: its player's game sees the record free and lists a sleep. A
   list that is gone or starts again (the shield taken off or changed) ends the shown beam with the game's sleep.
