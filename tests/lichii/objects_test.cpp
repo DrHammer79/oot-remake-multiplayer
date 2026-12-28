@@ -10053,6 +10053,114 @@ TEST_CASE("objects: the egg Gohma's owner lays is shared, hatches into a shared 
     }
 }
 
+// The game's order (two-game run 12-28): a larva is first seen sitting in item 0 of its egg's holder, in the walk in
+// which the game deletes that egg, the egg still listed. So it is shared by its maker slot, never matched by distance.
+TEST_CASE("objects: a larva in its extra egg's holder is an extra one, however it is shared (gohma-larvae-end)") {
+    constexpr std::uint32_t kLarvaHolder = 0x1234u;
+    const Seen boss = Enemy(0x50, 0x77, 21, 0.0f, kGohma);
+    // Her egg 1.5 m from the extra one, and each larva nearer the other's egg: the slot decides, not the distance.
+    const Seen hers = Enemy(0x100, ~0ULL, 1, 3.0f, kEgg), extra = Enemy(0x101, ~0ULL, 1, 4.5f, kEgg);
+    const auto in_slot = [&](std::uint64_t address, float x, std::uint64_t egg) {
+        Seen s = Enemy(address, ~0ULL, 1, x, kLarva);
+        s.child_slot = CoopObjects::ChildSlotSeen{egg, kLarvaHolder, 0};
+        return s;
+    };
+    const Seen of_hers = in_slot(0x200, 4.4f, 0x100), of_extra = in_slot(0x201, 3.1f, 0x101);
+
+    Sync a;
+    OwnedGohma(a, 1, 0x50);
+    a.SetMinionsWaiting({0x101});
+    REQUIRE(All<proto::ObjectSpawn>(Tick(a, 100 * kMs, {boss, hers, extra}, 1, kDeku)).size() == 1);
+    a.SetMinionsWaiting({});
+    a.ShareExtra(0x101, kEgg);
+    const auto egg = All<proto::ObjectSpawn>(Tick(a, 150 * kMs, {boss, hers, extra}, 1, kDeku));
+    REQUIRE(egg.size() == 1);
+
+    // Both eggs hatch in one walk.
+    const auto larvae =
+        All<proto::ObjectSpawn>(Tick(a, 200 * kMs, {boss, hers, extra, of_hers, of_extra}, 1, kDeku));
+    REQUIRE(larvae.size() == 2);
+    REQUIRE(a.IdOf(0x200));
+    REQUIRE(a.IdOf(0x201));
+    CHECK_FALSE(Sync::IsExtra(*a.IdOf(0x200)));
+    CHECK(Sync::IsExtra(*a.IdOf(0x201)));
+    Tick(a, 250 * kMs, {boss, of_hers, of_extra}, 1, kDeku);  // the eggs are gone
+    CHECK(Sync::IsExtra(*a.IdOf(0x201)));
+
+    // Another game holds the extra egg's copy, comes to own it, and it hatches there.
+    Sync b;
+    OwnedGohma(b, 2, 0x60);
+    proto::ObjectSpawn spawn = egg[0];
+    spawn.player_number = 1;
+    b.Receive(spawn);
+    const Seen gohma = Enemy(0x60, 0x77, 21, 0.0f, kGohma);
+    Tick(b, 200 * kMs, {gohma}, 2, kDeku);
+    const auto copies = b.Creates();
+    REQUIRE(copies.size() == 1);
+    b.Bind({{copies[0].key, 0x101}});
+    Tick(b, 300 * kMs, {gohma, extra}, 2, kDeku);
+    REQUIRE(b.IdOf(0x101));
+    Own(b, *b.IdOf(0x101), 2, 1);
+    Tick(b, 350 * kMs, {gohma, extra}, 2, kDeku);
+    REQUIRE(b.OwnerOf(0x101) == 2);
+    CHECK(Sync::IsExtra(*b.IdOf(0x101)));
+    Tick(b, 400 * kMs, {gohma, extra, of_extra}, 2, kDeku);
+    REQUIRE(b.IdOf(0x201));
+    CHECK(b.OwnerOf(0x201) == 2);
+    CHECK(Sync::IsExtra(*b.IdOf(0x201)));
+}
+
+// (the larva here has no holder slot: the distance match, kept for when the slot is not read)
+TEST_CASE("objects: the larva out of an extra egg is an extra one, hers is not, in every game (gohma-larvae-end)") {
+    for (const bool other_first : {false, true}) {
+        CAPTURE(other_first);   // the extra egg's larva comes nearer her egg: matched to that one first
+        Sync a;
+        const Seen boss = Enemy(0x50, 0x77, 21, 0.0f, kGohma);
+        OwnedGohma(a, 1, 0x50);
+        const Seen hers = Enemy(0x100, ~0ULL, 1, 3.0f, kEgg), extra = Enemy(0x101, ~0ULL, 1, 5.5f, kEgg);
+        a.SetMinionsWaiting({0x101});   // the director has not told of it yet: not shared as one of hers
+        REQUIRE(All<proto::ObjectSpawn>(Tick(a, 100 * kMs, {boss, hers, extra}, 1, kDeku)).size() == 1);
+        a.SetMinionsWaiting({});
+        a.ShareExtra(0x101, kEgg);
+        const auto told = All<proto::ObjectSpawn>(Tick(a, 150 * kMs, {boss, hers, extra}, 1, kDeku));
+        REQUIRE(told.size() == 1);
+        CHECK(Sync::IsExtra(told[0].id));
+        CHECK_FALSE(Sync::IsExtra(*a.IdOf(0x100)));
+
+        const Seen l1 = Enemy(0x200, ~0ULL, 1, other_first ? 4.0f : 5.6f, kLarva);
+        std::vector<proto::ObjectSpawn> larvae;
+        const auto step = [&](std::uint64_t t, const std::vector<Seen>& seen) {
+            for (const auto& s : All<proto::ObjectSpawn>(Tick(a, t * kMs, seen, 1, kDeku))) larvae.push_back(s);
+        };
+        step(200, {boss, hers, extra, l1});
+        for (std::uint64_t t = 250; t <= 350; t += 50) step(t, {boss, hers, l1});
+        const Seen l2 = Enemy(0x201, ~0ULL, 1, 2.8f, kLarva);
+        step(400, {boss, hers, l1, l2});
+        REQUIRE(larvae.size() == 2);
+        // One extra larva for one extra egg, whichever was matched.
+        CHECK(Sync::IsExtra(larvae[0].id) == !other_first);
+        CHECK(Sync::IsExtra(larvae[1].id) == other_first);
+
+        // Another game that comes to own it knows it by its id.
+        Sync b;
+        OwnedGohma(b, 2, 0x60);
+        proto::ObjectSpawn spawn = larvae[other_first ? 1 : 0];
+        spawn.player_number = 1;
+        b.Receive(spawn);
+        const Seen gohma = Enemy(0x60, 0x77, 21, 0.0f, kGohma);
+        Tick(b, 200 * kMs, {gohma}, 2, kDeku);
+        const auto copies = b.Creates();
+        REQUIRE(copies.size() == 1);
+        b.Bind({{copies[0].key, 0x220}});
+        Tick(b, 300 * kMs, {gohma, Enemy(0x220, ~0ULL, 1, 3.0f, kLarva)}, 2, kDeku);
+        REQUIRE(b.IdOf(0x220));
+        Own(b, *b.IdOf(0x220), 2, 1);
+        Tick(b, 400 * kMs, {gohma, Enemy(0x220, ~0ULL, 1, 3.0f, kLarva)}, 2, kDeku);
+        CHECK(b.OwnerOf(0x220) == 2);
+        CHECK(Sync::IsExtra(*b.IdOf(0x220)));
+    }
+}
+
 TEST_CASE("objects: a copy Gohma's own egg is not kept, the owner's egg is made here and ends with its hatch (boss-larva-0116)") {
     Sync b;
     const Seen boss = Enemy(0x60, 0x77, 21, 0.0f, kGohma);

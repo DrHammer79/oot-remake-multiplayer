@@ -149,6 +149,19 @@ except the split shots below.
   Difficulty makes no copies in a boss room, so it does not multiply them. Every game in the fight scales the larva's
   own `MovementParam` and `AttackInterval` values from what they are, and puts them back when she is dead or gone, or
   the session ends. Test: `tests/lichii/gohma_brood_test.cpp`.
+- **At her death the extra ones go, her own stay (gohma-larvae-end; seen in one two-game run with a test kill, 2026-12-28):** in the original
+  game nothing takes her larvae away when she dies: her own three were still there well after the death scene, solo and
+  in co-op, and so were all eight of a multiplayer fight. An extra egg's shared id has bit 44 set (`Sync::kExtraBit`),
+  and the larva out of it gets the bit too, so every game can tell them from hers, also after an owner change. In the
+  game a larva is first seen in item 0 of its egg's holder, so it is shared by that maker slot and takes the mark from
+  the slot's egg id (log `gohma: the larva out of an extra egg is marked extra`); `Sync::Hatch` hands it over only when
+  no slot is read. When she is dead, each game takes away the marked eggs and larvae it runs, one each 250 ms, by the game's own
+  Life step; the copies follow their owner's death. Co-op stops the drop rolls it can tie to such a
+  larva, in every game (`CoopDrops::MakerRow::no_loot`); in that run one Deku seed with no maker found was still seen
+  once, in both games. An extra egg is shared only once the spawn director has told which actor it is. With
+  the option off, or one player, nothing is marked and nothing goes. Log: `coop: gohma: she is dead: our N extra eggs and
+  larvae go, her own M stay`. King Dodongo's babies and the other bosses' helpers are all the game's own: they are left
+  as the game leaves them (Bongo Bongo's extra small hands go by their own rule).
 - **Her surface on a copy (fix-gohma-walls-0144):** her CCT move state (2 ceiling, 1 climb, 0 ground) is changed by
   her brain, which a copy skips; a copy's body stayed in the ceiling state the whole fight and went through walls
   and into the ceiling, and a game made her owner ran her on it. A copy now follows its owner's move state through
