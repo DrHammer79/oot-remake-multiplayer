@@ -577,6 +577,7 @@ Menu::GameKind Menu::HostedKind() const {
 }
 
 const char* Menu::KindHelp(GameKind kind) const {
+    if (session_.this_pc_only && kind == HostedKind()) return "Only this PC can join.";
     return kind == kKindSteam ? kSteamFriendsHelp : kind == kKindPublic ? kPublicHelp : kPrivateHelp;
 }
 
@@ -1439,10 +1440,11 @@ std::vector<Menu::Line> Menu::Lines() const {
                                                 : host_now                         ? "Hosting"
                                                 : session_.state == State::kJoined ? "Joined" : "Joining..."),
                            Act::kOpenYourGame,
-                           session_.hosting ? "The invite code, who is in, the join password, the rules, and Stop hosting."
+                           session_.hosting && session_.this_pc_only ? "Who is in, the join password, the rules, and Stop hosting."
+                           : session_.hosting ? "The invite code, who is in, the join password, the rules, and Stop hosting."
                            : host_now       ? "You host this game: who is in, the rules, Auto-rejoin, and Leave the game."
                                             : "Your friend's game: resync, Auto-rejoin, and Leave the game."});
-            if (session_.hosting) {   // (M11: only the host has a code to give; a guest's next button is Local co-op)
+            if (session_.hosting && !session_.this_pc_only) {   // (M11: only the host has a code to give; a guest's next button is Local co-op)
                 out.push_back({PageRow("Invite a friend", "Code"), Act::kOpenInvite,
                                "Copies the invite code your friends paste in Join a game."});
             }
@@ -1875,6 +1877,10 @@ std::vector<Menu::Line> Menu::Lines() const {
         break;
     case Page::kInvite: {
         const bool hosting = session_.hosting && session_.state == State::kHosting;
+        if (session_.this_pc_only) {
+            out.push_back({Note("Only this PC can join."), Act::kNone, {}});
+            break;
+        }
         if (session_.hosting && session_.friends_only) {   // (Steam friends only: the Steam code is the one way in)
             SteamCodeLine(out);
         } else if (hosting || session_.hosting) {   // (P2: a host not hosting yet sees the row, dim, until the code comes)
@@ -1897,7 +1903,8 @@ std::vector<Menu::Line> Menu::Lines() const {
         }
         out.push_back({Action("Port", typing_ && typing_act_ == Act::kHostPort ? port_text_ + "_" : std::to_string(options_.host_port)),
                        Act::kHostPort, kHostPortHelp});
-        if (!session_.public_game && !session_.friends_only) {   // (Steam friends only: Steam is the one door)
+        // (Steam friends only: Steam is the one door; a loopback server_bind: no other PC)
+        if (!session_.public_game && !session_.friends_only && !session_.this_pc_only) {
             out.push_back({Action("Copy address: network", "Copy"), Act::kCopyLan,
                            "For friends in the same house: copies this PC's address to paste in Join a game."});
             out.push_back({Action("Copy address: VPN", "Copy"), Act::kCopyVpn,
@@ -2335,7 +2342,8 @@ void Menu::TitleHostLines(std::vector<Line>& out, bool host, bool guest) const {
         out.push_back({Note("Players: " + players), Act::kNone, {}});
     } else {
         SteamCodeLine(out);
-        if (!session_.friends_only) {   // (Steam friends only: the Steam code, the password, players, Stop)
+        // (Steam friends only: the Steam code, the password, players, Stop; a loopback server_bind: no code)
+        if (!session_.friends_only && !session_.this_pc_only) {
             out.push_back({Action("Code", CodeValue(), session_.code.empty()),
                            Act::kCopyInvite,
                            "Puts the invite code on the clipboard. Send it in DMs only (it holds your internet address)."});
@@ -2343,10 +2351,11 @@ void Menu::TitleHostLines(std::vector<Line>& out, bool host, bool guest) const {
         if (session_.state == State::kHosting && !session_.password.empty()) {
             const std::string shown = show_password_ ? PasswordLines(session_.password).front() : Ph("Hidden");
             out.push_back({Action("Password", shown), Act::kShowPassword,
-                           "Your friend types it after picking your game. A shows it."});
+                           session_.this_pc_only ? "Only this PC can join."
+                                                 : "Your friend types it after picking your game. A shows it."});
         }
         out.push_back({Note("Players: " + players), Act::kNone, {}});
-        if (!session_.friends_only) {
+        if (!session_.friends_only && !session_.this_pc_only) {
             out.push_back({Action("Same network", "Copy address"), Act::kCopyLan,
                            "For friends on your home network: copies one line they paste in Enter a code."});
             out.push_back({Action("Paste answer code", ""), Act::kPasteAnswer,
@@ -5475,7 +5484,8 @@ void Menu::YourGameLines(std::vector<Line>& out, bool host) const {
         const bool ask_row = asked || !session_.newer_save.empty();
         if (own && (session_.public_game || session_.friends_only || !session_.no_code) && !(ask_row && !title_)) {
             SteamCodeLine(out);
-            if (!session_.friends_only) {   // (Steam friends only: the Steam code is the one way in)
+            // (Steam friends only: the Steam code is the one way in; a loopback server_bind: none)
+            if (!session_.friends_only && !session_.this_pc_only) {
                 out.push_back({Action("Copy invite code", session_.public_game ? options_.relay_room : CodeValue(),
                                       !session_.public_game && session_.code.empty()),
                                Act::kCopyInvite,

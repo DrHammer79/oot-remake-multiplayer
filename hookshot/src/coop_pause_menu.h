@@ -266,6 +266,7 @@ struct Session {
     std::string code;          // the invite code (hosting), or the answer code (kWaitHost)
     bool code_done = false;    // hosting: the code's making ended (an empty `code` then: none could be made)
     bool no_code = false;      // hosting: this session makes no invite code at all (local co-op: this PC's games only)
+    bool this_pc_only = false;   // hosting with a loopback server_bind: only this PC can join, no code or address row
     // design-steam-relay-0144 phase 2: the Steam link program sits next to the module and steam = on (Join a game's
     // Steam friends row); hosting: its Steam code ("" none yet) and HosCoopStatus::steam_state (0 off, 1 starting,
     // 2 ready, 3 failed). The Code row keeps the other code (room, join code or invite code) for friends without Steam.

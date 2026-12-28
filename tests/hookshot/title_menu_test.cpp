@@ -2391,3 +2391,36 @@ TEST_CASE("title menu: Host takes server_allow and server_bind from the file as 
     CHECK(gone.server_allow.empty());
     CHECK(gone.server_bind.empty());
 }
+
+// (#599: with server_bind on a loopback address the page said friends on the home network or VPN can still join)
+TEST_CASE("title menu: a host only this PC reaches says so, code or none") {
+    HostView v;
+    v.host = true;
+    v.state = HOS_COOP_HOSTING;
+    v.invite_done = true;
+    v.this_pc_only = true;
+    CHECK(PlainStatus(v) == std::vector<std::string>{"Only this PC can join."});
+    v.invite = "ABCDE-FGHJK";
+    CHECK(PlainStatus(v) == std::vector<std::string>{"Only this PC can join."});
+}
+
+TEST_CASE("title menu: which settings changed while hosting count at the next Host") {
+    const CoopTitleMenu::Options before;
+    auto now = before;
+    CHECK_FALSE(CoopTitleMenu::NextHostChange(before, now));
+    now.voice = !now.voice;   // (counts at once)
+    CHECK_FALSE(CoopTitleMenu::NextHostChange(before, now));
+    now.public_game = !now.public_game;
+    CHECK(CoopTitleMenu::NextHostChange(before, now));
+    now = before;
+    now.same_network_open = !now.same_network_open;
+    CHECK(CoopTitleMenu::NextHostChange(before, now));
+    for (const auto change : {+[](CoopTitleMenu::Options& o) { o.relay = "relay.example"; },
+                              +[](CoopTitleMenu::Options& o) { o.relay_room = "a-room"; },
+                              +[](CoopTitleMenu::Options& o) { o.list_room = !o.list_room; },
+                              +[](CoopTitleMenu::Options& o) { o.host_port = 1234; }}) {
+        now = before;
+        change(now);
+        CHECK(CoopTitleMenu::NextHostChange(before, now));
+    }
+}
