@@ -478,6 +478,7 @@ TEST_CASE("coop i18n walk: the menu's note lines are in Chinese") {
         "A settings file could not be written: the choice counts until the game closes.",
         "No co-op kit found with this game: the choice counts until the game closes.",
         "The server is not running yet.",
+        "Only this PC can join.",
         "Host a game first: a friend's answer code is pasted while you host.",
         "That answer code could not be used: host again and ask your friend to join again.",
         "The clipboard could not be read (another program had it open): press this again.",

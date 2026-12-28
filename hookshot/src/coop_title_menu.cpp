@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <tuple>
 #include <utility>
 
 namespace CoopTitleMenu {
@@ -1301,6 +1302,15 @@ std::string AsSentence(std::string text) {
 
 }  // namespace
 
+bool NextHostChange(const Options& a, const Options& b) {
+    const auto rules = [](const Options& o) {
+        return std::tie(o.public_game, o.friends_only, o.approve_joins, o.public_approve_joins, o.ask_new_players,
+                        o.same_network_open, o.max_players, o.gold_own, o.race, o.floor_switches, o.pickups_shared,
+                        o.pause_world);
+    };
+    return rules(a) != rules(b);
+}
+
 std::vector<std::string> PlainStatus(const HostView& v) {
     std::vector<std::string> out;
     if (v.host && v.problem == HOS_COOP_PROBLEM_BAD_CODE && !v.invite.empty()) {   // the friend's answer code
@@ -1339,6 +1349,7 @@ std::vector<std::string> PlainStatus(const HostView& v) {
         case HOS_COOP_STARTING:
             return {};
         case HOS_COOP_HOSTING:
+            if (v.this_pc_only) return {"Only this PC can join."};
             if (!v.invite.empty() || v.code_shown || !v.invite_done) {
                 // (nothing: see above)
             } else {

@@ -369,8 +369,11 @@ struct HostView {
     std::string message;    // a failed join's own words (HosCoopStatus::message), for a problem with no plain text here
     bool banned = false;    // refused by the host's ban: joining again cannot work
     bool local_seat = false;   // a guest that is player 2-9 of a local co-op session on this PC (CoopLocalStart::LocalSeat)
+    bool this_pc_only = false;   // hosting with a loopback server_bind: no other PC can reach the server
 };
 std::vector<std::string> PlainStatus(const HostView& v);
+// A setting a running host's server does not take changed between the two: it counts at the next Host.
+bool NextHostChange(const Options& before, const Options& after);
 // Does a session run now, so the page may say "Co-op is on"? Not while one starts, and not after a refused or
 // failed Host (the menu still counts that as "hosting", to show why on the Host page).
 bool SessionRuns(int state, bool launcher);
