@@ -128,7 +128,8 @@ Limits LimitsFor(Kind kind, bool trial) {
       // 5 s, 91 in 10 s, 174 in 30 s and 261 in 60 s from one game (player logs from before the guard). 16 at once then
       // two a second refused a third of them, and a refused one is never sent again (unseen by the others). What a
       // lying game can make in another game stays bounded by the live cap.
-      return {trial ? std::size_t{64} : std::size_t{24}, 32, 125'000};
+      // Ganon's helpers (coop_ganon_helpers.h kMostAlive): up to 26 by the game that runs him, with 16 players.
+      return {trial ? std::size_t{64} : std::size_t{32}, 32, 125'000};
     case Kind::trial_boss:
       // design-rogue-bosses B0: only in a Trial run, two alive at once per maker (a pair), then one each 30 s.
       return trial ? Limits{2, 2, 30'000'000} : Limits{};

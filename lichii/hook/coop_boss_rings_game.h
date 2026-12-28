@@ -27,4 +27,7 @@ void NoteWalk(const std::vector<CoopBossWatch::Read>& reads, const std::optional
 void Frame(const std::optional<std::string>& scene, const std::optional<coop::protocol::Vec3>& position,
            bool event_running, coop::host::Session* session, std::uint64_t server_now_us);
 
+// Any thread: the middles of the rings there now (coop_ganon_helpers.h: none comes in one).
+std::vector<coop::protocol::Vec3> Here();
+
 }  // namespace CoopBossRings
