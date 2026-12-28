@@ -1906,3 +1906,75 @@ TEST_CASE("host menu: a relay lockout line counts this game's own wrong asks, th
           "relay lockout: this game sent 2 wrong asks (1 different) in the last 10 minutes");
     CHECK(asks.LockoutLine(2001 + 10 * 60'000) == "relay lockout: this game sent 0 wrong asks (0 different) in the last 10 minutes");
 }
+
+// (A476: the menu's Host ignored coop-options.ini's server_allow and server_bind and said nothing)
+TEST_CASE("host menu: a server_allow or server_bind that is no address hosts nothing, never open to all") {
+    Game game;
+    CoopHostMenu::Menu menu(game.hooks());
+    for (const auto& [allow, bind] : std::vector<std::pair<const char*, const char*>>{
+             {"friends", ""}, {"25.1.2.3, 300.0.0.1", ""}, {" , ", ""}, {"", "25.1.2.3/32"}, {"", "my-vpn"},
+             {"", "25.1.2.3,25.1.2.4"}, {"", "0.0.0.0"}}) {
+        CAPTURE(allow);
+        CAPTURE(bind);
+        HosCoopHostOptions o = host_options();
+        o.server_allow = allow;
+        o.server_bind = bind;
+        CHECK(menu.HostStart(&o) == 0);
+        CHECK(status_of(menu).problem == HOS_COOP_PROBLEM_BAD_ACCESS);
+        CHECK(status_of(menu).state == HOS_COOP_FAILED);
+    }
+    HosCoopHostOptions o = host_options();
+    o.server_allow = "25.1.2.3";
+    o.public_game = 1;
+    CHECK(menu.HostStart(&o) == 0);
+    CHECK(status_of(menu).problem == HOS_COOP_PROBLEM_ACCESS_KIND);
+    CHECK_FALSE(game.target().has_value());
+}
+
+TEST_CASE("host menu: with server_allow this PC's own game still gets in, and no relay is opened") {
+    EnetLife enet;
+    Game game;
+    CoopHostMenu::Menu menu(game.hooks());
+    HosCoopHostOptions o = host_options();
+    o.port = 0;
+    o.server_allow = "25.1.2.3, 26.0.0.0/8";
+    o.relay_via = "relay.invalid:27530";
+    o.relay_room = "forest-4821";
+    REQUIRE(menu.HostStart(&o) == 1);
+    REQUIRE(wait_for([&] { return status_of(menu).state == HOS_COOP_HOSTING && game.target().has_value(); }, 3000));
+    CHECK(game.target()->server == "127.0.0.1");
+    game.start_client();
+    REQUIRE(wait_joined(menu, 1, {game.client.get()}, 5000, [&] { game.client->service(1); }));
+    game.client->stop();
+    menu.Leave();
+}
+
+TEST_CASE("host menu: with server_bind this game joins at that address, where the server listens") {
+    EnetLife enet;
+    Game game;
+    CoopHostMenu::Menu menu(game.hooks());
+    HosCoopHostOptions o = host_options();
+    o.port = 0;
+    o.server_bind = "127.0.0.2";
+    o.server_allow = "25.1.2.3";
+    REQUIRE(menu.HostStart(&o) == 1);
+    REQUIRE(wait_for([&] { return status_of(menu).state == HOS_COOP_HOSTING && game.target().has_value(); }, 3000));
+    CHECK(game.target()->server == "127.0.0.2");
+    game.start_client();
+    REQUIRE(wait_joined(menu, 1, {game.client.get()}, 5000, [&] { game.client->service(1); }));
+    game.client->stop();
+    menu.Leave();
+}
+
+TEST_CASE("host menu: a server_bind that is no address of this PC is said as that, not as a taken port") {
+    EnetLife enet;
+    Game game;
+    CoopHostMenu::Menu menu(game.hooks());
+    HosCoopHostOptions o = host_options();
+    o.port = 0;
+    o.server_bind = "203.0.113.7";   // (a documentation address: on no PC)
+    REQUIRE(menu.HostStart(&o) == 1);
+    REQUIRE(wait_for([&] { return status_of(menu).state == HOS_COOP_FAILED; }, 3000));
+    CHECK(status_of(menu).problem == HOS_COOP_PROBLEM_BIND_NOT_HERE);
+    CHECK_FALSE(game.target().has_value());
+}
