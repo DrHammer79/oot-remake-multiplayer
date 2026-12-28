@@ -12769,6 +12769,7 @@ std::array<std::optional<Vec3>, coop::protocol::kMaxPlayers + 1> g_fight_publish
 std::array<bool, coop::protocol::kMaxPlayers + 1> g_fight_pending_boss{}, g_fight_published_boss{};
 std::array<std::atomic<const char*>, coop::protocol::kMaxPlayers + 1> g_fight_out{};  // FightOutWhy
 SentPlaces g_sent_places{};  // SentPlace
+std::atomic<std::uint32_t> g_remote_players{0};  // RemotePlayers
 }  // namespace
 
 SentPlaces SentPlacesIn(const std::optional<std::string>& scene, const std::vector<Remote>& remotes) {
@@ -12785,6 +12786,8 @@ std::optional<Vec3> SentPlace(std::uint8_t number) {
     std::lock_guard lock(g_fight_mutex);
     return number < g_sent_places.size() ? g_sent_places[number] : std::nullopt;
 }
+
+std::uint32_t RemotePlayers() { return g_remote_players.load(std::memory_order_relaxed); }
 
 void SetFightPlaces(std::vector<Vec3> places, std::uint32_t held, bool helpers) {
     std::lock_guard lock(g_fight_mutex);
@@ -12835,6 +12838,8 @@ std::optional<Vec3> FightCandidatePlace(std::uint8_t number, bool helper) {
     if (!helper && !g_fight_published_boss[number]) return std::nullopt;
     return g_fight_published[number];
 }
+
+bool FightBodyHere(std::uint8_t number) { return FightCandidatePlace(number).has_value(); }
 
 bool FightNotPut(std::uint8_t number) {
     return number < 32 && (g_fight_not_put.load(std::memory_order_relaxed) >> number & 1u) != 0;
@@ -12944,6 +12949,9 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
             if (r.number < 32 && !r.downed && CoopBossShield::MenuOnly(r.status)) menu_only |= 1u << r.number;
         }
         g_menu_only.store(menu_only, std::memory_order_relaxed);
+        std::uint32_t shown = 0;
+        for (const auto& r : remotes) shown |= r.number < 32 && r.fade > 0.0f ? 1u << r.number : 0u;
+        g_remote_players.store(shown, std::memory_order_relaxed);
         const SentPlaces places = SentPlacesIn(scene, remotes);
         std::lock_guard lock(g_fight_mutex);
         g_sent_places = places;

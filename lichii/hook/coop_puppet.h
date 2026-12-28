@@ -3482,6 +3482,10 @@ std::optional<Vec3> FightCandidatePlace(std::uint8_t number, bool helper = false
 // Any thread.
 std::optional<Vec3> SentPlace(std::uint8_t number);
 using SentPlaces = std::array<std::optional<Vec3>, coop::protocol::kMaxPlayers + 1>;  // [n]: player n
+// Bit n: player n is shown at all, in whatever scene (as of the last Publish).
+std::uint32_t RemotePlayers();
+// Whether FightCandidatePlace has a body of theirs for the bosses (a log line's; FightOutWhy says why not).
+bool FightBodyHere(std::uint8_t number);
 SentPlaces SentPlacesIn(const std::optional<std::string>& scene, const std::vector<Remote>& remotes);
 // Why the last plan had no place for them (its park's or show's own word). Any thread; a literal.
 const char* FightOutWhy(std::uint8_t number);
