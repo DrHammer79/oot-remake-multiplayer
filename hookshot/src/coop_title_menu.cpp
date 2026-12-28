@@ -433,8 +433,10 @@ std::string LocalFitWord(const std::optional<std::string>& v) {
 }  // namespace
 
 Options WithAccessNow(Options page, std::string_view options_ini) {
-    page.server_allow = Trim(IniGet(options_ini, "server_allow").value_or(""));
-    page.server_bind = Trim(IniGet(options_ini, "server_bind").value_or(""));
+    // (the keys in any case, "Server_Allow" too, as the start scripts read them; the values are numbers)
+    const std::string text = LowerWord(std::string(options_ini));
+    page.server_allow = Trim(IniGet(text, "server_allow").value_or(""));
+    page.server_bind = Trim(IniGet(text, "server_bind").value_or(""));
     return page;
 }
 
