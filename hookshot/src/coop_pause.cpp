@@ -251,7 +251,7 @@ bool g_join_save_done = false;   // (... of the join that runs: made again befor
 bool g_tries_said_saving = false, g_tries_said_unsaved = false;
 std::vector<std::string> g_lan_lines;   // "Same network"'s or "VPN"'s lines while they are shown
 std::string g_lan_password;             // the join password those lines hold (a new one: they are old)
-std::string g_host_bind;                // the last Host's server_bind ("": every adapter)
+std::string g_host_bind;                // the last Host's server_bind ("": every adapter); before one, the game start's
 std::uint64_t g_next_session_ms = 0;
 std::atomic<int> g_wanted{HOS_COOP_MENU_WANT_NOTHING};
 
@@ -1073,8 +1073,7 @@ void Follow(const HosCoopStatus& st) {
     // (a public game, in the game or Host.bat's (coop-options.ini public_game): the relay only, no LAN line; Steam
     // friends only: Steam is the one door, so no LAN line either; nor with server_bind, one address only)
     if ((host && st.state == HOS_COOP_HOSTING && !g_hosted_public && !g_hosted_friends_only && g_host_bind.empty()) ||
-        (launcher_port != 0 && !g_menu.options().public_game && !g_menu.options().friends_only &&
-         g_menu.options().server_bind.empty())) {
+        (launcher_port != 0 && !g_menu.options().public_game && !g_menu.options().friends_only && g_host_bind.empty())) {
         const CoopTitleMenu::Options& o = g_menu.options();
         CoopLan::Game g;
         g.name = o.name;
@@ -1334,9 +1333,11 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
     h.approve_joins = (o.public_game ? o.public_approve_joins : o.approve_joins) ? 1 : 0;
     h.open_joins = o.public_game && !o.public_approve_joins ? 1 : 0;
     h.same_network_open = o.same_network_open ? 1 : 0;   // (on, the default: this network's players need no password)
-    h.server_allow = o.server_allow.c_str();
-    h.server_bind = o.server_bind.c_str();
-    g_host_bind = o.server_bind;
+    // (the file as it is at this press; `access` lives until HostStart has copied the two)
+    const CoopTitleMenu::Options access = CoopTitleMenu::WithAccessNow(o, CoopTitle::ReadKitOptions());
+    h.server_allow = access.server_allow.c_str();
+    h.server_bind = access.server_bind.c_str();
+    g_host_bind = access.server_bind;
     h.new_players_open = o.ask_new_players ? 0 : 1;   // (design-perma-ban-0144 Phase 2: on unless turned off)
     h.max_players = static_cast<std::uint8_t>(o.max_players);
     // coop-options.ini's relay lines, as Host.bat uses them (issue 261: a room name friends type in Join a game).
@@ -4654,6 +4655,7 @@ bool ListRoom() {
 void StartedWith(const CoopTitleMenu::Options& options) {
     MenuLock lock(__func__);
     g_menu.StartedWith(options);
+    g_host_bind = options.server_bind;   // (a launcher's server read the file at this start)
 }
 
 void SetListRoom(bool on) {

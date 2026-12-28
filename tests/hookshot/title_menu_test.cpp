@@ -2374,3 +2374,16 @@ TEST_CASE("title menu: with server_bind only that address is shown to friends") 
     CHECK(CoopTitleMenu::HeardAddresses(all, "").size() == 2);
     CHECK(CoopTitleMenu::HeardAddresses(all, "10.0.0.1").empty());
 }
+
+TEST_CASE("title menu: Host takes server_allow and server_bind from the file as it is at the press") {
+    CoopTitleMenu::Options page;   // (read before the lines were written)
+    page.name = "Saria";
+    const auto set = CoopTitleMenu::WithAccessNow(page, "server_allow = 25.1.2.3 \nserver_bind=25.4.5.6\n");
+    CHECK(set.server_allow == "25.1.2.3");
+    CHECK(set.server_bind == "25.4.5.6");
+    CHECK(set.name == "Saria");
+    // (and lines taken out, or a bad one mended, are gone at once)
+    const auto gone = CoopTitleMenu::WithAccessNow(set, "");
+    CHECK(gone.server_allow.empty());
+    CHECK(gone.server_bind.empty());
+}
