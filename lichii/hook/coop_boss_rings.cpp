@@ -259,8 +259,10 @@ Out Rings::Step(const In& in) {
         }
         // The games light up to half a second apart: a touch told before ours burns waits for it. One never seen here
         // goes with the ring and hurts nobody.
+        if (r.touched && !r.settled && !in.seen) r.kept = true;
         if (r.touched && !r.settled && in.seen) {
             r.settled = true;
+            out.touch_was_kept = r.kept;
             if (in.on && in.may_be_hurt) out.hurt_quarters = QuartersOf(*boss_);
         }
         // (a call-off the network thread took may be newer than this step's clock)
@@ -301,6 +303,7 @@ Out Rings::Step(const In& in) {
         if (field_wait_us_ < kFieldWaitUs) return out;
         out.over_field = true;
     } else {
+        out.passed_over = standing.size() - clear.size();
         standing = std::move(clear);
     }
     if (field_wait_us_ != 0) out.waited_us = field_wait_us_;

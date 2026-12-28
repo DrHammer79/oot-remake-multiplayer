@@ -247,6 +247,12 @@ void Frame(const std::optional<std::string>& scene, const std::optional<Vec3>& p
         LOG_INFO(Core, "coop: ring starts after waiting {:.1f} s for the sisters' floors: {}", *out.waited_us / 1e6,
                  out.over_field ? "the limit, over one" : "a clear place");
     }
+    if (out.passed_over != 0) {
+        LOG_INFO(Core, "coop: ring passes over {} player(s) in the sisters' floors", out.passed_over);
+    }
+    if (out.touch_was_kept) {
+        LOG_INFO(Core, "coop: ring: a touch told before ours burned counts now");
+    }
     if (out.send.empty() || session == nullptr) return;
     session->with_client([&](coop::net::Client& client) {
         if (client.state() != coop::net::State::connected) return;

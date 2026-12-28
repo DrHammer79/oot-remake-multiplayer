@@ -151,6 +151,8 @@ struct Out {
     bool field_wait = false;            // a ring begins to wait for the floors to go
     std::optional<std::uint64_t> waited_us;   // the ring placed now waited this much calm time
     bool over_field = false;            // and starts over one all the same: the wait's limit
+    std::size_t passed_over = 0;        // the ring placed now passes over this many players in the floors
+    bool touch_was_kept = false;        // a touch told before our ring burned counts now
 };
 
 class Rings {
@@ -174,6 +176,7 @@ private:
         std::optional<std::uint64_t> out_us;   // it goes (or went) out then
         bool cancelled = false;                // called off (a cutscene, the option off, its sender gone)
         bool touched = false;
+        bool kept = false;                 // told before ours burned
         bool asked = false;                    // another game asked for a touch since our last step
         std::optional<std::uint64_t> we_asked_us;
         bool settled = false;                  // our Link's part is done: hurt, or not to be hurt
