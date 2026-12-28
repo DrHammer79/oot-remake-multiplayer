@@ -20,10 +20,6 @@ std::optional<T> Get(const Read& read, std::uint64_t at) {
 
 }  // namespace
 
-bool IsGanon(std::string_view actor) {
-    return std::find(kGanon.begin(), kGanon.end(), actor) != kGanon.end();
-}
-
 std::optional<std::uint64_t> FloatAt(const Read& read, std::uint64_t in, std::string_view name) {
     if (in == 0 || name.empty()) {
         return std::nullopt;
@@ -76,7 +72,7 @@ bool Tuner::Ours(const Entry& e, const Read& read) {
            *now == std::bit_cast<std::uint32_t>(e.wrote);
 }
 
-std::size_t Tuner::Set(std::uint64_t actor, const std::string_view* keys, std::size_t count, Mode mode, float by,
+std::size_t Tuner::Set(std::uint64_t actor, const std::string_view* keys, std::size_t count, float value,
                        std::uint64_t now_ms, const Read& read, const Write& write) {
     if (actor == 0) {
         return 0;
@@ -103,7 +99,7 @@ std::size_t Tuner::Set(std::uint64_t actor, const std::string_view* keys, std::s
             if (!was || !std::isfinite(*was) || *was <= 0.0f) {
                 continue;
             }
-            const float to = mode == Mode::times ? *was * by : by;
+            const float to = value;
             if (to == *was || !write(*at, to)) {
                 continue;
             }
@@ -143,26 +139,6 @@ std::vector<std::uint64_t> Tuner::Actors() const {
         out.push_back(address);
     }
     return out;
-}
-
-bool OpenFights::Step(std::uint64_t id, bool lost_life, const FightCalls& calls) {
-    asked_.insert(id);
-    const bool on = calls.on(id);
-    if (lost_life) {
-        calls.hurt(id);
-    }
-    return on;
-}
-
-void OpenFights::Keep(const std::set<std::uint64_t>& alive, const FightCalls& calls) {
-    for (auto it = asked_.begin(); it != asked_.end();) {
-        if (alive.contains(*it)) {
-            ++it;
-        } else {
-            calls.over(*it);
-            it = asked_.erase(it);
-        }
-    }
 }
 
 }  // namespace CoopBossPieces
