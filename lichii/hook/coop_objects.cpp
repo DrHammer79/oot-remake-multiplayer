@@ -10980,10 +10980,15 @@ private:
             }
             ganons.insert(s.address);
             if (const std::size_t n = ganon_turn_.Set(s.address, P::kGanonTurnKeys.data(), P::kGanonTurnKeys.size(),
-                                                      P::Tuner::Mode::times, P::kGanonTurn, SteadyNowMs(), read,
-                                                      write)) {
-                LOG_INFO(Core, "coop: ganon: turns at {}% ({} of his turn speeds set)",
-                         static_cast<int>(P::kGanonTurn * 100.0f + 0.5f), n);
+                                                      P::Tuner::Mode::times, P::kGanonTurn, P::kTurnRange,
+                                                      SteadyNowMs(), read, write)) {
+                LOG_INFO(Core, "coop: ganon: turns at {}% ({} of his turn speeds set: {})",
+                         static_cast<int>(P::kGanonTurn * 100.0f + 0.5f), n, ganon_turn_.Wrote());
+            } else if (ganon_turn_.Missed(s.address, SteadyNowMs())) {
+                LOG_WARNING(Core, "coop: ganon: his turn speeds are not found: as in the game");
+            }
+            if (!ganon_turn_.Odd().empty()) {
+                LOG_WARNING(Core, "coop: ganon: not a turn speed, left as it is: {}", ganon_turn_.Odd());
             }
         }
         // (A load ends the answers by itself, Fights::Scene. Not here at once: a scene not read for a frame, as in a
@@ -11010,14 +11015,20 @@ private:
                         P::kFriendNearM;
             }
             const auto id = sync_.IdOf(s.address);
-            if (near < 2 || !id || !CoopEnhance::ForFight({CoopEnhance::Kind::enemy, id->value}, near).on) {
+            if (!P::kLongerHold || near < 2 || !id ||
+                !CoopEnhance::ForFight({CoopEnhance::Kind::enemy, id->value}, near).on) {
                 continue;
             }
             holders.insert(s.address);
             if (like_hold_.Set(s.address, P::kHoldKeys.data(), P::kHoldKeys.size(), P::Tuner::Mode::value,
-                               P::kHoldFrames, SteadyNowMs(), read, write) != 0) {
-                LOG_INFO(Core, "coop: like like: a friend is near: holds its catch up to {} s",
-                         static_cast<int>(P::kHoldFrames / 60.0f));
+                               P::kHoldFrames, P::kHoldRange, SteadyNowMs(), read, write) != 0) {
+                LOG_INFO(Core, "coop: like like: a friend is near: holds its catch up to {} s ({})",
+                         static_cast<int>(P::kHoldFrames / 60.0f), like_hold_.Wrote());
+            } else if (like_hold_.Missed(s.address, SteadyNowMs())) {
+                LOG_WARNING(Core, "coop: like like: a friend is near, but its hold time is not found: as in the game");
+            }
+            if (!like_hold_.Odd().empty()) {
+                LOG_WARNING(Core, "coop: like like: not a hold time, left as it is: {}", like_hold_.Odd());
             }
         }
         for (const u64 address : like_hold_.Actors()) {

@@ -87,30 +87,31 @@ struct Game {
     }
 };
 std::size_t Turn(Tuner& t, Game& g, std::uint64_t now) {
-    return t.Set(Game::kActor, kGanonTurnKeys.data(), kGanonTurnKeys.size(), Tuner::Mode::times, kGanonTurn, now,
+    return t.Set(Game::kActor, kGanonTurnKeys.data(), kGanonTurnKeys.size(), Tuner::Mode::times, kGanonTurn, kTurnRange,
+                 now,
                  g.read, g.write);
 }
 const std::vector<std::pair<std::string, float>> kGanonFloats{{"WalkRotateSpeedX", 7.0f},
-                                                              {"BasicAttackMaxRotSpeed", 1.0f},
-                                                              {"ClimaxBasicAttackMaxRotSpeed", 3.0f},
-                                                              {"WalkRotateSpeed", 10.0f},
-                                                              {"RunRotateSpeed", 14.0f}};
+                                                              {"BasicAttackMaxRotSpeed", 2.793f},
+                                                              {"ClimaxBasicAttackMaxRotSpeed", 2.985f},
+                                                              {"WalkRotateSpeed", 0.5236f},
+                                                              {"RunRotateSpeed", 1.047f}};  // as read in the game: radians a second
 }  // namespace
 
-TEST_CASE("boss pieces: Ganon turns 15% faster, once, and as the game has him afterwards") {
+TEST_CASE("boss pieces: Ganon turns 20% faster, once, and as the game has him afterwards") {
     Game g(kGanonFloats);
     Tuner t;
     CHECK(Turn(t, g, 1000) == 4);
     CHECK(g.F(Game::kValues) == 7.0f);  // a longer name that starts alike is not his key
-    CHECK(g.F(Game::kValues + 4) == doctest::Approx(1.15f));
-    CHECK(g.F(Game::kValues + 8) == doctest::Approx(3.45f));
-    CHECK(g.F(Game::kValues + 12) == doctest::Approx(11.5f));
-    CHECK(g.F(Game::kValues + 16) == doctest::Approx(16.1f));
+    CHECK(g.F(Game::kValues + 4) == doctest::Approx(3.3516f));
+    CHECK(g.F(Game::kValues + 8) == doctest::Approx(3.582f));
+    CHECK(g.F(Game::kValues + 12) == doctest::Approx(0.62832f));
+    CHECK(g.F(Game::kValues + 16) == doctest::Approx(1.2564f));
     CHECK(Turn(t, g, 9000) == 0);  // never twice
-    CHECK(g.F(Game::kValues + 12) == doctest::Approx(11.5f));
+    CHECK(g.F(Game::kValues + 12) == doctest::Approx(0.62832f));
     CHECK(t.RestoreAll(g.read, g.write) == 4);
-    CHECK(g.F(Game::kValues + 4) == 1.0f);
-    CHECK(g.F(Game::kValues + 16) == 14.0f);
+    CHECK(g.F(Game::kValues + 4) == 2.793f);
+    CHECK(g.F(Game::kValues + 16) == 1.047f);
     CHECK_FALSE(t.Any());
 }
 
@@ -118,9 +119,9 @@ TEST_CASE("boss pieces: a value the game wrote since is the game's, and a new ac
     Game g(kGanonFloats);
     Tuner t;
     REQUIRE(Turn(t, g, 1000) == 4);
-    g.Put<float>(Game::kValues + 12, 10.0f);  // made again at the same address: its own value once more
+    g.Put<float>(Game::kValues + 12, 0.5236f);  // made again at the same address: its own value once more
     CHECK(Turn(t, g, 1001) == 1);
-    CHECK(g.F(Game::kValues + 12) == doctest::Approx(11.5f));
+    CHECK(g.F(Game::kValues + 12) == doctest::Approx(0.62832f));
     g.Put<float>(Game::kValues + 12, 99.0f);
     CHECK(t.Restore(Game::kActor, g.read, g.write) == 3);
     CHECK(g.F(Game::kValues + 12) == 99.0f);
@@ -139,7 +140,9 @@ TEST_CASE("boss pieces: a float bound to another board, or shared, is not writte
     CHECK(FloatAt(g.read, Game::kBoard, "RunRotateSpeed") == Game::kValues + 16);
     CHECK_FALSE(FloatAt(g.read, Game::kBoard, "RunRotate"));
     g.Put<std::uint64_t>(Game::kBoard + ai::kBoardShared, 0x5000);
-    CHECK_FALSE(FloatAt(g.read, Game::kBoard, "RunRotateSpeed"));
+    CHECK(FloatAt(g.read, Game::kBoard, "RunRotateSpeed") == Game::kValues + 16);  // its bit is not set
+    g.Put<std::uint64_t>(0x5000 + board::kSharedF32, 1ull << 4);
+    CHECK_FALSE(FloatAt(g.read, Game::kBoard, "RunRotateSpeed"));  // the game's own setter leaves it alone
     CHECK_FALSE(FloatAt(g.read, 0, "RunRotateSpeed"));
 }
 
@@ -166,8 +169,8 @@ TEST_CASE("boss pieces: a Like Like holds 8 seconds while a friend is near, its 
     Game g({{"GachaInputFrame", 330.0f}});
     Tuner t;
     const auto set = [&](std::uint64_t now) {
-        return t.Set(Game::kActor, kHoldKeys.data(), kHoldKeys.size(), Tuner::Mode::value, kHoldFrames, now, g.read,
-                     g.write);
+        return t.Set(Game::kActor, kHoldKeys.data(), kHoldKeys.size(), Tuner::Mode::value, kHoldFrames, kHoldRange,
+                 now, g.read, g.write);
     };
     CHECK(set(1000) == 1);
     CHECK(g.F(Game::kValues) == 480.0f);
@@ -176,6 +179,114 @@ TEST_CASE("boss pieces: a Like Like holds 8 seconds while a friend is near, its 
     CHECK(g.F(Game::kValues) == 330.0f);
     CHECK(set(6000) == 1);  // and is back
     CHECK(g.F(Game::kValues) == 480.0f);
+}
+
+namespace {
+constexpr std::uint64_t kParam = 0x20000;  // a parameter file's object
+// As the game has GachaInputFrame: 0 on the board, the file's value behind its bind, its bit set in the shared mask.
+Game FromFile(const std::string& key, float value) {
+    Game g({{key, 0.0f}});
+    g.Zero(Game::kBinds, 16);
+    g.Put<std::int8_t>(Game::kBinds, -1);
+    g.Put<std::int16_t>(Game::kBinds + 2, -1);
+    g.Put<std::uint64_t>(Game::kBinds + board::kBindParam, kParam);
+    g.Put<std::uint32_t>(Game::kBoard + board::kBindCount, 1);
+    g.Put<std::uint64_t>(Game::kBoard + board::kBinds, Game::kBinds);
+    g.Put<std::uint64_t>(Game::kBoard + ai::kBoardShared, 0x5000);
+    g.Put<std::uint64_t>(0x5000 + board::kSharedF32, 1);
+    g.Put<float>(kParam, value);
+    // A second actor with the same AI file, so the same parameter object.
+    g.Zero(0x9000, 0x400);
+    g.Put<std::uint64_t>(0x9000 + ai::kActorComponents, 0x2000);
+    return g;
+}
+}  // namespace
+
+TEST_CASE("boss pieces: a Like Like's hold time is its parameter file's, put back after the actor is gone") {
+    Game g = FromFile("GachaInputFrame", 330.0f);
+    Tuner t;
+    CHECK(t.Set(Game::kActor, kHoldKeys.data(), kHoldKeys.size(), Tuner::Mode::value, kHoldFrames, kHoldRange,
+                 1000, g.read, g.write) == 1);
+    CHECK_FALSE(t.Missed(Game::kActor, 1000));
+    CHECK(g.F(kParam) == 480.0f);
+    CHECK(g.F(Game::kValues) == 0.0f);
+    g.Zero(Game::kBoard, 0x200);  // the actor and its board are gone, the file is still loaded
+    CHECK(t.Restore(Game::kActor, g.read, g.write) == 1);
+    CHECK(g.F(kParam) == 330.0f);
+}
+
+TEST_CASE("boss pieces: a float that is not found is told once per actor, after 5 s of looks") {
+    Game g({{"Other", 1.0f}});
+    Tuner t;
+    const auto missed = [&](std::uint64_t now) {
+        CHECK(t.Set(Game::kActor, kHoldKeys.data(), kHoldKeys.size(), Tuner::Mode::value, kHoldFrames, kHoldRange,
+                 now,
+                    g.read, g.write) == 0);
+        return t.Missed(Game::kActor, now);
+    };
+    CHECK_FALSE(missed(1000));
+    CHECK_FALSE(missed(5900));
+    CHECK(missed(6000));
+    CHECK_FALSE(missed(7000));
+    t.Restore(Game::kActor, g.read, g.write);  // the friend walks off and comes back
+    CHECK_FALSE(missed(8000));
+    CHECK_FALSE(missed(14000));
+    t.Forget();
+    CHECK_FALSE(missed(20000));
+    CHECK(missed(25000));
+}
+
+TEST_CASE("boss pieces: the log has the old and new value, and a value out of range is left alone") {
+    Game g = FromFile("GachaInputFrame", 330.0f);
+    Tuner t;
+    const auto set = [&](std::uint64_t now) {
+        return t.Set(Game::kActor, kHoldKeys.data(), kHoldKeys.size(), Tuner::Mode::value, kHoldFrames, kHoldRange,
+                     now, g.read, g.write);
+    };
+    CHECK(set(1000) == 1);
+    CHECK(t.Wrote() == "GachaInputFrame 330 to 480");
+    CHECK(t.Odd().empty());
+    CHECK(set(1100) == 0);
+    CHECK(t.Wrote().empty());
+    t.Restore(Game::kActor, g.read, g.write);
+    g.Put<float>(kParam, 0.25f);
+    CHECK(set(2000) == 0);
+    CHECK(t.Odd() == "GachaInputFrame 0.25");
+    CHECK(g.F(kParam) == 0.25f);
+    CHECK(set(9000) == 0);
+    CHECK(t.Odd().empty());                       // told once
+    CHECK_FALSE(t.Missed(Game::kActor, 9000));  // (it was found)
+}
+
+TEST_CASE("boss pieces: two bodies of one parameter file change it once, and the last one puts it back") {
+    Game g = FromFile("WalkRotateSpeed", 0.5236f);
+    Tuner t;
+    const auto turn = [&](std::uint64_t actor, std::uint64_t now) {
+        return t.Set(actor, kGanonTurnKeys.data(), kGanonTurnKeys.size(), Tuner::Mode::times, kGanonTurn, kTurnRange,
+                 now, g.read, g.write);
+    };
+    CHECK(turn(Game::kActor, 1000) == 1);
+    CHECK(turn(0x9000, 1000) == 0);
+    CHECK(turn(0x9000, 9000) == 0);
+    CHECK(g.F(kParam) == doctest::Approx(0.62832f));
+    CHECK(t.Restore(Game::kActor, g.read, g.write) == 0);
+    CHECK(g.F(kParam) == doctest::Approx(0.62832f));
+    CHECK(t.Restore(0x9000, g.read, g.write) == 1);
+    CHECK(g.F(kParam) == 0.5236f);
+    // Loaded again with both there: set once more, and still put back only by the last.
+    CHECK(turn(Game::kActor, 12000) == 1);
+    CHECK(turn(0x9000, 12000) == 0);
+    g.Put<float>(kParam, 0.5236f);
+    CHECK(turn(Game::kActor, 13000) == 1);
+    CHECK(turn(0x9000, 13000) == 0);
+    CHECK(t.Restore(Game::kActor, g.read, g.write) == 0);
+    CHECK(t.Restore(0x9000, g.read, g.write) == 1);
+    CHECK(g.F(kParam) == 0.5236f);
+    // Loaded again meanwhile: the game's value is not touched, and is what the next change starts from.
+    CHECK(turn(Game::kActor, 20000) == 1);
+    g.Put<float>(kParam, 20.0f);
+    CHECK(t.Restore(Game::kActor, g.read, g.write) == 0);
+    CHECK(g.F(kParam) == 20.0f);
 }
 
 TEST_CASE("boss pieces: after a load Ganon's hurt fight is over and asked anew") {
