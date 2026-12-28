@@ -23,6 +23,50 @@ namespace shots = CoopProjectiles;
 using CoopSpawn::Act;
 using CoopSpawn::Copy;
 
+// #565: the arrow's type is the actor's own s32 parameter, found by name. The values are the game's (0 plain, 1 fire,
+// 2 ice, 6 light); a two-game run read them so, and the same arrow changes its value while the bow is drawn.
+TEST_CASE("an arrow's type is read from its actor's own parameter") {
+    std::map<std::uint64_t, std::uint8_t> memory;
+    const auto put = [&](std::uint64_t at, const void* from, std::size_t n) {
+        for (std::size_t i = 0; i < n; ++i) memory[at + i] = static_cast<const std::uint8_t*>(from)[i];
+    };
+    const auto ptr = [&](std::uint64_t at, std::uint64_t v) { put(at, &v, sizeof v); };
+    const auto s32 = [&](std::uint64_t at, std::int32_t v) { put(at, &v, sizeof v); };
+    const auto read = [&](std::uint64_t at, void* out, std::size_t n) {
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto byte = memory.find(at + i);
+            if (byte == memory.end()) return false;
+            static_cast<std::uint8_t*>(out)[i] = byte->second;
+        }
+        return true;
+    };
+    constexpr std::uint64_t kActor = 0x10000, kHolder = 0x20000, kParams = 0x30000, kTable = 0x40000,
+                            kNames = 0x50000, kValues = 0x60000;
+    ptr(kActor + 0x270, kHolder);
+    ptr(kHolder, kParams);
+    ptr(kParams + 0x10, kTable);
+    s32(kTable + 0x98, 2);
+    ptr(kTable + 0xa0, kNames);
+    s32(kTable + 0xa8, 2);
+    ptr(kTable + 0xb0, kValues);
+    const char other[32] = "ShootableArrow_ArrowTypeX";
+    const char name[32] = "ShootableArrow_ArrowType";
+    put(0x70000, other, sizeof other);
+    put(0x71000, name, sizeof name);
+    ptr(kNames, 0x70000);
+    ptr(kNames + 8, 0x71000);
+    s32(kValues, 2);  // the other parameter's value: never ours
+    for (const int type : {0, 1, 2, 6, 11}) {
+        s32(kValues + 4, type);
+        CHECK(shots::ReadArrowType(read, kActor) == std::optional<std::uint8_t>(type));
+    }
+    s32(kTable + 0xa8, 1);  // fewer values than names
+    CHECK_FALSE(shots::ReadArrowType(read, kActor));
+    ptr(kParams + 0x10, ~std::uint64_t{0});
+    CHECK_FALSE(shots::ReadArrowType(read, kActor));
+    CHECK_FALSE(shots::ReadArrowType(read, 0x99000));
+}
+
 namespace {
 
 constexpr std::uint64_t kMs = 1000;
