@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <mutex>
 #include <string_view>
 #include <utility>
@@ -28,6 +29,16 @@ namespace proto = coop::protocol;
 
 constexpr std::uint64_t kWalkLateUs = 500'000;    // his state not read for this long: not known, so no touch counts
 constexpr std::uint64_t kWalkOldUs = 1'000'000;   // no living body read for this long: the fight is over here
+// A burning ring's flames are started anew this often, the old ones lapsing after them (CoopSpawn::kFieldLifeUs): a
+// long ring outlives one start.
+constexpr std::uint64_t kRefreshUs = 4'000'000;
+
+struct Shown {
+    Look look = Look::none;
+    Kind kind = Kind::fire;
+    Vec3 at{};
+    std::uint64_t cast_us = 0;
+};
 
 struct Glue {
     std::mutex mutex;
@@ -39,10 +50,8 @@ struct Glue {
     Attempt attempt;                 // the fight asked for
     std::string scene;               // the walk's
     std::uint64_t living_us = 0;     // the last walk with a living body of the scene's boss
-    Look shown = Look::none;
-    Kind shown_kind = Kind::fire;
-    std::uint32_t shown_id = 0;
-    Vec3 shown_at{};
+    std::map<std::uint32_t, Shown> shown;   // by ring id
+    bool said_rules = false;
 };
 
 Glue& TheGlue() {
@@ -72,33 +81,49 @@ std::string_view KeyOfLook(Look look, Kind kind) {
     }
 }
 
-void Show(Glue& g) {
-    const Look look = g.rings.look();
-    // (nothing shown is nothing shown, also when the ring that went is forgotten a second later)
-    if (look == g.shown && (look == Look::none || g.rings.id() == g.shown_id)) return;
-    if (const auto old = KeyOfLook(g.shown, g.shown_kind); !old.empty()) {
-        CoopSpawn::PushFieldCast({CoopSpawn::kBossRingPlayer, std::string(old), true, g.shown_at});
+void Show(Glue& g, std::uint64_t now_us) {
+    const auto views = g.rings.views();
+    const auto push = [](std::uint32_t id, const Shown& s, bool end, bool quiet) {
+        const auto key = KeyOfLook(s.look, s.kind);
+        if (!key.empty()) {
+            CoopSpawn::PushFieldCast({CoopSpawn::kBossRingPlayer, std::string(key), end, s.at, id, quiet});
+        }
+    };
+    const auto say = [](std::uint32_t id, const Shown& s) {
+        LOG_INFO(Core, "coop: {} ring {}: {}", s.kind == Kind::ice ? "ice" : "fire", id,
+                 s.look == Look::warning     ? "warning"
+                 : s.look == Look::burning   ? "burning"
+                 : s.look == Look::going_out ? "going out"
+                                             : "gone");
+    };
+    // (a ring that went is forgotten a second after its end)
+    for (auto it = g.shown.begin(); it != g.shown.end();) {
+        if (std::ranges::any_of(views, [&it](const Rings::View& v) { return v.id == it->first; })) {
+            ++it;
+            continue;
+        }
+        push(it->first, it->second, true, false);
+        if (it->second.look != Look::none) say(it->first, {Look::none, it->second.kind, it->second.at, 0});
+        it = g.shown.erase(it);
     }
-    if (const auto now = KeyOfLook(look, g.rings.kind()); !now.empty()) {
-        CoopSpawn::PushFieldCast({CoopSpawn::kBossRingPlayer, std::string(now), false, g.rings.at()});
+    for (const Rings::View& v : views) {
+        Shown& s = g.shown[v.id];
+        if (s.look != v.look) {
+            push(v.id, s, true, false);
+            s = {v.look, v.kind, v.at, now_us};
+            push(v.id, s, false, false);
+            say(v.id, s);
+        } else if (s.look == Look::burning && now_us - s.cast_us >= kRefreshUs) {
+            s.cast_us = now_us;
+            push(v.id, s, false, true);
+        }
     }
-    LOG_INFO(Core, "coop: {} ring {}: {}",
-             (look == Look::none ? g.shown_kind : g.rings.kind()) == Kind::ice ? "ice" : "fire",
-             look == Look::none ? g.shown_id : g.rings.id(),
-             look == Look::warning     ? "warning"
-             : look == Look::burning   ? "burning"
-             : look == Look::going_out ? "going out"
-                                       : "gone");
-    g.shown = look;
-    g.shown_id = g.rings.id();
-    g.shown_kind = g.rings.kind();
-    g.shown_at = g.rings.at();
 }
 
 // While a ring is up: each change of his mood or animation, so a run's log says when a touch costs hearts (from a second
 // after the last "free") and which animations are not listed.
 void SayMood(Glue& g, const In& in, bool late) {
-    if (g.rings.look() == Look::none) {
+    if (g.rings.views().empty()) {
         g.said.clear();
         return;
     }
@@ -220,22 +245,33 @@ void Frame(const std::optional<std::string>& scene, const std::optional<Vec3>& p
                          [](std::uint8_t n) { return CoopHvSideGame::SideOf(n) == proto::HvSide::villain; });
     }
     Out out;
-    Vec3 middle{};
     Kind kind = Kind::fire;
     {
         std::lock_guard lock(g.mutex);
-        middle = g.rings.at();
         kind = g.rings.kind();
-        in.seen = CoopSpawn::RingBurnSeen(kind == Kind::ice, in.now_us);
+        in.seen = true;
+        for (const Rings::View& v : g.rings.views()) {
+            if (!CoopSpawn::RingBurnSeen(v.kind == Kind::ice, in.now_us, v.at)) in.not_seen.push_back(v.id);
+        }
         out = g.rings.Step(in);
-        Show(g);
+        Show(g, in.now_us);
         SayMood(g, in, late);
-        CoopBossOneAtATime::ring_up = g.rings.look() != Look::none;
+        CoopBossOneAtATime::ring_up = !g.rings.views().empty();
+        if (!in.boss || !in.on) {
+            g.said_rules = false;
+        } else if (!std::exchange(g.said_rules, true)) {
+            const Rules rules = RulesOf(*in.boss);
+            LOG_INFO(Core,
+                     "coop: ring rules: a touch takes {} quarter hearts from who touched and {} from the others, at most "
+                     "once in {} s; {} at once, burning {} s",
+                     QuartersOf(*in.boss), kOthersQuarters, kHurtEveryUs / 1'000'000, rules.most,
+                     rules.burn_us / 1'000'000.0);
+        }
     }
     if (out.hurt_quarters != 0 && in.ours) {
         LOG_INFO(Core, "coop: {} ring: our Link loses {} quarter hearts", kind == Kind::ice ? "ice" : "fire",
                  out.hurt_quarters);
-        Hurt(out.hurt_quarters, *in.ours, middle);
+        Hurt(out.hurt_quarters, *in.ours, out.from);
     }
     if (out.touch_was_kept) {
         LOG_INFO(Core, "coop: ring: a touch told before ours burned counts now");

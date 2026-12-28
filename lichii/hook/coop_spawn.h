@@ -664,6 +664,8 @@ private:
         std::string actor;  // its stand-in (CoopFx_DinFire)
         Vec3 position{};
         std::uint64_t until_us = 0;
+        std::uint32_t ring = 0;  // a boss ring's id (FieldCast)
+        bool quiet = false;
     };
     std::vector<Field> fields_;
     std::size_t fields_made_ = 0;
@@ -818,12 +820,15 @@ bool BossRingsHere(bool ice);
 // it did within the last kFieldSeenUs (any thread). By the key, not the stand-in: a ring's warning runs on the same one.
 inline constexpr std::uint64_t kFieldSeenUs = 500'000;
 inline constexpr int kFieldEmits = 10;  // emits for one copy at most: were a running effect not found, they would pile up
-void NoteFieldSeen(const std::string& key, std::uint64_t now_us);
-bool FieldSeen(std::string_view key, std::uint64_t now_us);
+void NoteFieldSeen(const std::string& key, std::uint64_t now_us,
+                   const std::optional<std::array<float, 3>>& at = std::nullopt);
+bool FieldSeen(std::string_view key, std::uint64_t now_us,
+               const std::optional<std::array<float, 3>>& at = std::nullopt);
 // The ring's burn is seen (its warning is not enough): a fire nobody sees must hurt nobody.
-bool RingBurnSeen(bool ice, std::uint64_t now_us);
+bool RingBurnSeen(bool ice, std::uint64_t now_us, const std::optional<std::array<float, 3>>& at = std::nullopt);
 inline constexpr std::uint64_t kFieldLifeUs = 5'000'000;  // a lost end (DinFireParam: 20 + 20 + 30 frames)
 inline constexpr std::size_t kMaxFields = 4;
+inline constexpr std::size_t kMaxRingFields = 12;  // boss rings', apart: three rings, each started anew over its old one
 inline constexpr float kFieldAtLinkM = 3.0f;  // ours when first seen this near our Link (made at its maker)
 // The puppet director's side (any thread): another player's cast key received for their puppet shown at `at`.
 struct FieldCast {
@@ -831,6 +836,8 @@ struct FieldCast {
     std::string key;
     bool end = false;
     Vec3 at{};
+    std::uint32_t ring = 0;  // a boss ring's id: each of several rings is its own
+    bool quiet = false;      // a ring started anew: the old start stays till it lapses, and no start sound
 };
 void PushFieldCast(FieldCast cast);
 std::vector<FieldCast> TakeFieldCasts();

@@ -1113,8 +1113,24 @@ held. Read from the code and unit tests; not yet seen in a game.
 
 A multiplayer change of the fights (`ENHANCE_FIGHT`): only with the option on and two or more players in the fight; solo
 and off are the game's own. A burning circle at a player's feet: 1.5 s warning that hurts nobody, 4.5 s of fire, then out.
-A player who touches the fire hurts the whole group, once a ring: King Dodongo 1 heart, Volvagia 2, Twinrova 3, Ganon 4.
-No other fight has one. Code: `lichii/hook/coop_boss_rings.{h,cpp}` (rules), `coop_boss_rings_game.{h,cpp}` (hook side).
+A player who touches the fire loses hearts, and every other player who is up loses half a heart: King Dodongo 1 heart,
+Volvagia 2, Twinrova 3, Ganon 4 for the one who touched. Two players who stand in the fire when it is counted both pay the
+full amount. A player loses hearts to rings at most once in 3 s, all rings together: one who paid the half heart and walks
+into a fire within 3 s pays nothing for it until the 3 s are over. No other fight has rings.
+
+| Fight | Burns | At once | Next ring | Who touched | The others | Again |
+|---|---|---|---|---|---|---|
+| King Dodongo | 4.5 s | 1 | 15 s after one is out | 1 heart | 1/2 heart | no, once a ring |
+| Volvagia | 4.5 s | 1 | 15 s after one is out | 2 hearts | 1/2 heart | no, once a ring |
+| Twinrova | 4.5 s | 1 | 15 s after one is out | 3 hearts | 1/2 heart | no, once a ring |
+| Ganon | 30 s | 3 | 5 s plus up to 5 s at random after one is placed | 4 hearts | 1/2 heart | yes, every 3 s in the fire |
+
+- **Ganon's places:** the game that owns him picks a random player who is up and a place up to 6 m from them, 8 m or more
+  from every other ring that warns or burns. No clear place: it looks again the next frame. The others are told the place
+  (`BOSS_RING` place) and keep the same 5 s, so a new owner does too.
+- **Long flames:** a burning ring's flames are started anew every 4 s, the old start lapsing after 5 s. Not seen in a game:
+  whether the floor flickers, and whether the game has effects and copy slots enough for three rings.
+ Code: `lichii/hook/coop_boss_rings.{h,cpp}` (rules), `coop_boss_rings_game.{h,cpp}` (hook side).
 
 - **What is shown:** the game's own burning floor of Twinrova (`Twinrova_Bullet_FireField`: effects `FireField_Omen`,
   `FireField_Start`, `FireField_End`, with the last two's sounds) on the pack's stand-in `CoopFx_FireRing`, which has its
@@ -1142,7 +1158,8 @@ No other fight has one. Code: `lichii/hook/coop_boss_rings.{h,cpp}` (rules), `co
 - **When:** the game that owns the body which sends the ring's kind places it; the one that owns the first living body
   leads: it calls a ring off and says whether a touch counts. Every living body must have been in a known quiet animation
   (`MoodOf`: waiting, walking, flying about) for 0.5 s, not attacking, in no event. An animation not listed is not
-  quiet. First ring 12 s into the fight, then 15 s between two (5 s after one that was called off), one at a time.
+  quiet. First ring 12 s into the fight, then the table above (none sooner than 5 s after one was called off). The calm rule holds for Ganon too, so his rings may
+  come less often than every 5 to 10 s: not measured.
 - **He attacks (changed 2026-12-25):** a ring that is up stays for its whole time and a touch costs the same as in a quiet
   moment. Before, it was free while he attacked and for 1 s after, so most rings cost nothing.
 - **An opening starts:** a touch costs nobody anything until 1 s after it, so nobody pays for running in to hit him.
@@ -1165,6 +1182,10 @@ No other fight has one. Code: `lichii/hook/coop_boss_rings.{h,cpp}` (rules), `co
   (`BOSS_RING` ask); the game that owns the first living body has the last word by its own view of the boss (touched). Every
   game then hurts its own Link through the game's own hit; one the game refuses (his invincible frames just after another
   hit) is dropped, as any enemy's. Down, gone or in a cutscene: not hurt, not waited for.
+- **Who touched:** the `touched` message carries its sender, the game that leads, not the player in the fire. So each game
+  says it itself: its Link is in the fire when the touch is told, or it asked in the last second. That one pays the boss's
+  hearts. A game that shows late or no flames: with no flames it pays nothing, also not the half heart; with late flames it
+  pays when they burn, the amount fixed when the touch was told.
 - **A touch told early (not yet seen in game):** a game whose own ring does not burn yet keeps the touch and loses its
   hearts when it does. A ring it never sees burn costs it nothing.
 - **Hand-over, joiner, wipe:** the ring runs by itself in every game, so a new owner changes nothing; one who comes in
