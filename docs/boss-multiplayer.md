@@ -402,6 +402,18 @@ off: the game's own fight. Not proven in game yet.
 ### Ganon (final battle)
 - **Stage 1:** he faces one player; the tail is the weak spot. With turns the player he faces is the bait and the
   others go for the tail: the most Four-Swords fight in the game as it is.
+- **Closed tail (Multiplayer fights on, another player up near him; not yet seen in a game):** stage 1 only
+  (`coop_boss_tail.h`, every number in its `Numbers`). The game itself lets the tail take every hit at any time in stage 1.
+  With the change it is closed until his light-arrow down: a hit on it takes nothing (blades, arrows, bombs, hammer) and
+  a blade bounces off, by the game's own guard type on his Life (the one a shield gives: recoil, spark, clang), in the
+  hitter's own game. The down opens it for 6 s or 10 life, whichever is first; then it closes and his owner's game asks
+  one jump attack of his when he is up. 60 s without an opening: it opens by itself once for the same 6 s, so no light
+  arrows is no dead end. The lock-on point on the tail (`Tail_Attention`) is there only while it is open, by the game's
+  own valid switch. Every game works open or closed out from his animation and life; what a hit takes is the owner's
+  answer. Alone, everyone else down, or the option off: the game's own tail. His hands and third eye are weak points in
+  stage 2 only and do nothing for the tail; in stage 2 the game itself keeps the tail shut until the end.
+  While closed, a blade also bounces off his legs and body, which take no damage in stage 1 anyway.
+  Log: `coop: boss tail:`. Test: `tests/lichii/boss_tail_test.cpp`.
 - **Stage 2 (sword lost):** same.
 - Who he goes at, both stages: "Ganon's target" below.
 - **Turns faster (Multiplayer fights on; not yet seen in a game):** with two or more players there (an open fight: a game that
