@@ -132,7 +132,11 @@ TEST_CASE("sisters: the last one and who counts") {
     REQUIRE(lines.size() == 2);
     CHECK(lines[0] == "Koume and Kotake: 1/2 (everyone)");
     CHECK(lines[1] == "Still to do: P2");
-    CHECK(f.hold.TakeLog().size() == 1);
+    const auto log = f.hold.TakeLog();
+    REQUIRE(log.size() == 2);
+    CHECK(log[0].starts_with("sisters: who counts changed (player mask 3: "));
+    CHECK(log[1].starts_with("sisters' last step"));
+    CHECK(log[1].find("(player mask 3: ") != std::string::npos);
 
     SUBCASE("the missing one goes down or leaves: the next beam ends it") {
         f.up = 0x0001;
