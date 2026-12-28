@@ -278,6 +278,7 @@ Merged into `integrate-p11`, with unit tests and review. None of it is proven in
 | Signs, rocks and more world objects | #84 #90, #146 #147 #171 | world-breakables, world-objects-2 |
 | Guards and town soldiers | #191 | guard-sync |
 | Boss targets, boss walk-in, Gohma and its larvae (Multiplayer fights: her extra eggs are shared as her own, with a mark in their id and their larvae's; at her death the marked ones go in every game and her own stay, the going seen once in a two-game run with a test kill) | #124 #150 #157, #148, #178 | boss-targets, boss-movein-2, gohma-sync |
+| Ganon's helpers (Multiplayer fights: Stalfos, ReDeads and Fire Keese, made by the game that runs him, shared as ordinary enemies with a mark in their id, not yet seen in a game) | | ganon-helpers |
 | Bongo Bongo's small hands (Multiplayer fights: made by the game that runs him, shared as ordinary enemies, not yet seen in a game) | | bongo-small-hands |
 | Dungeon events started in one game play live in the others (lifts, ladder) | #176 #196 | deku-dungeon-2 |
 | Story cutscenes play in every game near the player who started one; a fight's start is said on by a game that joined it once its starter left (unit tests, not seen in a game) | | shared-cutscenes |

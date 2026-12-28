@@ -46,6 +46,7 @@ target_sources(core PRIVATE
     "${_coop_hook}/coop_enhance.cpp"
     "${_coop_hook}/coop_gohma_brood.cpp"
     "${_coop_hook}/coop_bongo_hands.cpp"
+    "${_coop_hook}/coop_ganon_helpers.cpp"
     "${_coop_hook}/coop_boss_pieces.cpp"
     "${_coop_hook}/coop_enhance_game.cpp"
     "${_coop_hook}/coop_boss_rings.cpp"

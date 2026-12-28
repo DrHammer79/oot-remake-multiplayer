@@ -3,6 +3,7 @@
 #include "coop_boss_bones.h"  // design-boss-copies-0152 P5
 #include "coop_hit_window.h"  // P7
 #include "coop_boss_rally.h"  // fix-phantom-ganon-rally-0152: HasRally
+#include "coop_ganon_helpers.h"
 #include "coop_boss_fights.h"  // boss-group-hits: whether the boss's fight has the multiplayer changes
 #include "coop_boss_group.h"  // boss-group-hits: who hit our boss
 #include "coop_boss_sisters_hold.h"
@@ -2403,6 +2404,10 @@ bool Sync::IsEventCast(const Seen& s, std::uint64_t now_us) {
     return true;
 }
 
+bool Sync::IsGanonHelper(const proto::ObjectId& id, std::string_view name) {
+    return IsExtra(id) && CoopGanonHelpers::KindOf(name).has_value();
+}
+
 std::vector<EnemyCopy> Sync::Creates() const {
     std::vector<EnemyCopy> out;
     for (const auto& [key, d] : decided_) {
@@ -2444,7 +2449,7 @@ std::vector<EnemyCopy> Sync::Creates() const {
         // A310: the director deletes from outside the event guard (coop_guard.h): a copy our event is with waits here.
         const bool held = opening || (d.removed && HeldByOurEvent(d.address));
         out.push_back({key, d.name, d.position, d.removed && !held, d.dead || prop ? std::uint8_t{0} : kRemakes, elite, prop,
-                       false});
+                       false, IsGanonHelper(d.id, d.name)});
     }
     return out;
 }
@@ -3368,10 +3373,12 @@ std::vector<CoopBossWatch::Read> Sync::BossHelperReads(std::uint64_t now_us) con
     const auto dead = [](const Object& o) { return o.owner_life_zero || o.dead_at != 0; };
     for (const auto& [address, o] : objects_) {
         const GroupPart* part = CoopBossAim::SharedHelper(o.name) ? PartOf(o.name) : nullptr;
-        if (part == nullptr || dead(o)) {
+        // (Ganon's helpers are no parts of his: the mark in their id says whose they are)
+        const bool ganons = part == nullptr && CoopBossAim::SharedHelper(o.name) && IsGanonHelper(o.id, o.name);
+        if ((part == nullptr && !ganons) || dead(o)) {
             continue;
         }
-        const bool fight = std::any_of(objects_.begin(), objects_.end(), [&](const auto& e) {
+        const bool fight = ganons || std::any_of(objects_.begin(), objects_.end(), [&](const auto& e) {
             const Object& b = e.second;
             return IsBoss(b.name) && !dead(b) &&
                    std::find(part->roots.begin(), part->roots.end(), CoopEnemyBase::Of(b.name)) != part->roots.end() &&
@@ -5535,7 +5542,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             const bool is_prop = prop != CoopRogueProp::Kind::none;
             const bool fight = made->second.fight;
             const std::uint64_t bits = (made->second.elite ? kRogueEliteBit : 0) | (raised ? kRaisedBit : 0) |
-                                       (made->second.extra ? kExtraBit : 0) |
+                                       (made->second.extra ? kExtraBit : 0) | (made->second.drops ? kDropsBit : 0) |
                                        CoopRogueProp::KindBits(prop);
             share_made_.erase(made);
             o.id = {proto::ObjectKind::made, self, ++made_counter_ | bits};
@@ -7261,7 +7268,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 // Never a number the server still has from before (a game started again is past them: SetMadeBase).
                 // (a chest's or a pot's id has its kind above its number)
                 const std::uint64_t number =
-                    spawn->id.value & ~(kRogueEliteBit | kRaisedBit | kExtraBit | CoopRogueProp::kKindMask);
+                    spawn->id.value & ~(kRogueEliteBit | kRaisedBit | kExtraBit | kDropsBit | CoopRogueProp::kKindMask);
                 if (number < (std::uint64_t{1} << 32)) made_counter_ = std::max(made_counter_, number);
             }
             if (made && (spawn->id.maker == 0 ||

@@ -1361,6 +1361,7 @@ struct EnemyCopy {
     bool prop = false;  // a Trial run's chest or pot (Sync::PropKind): the game's own actor, never made again
     // A336: with `removed`: our maker's own actor took its place. Should that one go, it is made by name again.
     bool replaced = false;
+    bool helper = false;  // one of Ganon's (Sync::IsGanonHelper): it has slots of its own
 };
 
 // The server repeats OBJECT_OWNER for every shared object about every 10 s.
@@ -2335,8 +2336,9 @@ public:
     }
     // The same for an extra egg of Queen Gohma's fight (coop_gohma_brood.h): its id says so to every game (kExtraBit),
     // and the larva out of it takes that over (Hatch), so any game that runs one later still knows it from hers.
-    void ShareExtra(std::uint64_t address, std::string name) {
-        share_made_[address] = {std::move(name), false, false, CoopRogueProp::Kind::none, true, true};
+    // One of Ganon's helpers (coop_ganon_helpers.h) has it too; `drops`: the one of its wave that may leave something.
+    void ShareExtra(std::uint64_t address, std::string name, bool drops = false) {
+        share_made_[address] = {std::move(name), false, false, CoopRogueProp::Kind::none, true, true, drops};
     }
     // Each walk, before Tick: minions not to be shared yet (they may be an extra one the director is about to tell of).
     void SetMinionsWaiting(std::set<std::uint64_t> addresses) { minions_waiting_ = std::move(addresses); }
@@ -2353,6 +2355,9 @@ public:
     static bool IsExtra(const coop::protocol::ObjectId& id) {
         return id.kind == coop::protocol::ObjectKind::made && (id.value & kExtraBit) != 0;
     }
+    // One of Ganon's helpers, any player's; and the one of its wave that may leave something (every other leaves nothing).
+    static constexpr std::uint64_t kDropsBit = std::uint64_t{1} << 45;
+    static bool IsGanonHelper(const coop::protocol::ObjectId& id, std::string_view name);
     // design-trial-six-merge-0153 section 3 (coop_rogue_prop.h): the chest or pot our game made for the run at `address`,
     // bound now: a made id of ours at its first walk, its kind in the id (CoopRogueProp::KindBits). It is no run enemy
     // (IsRogue: no cap, no kill).
@@ -3520,6 +3525,7 @@ private:
         CoopRogueProp::Kind prop = CoopRogueProp::Kind::none;  // ShareProp
         bool fight = false;
         bool extra = false;  // ShareExtra
+        bool drops = false;
     };
     std::set<std::uint64_t> minions_waiting_;              // SetMinionsWaiting
     std::map<std::uint64_t, MadeHere> share_made_;         // ShareMade, ShareRaised: actor to its name, until its first walk
