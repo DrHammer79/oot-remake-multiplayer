@@ -71,8 +71,6 @@ public:
              std::uint64_t now_ms);
     // One of ours that has our Link in its grab (or is about to), when a friend's hit comes in.
     bool Grabs(std::uint64_t address) const;
-    // A grabber (not a Like Like, which the Rider read names) that has our Link now; 0: none.
-    std::uint64_t Holding() const;
     // Player `by`'s hit goes into `address` now.
     void Hit(std::uint64_t address, std::uint8_t by, std::uint64_t now_ms);
     // An ask of an enemy we run: `running` its action now.
@@ -100,6 +98,7 @@ private:
     bool like_free_ = false;       // the last release was a Like Like's: its mercy needs no option
     std::uint64_t let_go_ = 0;     // to be told by the next Walk
     std::uint64_t watched_ = 0;    // told, not yet seen to let go
+    std::uint64_t hit_ = 0;        // the holder the last friend's hit freed: its next grab ask is a Wait at once
     std::uint8_t by_ = 0;
 };
 

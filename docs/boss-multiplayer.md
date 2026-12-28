@@ -414,7 +414,7 @@ Not run in a game yet. With "Multiplayer fights" on and another player near, a f
 
 - **It runs in the held player's game** (`CoopFriendFrees`, `lichii/hook/coop_friend_frees.{h,cpp}`): the Link is frozen there, and the enemy that grabs him is run there. No message of its own.
 - **The scream**: our Link runs InterruptSleepParalysis (239). The one that screamed is the nearest ReDead or Gibdo within 8 m, one playing `Shout` first. A frozen Link hits nothing, so when it loses life a friend hit it (a bomb he laid before counts too: any life it loses does; with several ReDeads near, the wrong one may be taken for the screamer). Our Link's Wait is asked, by the way that ends a stun (`CoopPvpStunGame::Wake`), again every 150 ms while he is still frozen, and with it the game's own heal of his SleepParalysis condition (210 frames), which would else keep him in that reaction. For 5 s his own 239 is answered as taken.
-- **The grab** (BasicAttack 112): the friend's hit goes in through the holder's invincibility if it has one, and its AI is asked to choose again (the game's own set of its brain verb, as for a stuck enemy), so the grab's own leaving step lets go. If it still grabs 250 ms later, its next ask becomes a Wait. For 5 s a new 112 is answered as a busy slot. All this also starts at one that runs its grab within 2.5 m and has not caught the player yet. While it grabs our Link it is said to be "held here", so it stays in this game, a hit of 0 damage does not move it to the hitter, and it is not judged as stuck.
+- **The grab** (BasicAttack 112): the friend's hit goes in through the holder's invincibility if it has one, and its AI is asked to choose again (the game's own set of its brain verb, as for a stuck enemy), so the grab's own leaving step lets go. From the hit on, a grab ask of the one that was hit becomes a Wait at once (another holder's after 250 ms). For 5 s a new 112 is answered as a busy slot. All this also starts at one that runs its grab within 2.5 m and has not caught the player yet. A ReDead's or Gibdo's grab is not said to be "held here": a friend's hit may still hand it to the hitter, which also lets the held player go.
 - **To see in a game**: whether a holder takes no hit while it holds, whether its AI asks 112 again while it runs it (only then does the Wait come), whether the Wait ends the freeze at once, and how the let-go looks.
 
 ## Who each boss attack goes at (read-150-boss-aim-0141, issue #150, code read of dev 60c7d44af; sisters row after build-bpt-4, 6b9ec6c9f)
@@ -541,7 +541,7 @@ own death. Dark Link runs his own AI in each game (the mirror), so two co-op cas
   again (the game's own set of its brain verb, as for a stuck enemy), and the catch's own leaving step lets go
   (`CoopFriendFrees`, `coop_friend_frees.{h,cpp}`); it takes no new catch for 5 s. The game whose Link it holds says
   "held here" (`object_presence::grabbed_here`, as for a carried Cucco), so the server runs it in that game at once,
-  and a hit of 0 damage does not move it to the hitter. It is not judged as stuck while it holds. This works with the
+  and no hit moves it to the hitter. It is not judged as stuck while it holds. This works with the
   Multiplayer fights off too. The held player's own hits and presses are the game's own.
 - **It holds longer only while a friend is near (Multiplayer fights on):** with two players who can act
   within 30 m of it (not downed, away or gone), `GachaInputFrame` of its `Enemy_LikeLike.action.BasicAttack.module`

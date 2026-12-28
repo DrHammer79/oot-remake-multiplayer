@@ -4976,10 +4976,10 @@ public:
             auto ends = CoopWeakPoint::TheShotEnds().Take();
             sync_.SetShotEnds(judge ? std::move(ends) : std::vector<CoopWeakPoint::ShotEnd>{});
         }
-        // Who holds our Link: the Like Like it rides, else a grabber of coop_friend_frees.h.
+        // The Like Like our Link rides holds him (by the game's own Rider). A ReDead's or Gibdo's grab is not said: a
+        // friend's hit still hands that one to the hitter, which lets our Link go.
         ridden_ = HolderOf(r, seen);
-        holder_now_ = ridden_ != 0 ? ridden_ : CoopFriendFrees::TheRescue().Holding();
-        sync_.SetHolder(holder_now_);
+        sync_.SetHolder(ridden_);
         sync_.Tick(*scene, self, server_now_us, seen, send, writes);
         BossBones(seen, server_now_us, send);
         if (const auto standing = sync_.TakeOursStanding(); release_ && !standing.empty()) {
@@ -5257,7 +5257,7 @@ public:
                         b.throne_partner_found = throne->found;
                         b.throne_partner_life = throne->life;
                     }
-                    b.holding = s.address == holder_now_;  // never re-chosen as stuck while it holds our Link
+                    b.holding = s.address == ridden_;  // never re-chosen as stuck while it holds our Link
                     list.push_back(std::move(b));
                 }
             }
@@ -11506,7 +11506,6 @@ private:
     }
     u64 frees_fight_ = 0;  // as CoopEnhance knows it
     u64 ridden_ = 0;      // the Like Like our Link rides (HolderOf)
-    u64 holder_now_ = 0;  // who holds our Link (also SetHolder)
 
     // Difficulty (coop_difficulty.h Horde): more night Stalchild beside the
     // rolls this game keeps and shares, the more players stand near each.

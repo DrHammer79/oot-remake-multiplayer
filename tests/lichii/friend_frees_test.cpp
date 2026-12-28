@@ -51,12 +51,12 @@ TEST_CASE("friend frees: a Like Like lets go of the Link that rides it, with the
         all[0].rides = true;
         (void)r.Walk(on, all, Point{}, false, kT + 32);
         CHECK(r.Grabs(0x30));
-        CHECK(r.Holding() == 0);  // (the Rider read names it)
         r.Hit(0x30, 2, kT + 40);
         const auto did = r.Walk(on, all, Point{}, false, kT + 48);
         CHECK(did.let_go == 0x30);
         CHECK(did.by == 2);
         CHECK(did.ended == 0);
+        CHECK(r.On(0x31, kGrab, kGrab, kT + 49) == Ask::wait);  // its AI asks again at once: no new catch
         CHECK(r.On(0x31, kGrab, 1, kT + 100) == Ask::busy);  // no new catch for 5 s
         all[0].rides = false;
         const auto after = r.Walk(on, all, Point{}, false, kT + 200);
@@ -78,16 +78,6 @@ TEST_CASE("friend frees: one that still holds when the 5 s are over is said once
     CHECK(r.Walk(false, all, Point{}, false, kT + kMercyMs + 16).kept == 0);
 }
 
-TEST_CASE("friend frees: a grabber that holds our Link is named, and a ReDead needs the option") {
-    Rescue r;
-    std::vector<Holder> all{ReDead(0x10, 1)};
-    all[0].verb = kGrab;
-    (void)r.Walk(true, all, Point{}, false, kT);
-    CHECK(r.Holding() == 0x10);
-    (void)r.Walk(false, all, Point{}, false, kT + 16);
-    CHECK(r.Holding() == 0);
-}
-
 TEST_CASE("friend frees: a hit on the one that grabs our Link ends the grab, and none grabs for 5 s") {
     Rescue r;
     std::vector<Holder> all{ReDead(0x10, 1), ReDead(0x20, 2)};
@@ -99,7 +89,7 @@ TEST_CASE("friend frees: a hit on the one that grabs our Link ends the grab, and
     CHECK(r.On(0x11, kGrab, kGrab, kT) == Ask::leave);
     r.Hit(0x10, 2, kT);
     CHECK(r.Walk(true, all, Point{}, false, kT + 16).let_go == 0x10);
-    CHECK(r.On(0x11, kGrab, kGrab, kT + 16) == Ask::leave);  // the hit's own reaction first
+    CHECK(r.On(0x11, kGrab, kGrab, kT + 16) == Ask::wait);  // at once: that ask would be a new catch
     CHECK(r.On(0x11, kGrab, kGrab, kT + kLetGoMs) == Ask::wait);
     CHECK(r.On(0x21, kGrab, 1, kT + 1000) == Ask::busy);
     CHECK(r.On(0x21, 1, 1, kT + 1000) == Ask::leave);

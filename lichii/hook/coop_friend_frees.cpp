@@ -29,7 +29,7 @@ Rescue::Did Rescue::Walk(bool on, const std::vector<Holder>& holders, const std:
     link_ = link;
     Did did;
     if (!link) {
-        screamer_ = freed_ms_ = freed_by_ = woke_ms_ = let_go_ = watched_ = 0;
+        screamer_ = freed_ms_ = freed_by_ = woke_ms_ = let_go_ = watched_ = hit_ = 0;
         like_free_ = false;
         return did;
     }
@@ -104,19 +104,11 @@ bool Rescue::Grabs(std::uint64_t address) const {
     return GrabsLocked(address);
 }
 
-std::uint64_t Rescue::Holding() const {
-    std::lock_guard lock(mutex_);
-    for (const Holder& h : holders_) {
-        if (!h.like && GrabsLocked(h.address)) return h.address;
-    }
-    return 0;
-}
-
 void Rescue::Hit(std::uint64_t address, std::uint8_t by, std::uint64_t now_ms) {
     std::lock_guard lock(mutex_);
     if (!GrabsLocked(address) || Mercy(now_ms)) return;  // (more hits do not make it longer)
     freed_ms_ = now_ms;
-    let_go_ = address;
+    let_go_ = hit_ = address;
     by_ = by;
     like_free_ = std::any_of(holders_.begin(), holders_.end(),
                              [address](const Holder& h) { return h.address == address && h.like; });
@@ -125,13 +117,15 @@ void Rescue::Hit(std::uint64_t address, std::uint8_t by, std::uint64_t now_ms) {
 Ask Rescue::On(std::uint64_t bsa, std::int32_t verb, std::int32_t running, std::uint64_t now_ms) const {
     if (verb != kGrab || bsa == 0) return Ask::leave;
     std::lock_guard lock(mutex_);
-    if (!Mercy(now_ms) || std::none_of(holders_.begin(), holders_.end(), [&](const Holder& h) {
-            return h.bsa == bsa && h.ours && (on_ || h.like);
-        })) {
+    const auto h = std::find_if(holders_.begin(), holders_.end(), [&](const Holder& x) {
+        return x.bsa == bsa && x.ours && (on_ || x.like);
+    });
+    if (!Mercy(now_ms) || h == holders_.end()) {
         return Ask::leave;
     }
     if (running != kGrab) return Ask::busy;
-    return now_ms >= freed_ms_ + kLetGoMs ? Ask::wait : Ask::leave;
+    // The one that was hit is asked to choose again: a grab it asks for now would start a new catch.
+    return h->address == hit_ || now_ms >= freed_ms_ + kLetGoMs ? Ask::wait : Ask::leave;
 }
 
 bool Rescue::Skips(std::int32_t link_verb, std::uint64_t now_ms) const {
