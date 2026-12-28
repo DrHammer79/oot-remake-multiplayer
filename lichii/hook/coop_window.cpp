@@ -39,6 +39,7 @@
 #pragma push_macro("emit")
 #undef slots
 #undef emit
+#include "coop_hv_side_game.h"  // LifeHidden
 #include "coop_puppet.h"  // NameColor
 #pragma pop_macro("emit")
 #pragma pop_macro("slots")
@@ -553,7 +554,9 @@ private:
                 if (row.scene && !row.scene->empty()) {
                     b.place = QString::fromStdString(CoopHud::PlaceName(*row.scene));
                 }
-                if (const auto life = CoopHud::PlayerLife(row.number); life && life->max > 0) {
+                // (hide and seek: a Hero sees no hearts of a Villain, as in the module's own list)
+                if (const auto life = CoopHud::PlayerLife(row.number);
+                    life && life->max > 0 && !CoopHvSideGame::LifeHidden(row.number)) {
                     b.hearts = CoopHudHearts::Quarters(life->life, life->max);
                 }
                 b.dim = row.state != "connected";
