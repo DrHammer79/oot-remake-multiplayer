@@ -71,6 +71,12 @@ typedef struct HosCoopHostOptions {
                                  older caller: they wait for the host's answer */
     uint8_t enhance;        /* 1: the fights' multiplayer changes (docs/play-online.md, "Multiplayer fights"); 0, every
                                older caller: off */
+    const char *server_allow; /* coop-options.ini server_allow as written: only these IPv4 addresses or ranges (comma
+                                 list) and this PC may join; NULL or "": anyone. Not such a list: nothing is hosted.
+                                 With it or server_bind the host opens no relay and no Steam link */
+    const char *server_bind;  /* coop-options.ini server_bind as written: listen on this one IPv4 address of this PC,
+                                 where this game joins it too; NULL or "": every adapter. Not an address: nothing is
+                                 hosted */
 } HosCoopHostOptions;
 
 typedef struct HosCoopJoinOptions {
@@ -117,8 +123,13 @@ enum {
     HOS_COOP_PROBLEM_UPNP_PORT_TAKEN = 18,   /* the router did not open the port: it already forwards it to another
                                                 device, or to an old address of this PC (UPnP error 718; still
                                                 hosting) */
-    HOS_COOP_PROBLEM_STEAM = 19              /* joining by Steam code: the Steam link said why it could not (Steam not
+    HOS_COOP_PROBLEM_STEAM = 19,             /* joining by Steam code: the Steam link said why it could not (Steam not
                                                 running, a wrong code, the host gone; design-steam-relay-0144) */
+    HOS_COOP_PROBLEM_BAD_ACCESS = 20,       /* hosting: server_allow or server_bind is no address (nothing hosted) */
+    HOS_COOP_PROBLEM_ACCESS_KIND = 21,      /* hosting: server_allow or server_bind with a public or Steam friends
+                                                only game, which they cannot limit (nothing hosted) */
+    HOS_COOP_PROBLEM_BIND_NOT_HERE = 22     /* hosting: server_bind is no address of this PC now, e.g. its VPN is off
+                                                (nothing hosted) */
 };
 
 typedef struct HosCoopStatus {

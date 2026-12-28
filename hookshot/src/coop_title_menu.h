@@ -184,6 +184,8 @@ struct Options {
     // line: nothing of Steam starts until the player says yes), 1 on, 2 off.
     int steam = 0;
     bool upnp = true;              // upnp (the host's router forward)
+    std::string server_allow;      // server_allow and server_bind (the host's), as written: CoopHostMenu checks them;
+    std::string server_bind;       // read only
     std::string password;          // server_password ("": a made one, kept with the room name: PasswordRoom)
     bool debug_panel = false;      // LICHII_COOP_DEBUG_PANEL
     bool cheats = false;           // LICHII_COOP_CHEATS
@@ -369,6 +371,9 @@ struct HostView {
     bool local_seat = false;   // a guest that is player 2-9 of a local co-op session on this PC (CoopLocalStart::LocalSeat)
 };
 std::vector<std::string> PlainStatus(const HostView& v);
+// Does a session run now, so the page may say "Co-op is on"? Not while one starts, and not after a refused or
+// failed Host (the menu still counts that as "hosting", to show why on the Host page).
+bool SessionRuns(int state, bool launcher);
 // A local co-op seat's join line (player 2-9 of this PC's session: the kit's coop.ini, local-coop.ps1
 // Write-KitLocalPlayer): "server:port password" as ReadJoin reads a typed line; nothing when its server line is unset.
 // Player 1's game hosts on 127.0.0.1 only (OOT_COOP_LOCAL_HOST), so a code or address from its Host page never reaches it.
@@ -436,6 +441,12 @@ struct LanSplit {
     std::vector<LanAddress> home;   // label "home network"; a card with a router first
     std::vector<LanAddress> vpn;    // label the VPN program's name
 };
+// `page` with server_allow and server_bind as coop-options.ini has them now: Host reads them at the press, not as they
+// were when the page opened. Nothing else of the page changes.
+Options WithAccessNow(Options page, std::string_view options_ini);
+
+// The addresses a friend can use: with server_bind set the server hears no other.
+std::vector<LanAddress> HeardAddresses(std::vector<LanAddress> addresses, std::string_view server_bind);
 // A card without a name (the system did not say) counts as a VPN by its address range (LanLabel), as before.
 LanSplit SplitLan(const std::vector<LocalCard>& cards);
 // The password a friend's line for `address` carries: none when the host lets its own network in without it

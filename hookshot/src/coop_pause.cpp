@@ -251,6 +251,7 @@ bool g_join_save_done = false;   // (... of the join that runs: made again befor
 bool g_tries_said_saving = false, g_tries_said_unsaved = false;
 std::vector<std::string> g_lan_lines;   // "Same network"'s or "VPN"'s lines while they are shown
 std::string g_lan_password;             // the join password those lines hold (a new one: they are old)
+std::string g_host_bind;                // the last Host's server_bind ("": every adapter); before one, the game start's
 std::uint64_t g_next_session_ms = 0;
 std::atomic<int> g_wanted{HOS_COOP_MENU_WANT_NOTHING};
 
@@ -1070,9 +1071,9 @@ void Follow(const HosCoopStatus& st) {
         if (seen.connected && seen.self != 0 && seen.self == seen.host) launcher_port = g_start_local_port;
     }
     // (a public game, in the game or Host.bat's (coop-options.ini public_game): the relay only, no LAN line; Steam
-    // friends only: Steam is the one door, so no LAN line either)
-    if ((host && st.state == HOS_COOP_HOSTING && !g_hosted_public && !g_hosted_friends_only) ||
-        (launcher_port != 0 && !g_menu.options().public_game && !g_menu.options().friends_only)) {
+    // friends only: Steam is the one door, so no LAN line either; nor with server_bind, one address only)
+    if ((host && st.state == HOS_COOP_HOSTING && !g_hosted_public && !g_hosted_friends_only && g_host_bind.empty()) ||
+        (launcher_port != 0 && !g_menu.options().public_game && !g_menu.options().friends_only && g_host_bind.empty())) {
         const CoopTitleMenu::Options& o = g_menu.options();
         CoopLan::Game g;
         g.name = o.name;
@@ -1247,7 +1248,7 @@ bool Busy() {
     return g_coop_on || (st.state != HOS_COOP_IDLE && st.state != HOS_COOP_FAILED);
 }
 
-void Save();
+void Save(bool restarting = false);   // (restarting: Host ends this session next)
 
 // The room name the hosted game's made join password is kept with (CoopTitleMenu::PasswordRoom); "" none.
 std::string g_password_room;
@@ -1281,6 +1282,14 @@ bool TakeJoinPassword(std::string_view typed, std::string* why) {
 // no invite).
 bool Host(const CoopTitleMenu::Options& o, bool test) {
     Fresh();
+    // (server_allow and server_bind as the file has them at this press; not readable: who may join is not known, so
+    // nothing is hosted. Local co-op and the test host are this PC's alone: they need neither)
+    const std::optional<std::string> host_options = CoopTitle::ReadHostOptions();
+    if (!host_options && !test) {
+        LOG_WARNING(Core, "coop: multiplayer tab: host: coop-options.ini is there but could not be read: not hosting");
+        g_menu.SetNote({"coop-options.ini could not be read: close the program that has it open, then Host again."});
+        return false;
+    }
     DropJoinWait();   // (a join still waiting for its name lookup: dropped)
     g_save_first.reset();   // (... or for its save)
     g_unsaved.reset();
@@ -1293,7 +1302,7 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
         EndLauncher("the player hosts while it is not in a game");
     }
     if (g_doing == "hosting" && !g_coop_on) {
-        Save();
+        Save(true);
         CoopHookshot::HostMenu().LeaveSoon();
         g_doing.clear();
     } else if (Busy()) {
@@ -1332,6 +1341,11 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
     h.approve_joins = (o.public_game ? o.public_approve_joins : o.approve_joins) ? 1 : 0;
     h.open_joins = o.public_game && !o.public_approve_joins ? 1 : 0;
     h.same_network_open = o.same_network_open ? 1 : 0;   // (on, the default: this network's players need no password)
+    // (`access` lives until HostStart has copied the two)
+    const CoopTitleMenu::Options access = CoopTitleMenu::WithAccessNow(o, host_options.value_or(std::string()));
+    h.server_allow = access.server_allow.c_str();
+    h.server_bind = access.server_bind.c_str();
+    g_host_bind = access.server_bind;
     h.new_players_open = o.ask_new_players ? 0 : 1;   // (design-perma-ban-0144 Phase 2: on unless turned off)
     h.max_players = static_cast<std::uint8_t>(o.max_players);
     // coop-options.ini's relay lines, as Host.bat uses them (issue 261: a room name friends type in Join a game).
@@ -1896,7 +1910,7 @@ void ShowFiles(const CoopTitleMenu::Options& files) {
 // Original game as this run had it (v4): off at the module's start (it stays off in Original game), then as saved.
 bool g_original_was_on = false;
 
-void Save() {
+void Save(bool restarting) {
     const Part part("settings files");
     // (the coop-options.ini the game reads at its start: the kit's, or the one beside longshot.exe in a game with no kit
     // of its own, Nucleus Co-op's instances: before, those saved nothing but coop.ini, a tester's "not saving")
@@ -1998,8 +2012,13 @@ void Save() {
         note.push_back("No co-op kit found with this game: only your name was saved (coop.ini).");
     }
     if (live && ok) {
-        note.push_back(renamed ? "Saved. Your new name counts now."
-                               : "Saved. Co-op is on: some settings count the next time you host or join.");
+        if (renamed) {
+            note.push_back("Saved. Your new name counts now.");
+        } else if (const int state = Status().state; !restarting && CoopTitleMenu::SessionRuns(state, LauncherLive())) {
+            note.push_back("Saved. Co-op is on: some settings count the next time you host or join.");
+        } else {
+            LOG_INFO(Core, "coop: multiplayer tab: saved with no session running (state {}): no co-op note", state);
+        }
     }
     if (!note.empty()) {
         g_menu.SetNote(note);
@@ -2056,7 +2075,7 @@ void CopyLan(bool vpn) {
         return;
     }
     const CoopTitleMenu::LanSplit split = CoopTitleMenu::SplitLan(*cards);
-    const auto& addresses = vpn ? split.vpn : split.home;
+    const auto addresses = CoopTitleMenu::HeardAddresses(vpn ? split.vpn : split.home, g_host_bind);
     const std::uint64_t session = g_session;
     const bool open = st.same_network_open != 0;   // (this network's players need no password: none on the line)
     const auto show = [vpn, session, addresses, open, port = st.port, password = std::string(st.password)](bool copied) {
@@ -4644,6 +4663,7 @@ bool ListRoom() {
 void StartedWith(const CoopTitleMenu::Options& options) {
     MenuLock lock(__func__);
     g_menu.StartedWith(options);
+    g_host_bind = options.server_bind;   // (a launcher's server read the file at this start)
 }
 
 void SetListRoom(bool on) {
@@ -4839,7 +4859,7 @@ void PageCopyNow(PageCopy what) {
             return;
         }
         const CoopTitleMenu::LanSplit split = CoopTitleMenu::SplitLan(*cards);
-        const auto& addresses = vpn ? split.vpn : split.home;
+        const auto addresses = CoopTitleMenu::HeardAddresses(vpn ? split.vpn : split.home, g_host_bind);
         if (addresses.empty()) {
             SetPageNote(vpn ? "No VPN address found" : "No network address found");
             return;
