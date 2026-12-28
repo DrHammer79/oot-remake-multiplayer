@@ -239,10 +239,10 @@ Out Rings::Step(const In& in) {
         const std::uint64_t age = in.now_us - std::min(in.now_us, r.start_us);
         if (!r.out_us && age >= kWarnUs + kBurnUs) GoOut(in.now_us, false);
         if (!r.out_us && age >= kWarnUs + (in.judged.lead ? 0 : kFollowUs)) look_ = Look::burning;
+        const bool inside = in.ours && std::hypot((*in.ours)[0] - r.at[0], (*in.ours)[2] - r.at[2]) <= kRadiusM &&
+                            std::abs((*in.ours)[1] - r.at[1]) <= kHeightM;
         if (look_ == Look::burning && age >= kWarnUs + kGraceUs && !r.touched && in.may_be_hurt && in.shown &&
-            in.seen && in.ours &&
-            std::hypot((*in.ours)[0] - r.at[0], (*in.ours)[2] - r.at[2]) <= kRadiusM &&
-            std::abs((*in.ours)[1] - r.at[1]) <= kHeightM && touch_counts(in.now_us)) {
+            in.seen && inside && touch_counts(in.now_us)) {
             // Ours is late where another game leads (his opening may have begun there): that game says whether it counts.
             if (in.judged.lead) {
                 r.asked = true;
@@ -258,11 +258,16 @@ Out Rings::Step(const In& in) {
         }
         // The games light up to half a second apart: a touch told before ours burns waits for it. One never seen here
         // goes with the ring and hurts nobody.
+        // Whose touch: ours when our Link is in the fire as we hear of it, or asked a moment ago. The player field of the
+        // message cannot say (the server writes the sender there, the game that leads).
+        if (r.touched && !std::exchange(r.judged_whose, true)) {
+            r.ours = (inside && age >= kWarnUs) || (r.we_asked_us && in.now_us - *r.we_asked_us < kOursUs);
+        }
         if (r.touched && !r.settled && !in.seen) r.kept = true;
         if (r.touched && !r.settled && in.seen) {
             r.settled = true;
             out.touch_was_kept = r.kept;
-            if (in.on && in.may_be_hurt) out.hurt_quarters = QuartersOf(*boss_);
+            if (in.on && in.may_be_hurt) out.hurt_quarters = r.ours ? QuartersOf(*boss_) : kOthersQuarters;
         }
         // (a call-off the network thread took may be newer than this step's clock)
         if (r.out_us && in.now_us >= *r.out_us + kOutUs) {

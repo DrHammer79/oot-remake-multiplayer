@@ -263,7 +263,7 @@ TEST_CASE("boss rings: the warning hurts nobody, then a touch hurts everyone onc
     p.run(1'000'000);
     CHECK(p.b.look() == Look::burning);
     CHECK(p.hurt_a == 4);   // it stood in it
-    CHECK(p.hurt_b == 4);   // it did not
+    CHECK(p.hurt_b == kOthersQuarters);   // it did not
     p.in_b.ours = Vec3{1, 70, 0};
     p.run(kBurnUs - 1'200'000);
     CHECK(p.a.look() == Look::burning);
@@ -272,7 +272,7 @@ TEST_CASE("boss rings: the warning hurts nobody, then a touch hurts everyone onc
     p.run(kOutUs);
     CHECK(p.a.look() == Look::none);
     CHECK(p.hurt_a == 4);
-    CHECK(p.hurt_b == 4);
+    CHECK(p.hurt_b == kOthersQuarters);
     CHECK(p.sent.size() == 2);   // the place and one touch, no second ring yet
 }
 
@@ -306,11 +306,11 @@ TEST_CASE("boss rings: a touch while he attacks, or just after, costs both playe
         if (after) p.in_a.judged.mood = p.in_b.judged.mood = Mood::calm;
         p.in_b.ours = Vec3{0, 70, 0};      // the one that does not lead
         p.run(200'000);
-        CHECK(p.hurt_a == 4);
+        CHECK(p.hurt_a == kOthersQuarters);
         CHECK(p.hurt_b == 4);
         p.in_a.ours = Vec3{0, 70, 0};
         p.run(kBurnUs - 1'000'000);
-        CHECK(p.hurt_a == 4);
+        CHECK(p.hurt_a == kOthersQuarters);
         CHECK(p.hurt_b == 4);
     }
 }
@@ -329,7 +329,7 @@ TEST_CASE("boss rings: a touch in an opening, in an unknown move, or within a se
         CHECK(p.hurt_a + p.hurt_b == 0);
         p.run(300'000);
         CHECK(p.hurt_a == 4);
-        CHECK(p.hurt_b == 4);
+        CHECK(p.hurt_b == kOthersQuarters);
     }
 }
 
@@ -354,7 +354,7 @@ TEST_CASE("boss rings: the game that leads says whether another's touch counts")
     // Over for both: it counts, for both, once.
     p.in_b.judged.mood = Mood::busy;
     p.run(kAfterFreeUs + 200'000);
-    CHECK(p.hurt_a == 4);
+    CHECK(p.hurt_a == kOthersQuarters);
     CHECK(p.hurt_b == 4);
     CHECK(p.sent.back().what == What::touched);
 }
@@ -475,7 +475,7 @@ TEST_CASE("boss rings: a hand-over keeps the ring, a joiner is not hurt by it, a
     std::swap(p.in_a.judged, p.in_b.judged);   // the other game owns him now
     p.run(kWarnUs + 1'000'000);
     CHECK(p.hurt_a == 4);
-    CHECK(p.hurt_b == 4);
+    CHECK(p.hurt_b == kOthersQuarters);
     Rings joiner;
     In in = p.in_b;
     joiner.Step(in);
@@ -605,8 +605,8 @@ TEST_CASE("boss rings: a touch waits for our own ring to burn, and costs once") 
         CHECK((lead_late ? p.hurt_a : p.hurt_b) == 0);
         (lead_late ? p.in_a : p.in_b).seen = true;
         p.run(kBurnUs);
-        CHECK(p.hurt_a == 4);
-        CHECK(p.hurt_b == 4);
+        CHECK(p.hurt_a == (lead_late ? kOthersQuarters : 4));
+        CHECK(p.hurt_b == (lead_late ? 4 : kOthersQuarters));
     }
     Party off;   // called off before ours was ever seen: nothing for us, also not later
     off.in_b.seen = false;

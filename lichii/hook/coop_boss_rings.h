@@ -49,7 +49,13 @@ inline constexpr float kSteadyM = 0.1f;
 inline constexpr float kRadiusM = 4.0f;
 inline constexpr float kHeightM = 1.0f;
 
-// Quarter hearts a touch takes in the fight of BOSS_SCENE's boss index; 0: a fight without rings.
+// A touch told this long after we asked for one is still our own (we may have walked out by then).
+inline constexpr std::uint64_t kOursUs = 1'000'000;
+// What a touch takes from every player who did not touch: half a heart.
+inline constexpr std::int32_t kOthersQuarters = 2;
+
+// Quarter hearts a touch takes from the player who touched, in the fight of BOSS_SCENE's boss index; 0: a fight without
+// rings.
 std::int32_t QuartersOf(std::uint8_t boss);
 
 // What a boss does, by its animation: calm (a ring may start), busy (an attack or another move of his: none starts),
@@ -167,6 +173,8 @@ private:
         bool cancelled = false;                // called off (a cutscene, the option off, its sender gone)
         bool touched = false;
         bool kept = false;                     // told before ours burned
+        bool ours = false;                     // the touch told is our Link's own
+        bool judged_whose = false;             // `ours` is decided (at the first step that knows of the touch)
         bool asked = false;                    // another game asked for a touch since our last step
         std::optional<std::uint64_t> we_asked_us;
         bool settled = false;                  // our Link's part is done: hurt, or not to be hurt
