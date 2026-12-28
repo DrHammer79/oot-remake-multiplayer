@@ -1857,7 +1857,7 @@ void Sync::GoldTaken(std::uint64_t placement) {
 }
 
 bool Sync::Hatch(std::uint8_t self, const Seen& s,
-                 std::vector<proto::Message>& send) {
+                 std::vector<proto::Message>& send, bool& extra) {
     // An egg that already left our walk alive: it hatched into this one.
     for (auto it = eggs_.begin(); it != eggs_.end(); ++it) {
         if (Distance(it->position, s.position) <= kHatchReachM) {
@@ -1869,6 +1869,7 @@ bool Sync::Hatch(std::uint8_t self, const Seen& s,
                 r.position = it->position;
                 send.emplace_back(r);
             }
+            extra = it->extra;
             eggs_.erase(it);
             ++hatched_count_;
             notes_.emplace_back("hatched here: " + s.name);
@@ -1897,6 +1898,7 @@ bool Sync::Hatch(std::uint8_t self, const Seen& s,
         return false;
     }
     best->hatched = true;
+    extra = best->Extra();
     ++hatched_count_;
     notes_.emplace_back("hatched here: " + s.name);
     return true;
@@ -1929,9 +1931,10 @@ void Sync::EndMadeEgg(std::uint8_t self, const Object& o, std::uint16_t epoch, s
     }
     if (Object* sibling = HatchedSibling(self, o.position); sibling != nullptr) {
         sibling->hatched = false;
+        sibling->extra = o.Extra();  // (its larva went out with the sibling's mark: they change places)
         notes_.emplace_back("hatched here (its sibling egg was matched first): " + o.name);
     } else {
-        eggs_.push_back({o.id, epoch, o.position, now_us, true});
+        eggs_.push_back({o.id, epoch, o.position, now_us, true, o.Extra()});
     }
 }
 
@@ -2035,6 +2038,7 @@ void Sync::Reset() {
     objects_.clear();
     throne_dead_.clear();  // design-boss-softlocks-0144 P3
     share_made_.clear();  // Trial of Courage P0: (actors of the scene before)
+    minions_waiting_.clear();
     props_gone_.clear();
     props_left_.clear();
     rogue_ids_.clear();
@@ -5487,7 +5491,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                                 " is player " + std::to_string(d.id.maker) + "'s");
         } else if (slot_call == SlotCall::share) {
             // Our maker filled this slot: shared with its slot, so every other game takes its own actor there.
-            o.id = {proto::ObjectKind::made, self, ++made_counter_};
+            // gohma-larvae-end: a larva sits in its egg's holder, so it is shared here and not by Hatch: out of an
+            // extra egg it takes over the egg's mark (kExtraBit), which the slot names exactly.
+            const bool extra = IsHatchling(s->name) && IsExtra(slot->maker);
+            o.id = {proto::ObjectKind::made, self, ++made_counter_ | (extra ? kExtraBit : 0)};
             o.spawned_us = now_us;
             o.slot = slot;
             owners_[o.id] = {self, 0};
@@ -5498,6 +5505,12 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             spawn.state.slot = slot;
             send.emplace_back(std::move(spawn));
             notes_.emplace_back("child slot: shared " + s->name + " item " + std::to_string(slot->item));
+            if (extra) {
+                notes_.emplace_back("gohma: the larva out of an extra egg is marked extra: id " +
+                                    std::to_string(self) + "/" + std::to_string(o.id.value & ~kExtraBit) + ", its egg " +
+                                    std::to_string(slot->maker.maker) + "/" +
+                                    std::to_string(slot->maker.value & ~kExtraBit));
+            }
         } else if (slot_call == SlotCall::hold) {
             continue;  // a copy maker's own fill: the owner's word may still come
         } else if (slot_call == SlotCall::refuse) {
@@ -5522,6 +5535,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             const bool is_prop = prop != CoopRogueProp::Kind::none;
             const bool fight = made->second.fight;
             const std::uint64_t bits = (made->second.elite ? kRogueEliteBit : 0) | (raised ? kRaisedBit : 0) |
+                                       (made->second.extra ? kExtraBit : 0) |
                                        CoopRogueProp::KindBits(prop);
             share_made_.erase(made);
             o.id = {proto::ObjectKind::made, self, ++made_counter_ | bits};
@@ -5624,7 +5638,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // fix-527-boss K4 (2): an add another game announced, being made here and not yet bound, is that game's
             // copy whoever owns the boss now: never shared again under our id (asked before the owner test, so a
             // boss that just became ours does not share the old owner's add a second time).
-            if (AnnouncedHere(*s, now_us)) {
+            if (AnnouncedHere(*s, now_us) || minions_waiting_.contains(s->address)) {
                 continue;
             }
             // fix-527-boss K4 (1): ours when our boss made it, or when it is first seen in the one walk right after
@@ -5661,9 +5675,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 refused.insert(s->address);
                 continue;
             }
-        } else if (IsHatchling(s->name) && Hatch(self, *s, send)) {
+        } else if (bool extra = false; IsHatchling(s->name) && Hatch(self, *s, send, extra)) {
             // Out of an egg we own: shared as a made enemy.
-            o.id = {proto::ObjectKind::made, self, ++made_counter_};
+            o.id = {proto::ObjectKind::made, self, ++made_counter_ | (extra ? kExtraBit : 0)};
             owners_[o.id] = {self, 0};
             proto::ObjectSpawn spawn;
             spawn.id = o.id;
@@ -7247,7 +7261,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 // Never a number the server still has from before (a game started again is past them: SetMadeBase).
                 // (a chest's or a pot's id has its kind above its number)
                 const std::uint64_t number =
-                    spawn->id.value & ~(kRogueEliteBit | kRaisedBit | CoopRogueProp::kKindMask);
+                    spawn->id.value & ~(kRogueEliteBit | kRaisedBit | kExtraBit | CoopRogueProp::kKindMask);
                 if (number < (std::uint64_t{1} << 32)) made_counter_ = std::max(made_counter_, number);
             }
             if (made && (spawn->id.maker == 0 ||

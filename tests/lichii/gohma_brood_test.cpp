@@ -128,6 +128,48 @@ TEST_CASE("Gohma's brood: an extra egg seen before the director tells of it is n
     CHECK(b.Plan(two, true, {Egg(1, true), ours, Egg(2, true)}, {}, 6100) == 2);   // her next one is
 }
 
+TEST_CASE("Gohma's brood: an egg that may be an extra one waits for the director's word, then is told as one (gohma-larvae-end)") {
+    Brood b;
+    REQUIRE(b.Plan(For(true, 2), true, {Egg(1, true)}, {}, 1000) == 1);
+    const Brood::Made made = b.All()[0];
+    const Brood::Seen extra{200, made.at, true};
+    CHECK(b.Asked(extra));
+    CHECK_FALSE(b.Asked(Egg(1, true)));   // hers, apart from it: shared at once
+    CHECK(b.Bind({{made.key, 200}}) == std::vector<std::uint64_t>{200});
+    CHECK(b.Bind({{made.key, 200}}).empty());
+    CHECK_FALSE(b.Asked(extra));
+}
+
+TEST_CASE("Gohma's brood: at her death the extra ones go one at a time, hers stay (gohma-larvae-end)") {
+    Brood b;
+    const auto one = [](std::uint64_t address, bool egg, bool ours, bool extra) {
+        Brood::Seen s{address, {}, egg, true};
+        s.ours = ours;
+        s.extra = extra;
+        return s;
+    };
+    // Hers, two extra larvae, an extra egg not hatched yet, and one another player's game runs.
+    std::vector<Brood::Seen> seen{one(1, false, true, false), one(2, false, true, true), one(3, false, true, true),
+                                  one(4, true, true, true), one(5, false, false, true)};
+    CHECK(b.LetGo(seen, false, 1000).empty());   // she lives
+    using List = std::vector<std::uint64_t>;
+    CHECK(b.LetGo(seen, true, 1100) == List{2});
+    CHECK(b.LetGo(seen, true, 1150).empty());
+    seen[1].dead = true;   // dead inside the gap: the next one still waits for it
+    CHECK(b.LetGo(seen, true, 1200).empty());
+    CHECK(b.LetGo(seen, true, 1099 + Brood::kGoGapMs).empty());
+    CHECK(b.LetGo(seen, true, 1100 + Brood::kGoGapMs) == List{3});
+    CHECK(b.LetGo(seen, true, 1100 + 2 * Brood::kGoGapMs) == List{4});
+    CHECK(b.LetGo(seen, true, 1100 + 3 * Brood::kGoGapMs).empty());
+    seen[2].dead = true;
+    CHECK(b.LetGo(seen, true, 1600 + Brood::kAgainMs) == List{4});   // told, still there: again
+    seen[3].dead = true;
+    seen[4].ours = true;   // its game left: this one runs it now
+    CHECK(b.LetGo(seen, true, 6000) == List{5});
+    seen[4].dead = true;
+    CHECK(b.LetGo(seen, true, 20'000).empty());   // hers is left
+}
+
 TEST_CASE("Gohma's brood: the original fight adds nothing") {
     Brood b;
     CHECK(b.Plan(For(true, 1), true, {Egg(1, true), Egg(2, true), Egg(3, true)}, {}, 1000) == 0);
