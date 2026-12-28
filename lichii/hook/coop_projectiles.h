@@ -53,12 +53,52 @@ struct Info {
 };
 
 const Info* Find(std::string_view actor);
-// The game's own arrow type (its ELink property ShootableArrow_ArrowType, component 49). Others (11: a plain arrow lit
-// at a torch) count as plain.
+// The game's own arrow type (the arrow actor's parameter ShootableArrow_ArrowType, component 49). Others (11: a plain
+// arrow lit at a torch) count as plain.
 Element ElementOf(std::uint8_t arrow_type);
 coop::protocol::DamageCause CauseOf(Kind kind, Element element = Element::none);
 const char* NameOf(Kind kind);
 const char* NameOf(Element element);
+
+// The arrow actor's own parameter ShootableArrow_ArrowType, read as the game reads it: table = [[actor + 0x270]] +
+// 0x10 (main+0xd6d110); its s32 parameters by name are count +0x98, names +0xa0 (char pointers), value count +0xa8,
+// values +0xb0 (main+0xc729b0). Not the effect user's property of the same name: that read 2 (ice) for every arrow
+// (#565). The value changes while the bow is drawn, so read it every time. `read(address, out, size)` -> false when
+// unreadable. nullopt: not found or not readable.
+template <class Read>
+std::optional<std::uint8_t> ReadArrowType(Read&& read, std::uint64_t actor) {
+    constexpr std::string_view kName = "ShootableArrow_ArrowType";
+    constexpr std::int32_t kMostParams = 256;
+    const auto ptr = [&](std::uint64_t at) {
+        std::uint64_t v = 0;
+        return read(at, &v, sizeof v) ? v : std::uint64_t{0};
+    };
+    const std::uint64_t holder = ptr(actor + 0x270);
+    const std::uint64_t params = holder != 0 ? ptr(holder) : 0;
+    const std::uint64_t table = params != 0 ? ptr(params + 0x10) : 0;
+    if (table == 0 || table == ~std::uint64_t{0}) return std::nullopt;
+    std::int32_t count = 0, values = 0;
+    const std::uint64_t names = ptr(table + 0xa0);
+    if (names == 0 || !read(table + 0x98, &count, sizeof count) || count <= 0 || count > kMostParams) {
+        return std::nullopt;
+    }
+    for (std::int32_t i = 0; i < count; ++i) {
+        const std::uint64_t chars = ptr(names + 8u * static_cast<std::uint64_t>(i));
+        std::array<char, kName.size() + 1> text{};
+        if (chars == 0 || !read(chars, text.data(), text.size()) || text.back() != 0 ||
+            std::string_view(text.data(), kName.size()) != kName) {
+            continue;
+        }
+        std::int32_t value = 0;
+        const std::uint64_t at = ptr(table + 0xb0);
+        if (at == 0 || !read(table + 0xa8, &values, sizeof values) || i >= values ||
+            !read(at + 4u * static_cast<std::uint64_t>(i), &value, sizeof value) || value < 0 || value > 0xff) {
+            return std::nullopt;
+        }
+        return static_cast<std::uint8_t>(value);
+    }
+    return std::nullopt;
+}
 
 // One owner sample on the server clock.
 struct Point {
