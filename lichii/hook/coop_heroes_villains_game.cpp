@@ -395,6 +395,10 @@ private:
             [](const Seen& e) { return e.actor; }, &spared_touched);
         const auto fired = touch_.Step(touching ? std::optional<std::uint64_t>(touching->actor) : std::nullopt, now,
                                        spared_touched);
+        if (touch_.SpareNote() && touching) {
+            Say("touched " + touching->name + " at " + At(touching->at) +
+                ": not asked, we were just in it (the spirit leaves its reach first)");
+        }
         if (!fired) {
             return std::nullopt;
         }

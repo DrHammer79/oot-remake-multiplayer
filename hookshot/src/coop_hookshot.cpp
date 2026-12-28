@@ -936,6 +936,18 @@ void SetBossShooter() {
     const bool bodies = Env("LICHII_COOP_BOSS_SHOT_BODY") != "0";
     t.SetBodies(bodies);
     CoopShieldShots::TheShields().SetBodies(bodies);
+    // feat/twinrova-phase2-shots: LICHII_COOP_TWINROVA_EACH_SHOT=0: the fused Twinrova shoots at one player, as before.
+    const bool each_shot = Env("LICHII_COOP_TWINROVA_EACH_SHOT") != "0";
+    // LICHII_COOP_TWINROVA_MAX_TURN=degrees: a shot that would turn farther (a Link behind her) stays the owner's.
+    float max_turn = 180.0f;
+    if (const std::string text = Env("LICHII_COOP_TWINROVA_MAX_TURN"); !text.empty()) {
+        max_turn = std::clamp(std::strtof(text.c_str(), nullptr), 0.0f, 180.0f);
+        LOG_INFO(Core, "coop: bosses: boss shots: Twinrova's are turned at most {} degrees", max_turn);
+    }
+    t.SetAims(each_shot, max_turn);
+    if (on && !each_shot) {
+        LOG_INFO(Core, "coop: bosses: boss shots: Twinrova shoots at one player (LICHII_COOP_TWINROVA_EACH_SHOT=0)");
+    }
     if (on && !bodies) {
         LOG_INFO(Core, "coop: bosses: boss shots: no bodies sent or used (LICHII_COOP_BOSS_SHOT_BODY=0)");
     }
@@ -3854,11 +3866,14 @@ static CoopDraw::Scene BuildScene() {
             const std::string place = CoopI18n::Place(CoopHud::PlaceName(*row.scene));
             if (!place.empty()) b.text += "  " + place;
         }
-        if (const auto life = CoopHud::PlayerLife(row.number); life && life->max > 0) {
+        // (hide and seek: a Hero sees no hearts of a Villain, in an enemy or not: they told who had taken one)
+        const bool hidden_life = CoopHvSideGame::LifeHidden(row.number);
+        if (const auto life = CoopHud::PlayerLife(row.number); !hidden_life && life && life->max > 0) {
             b.hearts = CoopHudHearts::Quarters(life->life, life->max);
         }
         b.dim = dim_hold.Dim(row.number, row.state == "connected", dim_now);
-        b.double_defence = CoopHud::PlayerDefence(row.number);   // what their own game said (design-race-hearts-dd)
+        // what their own game said (design-race-hearts-dd)
+        b.double_defence = !hidden_life && CoopHud::PlayerDefence(row.number);
         party.push_back(std::move(b));
     }
     {   // row 141: the blocks go below the game's own HUD as it is laid out now
@@ -7420,7 +7435,8 @@ void EnemyHpFrame() {
     });
     probe.NoPart(lines, no_part);
     std::optional<CoopPartyHud::Foe> foe;
-    if (const auto shown = probe.Shown()) {
+    // (hide and seek: a disguise has no gauge, so for a Hero no enemy that could be one has a gauge either)
+    if (const auto shown = probe.Shown(); shown && !CoopHvSideGame::GaugeHidden(shown->name)) {
         // Phase 2: the SAME percent the Life step takes this component's damage at (Kinds::PctFor: enemy, boss,
         // folded, rogue; 100 with no Kind, solo), so the hearts count real hits at this difficulty.
         const int pct = CoopDifficulty::TheKinds().PctFor(shown->life.component, CoopDifficulty::Now());

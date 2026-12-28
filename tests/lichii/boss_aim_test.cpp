@@ -2387,3 +2387,41 @@ TEST_CASE("boss aim sisters: a player whose game sends no shield state is not go
     t.Forget(2);
     CHECK_FALSE(t.Knows(2));
 }
+
+TEST_CASE("boss aim: a shot for every player goes by the places they send, not by a body to aim at") {
+    using CoopBossAim::ShotPlayer;
+    using CoopBossAim::ShotsForEach;
+    const proto::Vec3 her{0.0f, 0.0f, 0.0f};
+    ShotPlayer p;
+    p.number = 2;
+    p.place = proto::Vec3{12.0f, 0.0f, 0.0f};
+    CHECK(ShotsForEach("", her, {p}).on);
+    // Run NEXT398: their real Player parked for an action (the shield held up): they still count, and it is said.
+    const auto free = ShotsForEach("", her, {p});
+    p.body = "an action: their look donor shows their pose";
+    const auto parked = ShotsForEach("", her, {p});
+    CHECK(parked.on);
+    CHECK(parked.key == free.key);  // (no new line for every action)
+    CHECK(parked.why.find("P2 counts, 12 m from her, body not aimable: an action") != std::string::npos);
+
+    const auto no = [&](auto change, std::string_view reason) {
+        ShotPlayer o = p;
+        change(o);
+        const auto got = ShotsForEach("", her, {o});
+        CHECK_FALSE(got.on);
+        CHECK(got.key.find(reason) != std::string::npos);
+        ShotPlayer third = p;
+        third.number = 3;
+        CHECK(ShotsForEach("", her, {o, third}).on);  // one who is up is enough
+    };
+    no([](ShotPlayer& o) { o.downed = true; }, "P2 downed");
+    no([](ShotPlayer& o) { o.away = true; }, "P2 away");
+    no([](ShotPlayer& o) { o.villain = true; }, "P2 a villain");
+    no([](ShotPlayer& o) { o.place.reset(); }, "P2 no place in our scene");
+    no([](ShotPlayer& o) { o.place = proto::Vec3{CoopBossAim::kAreaM + 1.0f, 0.0f, 0.0f}; }, "P2 far");
+
+    CHECK_FALSE(ShotsForEach("", her, {}).on);  // alone
+    CHECK_FALSE(ShotsForEach("down", her, {p}).on);
+    CHECK(ShotsForEach("down", her, {p}).key.find("we are down") != std::string::npos);
+    CHECK_FALSE(ShotsForEach("", std::nullopt, {p}).on);
+}

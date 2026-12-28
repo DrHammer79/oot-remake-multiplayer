@@ -100,3 +100,20 @@ TEST_CASE("heroes villains: the touch fires once after 0.2 s on the same enemy")
     CHECK_FALSE(t.Step(9u, 1800));
     CHECK(t.Step(9u, 2000) == 9u);
 }
+
+TEST_CASE("heroes villains: a spared enemy that stays touched is said once, then again after the next leave") {
+    // NEXT2-415: the spirit stayed on the enemy it had been in and nothing said why it was not asked.
+    hv::TouchHold t;
+    t.Spare(7u);
+    CHECK_FALSE(t.Step(7u, 1000));
+    CHECK_FALSE(t.SpareNote());
+    CHECK_FALSE(t.Step(7u, 1200));
+    CHECK(t.SpareNote());
+    CHECK_FALSE(t.SpareNote());
+    CHECK_FALSE(t.Step(7u, 9000));
+    CHECK_FALSE(t.SpareNote());
+    t.Spare(7u);
+    CHECK_FALSE(t.Step(7u, 10000));
+    CHECK_FALSE(t.Step(7u, 10200));
+    CHECK(t.SpareNote());
+}

@@ -124,11 +124,15 @@ bool ReachJudged(Kind kind, std::string_view actor, std::uint8_t flags = 0);
 // never again, and a scene holds more than 24 (Kokiri Forest's scrubs, 55+): the 25th on were refused once and stayed
 // unnamed for the visit (no copy for a game that lacks them, none replayed to a later comer). So both the cap and the
 // burst are the larger of these and the placed objects the owner lists present in its scene (an announce is only ever
-// taken for one it lists and owns), and the burst is whole again at each scene load (Session::set_scene). What a lying
+// taken for one it lists and owns), and the burst is whole again at each scene load (Session::set_scene).
+// fix-placed-announce-residual-0152: a dungeon loads and unloads its rooms in one scene, so the burst is every placed
+// object the owner listed in this visit of the scene (at most kPlacedVisitMax; after those, the refill), not only the
+// ones it lists now, and one named before in the visit is named again for free (its room came back). What a lying
 // game's names can make in another game stays bounded there (Sync: kPlacedAnnounceLive + 8 copies per announcer).
 inline constexpr std::size_t kPlacedAnnounceLive = 48;
 inline constexpr std::uint32_t kPlacedAnnounceBurst = 24;
 inline constexpr std::uint64_t kPlacedAnnounceRefillUs = 500'000;
+inline constexpr std::size_t kPlacedVisitMax = 1024;  // one OBJECT_PRESENT's most (kMaxPresentObjects)
 
 // One player's WORLD_MOVE budget: per moving object, at most kWorldMovers objects at once. Not thread safe.
 class MoveBudget {
