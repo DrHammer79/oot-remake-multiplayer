@@ -2,11 +2,16 @@
 // boss-down-limit: one down of a rally boss takes at most its share of his life (coop_boss_down.h).
 #include "../../lichii/hook/coop_boss_down.h"
 #include "../../lichii/hook/coop_enhance.h"
+#include "../../lichii/hook/coop_puppet.h"
 
 #include <doctest/doctest.h>
 
 #include "../../lichii/hook/coop_boss_fights.h"
 
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -268,4 +273,48 @@ TEST_CASE("boss down: solo or the option off, a main boss is the game's own") {
     CHECK(f.budget.Guarded() == 0);
     f.Hit(30);
     CHECK(f.look.life < 1);
+}
+
+// fix-boss-count-by-place-0152: NEXT458, Twinrova's last round: both on the platform, the other one's body parked 500 m
+// up (he held his shield up and she is not steered). Each game counted only its own player.
+TEST_CASE("boss count: a player counts by the place they send, with a reason for everyone left out") {
+    const coop::protocol::Vec3 boss{0.0f, 150.0f, -160.0f};
+    CoopPuppet::Remote r;
+    r.number = 2;
+    r.scene = "SpiritTemple";
+    r.position = {1.5f, 143.0f, -155.0f};
+    CoopPuppet::Remote elsewhere = r, silent = r;
+    elsewhere.number = 3;
+    elsewhere.scene = "Field";
+    silent.number = 4;
+    silent.fade = 0.0f;
+    const auto places = CoopPuppet::SentPlacesIn("SpiritTemple", {r, elsewhere, silent});
+    REQUIRE(places[2]);
+    CHECK(*places[2] == r.position);
+    CHECK_FALSE(places[3]);
+    CHECK_FALSE(places[4]);  // (not heard from any more)
+    CHECK_FALSE(CoopPuppet::SentPlacesIn(std::nullopt, {r})[2]);  // our own load
+    CHECK_FALSE(CoopPuppet::SentPlacesIn("SpiritTemple", {})[2]);  // they left
+
+    const coop::protocol::Vec3 ours{0.0f, 143.0f, -156.0f};
+    auto near = CoopBossDown::WhoIsNear(boss, {{1, true, false, ours}, {2, true, false, places[2]}});
+    CHECK(near.players == 0x0003);
+    CHECK(near.why == "P1 near, P2 near");
+    near = CoopBossDown::WhoIsNear(boss, {{1, true, false, ours},
+                                          {2, false, false, places[2]},
+                                          {3, true, true, places[2]},
+                                          {4, true, false, std::nullopt},
+                                          {5, true, false, coop::protocol::Vec3{100.0f, 150.0f, -160.0f}},
+                                          {16, true, false, places[2]}});
+    CHECK(near.players == 0x8001);
+    CHECK(near.why == "P1 near, P2 down or away, P3 a villain, P4 no place in our scene, P5 100 m away, P16 near");
+    CHECK(CoopBossDown::WhoIsNear(boss, {}).players == 0);
+}
+
+TEST_CASE("boss count: no rule that counts players asks where a boss could aim") {
+    std::ifstream f(std::filesystem::path(COOP_TEST_SOURCE_DIR) / ".." / "lichii" / "hook" / "coop_boss_down_game.cpp",
+                    std::ios::binary);
+    const std::string src((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    REQUIRE(src.find("SentPlace(") != std::string::npos);
+    CHECK(src.find("FightCandidatePlace(") == std::string::npos);
 }

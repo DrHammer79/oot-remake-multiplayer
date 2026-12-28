@@ -12760,7 +12760,23 @@ std::array<std::optional<Vec3>, coop::protocol::kMaxPlayers + 1> g_fight_publish
 // (a place for the bosses too, not for the small enemies alone)
 std::array<bool, coop::protocol::kMaxPlayers + 1> g_fight_pending_boss{}, g_fight_published_boss{};
 std::array<std::atomic<const char*>, coop::protocol::kMaxPlayers + 1> g_fight_out{};  // FightOutWhy
+SentPlaces g_sent_places{};  // SentPlace
 }  // namespace
+
+SentPlaces SentPlacesIn(const std::optional<std::string>& scene, const std::vector<Remote>& remotes) {
+    SentPlaces out{};
+    if (!scene || scene->empty()) return out;
+    for (const Remote& r : remotes) {
+        if (r.number == 0 || r.number >= out.size() || !(r.fade > 0.0f)) continue;
+        if (coop::host::same_place(std::string_view(*scene), coop::host::view_of(r.scene))) out[r.number] = r.position;
+    }
+    return out;
+}
+
+std::optional<Vec3> SentPlace(std::uint8_t number) {
+    std::lock_guard lock(g_fight_mutex);
+    return number < g_sent_places.size() ? g_sent_places[number] : std::nullopt;
+}
 
 void SetFightPlaces(std::vector<Vec3> places, std::uint32_t held, bool helpers) {
     std::lock_guard lock(g_fight_mutex);
@@ -12915,6 +12931,9 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
             if (r.number < 32 && (r.downed || (r.status & coop::protocol::status::away) != 0)) unfightable |= 1u << r.number;
         }
         g_unfightable.store(unfightable, std::memory_order_relaxed);
+        const SentPlaces places = SentPlacesIn(scene, remotes);
+        std::lock_guard lock(g_fight_mutex);
+        g_sent_places = places;
     }
     SetFightStances(remotes, session);  // fair-aggro
     TakeSounds(remotes);  // the one hand-out of the received sounds: every other Collect caller leaves them

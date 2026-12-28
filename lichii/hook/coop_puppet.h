@@ -3475,6 +3475,12 @@ std::optional<float> FightAreaM(const Vec3& at);
 // fight: FightKeep), as of the last plan; none while it is parked away (a cutscene, lift reach, a carry...). Any thread.
 // `helper`: as a small enemy's target (larvae-targets-2-5): also one kept in place near our Link (N1) or in lift reach.
 std::optional<Vec3> FightCandidatePlace(std::uint8_t number, bool helper = false);
+// fix-boss-count-by-place-0152: where player `number` stands in our scene as of the last Publish, whatever body shows
+// them here; none: gone, elsewhere, or no scene of ours. For counting players; a boss's target is FightCandidatePlace.
+// Any thread.
+std::optional<Vec3> SentPlace(std::uint8_t number);
+using SentPlaces = std::array<std::optional<Vec3>, coop::protocol::kMaxPlayers + 1>;  // [n]: player n
+SentPlaces SentPlacesIn(const std::optional<std::string>& scene, const std::vector<Remote>& remotes);
 // Why the last plan had no place for them (its park's or show's own word). Any thread; a literal.
 const char* FightOutWhy(std::uint8_t number);
 // Kept by the plan, but the put parked it away (a throw, a horse): why FightCandidatePlace has nothing (a log line's).
