@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // boss-down-limit: one down of a rally boss takes at most its share of his life (coop_boss_down.h).
 #include "../../lichii/hook/coop_boss_down.h"
+#include "../../lichii/hook/coop_boss.h"
+#include "../../lichii/hook/coop_boss_aim.h"
 #include "../../lichii/hook/coop_enhance.h"
+#include "../../lichii/hook/coop_live_events.h"
 #include "../../lichii/hook/coop_puppet.h"
 #include "coop_test_paths.hpp"
 
@@ -9,6 +12,7 @@
 
 #include "../../lichii/hook/coop_boss_fights.h"
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -312,10 +316,38 @@ TEST_CASE("boss count: a player counts by the place they send, with a reason for
     CHECK(CoopBossDown::WhoIsNear(boss, {}).players == 0);
 }
 
+// Review 12-28 job 26: a dungeon is one scene, so 40 m reaches through the boss door and the floor.
+TEST_CASE("boss count: only who is in the boss's room counts, where he has one") {
+    const CoopBoss::Room* room = CoopBoss::RoomOfScene("SpiritTemple");
+    REQUIRE(room);
+    const CoopLiveEvents::BossDoor* door = CoopLiveEvents::BossDoorOf(room->index);
+    REQUIRE(door);
+    const float dx = door->x - room->centre_x, dz = door->z - room->centre_z, len = std::sqrt(dx * dx + dz * dz);
+    const auto beyond = [&](float m) {  // m metres past the door, seen from the room
+        return coop::protocol::Vec3{door->x + dx / len * m, door->y, door->z + dz / len * m};
+    };
+    const coop::protocol::Vec3 boss = beyond(-20.0f);
+    const std::vector<CoopBossDown::Person> people{
+        {1, true, false, coop::protocol::Vec3{0.0f, 143.0f, -156.0f}},
+        {2, true, false, coop::protocol::Vec3{1.5f, 135.0f, -155.0f}},  // (NEXT458: off the platform, still in her room)
+        {3, true, false, beyond(5.0f)},                                 // before the boss door
+        {4, true, false, coop::protocol::Vec3{0.0f, 120.0f, -156.0f}},  // a floor below
+    };
+    for (const auto& p : people) REQUIRE(CoopBossAim::Distance(*p.place, boss) <= CoopBossAim::kAreaM);
+    const auto near = CoopBossDown::WhoIsNear(boss, people, room);
+    CHECK(near.players == 0x0003);
+    CHECK(near.why == "P1 near, P2 near, P3 not in the boss room, P4 not in the boss room");
+    // Ganondorf and Ganon have no room: the 40 m alone.
+    CHECK(CoopBoss::RoomOfScene("InsideGanonCastle") == nullptr);
+    CHECK(CoopBossDown::WhoIsNear(boss, people, nullptr).players == 0x000F);
+}
+
 TEST_CASE("boss count: no rule that counts players asks where a boss could aim") {
     std::ifstream f(std::filesystem::path(COOP_TEST_SOURCE_DIR) / ".." / "lichii" / "hook" / "coop_boss_down_game.cpp",
                     std::ios::binary);
     const std::string src((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     REQUIRE(src.find("SentPlace(") != std::string::npos);
     CHECK(src.find("FightCandidatePlace(") == std::string::npos);
+    CHECK(src.find("WhoIsNear(boss_at, others, OurBossRoom())") != std::string::npos);
+    CHECK(src.find("WhoIsNear(boss_at, people, OurBossRoom())") != std::string::npos);
 }

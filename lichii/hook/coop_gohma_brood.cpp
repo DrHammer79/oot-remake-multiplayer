@@ -157,13 +157,37 @@ Point Brood::Spot(const Point& egg, const std::vector<Point>& players, const std
     return best;
 }
 
-void Brood::Bind(const std::map<std::uint64_t, std::uint64_t>& live) {
+std::vector<std::uint64_t> Brood::LetGo(const std::vector<Seen>& seen, bool over, std::uint64_t now_ms) {
+    std::map<std::uint64_t, std::uint64_t> told;
+    std::vector<std::uint64_t> out;
+    for (const Seen& s : seen) {
+        if (!over || !s.extra || !s.ours || s.dead) {
+            continue;
+        }
+        const auto was = told_.find(s.address);
+        if (was != told_.end()) {
+            told[s.address] = was->second;
+        }
+        if (out.empty() && (was == told_.end() || now_ms - was->second >= kAgainMs) &&
+            (last_go_ms_ == 0 || now_ms - last_go_ms_ >= kGoGapMs)) {
+            told[s.address] = last_go_ms_ = now_ms;
+            out.push_back(s.address);
+        }
+    }
+    told_ = std::move(told);
+    return out;
+}
+
+std::vector<std::uint64_t> Brood::Bind(const std::map<std::uint64_t, std::uint64_t>& live) {
+    std::vector<std::uint64_t> out;
     for (Made& m : made_) {
         const auto it = live.find(m.key);
         if (m.address == 0 && !m.gone && it != live.end()) {
             m.address = it->second;
+            out.push_back(m.address);
         }
     }
+    return out;
 }
 
 void Brood::Keep(const std::vector<std::uint64_t>& actors) {

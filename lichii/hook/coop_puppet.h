@@ -3482,6 +3482,8 @@ std::optional<Vec3> FightCandidatePlace(std::uint8_t number, bool helper = false
 // Any thread.
 std::optional<Vec3> SentPlace(std::uint8_t number);
 using SentPlaces = std::array<std::optional<Vec3>, coop::protocol::kMaxPlayers + 1>;  // [n]: player n
+// Our scene as those places were taken (none: our own load).
+std::optional<std::string> SentPlacesScene();
 // Bit n: player n is shown at all, in whatever scene (as of the last Publish).
 std::uint32_t RemotePlayers();
 // Whether FightCandidatePlace has a body of theirs for the bosses (a log line's; FightOutWhy says why not).

@@ -9,7 +9,7 @@
 
 namespace CoopBossDown {
 
-Near WhoIsNear(const coop::protocol::Vec3& boss_at, const std::vector<Person>& people) {
+Near WhoIsNear(const coop::protocol::Vec3& boss_at, const std::vector<Person>& people, const CoopBoss::Room* room) {
     Near out;
     for (const Person& p : people) {
         if (p.number < 1 || p.number > coop::protocol::kMaxPlayers) continue;
@@ -19,6 +19,8 @@ Near WhoIsNear(const coop::protocol::Vec3& boss_at, const std::vector<Person>& p
                           : !p.place  ? "no place in our scene"
                           : !(metres <= CoopBossAim::kAreaM)
                               ? (std::isfinite(metres) ? std::to_string(std::lround(metres)) + " m away" : "place not read")
+                          : room && !CoopBoss::StillInside(*room, {(*p.place)[0], (*p.place)[1], (*p.place)[2]})
+                              ? "not in the boss room"
                               : "";
         if (why.empty()) {
             out.players |= static_cast<std::uint16_t>(1u << (p.number - 1));

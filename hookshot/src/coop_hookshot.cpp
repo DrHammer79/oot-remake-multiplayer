@@ -4755,11 +4755,12 @@ void DropVerdict(const char* name, std::uint64_t arg, const float (&place)[3]) {
                  "{} ({}) (confirm: the 'coop: dropprobe: drop create' lines name the dying thing at that arg slot on "
                  "both games; overturn: another slot or none; switch LICHII_COOP_DROPS_OWNER_ROLL=0)",
                  name, found->address, found->offset, CoopDrops::VerdictName(v),
-                 CoopDrops::Stops(v) ? (CoopDrops::IsSupply(name) ? "kept as its player's own" : "stopped")
-                                     : "rolled here");
+                 CoopDrops::StopsCreate(v, CoopDrops::IsSupply(name)) ? "stopped"
+                 : CoopDrops::Stops(v)                                ? "kept as its player's own"
+                                                                      : "rolled here");
     }
     const bool supply = CoopDrops::IsSupply(name);
-    if (CoopDrops::Stops(v) && !supply) {
+    if (CoopDrops::StopsCreate(v, supply)) {
         t_create_stop = true;
         return;
     }
