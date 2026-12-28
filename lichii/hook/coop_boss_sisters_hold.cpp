@@ -36,7 +36,7 @@ void Hold::NextStep() {
     idle_.Restart();
     if (on_ && Count(players_) >= 2) {
         log_.push_back("sisters' last step: held at 1 life until every player up with a Mirror Shield has sent a beam "
-                       "back (player mask " + std::to_string(players_) + ")");
+                       "back (player mask " + std::to_string(players_) + ": " + who_ + ")");
     }
 }
 
@@ -66,7 +66,12 @@ void Hold::See(std::string_view boss, const Look& look, std::uint64_t now_ms) {
     s.max = look.max;
     s.ours = look.ours;
     on_ = on_ || look.on;
+    const std::uint16_t before = players_;
     players_ = static_cast<std::uint16_t>(look.players | (look.paused & players_));
+    who_ = look.who;
+    if (on_ && players_ != before && ++who_lines_ <= 128) {
+        log_.push_back("sisters: who counts changed (player mask " + std::to_string(players_) + ": " + who_ + ")");
+    }
     if (Fallen(0) || Fallen(1)) NextStep();
     // The owner of a standing sister: once a beam has come back, the rest have 90 s of game time.
     const bool ours = (sisters_[0].ours && !Fallen(0)) || (sisters_[1].ours && !Fallen(1));

@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 
 #include "coop/protocol/messages/base.hpp"
 #include "coop/protocol/messages/player.hpp"  // status::
@@ -99,6 +100,15 @@ public:
             const bool owned = n == self ? own_owned_.load(std::memory_order_relaxed)
                                          : entries_[n].owned.load(std::memory_order_relaxed);
             if (owned) out |= static_cast<std::uint16_t>(players & (1u << (n - 1)));
+        }
+        return out;
+    }
+    // For the log: `near` (CoopBossDown::Near::why) and who of `players` is left out for the shield.
+    std::string Why(const std::string& near, std::uint16_t players, std::uint8_t self) const {
+        const auto without = static_cast<std::uint16_t>(players & ~Owners(players, self));
+        std::string out = near;
+        for (std::uint8_t n = 1; n < kNumbers; ++n) {
+            if ((without >> (n - 1) & 1u) != 0) out += "; P" + std::to_string(n) + " has no Mirror Shield";
         }
         return out;
     }

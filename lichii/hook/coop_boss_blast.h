@@ -44,6 +44,7 @@ public:
         std::uint8_t self = 0;  // our player number
         bool stopped = false;   // our game is paused or plays an event
         std::uint16_t paused = 0;  // owners who only have a menu up: whoever counted goes on counting
+        std::string who{};         // for the log: why each player counts or not (CoopBossShield::Table::Why)
     };
     // The object walk, each time, in every game.
     void See(const Look& look, std::uint64_t now_ms);
@@ -97,6 +98,8 @@ private:
     bool tried_ = false;  // a blast has landed this round, counted or held
     CoopBossGroup::IdleClock idle_;
     bool log_on_ = false;
+    std::string who_;
+    std::uint32_t who_lines_ = 0;
     std::uint64_t met_ms_ = 0;  // since when she stands with the count full (0: not)
     std::uint32_t said_ = 0;
     std::vector<std::string> lines_;

@@ -48,6 +48,7 @@ public:
         std::uint16_t players = 0;  // who is up in the room now and owns the Mirror Shield: bit n - 1, player n
         bool stopped = false;       // our game is paused or plays an event
         std::uint16_t paused = 0;   // owners who only have a menu up: whoever counted goes on counting
+        std::string who{};          // for the log: why each player counts or not
     };
     // The object walk, each time.
     void See(std::string_view boss, const Look& look, std::uint64_t now_ms);
@@ -87,6 +88,8 @@ private:
     CoopBossGroup::IdleClock idle_;
     std::uint8_t step_ = 1;  // 1: both stand, 2: one has fallen (component 52 `opening`)
     std::uint16_t said_done_ = 0;
+    std::string who_;
+    std::uint32_t who_lines_ = 0;
     std::vector<std::string> lines_;
     std::vector<std::string> log_;
 };

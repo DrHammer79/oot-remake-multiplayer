@@ -353,3 +353,36 @@ TEST_CASE("blast: the completing blast is counted on her guard, before any fall,
     CHECK_FALSE(f.round.HoldFall(f.now));
     CHECK(f.Step(14, 3) == 3);  // the stored hit that pays it
 }
+
+// NEXT458: every mask held one player and no line said why the other was left out.
+TEST_CASE("blast: every line with a mask says why each player counts or not") {
+    CoopBossShield::Table t;
+    t.SetOwnOwned(true);
+    CHECK(t.Why("P1 near, P2 near", 0x0003, 1) == "P1 near, P2 near; P2 has no Mirror Shield");
+    t.SetOwned(2, true);
+    CHECK(t.Why("P1 near, P2 near", 0x0003, 1) == "P1 near, P2 near");
+    Round round;
+    const auto see = [&](std::uint16_t who, const char* why, std::uint64_t now) {
+        Round::Look look;
+        look.actor = 0x100;
+        look.life = look.max = 48;
+        look.ours = look.on = true;
+        look.eligible = who;
+        look.self = 1;
+        look.who = why;
+        round.See(look, now);
+        return round.TakeLog();
+    };
+    auto log = see(0x0001, "P1 near, P2 down or away", 1'000);  // (the sisters' merging scene still plays)
+    REQUIRE(log.size() == 1);
+    CHECK(log[0].ends_with("(player mask 1: P1 near, P2 down or away)"));
+    log = see(0x0003, "P1 near, P2 near", 1'100);
+    REQUIRE(log.size() == 1);
+    CHECK(log[0] == "Twinrova: who counts changed (player mask 3: P1 near, P2 near)");
+    CHECK(see(0x0003, "P1 near, P2 near", 1'200).empty());
+    round.Fired(2, 1'300);
+    round.Blast(2, 1'300);
+    log = round.TakeLog();
+    REQUIRE(log.size() == 1);
+    CHECK(log[0] == "Twinrova: P2's blast counts (landed mask 2, of 3: P1 near, P2 near)");
+}

@@ -15883,17 +15883,18 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
             CoopBossDown::TheBudget().See(s.name, look, now_ms);
         }
         if (s.life && CoopBossSistersHold::IndexOf(s.name)) {  // boss-group-hits: Koume and Kotake
+            const std::uint8_t self = CoopBossAim::TheBoard().Self();
+            const CoopBossDown::Near near = CoopBossDown::WhoIsUpNear(s.position, link);
             CoopBossSistersHold::TheHold().See(
                 s.name,
                 {s.address, s.life->life, s.life->max,
                  std::find(g_bosses_ours.begin(), g_bosses_ours.end(), s.address) != g_bosses_ours.end(),
                  CoopBossFights::TheFights().On(s.name),
                  // twinrova-everyone: only who owns the Mirror Shield can send a beam back.
-                 CoopBossShield::TheTable().Owners(CoopBossDown::PlayersUpNear(s.position, link),
-                                                   CoopBossAim::TheBoard().Self()),
+                 CoopBossShield::TheTable().Owners(near.players, self),
                  CoopBossGroup::g_clock_stopped.load(),
-                 CoopBossShield::TheTable().Owners(static_cast<std::uint16_t>(CoopPuppet::MenuOnlyPlayers() >> 1),
-                                                   CoopBossAim::TheBoard().Self())},
+                 CoopBossShield::TheTable().Owners(static_cast<std::uint16_t>(CoopPuppet::MenuOnlyPlayers() >> 1), self),
+                 CoopBossShield::TheTable().Why(near.why, near.players, self)},
                 CoopEvery::NowUs() / 1000);
         }
         // twinrova-everyone: the fused Twinrova stays up until enough have landed a Mirror Shield blast.
@@ -15907,7 +15908,9 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
             look.ours = std::find(g_bosses_ours.begin(), g_bosses_ours.end(), s.address) != g_bosses_ours.end();
             look.on = CoopBossFights::TheFights().On(s.name);
             look.self = CoopBossAim::TheBoard().Self();
-            look.eligible = CoopBossShield::TheTable().Owners(CoopBossDown::PlayersUpNear(s.position, link), look.self);
+            const CoopBossDown::Near near = CoopBossDown::WhoIsUpNear(s.position, link);
+            look.eligible = CoopBossShield::TheTable().Owners(near.players, look.self);
+            look.who = CoopBossShield::TheTable().Why(near.why, near.players, look.self);
             look.stopped = CoopBossGroup::g_clock_stopped.load();
             look.paused = CoopBossShield::TheTable().Owners(
                 static_cast<std::uint16_t>(CoopPuppet::MenuOnlyPlayers() >> 1), look.self);

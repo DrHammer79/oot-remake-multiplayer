@@ -61,6 +61,8 @@ void Round::See(const Look& look, std::uint64_t now_ms) {
     const bool was_met = Met();
     const auto eligible = static_cast<std::uint16_t>(look.eligible | (look.paused & eligible_));
     const bool shrank = (eligible_ & ~eligible) != 0;
+    const bool changed = eligible_ != eligible;
+    who_ = look.who;
     actor_ = look.actor;
     ours_ = look.ours;
     self_ = look.self;
@@ -78,7 +80,9 @@ void Round::See(const Look& look, std::uint64_t now_ms) {
     if (on_ && !log_on_) {
         log_on_ = true;
         log_.push_back("Twinrova: her fall waits for half of the players with a Mirror Shield to land a blast, all of "
-                       "them in the last round (player mask " + std::to_string(eligible_) + ")");
+                       "them in the last round (player mask " + std::to_string(eligible_) + ": " + who_ + ")");
+    } else if (on_ && changed && ++who_lines_ <= 128) {
+        log_.push_back("Twinrova: who counts changed (player mask " + std::to_string(eligible_) + ": " + who_ + ")");
     }
     const bool waiting = look.ours && on_ && !down_ && look.life > 0 && !Met() && (tried_ || done_ != 0);
     const bool expired = idle_.Tick(now_ms, waiting, look.stopped);
@@ -109,7 +113,7 @@ void Round::BlastLocked(std::uint8_t player, std::uint64_t now_ms) {
         done_ |= bit;
         idle_.Restart();
         log_.push_back("Twinrova: P" + std::to_string(player) + "'s blast counts (landed mask " +
-                       std::to_string(done_) + ", of " + std::to_string(eligible_) + ")");
+                       std::to_string(done_) + ", of " + std::to_string(eligible_) + ": " + who_ + ")");
     }
     Say();
 }
