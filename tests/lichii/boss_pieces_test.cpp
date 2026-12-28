@@ -7,7 +7,6 @@
 #include <vector>
 
 #include "coop_boss_pieces.h"
-#include "coop_enhance.h"
 
 using namespace CoopBossPieces;
 
@@ -86,48 +85,31 @@ struct Game {
         }
     }
 };
-std::size_t Turn(Tuner& t, Game& g, std::uint64_t now) {
-    return t.Set(Game::kActor, kGanonTurnKeys.data(), kGanonTurnKeys.size(), Tuner::Mode::times, kGanonTurn, now,
-                 g.read, g.write);
+const std::vector<std::pair<std::string, float>> kFloats{{"GachaInputFrameX", 7.0f},
+                                                         {"GachaInputFrame", 330.0f},
+                                                         {"Second", 3.0f},
+                                                         {"Third", 10.0f},
+                                                         {"Fourth", 14.0f}};
+std::size_t Hold(Tuner& t, Game& g, std::uint64_t actor, std::uint64_t now) {
+    return t.Set(actor, kHoldKeys.data(), kHoldKeys.size(), kHoldFrames, now, g.read, g.write);
 }
-const std::vector<std::pair<std::string, float>> kGanonFloats{{"WalkRotateSpeedX", 7.0f},
-                                                              {"BasicAttackMaxRotSpeed", 1.0f},
-                                                              {"ClimaxBasicAttackMaxRotSpeed", 3.0f},
-                                                              {"WalkRotateSpeed", 10.0f},
-                                                              {"RunRotateSpeed", 14.0f}};
 }  // namespace
 
-TEST_CASE("boss pieces: Ganon turns 15% faster, once, and as the game has him afterwards") {
-    Game g(kGanonFloats);
-    Tuner t;
-    CHECK(Turn(t, g, 1000) == 4);
-    CHECK(g.F(Game::kValues) == 7.0f);  // a longer name that starts alike is not his key
-    CHECK(g.F(Game::kValues + 4) == doctest::Approx(1.15f));
-    CHECK(g.F(Game::kValues + 8) == doctest::Approx(3.45f));
-    CHECK(g.F(Game::kValues + 12) == doctest::Approx(11.5f));
-    CHECK(g.F(Game::kValues + 16) == doctest::Approx(16.1f));
-    CHECK(Turn(t, g, 9000) == 0);  // never twice
-    CHECK(g.F(Game::kValues + 12) == doctest::Approx(11.5f));
-    CHECK(t.RestoreAll(g.read, g.write) == 4);
-    CHECK(g.F(Game::kValues + 4) == 1.0f);
-    CHECK(g.F(Game::kValues + 16) == 14.0f);
-    CHECK_FALSE(t.Any());
-}
-
 TEST_CASE("boss pieces: a value the game wrote since is the game's, and a new actor there gets its own") {
-    Game g(kGanonFloats);
+    Game g(kFloats);
     Tuner t;
-    REQUIRE(Turn(t, g, 1000) == 4);
-    g.Put<float>(Game::kValues + 12, 10.0f);  // made again at the same address: its own value once more
-    CHECK(Turn(t, g, 1001) == 1);
-    CHECK(g.F(Game::kValues + 12) == doctest::Approx(11.5f));
-    g.Put<float>(Game::kValues + 12, 99.0f);
-    CHECK(t.Restore(Game::kActor, g.read, g.write) == 3);
-    CHECK(g.F(Game::kValues + 12) == 99.0f);
+    REQUIRE(Hold(t, g, Game::kActor, 1000) == 1);
+    CHECK(g.F(Game::kValues) == 7.0f);  // a longer name that starts alike is not its key
+    g.Put<float>(Game::kValues + 4, 300.0f);  // made again at the same address: its own value once more
+    CHECK(Hold(t, g, Game::kActor, 1001) == 1);
+    CHECK(g.F(Game::kValues + 4) == 480.0f);
+    g.Put<float>(Game::kValues + 4, 99.0f);
+    CHECK(t.Restore(Game::kActor, g.read, g.write) == 0);
+    CHECK(g.F(Game::kValues + 4) == 99.0f);
 }
 
 TEST_CASE("boss pieces: a float bound to another board, or shared, is not written here") {
-    Game g(kGanonFloats);
+    Game g(kFloats);
     for (std::uint64_t i = 0; i < 5; ++i) {
         g.Zero(Game::kBinds + 16 * i, 16);
         g.Put<std::int8_t>(Game::kBinds + 16 * i, -1);
@@ -135,39 +117,19 @@ TEST_CASE("boss pieces: a float bound to another board, or shared, is not writte
     }
     g.Put<std::uint32_t>(Game::kBoard + board::kBindCount, 5);
     g.Put<std::uint64_t>(Game::kBoard + board::kBinds, Game::kBinds);
-    CHECK_FALSE(FloatAt(g.read, Game::kBoard, "WalkRotateSpeed"));
-    CHECK(FloatAt(g.read, Game::kBoard, "RunRotateSpeed") == Game::kValues + 16);
-    CHECK_FALSE(FloatAt(g.read, Game::kBoard, "RunRotate"));
+    CHECK_FALSE(FloatAt(g.read, Game::kBoard, "Third"));
+    CHECK(FloatAt(g.read, Game::kBoard, "Fourth") == Game::kValues + 16);
+    CHECK_FALSE(FloatAt(g.read, Game::kBoard, "Four"));
     g.Put<std::uint64_t>(Game::kBoard + ai::kBoardShared, 0x5000);
-    CHECK_FALSE(FloatAt(g.read, Game::kBoard, "RunRotateSpeed"));
-    CHECK_FALSE(FloatAt(g.read, 0, "RunRotateSpeed"));
-}
-
-TEST_CASE("boss pieces: Ganon's fight is asked open, told its first lost life, and over when he is gone") {
-    std::vector<std::string> calls;
-    bool on = false;
-    const FightCalls fight{[&](std::uint64_t id) { calls.push_back("on " + std::to_string(id)); return on; },
-                           [&](std::uint64_t id) { calls.push_back("hurt " + std::to_string(id)); },
-                           [&](std::uint64_t id) { calls.push_back("over " + std::to_string(id)); }};
-    OpenFights f;
-    CHECK_FALSE(f.Step(7, false, fight));  // alone so far: nothing fixes it
-    f.Keep({7}, fight);
-    on = true;                             // the second game is in before the first damage
-    CHECK(f.Step(7, false, fight));
-    CHECK(f.Step(7, true, fight));
-    CHECK(calls == std::vector<std::string>{"on 7", "on 7", "on 7", "hurt 7"});
-    calls.clear();
-    f.Keep({}, fight);                     // dead or gone
-    f.Keep({}, fight);
-    CHECK(calls == std::vector<std::string>{"over 7"});
+    CHECK_FALSE(FloatAt(g.read, Game::kBoard, "Fourth"));
+    CHECK_FALSE(FloatAt(g.read, 0, "Fourth"));
 }
 
 TEST_CASE("boss pieces: a Like Like holds 8 seconds while a friend is near, its own time otherwise") {
     Game g({{"GachaInputFrame", 330.0f}});
     Tuner t;
     const auto set = [&](std::uint64_t now) {
-        return t.Set(Game::kActor, kHoldKeys.data(), kHoldKeys.size(), Tuner::Mode::value, kHoldFrames, now, g.read,
-                     g.write);
+        return t.Set(Game::kActor, kHoldKeys.data(), kHoldKeys.size(), kHoldFrames, now, g.read, g.write);
     };
     CHECK(set(1000) == 1);
     CHECK(g.F(Game::kValues) == 480.0f);
@@ -178,22 +140,13 @@ TEST_CASE("boss pieces: a Like Like holds 8 seconds while a friend is near, its 
     CHECK(g.F(Game::kValues) == 480.0f);
 }
 
-TEST_CASE("boss pieces: after a load Ganon's hurt fight is over and asked anew") {
-    CoopEnhance::Fights fights;
-    const auto key = [](std::uint64_t id) { return CoopEnhance::Key{CoopEnhance::Kind::enemy, id}; };
-    const FightCalls calls{[&](std::uint64_t id) { return fights.Ask(key(id), 16, true).on; },
-                           [&](std::uint64_t id) { fights.Hurt(key(id)); },
-                           [&](std::uint64_t id) { fights.End(key(id)); }};
-    OpenFights f;
-    f.Step(7, true, calls);  // hurt: fixed
-    fights.TakeOut();
-    fights.Scene(std::nullopt);  // one frame without a scene is no load: the fight goes on
-    f.Step(7, true, calls);
-    CHECK(fights.TakeOut().empty());
-    for (int i = 0; i < CoopEnhance::Fights::kNoSceneFrames; ++i) fights.Scene(std::nullopt);  // the load
-    f.Step(7, false, calls);
-    const auto out = fights.TakeOut();
-    REQUIRE(out.size() == 2);
-    CHECK(out[0].state == coop::protocol::EnhanceState::over);
-    CHECK(out[1].state == coop::protocol::EnhanceState::start);
+TEST_CASE("boss pieces: the Like Like's hold alone is put back when the session ends") {
+    Game g({{"GachaInputFrame", 330.0f}});
+    Tuner t;
+    CHECK_FALSE(t.Any());  // nothing written: nothing to put back
+    REQUIRE(Hold(t, g, Game::kActor, 1000) == 1);
+    CHECK(t.Any());
+    CHECK(t.RestoreAll(g.read, g.write) == 1);
+    CHECK(g.F(Game::kValues) == 330.0f);
+    CHECK_FALSE(t.Any());
 }
