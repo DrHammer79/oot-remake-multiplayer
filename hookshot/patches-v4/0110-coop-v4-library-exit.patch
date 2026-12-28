@@ -1,0 +1,135 @@
+coop: v4 Linux: a library's exit() ends the game as its close does, with no library's destructors run
+
+Base: Longshot v4.3.1 (d5018a967) + patches-v4 0001-0109. Apply with: git apply hookshot/patches-v4/0110-coop-v4-library-exit.patch
+
+fix-linux-overlay-crash-0152 (rows 2722 and 2587, Linux 0.15.1): two crashes in Steam's overlay Vulkan layer, in the same
+lookup of its table of Vulkan instances and devices: from vkQueuePresentKHR and from vkDestroySurfaceKHR. Both faults are
+what that lookup does once the layer's own exit handler has emptied the table. Longshot's close ends in _exit, which runs
+no exit handler; a library's exit() does (libX11's when the window server goes, as row 2416 showed), with every other
+thread of the game still running. That exit() was called in these two runs is inferred: neither log shows it.
+- host/hos_close.c: on Linux the executable has its own exit(), which every library's call reaches: the close work
+  (co-op's leave, a save being committed waited for, the log), then ExitProcess (_exit). Before hos_library_exit_arm
+  (host/hos_main.c, after co-op's start) and in a forked child it is the C library's. One thread does the close work: a
+  window closed meanwhile waits for it, and exit() waits for a close already running. A close work that hangs under
+  exit() is ended after 20 s.
+- builder/crates/build-compile/src/lib.rs: the symbol exported from the game's executable.
+- host/tests/crash/record.cpp: the new way out in its list.
+Windows and macOS: unchanged.
+
+diff --git a/builder/crates/build-compile/src/lib.rs b/builder/crates/build-compile/src/lib.rs
+index d187e0898..0d67929a6 100644
+--- a/builder/crates/build-compile/src/lib.rs
++++ b/builder/crates/build-compile/src/lib.rs
+@@ -1354,6 +1354,8 @@ fn links(
+                 // host/coop_screens.c; these two only, so no other co-op name of the game's shadows the module's own)
+                 "-Wl,--export-dynamic-symbol=hos_coop_menu_state".into(),
+                 "-Wl,--export-dynamic-symbol=hos_coop_hud_refresh".into(),
++                // (co-op, patches-v4 0110: a library's exit() ends the game as its close does, host/hos_close.c)
++                "-Wl,--export-dynamic-symbol=exit".into(),
+                 format!("@{}", rsp.display()),
+             ]);
+             cmd.extend(linux_file_wraps());
+diff --git a/host/hos_close.c b/host/hos_close.c
+index 05ceef87a..413c0afa9 100644
+--- a/host/hos_close.c
++++ b/host/hos_close.c
+@@ -34,6 +34,10 @@ uint32_t hos_restart_window(int foreground) {
+ /* Shared tail after rx_close_asked returned. No process exit or restart here: the Windows stop worker must
+    keep its watchdog alive until all explicit close work and the log flush have returned. */
+ void hos_close_finish(void) {
++#ifdef __linux__
++    void hos_close_turn(void);   /* (oot-remake-multiplayer, patch-v4 0110: below) */
++    hos_close_turn();
++#endif
+     /* Track elapsed host close tail time so slow shutdown phases are visible in longshot_log.txt. */
+     const int64_t t0 = hos_now_ns();
+     void hos_input_movie_close(void);   /* (input_movie.c: an input recording's last run, and a playback's count) */
+@@ -88,6 +92,50 @@ void hos_quit(int code) {
+     ExitProcess((UINT)code);
+ }
+ 
++#ifdef __linux__
++#include <dlfcn.h>
++#include <pthread.h>
++#include <unistd.h>
++/* (oot-remake-multiplayer, patch-v4 0110) One thread does the close work: a window closed or a quit while a library's
++   exit() is closing the game, or the other way round. Another thread waits here for the first to end the process, at most
++   20 s; the same thread goes on */
++static int close_started;
++static __thread int close_here;
++void hos_close_turn(void) {
++    if (close_here) return;
++    close_here = 1;
++    if (!__atomic_exchange_n(&close_started, 1, __ATOMIC_ACQ_REL)) return;
++    for (int i = 0; i < 2000; i++) Sleep(10);
++}
++/* (oot-remake-multiplayer, patch-v4 0110) A library's exit(): libX11 calls it when the window server goes (its I/O error
++   handler; Game Mode's goes with the game's window). The C library's exit() destroys every library's static objects while
++   the game's other threads still run: most likely how Steam's overlay layer lost its table of Vulkan devices before the
++   presenter and the renderer's lost-surface path crashed in it (rows 2722 and 2587; neither log shows the exit() itself).
++   The executable is first in every library's lookup, so their exit() is this one (build-compile exports it): the close
++   work, then ExitProcess, whose _exit destroys nothing. Before hos_library_exit_arm, and in a forked child, it is the C
++   library's. */
++static pid_t library_exit_pid;
++void hos_library_exit_arm(void) { __atomic_store_n(&library_exit_pid, getpid(), __ATOMIC_RELEASE); }
++/* (the caller may hold a lock the close work needs, the window library's or the driver's: 20 s, then the end all the same) */
++static void *library_exit_limit(void *code) {
++    Sleep(20000);
++    _exit((int)(intptr_t)code);
++}
++__attribute__((noreturn, used, visibility("default"))) void exit(int code) {
++    if (__atomic_load_n(&library_exit_pid, __ATOMIC_ACQUIRE) != getpid()) {
++        void (*libc_exit)(int) = (void (*)(int))dlsym(RTLD_NEXT, "exit");
++        if (libc_exit) libc_exit(code);
++    }
++    if (!close_here) {   /* (the close work itself reached exit(): the end at once) */
++        pthread_t limit;
++        if (!pthread_create(&limit, NULL, library_exit_limit, (void *)(intptr_t)code)) pthread_detach(limit);
++        hos_log("stop: a library ended the game with exit(%d) (the window server went away?): closing", code);
++        hos_close_finish();
++    }
++    ExitProcess((UINT)code);
++}
++#endif
++
+ /* The window was closed (host/display.c's WM_CLOSE, host/posix/display_sdl.c's quit): the game exits, and when the
+    menu asked for a restart, the builder is asked once to start it again (to build it first when a mod's code waits for
+    that). The close flushes the outcome. */
+diff --git a/host/hos_main.c b/host/hos_main.c
+index e56dd9afe..8066ea605 100644
+--- a/host/hos_main.c
++++ b/host/hos_main.c
+@@ -754,6 +754,10 @@ static int game_main(int argc, char **argv) {
+     driver_env_log();
+     void hos_coop_boot(void);   /* (oot-remake-multiplayer) host/coop_bridge.c: our co-op module loaded, one log line */
+     hos_coop_boot();
++#ifdef __linux__
++    void hos_library_exit_arm(void);   /* (oot-remake-multiplayer, patch-v4 0110) host/hos_close.c: a library's exit() */
++    hos_library_exit_arm();
++#endif
+ #ifndef __EMSCRIPTEN__
+     {   /* (longshot) what the process sandbox did before the log was open (host/sandbox_linux.c, host/sandbox_windows.c), and
+            the game side told whether this run is confined: a player's script mod starts only when files and the network both
+diff --git a/host/tests/crash/record.cpp b/host/tests/crash/record.cpp
+index cff1bd9d5..e0325537a 100644
+--- a/host/tests/crash/record.cpp
++++ b/host/tests/crash/record.cpp
+@@ -58,7 +58,8 @@ TEST_CASE("every exit of the game is classified: a normal one marks a clean end
+         {"control.c", {"ExitProcess(0);"}},
+         {"display.c", {"ExitProcess(1);", "ExitProcess(1);"}},   // (a window or the renderer that did not start, #2102)
+         {"hos_main.c", {"ExitProcess(1);", "ExitProcess(result);", "ExitProcess(0);"}},   // (first: a mod's module refused)
+-        {"hos_close.c", {"ExitProcess((UINT)quit_code);", "ExitProcess((UINT)code);", "ExitProcess(0);"}},
++        {"hos_close.c", {"ExitProcess((UINT)quit_code);", "ExitProcess((UINT)code);", "_exit((int)(intptr_t)code);", "ExitProcess((UINT)code);",
++                         "ExitProcess(0);"}},   // (_exit: a library's exit() whose close work hangs)
+         {"hos_svc.c", {"ExitProcess(0);"}},
+         {"hos_thread.c", {"ExitProcess(3);"}},   // (fatal: a record, not a clean end)
+         {"posix/display_sdl.c", {"ExitProcess(1);", "ExitProcess(1);", "ExitProcess(1);", "ExitProcess(1);"}},
+@@ -83,7 +84,7 @@ TEST_CASE("every exit of the game is classified: a normal one marks a clean end
+                 if (std::regex_search(prefix, decl)) continue;
+                 seen[rel].push_back(c);
+                 const bool exempt = rel == "hos_thread.c" || rel == "posix/win32_posix.c" || rel == "posix/darwin_fault.c" ||
+-                    c == "TerminateProcess(GetCurrentProcess(), STOP_TIMEOUT_EXIT);" ||
++                    c == "TerminateProcess(GetCurrentProcess(), STOP_TIMEOUT_EXIT);" || c == "_exit((int)(intptr_t)code);" ||
+                     c == "TerminateProcess(GetCurrentProcess(), SBXW_PROBE_EXIT);" ||
+                     c == "TerminateProcess(GetCurrentProcess(), SBXW_NEED_EXIT);" ||
+                     (c.rfind("TerminateProcess(", 0) == 0 && c.rfind("TerminateProcess(GetCurrentProcess(),", 0) != 0);
