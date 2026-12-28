@@ -197,3 +197,47 @@ TEST_CASE("boss pieces: after a load Ganon's hurt fight is over and asked anew")
     CHECK(out[0].state == coop::protocol::EnhanceState::over);
     CHECK(out[1].state == coop::protocol::EnhanceState::start);
 }
+
+TEST_CASE("boss pieces: Ganon's attack speed goes by the players in his fight, and never over its cap") {
+    CHECK(GanonStepFor(0).speed_pct == 100);
+    CHECK(GanonStepFor(1).speed_pct == 100);
+    CHECK(GanonStepFor(2).speed_pct == 120);
+    CHECK(GanonStepFor(3).speed_pct == 125);
+    CHECK(GanonStepFor(4).speed_pct == 130);
+    CHECK(GanonStepFor(16).speed_pct == 130);
+    for (const GanonStep& step : kGanonSteps) CHECK(step.speed_pct <= kGanonMostSpeed);
+}
+
+TEST_CASE("boss pieces: only Ganon's attacks play faster, once") {
+    for (const char* attack : {"RightHandWeaponAttack", "LeftAreaAttack", "RushAttack", "JumpAttack_End",
+                               "DoubleChargeWeaponAttack_St_afterDemo"}) {
+        CHECK(GanonRate(attack, 1.0f, 120) == 1.2f);
+    }
+    CHECK(GanonRate("RushAttack", 1.0f, 200) == 1.3f);  // the cap holds here too
+    CHECK_FALSE(GanonRate("RushAttack", 1.2f, 120));    // the owner's rate on a copy: not raised again
+    CHECK_FALSE(GanonRate("RushAttack", 1.0f, 100));
+    // stuns, falls, downs, walking, the middle scene, and the jump's flight (it would land short)
+    for (const char* other : {"Down_Start", "SmallDamage", "LightArrowDamage_Start", "Walk_Start", "Run_Start", "Turn",
+                              "Provoke", "Die", "DoubleChargeWeaponAttack_Demo_St", "JumpAttack_Start",
+                              "JumpAttack_Loop", ""}) {
+        CHECK_FALSE(GanonRate(other, 1.0f, 130));
+    }
+}
+
+TEST_CASE("boss pieces: the bodies that play faster are the last walk's, the others are the game's own") {
+    FastGanons fast;
+    CHECK_FALSE(fast.Any());
+    CHECK(fast.Of(0) == 0);
+    CHECK(fast.Set({{0x7f0012345678, 120}, {0x7f00aaaa0000, 120}}));
+    CHECK(fast.Any());
+    CHECK(fast.Of(0x7f0012345678) == 120);
+    CHECK(fast.Of(0x7f00aaaa0000) == 120);
+    CHECK(fast.Of(0x7f0012345679) == 0);
+    CHECK_FALSE(fast.Set({{0x7f0012345678, 120}, {0x7f00aaaa0000, 120}}));  // the same: nothing to say
+    CHECK(fast.Set({{0x7f0012345678, 130}}));
+    CHECK(fast.Of(0x7f0012345678) == 130);
+    CHECK(fast.Of(0x7f00aaaa0000) == 0);
+    CHECK(fast.Set({}));  // dead, gone, option off, no session
+    CHECK_FALSE(fast.Any());
+    CHECK(fast.Of(0x7f0012345678) == 0);
+}
