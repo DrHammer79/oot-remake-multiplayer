@@ -85,7 +85,7 @@ index 05ceef87a..413c0afa9 100644
 +    if (!close_here) {   /* (the close work itself reached exit(): the end at once) */
 +        pthread_t limit;
 +        if (!pthread_create(&limit, NULL, library_exit_limit, (void *)(intptr_t)code)) pthread_detach(limit);
-+        hos_log("stop: a library ended the game with exit(%d) (the window server went away?): closing", code);
++        hos_log("stop: a library ended the game with exit(%d) (the desktop session went away?): closing", code);
 +        hos_close_finish();
 +    }
 +    ExitProcess((UINT)code);
