@@ -84,7 +84,9 @@ inline constexpr int kPartItems = 103;      // NEXT2-342: which item of her hold
 inline constexpr int kShieldShooter = 107;  // twinrova-beam-both: the others' Mirror Shield beams (coop_shield_shots.h)
 inline constexpr int kTorchLook = 104;      // timed-torch-seen: another player's torch we may not hold, its flame shown (coop_torch_look.h)
 
-inline constexpr std::array kAll{kSpawn,     kShotReflect, kFairy,       kMover,     kDrops,   kGrass,        kTime,
+inline constexpr int kBossTail = 108;       // ganon-tail: his tail's lock-on point and his attack after an opening (coop_boss_tail_game.h)
+
+inline constexpr std::array kAll{kBossTail,  kSpawn,     kShotReflect, kFairy,       kMover,     kDrops,   kGrass,        kTime,
                                  kSwitchStand, kBrainState, kBossTable, kBossOrders, kLiftRide,    kDbnoBody,  kSwitchShare, kBossRooms, kBossShots, kBossShooter, kShieldShooter, kBossAim, kHorseLives, kEventResult, kEyeSwitch,
                                  kLiveEvents, kTeleportEvent, kScrubs, kCounters, kStory,      kHorseCall, kOcarinaEquip, kPvpShield,
                                  kTestDress, kKeptShield, kLifeGauge, kEmote, kEnemyForms, kFormCopies, kPvpBlade,
