@@ -8761,3 +8761,12 @@ TEST_CASE("the title's Trial page opened by its name comes through the Host page
     m.Press(Input::kBack);
     CHECK(m.page() == Page::kHost);
 }
+
+TEST_CASE("pause tab: a guest's Your game has no Who can join row") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    m.SetSession(Joined());
+    m.Open(Page::kYourGame);
+    REQUIRE(m.page() == Page::kYourGame);
+    for (const std::string& name : Names(m)) CHECK(name != "Who can join");
+}

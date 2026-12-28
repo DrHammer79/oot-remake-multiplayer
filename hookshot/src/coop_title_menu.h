@@ -441,6 +441,10 @@ struct LanSplit {
     std::vector<LanAddress> home;   // label "home network"; a card with a router first
     std::vector<LanAddress> vpn;    // label the VPN program's name
 };
+// `page` with server_allow and server_bind as coop-options.ini has them now: Host reads them at the press, not as they
+// were when the page opened. Nothing else of the page changes.
+Options WithAccessNow(Options page, std::string_view options_ini);
+
 // The addresses a friend can use: with server_bind set the server hears no other.
 std::vector<LanAddress> HeardAddresses(std::vector<LanAddress> addresses, std::string_view server_bind);
 // A card without a name (the system did not say) counts as a VPN by its address range (LanLabel), as before.

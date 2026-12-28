@@ -432,6 +432,12 @@ std::string LocalFitWord(const std::optional<std::string>& v) {
 
 }  // namespace
 
+Options WithAccessNow(Options page, std::string_view options_ini) {
+    page.server_allow = Trim(IniGet(options_ini, "server_allow").value_or(""));
+    page.server_bind = Trim(IniGet(options_ini, "server_bind").value_or(""));
+    return page;
+}
+
 Options Options::Read(std::string_view coop_ini, std::string_view options_ini, bool longshot4) {
     Options o;
     if (const auto v = IniGet(coop_ini, "name"); v && NameOk(*v)) {
@@ -511,8 +517,7 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini, b
         o.steam = !v || Trim(*v).empty() ? 0 : Off(std::string(Trim(*v))) ? 2 : 1;
     }
     o.upnp = !Off(IniGet(options_ini, "upnp"));
-    o.server_allow = Trim(IniGet(options_ini, "server_allow").value_or(""));
-    o.server_bind = Trim(IniGet(options_ini, "server_bind").value_or(""));
+    o = WithAccessNow(std::move(o), options_ini);
     if (const auto v = IniGet(options_ini, "server_password"); v && PasswordOk(*v)) {
         o.password = *v;
     }
