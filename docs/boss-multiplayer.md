@@ -404,12 +404,6 @@ off: the game's own fight. Not proven in game yet.
   others go for the tail: the most Four-Swords fight in the game as it is.
 - **Stage 2 (sword lost):** same.
 - Who he goes at, both stages: "Ganon's target" below.
-- **Turns faster (Multiplayer fights on; not yet seen in a game):** with two or more players there (an open fight: a game that
-  loads first is alone until the next is in, up to his first lost life), his own
-  turn speeds are 15% higher in both stages: `Enemy_DungeonBoss_Ganon.action.root`'s floats `BasicAttackMaxRotSpeed`,
-  `ClimaxBasicAttackMaxRotSpeed`, `WalkRotateSpeed` and `RunRotateSpeed`, on his own AI board in every game of the
-  fight. Written once, put back when he is dead or gone or the session ends (`coop_boss_pieces.h`; test:
-  `tests/lichii/boss_pieces_test.cpp`). His turn on the spot is an animation and keeps its speed.
 
 ### Wolfos: howl and flank (multiplayer fights)
 
