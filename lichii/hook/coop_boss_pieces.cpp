@@ -25,7 +25,7 @@ bool IsGanon(std::string_view actor) {
 }
 
 GanonStep GanonStepFor(unsigned players) {
-    GanonStep out{players, 100};
+    GanonStep out{players, 100, 100};
     for (const GanonStep& step : kGanonSteps) {
         if (players >= step.players) {
             out = step;
@@ -33,6 +33,20 @@ GanonStep GanonStepFor(unsigned players) {
     }
     out.speed_pct = std::min(out.speed_pct, kGanonMostSpeed);
     return out;
+}
+
+std::uint16_t GanonDamagePct(unsigned players, bool scales) {
+    return GanonStepFor(scales ? players : std::min(players, kGanonSteps.front().players)).damage_pct;
+}
+
+bool IsGanonShot(std::string_view actor) {
+    return (actor.starts_with("Ganon_Bullet_") || actor.starts_with("DungeonBossGanon_Bullet_")) &&
+           !actor.ends_with("_MirrorShieldReflect");
+}
+
+std::atomic<std::uint16_t>& TheGanonDamage() {
+    static std::atomic<std::uint16_t> pct{100};
+    return pct;
 }
 
 bool IsGanonAttack(std::string_view command) {

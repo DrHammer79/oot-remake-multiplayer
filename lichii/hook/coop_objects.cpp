@@ -7333,6 +7333,7 @@ private:
             ganon_turn_.Forget();
             ganon_fights_.Forget();
             CoopBossPieces::TheFastGanons().Set({});  // his attacks are the game's own again
+            CoopBossPieces::TheGanonDamage().store(100);
             like_hold_.Forget();
             rogue_.Reset();  // Trial of Courage P0: the dev command's too
             CoopRoguePropGame::TheProps().Reset();
@@ -9086,7 +9087,11 @@ private:
                     }
                 } else {
                     CoopDifficulty::TheKinds().Mark(a, CoopDifficulty::AttackerKind(known.first, known.second, no_spot),
-                                                    no_spot ? known.second : 0);
+                                                    no_spot ? known.second : 0,
+                                                    CoopBossPieces::IsGanon(known.first) ||
+                                                            CoopBossPieces::IsGanonShot(known.first)
+                                                        ? CoopBossPieces::TheGanonDamage().load()
+                                                        : std::uint16_t{100});
                 }
             } else {
                 CoopDifficulty::TheKinds().Forget(a);  // difficulty: a reused address (our bomb where a Keese was)
@@ -11015,6 +11020,11 @@ private:
                          ganon_players, fast.size());
             }
         }
+        const u16 hurts = P::GanonDamagePct(ganon_players, ganon_players != 0 && CoopDifficulty::ScalesWithPlayers());
+        if (P::TheGanonDamage().exchange(hurts) != hurts) {
+            LOG_INFO(Core, "coop: ganon: his hits on players take {}% on top of the difficulty's ({} players)", hurts,
+                     ganon_players);
+        }
         for (const u64 address : ganon_turn_.Actors()) {
             if (!ganons.contains(address)) {
                 ganon_turn_.Restore(address, read, write);
@@ -11081,6 +11091,7 @@ private:
         return out;
     }
     void PiecesRestore(Core::System& system) {
+        CoopBossPieces::TheGanonDamage().store(100);
         if (CoopBossPieces::TheFastGanons().Any()) {
             CoopBossPieces::TheFastGanons().Set({});
             LOG_INFO(Core, "coop: ganon: attacks at the game's own speed again (no session or scene)");
