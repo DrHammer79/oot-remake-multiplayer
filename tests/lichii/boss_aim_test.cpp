@@ -1619,11 +1619,40 @@ TEST_CASE("boss helpers: Gohma's larvae and Dodongo's babies are shared out, no 
     CHECK(CoopBossAim::SharedHelper("Enemy_Gohma_Larva"));
     CHECK(CoopBossAim::SharedHelper("Enemy_BabyDodongo"));
     CHECK(CoopBossAim::SharedHelper("Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo"));  // (his fight's: run NEXT2-193)
-    for (const char* no : {"Enemy_DungeonBoss_Gohma", "Enemy_Gohma_Egg", "Enemy_DungeonBoss_Barinade_Jellyfish",
+    CHECK(CoopBossAim::SharedHelper("Enemy_Stalfos"));  // (Ganon's: coop_ganon_helpers.h)
+    CHECK(CoopBossAim::SharedHelper("Enemy_Keese_Fire"));
+    for (const char* no : {"Enemy_DungeonBoss_Gohma", "Enemy_Gohma_Egg", "Enemy_ReDead", "Enemy_DungeonBoss_Barinade_Jellyfish",
                            "Enemy_Shabom_BigOctoChild", "Enemy_MiddleBoss_Poe_Meg_Dummy", "Enemy_Peahat_Larva"}) {
         CHECK_FALSE(CoopBossAim::SharedHelper(no));
     }
     CHECK_FALSE(CoopBossAim::Steered("Enemy_Gohma_Larva", true));  // no boss: no keeper, no refill, no fight place
+}
+
+TEST_CASE("boss helpers: Ganon's keep their player whoever hits them, until that one is out or it is asked anew") {
+    HelperShare share;
+    std::vector<Candidate> players{At(0, 1.0f), At(2, 12.0f)};
+    std::vector<HelperShare::Helper> keese;
+    for (std::uint64_t k = 1; k <= 4; ++k) {
+        keese.push_back(Small(k, 0.0f, players));
+        keese.back().steady = true;
+    }
+    const auto first = share.Choose(keese);
+    CHECK(Loads(first) == std::map<std::uint8_t, int>{{0, 2}, {2, 2}});
+    for (std::size_t i = 0; i < keese.size(); ++i) keese[i].hitter = first[i]->player == 0 ? std::uint8_t{2} : std::uint8_t{0};
+    const auto hit = share.Choose(keese);
+    for (std::size_t i = 0; i < keese.size(); ++i) CHECK(hit[i]->player == first[i]->player);
+    for (auto& k : keese) {
+        for (auto& c : k.candidates) c.ok = c.player == 2;  // our Link is down
+    }
+    CHECK(Loads(share.Choose(keese)) == std::map<std::uint8_t, int>{{2, 4}});
+    for (auto& k : keese) {
+        for (auto& c : k.candidates) c.ok = true;  // up again: they stay, but one that reaches nobody
+    }
+    CHECK(Loads(share.Choose(keese)) == std::map<std::uint8_t, int>{{2, 4}});
+    CoopBossAim::AskAnew(3);
+    for (const auto key : CoopBossAim::TakeAnew()) share.Anew(key);
+    CHECK(CoopBossAim::TakeAnew().empty());
+    CHECK(share.Choose(keese)[2]->player == 0);
 }
 
 TEST_CASE("boss helpers: a hit by the player it goes at already is told once too") {  // run NEXT2-204: no "hit it" line

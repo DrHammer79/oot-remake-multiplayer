@@ -411,6 +411,29 @@ off: the game's own fight. Not proven in game yet.
   fight. Written once, put back when he is dead or gone or the session ends (`coop_boss_pieces.h`; test:
   `tests/lichii/boss_pieces_test.cpp`). His turn on the spot is an animation and keeps its speed.
 
+### Ganon's helpers (multiplayer fights)
+
+Not run in a game yet. With "Multiplayer fights" on and two or more players in Ganon's last fight, Stalfos, ReDeads and Fire Keese come to help him, for every player, the one he faces too. All numbers are in one place: `kTable` and `kNumbers` in `lichii/hook/coop_ganon_helpers.h`.
+
+| Players | Stalfos | ReDeads | Fire Keese |
+|---|---|---|---|
+| 2 | 1 | 1 | 3 |
+| 3 | 2 | 1 | 4 |
+| 4 | 2 | 2 | 5 |
+| 8 | 5 | 3 | 9 |
+| 16 | 12 | 4 | 10 |
+
+- **When**: that many are the most alive too; a wave only fills up what is missing. The first Stalfos and ReDeads come once his first down is over, then a wave each 70 s. The first Keese come 35 s after the first wave, then each 45 s, never from 10 s before to 20 s after the others. One enemy at a time, 1.5 s apart (0.75 s from 8 players). None comes while he is down; a wave due then comes when he is up. The place where the opening of his tail is to be asked is `GanonTailOpen` in `coop_objects.cpp`; it says "he is down" today.
+- **Where**: on ground a player has stood on in this fight, 8 m from every player and from him (5 m if there is no such place), not in a fire ring, ReDeads 6 m apart. Each comes with an effect of its own kind.
+- **Life**: 8 for a Stalfos (18 in the game) and a ReDead (12), taken off through the game's own Life step. A Keese has 1.
+- **Who they go at**: a Stalfos or Keese takes the player with the fewest helpers, any one on a tie, and keeps them until they are down or gone (`CoopBossAim::HelperShare`, `steady`). Each game shares out the helpers it runs. At most three Keese for each player who is up. A ReDead takes whoever is near, as in the game.
+- **The leash**: a Keese 12 m from everyone, or with nobody in reach for 8 s, is given a player anew; 10 s later it goes and leaves nothing. A Stalfos or ReDead that far off for 15 s, or a Stalfos that does not move for as long, goes and another one comes.
+- **Drops**: one enemy of a wave may leave what the game rolls for it, the others leave nothing.
+- **The end**: when he dies, his fight ends, the option goes off or fewer than two players are left, each game takes off those it runs.
+- **How it is shared**: the game that runs him makes them (key bit 51 under a rogue key, 26 slots of their own); they are ordinary shared enemies with the mark `kExtraBit` in their id, `kDropsBit` for the one that may leave something. No message of their own. Every game keeps the same clock by his downs and the helpers it sees, so a new owner goes on with it. The server lets one game have 32 made enemies alive outside a Trial for this (24 before).
+
+Test: `tests/lichii/ganon_helpers_test.cpp`.
+
 ### Wolfos: howl and flank (multiplayer fights)
 
 Not run in a game yet. With "Multiplayer fights" on, two or more players near and two or more living Wolfos (white ones too) run by one game, now and then one that is not attacking stops, turns to the player and howls. 1 s after the howl begins another one jumps to the player's far side. A hit on the howler, or any reaction of its own, before the jump calls it off. First after 6 s of the fight, then 20 s from the end of one to the next. It is at most one at a time, and no more damage, life or speed.

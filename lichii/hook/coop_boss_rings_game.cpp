@@ -244,4 +244,11 @@ void Frame(const std::optional<std::string>& scene, const std::optional<Vec3>& p
     });
 }
 
+std::vector<Vec3> Here() {
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    if (g.rings.look() == Look::none) return {};
+    return {g.rings.at()};
+}
+
 }  // namespace CoopBossRings
