@@ -252,7 +252,8 @@ float Distance(const coop::protocol::Vec3& a, const coop::protocol::Vec3& b);
 // no Target slot in their AI, Meg's dummies use theirs to go round with her: nothing to share out.
 // The babies of King Dodongo's own fight are Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo (run NEXT2-193: they dig out,
 // run and bite); Enemy_BabyDodongo is the same small enemy of the rooms, listed for a fight that has one.
-inline constexpr std::string_view kSharedHelpers[] = {"Enemy_Gohma_Larva", "Enemy_BabyDodongo",
+inline constexpr std::string_view kSharedHelpers[] = {"Enemy_Gohma_Larva", "Enemy_BabyDodongo", "Enemy_Stalfos",
+                                                     "Enemy_Keese_Fire",
                                                      "Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo"};
 bool SharedHelper(std::string_view actor);
 
@@ -267,10 +268,14 @@ public:
         coop::protocol::Vec3 at{};
         std::vector<Candidate> candidates;
         std::optional<std::uint8_t> hitter;  // Mood::hitter
+        // Ganon's (coop_ganon_helpers.h): it keeps its player until they are out, whoever hits it and whoever has fewer;
+        // of players with as few any one.
+        bool steady = false;
     };
     // One frame, every helper of ours at once; the picks in the same order (none: nobody may be chosen). A helper not
     // listed is forgotten.
     std::vector<std::optional<Pick>> Choose(std::span<const Helper> helpers);
+    void Anew(std::uint64_t key) { last_.erase(key); }  // chosen again next frame
     void Forget() {
         last_.clear();
         hit_.clear();
@@ -280,6 +285,10 @@ private:
     std::map<std::uint64_t, std::uint8_t> last_;
     std::map<std::uint64_t, std::uint8_t> hit_;  // helper -> the hitter it goes at (Pick::hit_new)
 };
+
+// Any thread: these helpers' players are to be chosen anew (a Keese of Ganon's that reaches nobody); the calc thread takes them.
+void AskAnew(std::uint64_t key);
+std::vector<std::uint64_t> TakeAnew();
 
 // fair-aggro (Ganon, both halves): the boss goes at the player who stands up to it, not at the one hitting it from
 // behind. The owner's game keeps points per player: shield up towards the boss, in front of it and within kFrontM:
@@ -867,6 +876,7 @@ public:
     void SetSelf(std::uint8_t self);
     std::uint8_t Self() const;
     void Own(std::uint64_t boss, std::optional<std::uint8_t> player);
+    std::optional<std::uint8_t> OwnedAt(std::uint64_t boss) const;  // whom ours goes at: a player's number (ours too)
     std::uint32_t Hit(std::uint64_t boss, std::uint8_t player, std::int32_t quarters, const coop::protocol::Vec3& at,
                       std::uint64_t now_us,
                       const std::optional<std::array<std::uint32_t, coop::protocol::kStrikeKindWords>>& kind =

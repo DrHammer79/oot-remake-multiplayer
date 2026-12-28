@@ -192,6 +192,8 @@ struct Copy {
     // fix-trial-prop-base-run-faults-0152: a Trial of Courage prop (coop_rogue_prop_game.h), ours or another game's: made
     // in the props' own slots (Director::kPropSlots), never waiting for the wave's enemies to leave theirs.
     bool prop = false;
+    // One of Ganon's helpers (coop_ganon_helpers.h): in slots of its own (kHelperSlots).
+    bool helper = false;
     // A336: with act remove: once its actor is gone its key counts as never made, so a later show makes it again
     // (a maker's child made by name whose place the maker's own took: that one may go first).
     bool forget = false;
@@ -863,10 +865,14 @@ public:
     static constexpr std::size_t kRunnerSlots = 16;
     static constexpr std::size_t kBodySlots = 16;
     static constexpr std::size_t kDropSlots = 16;
-    static constexpr std::size_t kSlots = kCopySlots + kPropSlots + kRunnerSlots + kBodySlots + kDropSlots;
-    enum class Lane : std::uint8_t { shot, enemy, prop, runner, body, drop };
-    static constexpr Lane LaneOf(std::uint64_t key, bool prop) {
+    //   kHelperSlots: Ganon's helpers (Copy::helper), as many as 16 players get at once (coop_ganon_helpers.h kMostAlive).
+    static constexpr std::size_t kHelperSlots = 26;
+    static constexpr std::size_t kSlots =
+        kCopySlots + kPropSlots + kRunnerSlots + kBodySlots + kDropSlots + kHelperSlots;
+    enum class Lane : std::uint8_t { shot, enemy, prop, runner, body, drop, helper };
+    static constexpr Lane LaneOf(std::uint64_t key, bool prop, bool helper = false) {
         return prop                     ? Lane::prop
+               : helper                 ? Lane::helper
                : ShotLane(key)          ? Lane::shot
                : (key >> 63 & 1u) != 0  ? Lane::enemy
                : (key >> 62 & 1u) != 0  ? Lane::drop
@@ -879,6 +885,7 @@ public:
                : lane == Lane::runner ? kRunnerSlots
                : lane == Lane::body   ? kBodySlots
                : lane == Lane::drop   ? kDropSlots
+               : lane == Lane::helper ? kHelperSlots
                                       : 0;
     }
     // The shot lane: the spawn sync's copies (shots, thrown bombs, lures, Farore's point, cast fields, hit carriers),
@@ -1062,6 +1069,7 @@ private:
         std::string copy_of;  // the shared actor's name (Copy::actor)
         std::uint32_t as_said = 0;  // issue 85: bit n: its AS slot n's first play was logged, bit 16 + n: that it took
         bool prop = false;    // Copy::prop: in the props' share
+        bool helper = false;  // Copy::helper: in the helpers'
         bool reflected = false;  // row 177: our Link sent this shot copy back (said once)
         int hits_noted = 0;      // row 177: its hit lists logged (at most 3 times, when not empty)
         bool launched = false;  // Copy::launch was given (or could not be) once

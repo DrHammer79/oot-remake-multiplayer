@@ -64,6 +64,8 @@
 #include "coop_shield_shots.h"
 #include "coop_strike.h"
 #include "coop_enhance_game.h"
+#include "coop_ganon_helpers.h"
+#include "coop_boss_rings_game.h"
 #include "coop_bongo_hands.h"
 #include "coop_gohma_brood.h"
 #include "coop_boss_pieces.h"
@@ -445,6 +447,16 @@ static_assert(IsRogueEnemyKey(kHandEnemyKey | 5) && !IsRaiseEnemyKey(kHandEnemyK
                   !IsHandEnemyKey(kRoguePropKey | 5) && !IsHandEnemyKey(kRaiseEnemyKey | 5) &&
                   !IsHandEnemyKey(kBroodEnemyKey | 5) && !IsHandEnemyKey(kRogueEnemyKey | 5),
               "a small hand's key is out of the others' tests, theirs are no hand's");
+// Ganon's helpers (coop_ganon_helpers.h): bit 51 under a rogue key, out of the others' tests in the same way.
+constexpr u64 kHelperEnemyKey = kRogueEnemyKey | u64{1} << 51;
+constexpr bool IsHelperEnemyKey(u64 key) { return (key >> 51) == (kHelperEnemyKey >> 51); }
+static_assert(IsRogueEnemyKey(kHelperEnemyKey | 5) && !IsRaiseEnemyKey(kHelperEnemyKey | 5) &&
+                  !IsBroodEnemyKey(kHelperEnemyKey | 5) && !IsRoguePropKey(kHelperEnemyKey | 5) &&
+                  !IsHandEnemyKey(kHelperEnemyKey | 5) && !IsHelperEnemyKey(kHandEnemyKey | 5) &&
+                  !IsHelperEnemyKey(kRoguePropKey | 5) && !IsHelperEnemyKey(kRaiseEnemyKey | 5) &&
+                  !IsHelperEnemyKey(kBroodEnemyKey | 5) && !IsHelperEnemyKey(kRogueEnemyKey | 5),
+              "a helper's key is out of the others' tests, theirs are no helper's");
+static_assert(CoopSpawn::Director::kHelperSlots >= CoopGanonHelpers::kMostAlive, "a slot for each helper");
 static_assert((CoopSpawn::Director::kRogueKeyBit & kRogueEnemyBit) == 0 &&
                   (CoopSpawn::Director::kFormKeyBit & kRogueEnemyBit) == 0 &&
                   (CoopSpawn::Director::kFormCopyKeyBit & kRogueEnemyBit) == 0,
@@ -5853,6 +5865,10 @@ public:
                 c.remakes = e.remakes;  // issue 124: a copy that sank by itself comes back
                 c.real = e.prop;  // a Trial run's chest or pot is opened and broken here too: never a stand-in
                 c.prop = e.prop;  // (in the props' own slots: the wave's enemies fill the others)
+                c.helper = e.helper;
+                if (const auto kind = CoopGanonHelpers::KindOf(e.name); e.helper && kind) {
+                    c.effect = std::string(CoopGanonHelpers::ArrivalKey(*kind));
+                }
                 if (e.elite) {
                     // Trial P2 (N4): another game's elite carries its kind's tell, played once on our copy when made.
                     c.effect = std::string(CoopRogueElite::TellKey(e.name).value_or(""));
@@ -5877,6 +5893,7 @@ public:
             PlanRaised(enemies);
             PlanBrood(r, *scene, self, server_now_us, seen, enemies);
             PlanHands(r, *scene, self, server_now_us, seen, enemies);
+            PlanGanonHelpers(*scene, self, server_now_us, seen, enemies);
             PlanPieces(r, server_now_us, seen);
             CoopSpawn::TheDirector().SetEnemies(main_, std::move(enemies));
         }
@@ -5957,7 +5974,10 @@ public:
                     row.died_by_word = m.died_by_word || break_word;
                     row.name = m.name;
                     row.awaited = m.awaited;
-                    row.no_loot = brood_over_ && Sync::IsExtra(m.id);
+                    // (Ganon's helpers: one a wave may leave something, and none that co-op took away)
+                    row.no_loot = Sync::IsGanonHelper(m.id, m.name)
+                                      ? (m.id.value & Sync::kDropsBit) == 0 || ganon_helpers_.Told(m.address)
+                                      : brood_over_ && Sync::IsExtra(m.id);
                     rows.emplace(m.address, row);
                 }
                 break_words_.Keep(rows);
@@ -7330,6 +7350,10 @@ private:
             hands_.Reset();
             hands_go_.clear();
             hands_fight_ = hands_over_ = false;
+            ganon_helpers_.Reset();
+            CoopGanonHelpers::TheDives().Walk({}, 0);
+            ganon_lowered_.clear();
+            ganon_said_ = {};
             ganon_turn_.Forget();
             ganon_fights_.Forget();
             like_hold_.Forget();
@@ -8950,6 +8974,17 @@ private:
                 sync_.ShareFight(a, std::string(CoopBongoHands::kHand));  // shared as ours on its first walk
                 hands_now.push_back(a);
             }
+            std::map<u64, u64> helpers;
+            for (const auto& [key, actor] : CoopSpawn::TheDirector().Live()) {
+                if (IsHelperEnemyKey(key)) {
+                    helpers[key & ~kHelperEnemyKey] = actor;
+                }
+            }
+            ganon_helpers_.Keep(actors);
+            for (const auto& m : ganon_helpers_.Bind(helpers)) {
+                sync_.ShareExtra(m.address, std::string(CoopGanonHelpers::NameOf(m.kind)), m.drops);
+                hands_now.push_back(m.address);
+            }
             if (RogueOn()) {
                 rogue_actors_ = actors;  // Trial of Courage P0: the whole walk, for PlanRogue's Keep
             }
@@ -9043,6 +9078,9 @@ private:
                                         // (a small hand of Bongo Bongo's fight still being made)
                                         (known.first == CoopBongoHands::kHand && hands_.Waiting() &&
                                          !sync_.IdOf(a) &&
+                                         std::ranges::find(hands_now, a) == hands_now.end()) ||
+                                        // (the same for one of Ganon's helpers)
+                                        (ganon_helpers_.Waiting(known.first) && !sync_.IdOf(a) &&
                                          std::ranges::find(hands_now, a) == hands_now.end()) ||
                                         // (a Malice raise still being made: not one already shared, nor one known now)
                                         (!raises_waiting.empty() && !sync_.IdOf(a) &&
@@ -11433,6 +11471,137 @@ private:
             c.real = true;
             enemies.push_back(std::move(c));
         }
+    }
+    // Ganon's tail can be hurt now. A place for the tail's own part of the fight; until then: he is down.
+    static bool GanonTailOpen(bool down) { return down; }
+    // Ganon's helpers in a multiplayer fight (coop_ganon_helpers.h): the game that runs him makes them; every game keeps
+    // the clock, and takes away those it runs that reach nobody, and all it runs once the fight is over.
+    void PlanGanonHelpers(const std::string& scene, std::uint8_t self, u64 server_now_us, const std::vector<Seen>& seen,
+                          std::vector<CoopSpawn::Copy>& enemies) {
+        namespace G = CoopGanonHelpers;
+        if (scene != G::kScene) {
+            if (std::exchange(ganon_scene_, false)) {
+                ganon_helpers_.Reset();
+                G::TheDives().Walk({}, 0);
+                ganon_lowered_.clear();
+                ganon_said_ = {};
+            }
+            return;
+        }
+        ganon_scene_ = true;
+        G::Look look;
+        std::vector<G::Helpers::Seen> helpers;
+        std::vector<G::Dives::Keese> dives;
+        std::map<u64, s32> life;
+        for (const Seen& s : seen) {
+            const G::Point at{s.position[0], s.position[1], s.position[2]};
+            const bool dead = s.life && s.life->life <= 0;
+            if (G::IsGanon(s.name)) {
+                if (dead) {
+                    look.dead = !look.here;
+                    continue;
+                }
+                const bool down = s.animation && IsStunFor(s.name, s.animation->name);
+                look.here = true;
+                look.dead = false;
+                look.on = CoopBossFights::TheFights().On(s.name);
+                look.ours = sync_.OwnerOf(s.address) == self;
+                look.closed = !down && !GanonTailOpen(down);
+                look.body = s.address;
+                look.fresh = s.name == G::kGanon && s.life && s.life->life >= s.life->max;
+                look.at = at;
+                continue;
+            }
+            const auto kind = G::KindOf(s.name);
+            const auto id = kind ? sync_.IdOf(s.address) : std::nullopt;
+            if (!kind || !id || !Sync::IsGanonHelper(*id, s.name)) {
+                continue;
+            }
+            const bool ours = sync_.OwnerOf(s.address) == self;
+            helpers.push_back({s.address, *kind, at, dead, ours});
+            if (*kind == G::Kind::keese && !dead) {
+                const auto& board = CoopBossAim::TheBoard();
+                dives.push_back({s.address, s.bsa_component, ours ? board.OwnedAt(s.address) : board.AimedAt(s.address), ours,
+                                 s.animation && s.animation->name.starts_with("Attack_")});
+            }
+            life[s.address] = s.life ? s.life->life : 0;
+        }
+        G::TheDives().Walk(dives, SteadyNowMs());
+        if (const u64 held = G::TheDives().Held(); held != 0 && !std::exchange(ganon_held_said_, true)) {
+            LOG_INFO(Core, "coop: ganon: a Keese's dive waits, another one dives at the same player");
+        }
+        const auto add = [&look](const G::Point& at, CoopDbno::State state) {
+            look.all.push_back(at);
+            if (state != CoopDbno::State::out) {
+                ++look.players;
+            }
+            if (state == CoopDbno::State::up) {
+                look.up.push_back(at);
+            }
+        };
+        if (player_) {
+            add({(*player_)[0], (*player_)[1], (*player_)[2]}, CoopDbno::OurState());
+        }
+        for (const auto& [number, p] : sync_.OtherPlacesHere(server_now_us)) {
+            add({p[0], p[1], p[2]}, CoopDbno::StateOfPlayer(number));
+        }
+        for (const auto& p : CoopBossRings::Here()) {
+            look.rings.push_back({p[0], p[1], p[2]});
+        }
+        const G::Amounts amounts = G::For(look.here && look.on, look.players);
+        if (look.here && amounts != ganon_said_) {
+            LOG_INFO(Core, "coop: ganon: helpers {}: {} players: at most {} Stalfos, {} ReDeads, {} Fire Keese",
+                     amounts == G::Amounts{} ? "off" : "on", look.players, amounts.stalfos, amounts.redead, amounts.keese);
+            ganon_said_ = amounts;
+        }
+        const auto did = ganon_helpers_.Walk(look, helpers, server_now_us, SteadyNowMs());
+        if (did.wave != 0) {
+            LOG_INFO(Core, "coop: ganon: {} {} to come ({} helpers there)", did.wave,
+                     did.keese ? "Fire Keese" : "Stalfos and ReDeads", helpers.size());
+        }
+        if (did.dropped) {
+            LOG_INFO(Core, "coop: ganon: no free place for the rest of this wave");
+        }
+        for (const u64 a : did.anew) {
+            CoopBossAim::AskAnew(a);
+        }
+        for (const u64 a : did.go) {
+            if (life[a] <= 0) {
+                continue;
+            }
+            LifeWrite w;
+            w.address = a;
+            w.life = 0;
+            w.hurt = life[a];
+            w.through = true;
+            hands_go_.push_back(std::move(w));
+            LOG_INFO(Core, "coop: ganon: helper {} {:#x} goes ({})", NameOf(a), a, did.why);
+        }
+        for (const auto& m : ganon_helpers_.All()) {
+            // Few hits beat it: down to its life here through the game's own Life step, once, by the game that made it.
+            if (const s32 want = G::LifeOf(m.kind); m.address != 0 && want > 0 && life[m.address] > want &&
+                                                    !ganon_helpers_.Told(m.address) &&
+                                                    ganon_lowered_.insert(m.address).second) {
+                LifeWrite w;
+                w.address = m.address;
+                w.life = want;
+                w.hurt = life[m.address] - want;
+                w.direct = true;
+                hands_go_.push_back(std::move(w));
+            }
+            CoopSpawn::Copy c;
+            c.key = kHelperEnemyKey | m.key;
+            c.actor = std::string(G::NameOf(m.kind));
+            c.position = {m.at[0], m.at[1], m.at[2]};
+            c.act = m.address != 0 ? CoopSpawn::Act::release : CoopSpawn::Act::show;
+            c.place = false;
+            c.remakes = 0;
+            c.real = true;
+            c.helper = true;
+            c.effect = std::string(G::ArrivalKey(m.kind));
+            enemies.push_back(std::move(c));
+        }
+        std::erase_if(ganon_lowered_, [&life](u64 a) { return !life.contains(a); });
     }
     void BroodRestore(Core::System& system) {
         if (!brood_params_.Any()) {
@@ -14764,6 +14933,11 @@ private:
     std::map<u64, bool> brood_seen_;      // her eggs (true) and larvae in the last walk: log only
     CoopBongoHands::Hands hands_;           // Bongo Bongo's small hands in a multiplayer fight
     std::vector<LifeWrite> hands_go_;       // those to take off, for this walk's life writes
+    CoopGanonHelpers::Helpers ganon_helpers_;   // Ganon's helpers in a multiplayer fight
+    std::set<u64> ganon_lowered_;               // ... those of ours whose life was brought down
+    CoopGanonHelpers::Amounts ganon_said_;      // (log only)
+    bool ganon_scene_ = false;
+    bool ganon_held_said_ = false;              // (log only: the first dive held back)
     bool hands_seen_boss_ = false;
     bool hands_fight_ = false;              // the fight has them
     bool hands_over_ = false;               // he is dead or gone: those left go, while we are in his scene

@@ -2070,7 +2070,7 @@ std::map<std::uint64_t, std::uint64_t> Director::Live() const {
 std::size_t Director::UsedCopySlots(bool shots) const {
     return std::size_t(std::count_if(slots_.begin(), slots_.end(), [&](const Slot& s) {
         if (s.key == 0) return false;
-        const Lane lane = LaneOf(s.key, s.prop);
+        const Lane lane = LaneOf(s.key, s.prop, s.helper);
         return lane == Lane::enemy || (shots && lane == Lane::shot);
     }));
 }
@@ -3891,17 +3891,17 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
         // kShotSlots, so another player's shot is made even while those fill their own slots for a whole scene.
         // fix-trial-prop-base-run-faults-0152, fix-trial-powers-0152: the props, what the powers make, the drops and
         // the other players' bodies each have slots of their own (OwnSlots), and no other kind takes those.
-        const Lane lane = LaneOf(copy.key, copy.prop);
+        const Lane lane = LaneOf(copy.key, copy.prop, copy.helper);
         const std::size_t own = OwnSlots(lane);
-        const auto alike = [lane, own](std::uint64_t key, bool prop) {  // (of the same share)
-            const Lane other = LaneOf(key, prop);
+        const auto alike = [lane, own](std::uint64_t key, bool prop, bool helper) {  // (of the same share)
+            const Lane other = LaneOf(key, prop, helper);
             return own != 0 ? other == lane : OwnSlots(other) == 0;
         };
         const auto used = [this](auto of) {
             return std::size_t(std::count_if(slots_.begin(), slots_.end(),
                                              [&](const Slot& s) { return s.key != 0 && of(s); }));
         };
-        const bool share_full = own != 0 ? used([&](const Slot& s) { return alike(s.key, s.prop); }) >= own
+        const bool share_full = own != 0 ? used([&](const Slot& s) { return alike(s.key, s.prop, s.helper); }) >= own
                                 : lane == Lane::shot ? UsedCopySlots(true) >= kCopySlots
                                                      : LongLivedFull();
         if (free == slots_.end() || share_full) {
@@ -3912,17 +3912,18 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
                 slots_full_said_ = true;
                 const auto busy = [&](std::initializer_list<Phase> phases) {
                     return used([&](const Slot& s) {
-                        return alike(s.key, s.prop) && std::find(phases.begin(), phases.end(), s.phase) != phases.end();
+                        return alike(s.key, s.prop, s.helper) && std::find(phases.begin(), phases.end(), s.phase) != phases.end();
                     });
                 };
                 const auto waiting = std::count_if(copies_.begin(), copies_.end(), [&](const Copy& w) {
-                    return alike(w.key, w.prop) && Due(w, now_ms);
+                    return alike(w.key, w.prop, w.helper) && Due(w, now_ms);
                 });
                 Say(std::to_string(waiting) +
                     (lane == Lane::prop     ? " props"
                      : lane == Lane::runner ? " made actors"
                      : lane == Lane::drop   ? " drops"
                      : lane == Lane::body   ? " bodies"
+                     : lane == Lane::helper ? " helpers"
                                             : " copies") + " wait for a free slot (" +
                     std::to_string(busy({Phase::creating, Phase::waiting, Phase::live})) + " of " +
                     std::to_string(own != 0 ? own : kCopySlots) + " busy: " +
@@ -4018,6 +4019,7 @@ std::optional<CoopPuppet::Call> Director::CreateIn(CoopPuppet::Guest& guest, con
     slot.actor = name;
     slot.copy_of = copy.actor;
     slot.prop = copy.prop;
+    slot.helper = copy.helper;
     slot.stand_in = !stand_in.empty();
     slot.effects = effects;
     slot.trail = trail;

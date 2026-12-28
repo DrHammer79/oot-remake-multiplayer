@@ -82,8 +82,8 @@ TEST_CASE("spawn guard: a maker's budget (burst, refill, live, trial)") {
   CHECK(b.Take(Kind::enemy, false, 0, now) == Verdict::fast);
   // Shots have their own budget.
   CHECK(b.Take(Kind::shot, false, 0, now) == Verdict::ok);
-  CHECK(b.Take(Kind::enemy, false, 24, now + 60'000'000) == Verdict::many);
-  CHECK(b.Take(Kind::enemy, true, 24, now + 60'000'000) == Verdict::ok);
+  CHECK(b.Take(Kind::enemy, false, 32, now + 60'000'000) == Verdict::many);
+  CHECK(b.Take(Kind::enemy, true, 32, now + 60'000'000) == Verdict::ok);
   CHECK(b.Take(Kind::enemy, true, 64, now + 60'000'000) == Verdict::many);
   CHECK(b.Take(Kind::refused, true, 0, now) == Verdict::actor);
   CHECK(Text(Verdict::many) == "too many alive");

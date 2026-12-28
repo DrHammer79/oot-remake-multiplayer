@@ -1102,6 +1102,8 @@ TEST_CASE("spawn: enemy copies never take the shot lane: a shot is made with 16 
     d.SetForms(base, more(D::kFormKeyBit, "CoopForm_Stalfos", 1));
     for (int i = 0; i < 150; ++i) frame();
     CHECK(count("Item_Bomb") == int(D::kRunnerSlots));
+    CHECK(D::LaneOf((1ULL << 63) | (1ULL << 56) | (1ULL << 51) | 1, false, true) == D::Lane::helper);
+    CHECK(D::OwnSlots(D::Lane::helper) == D::kHelperSlots);
     CHECK(count("Obj_Heart") == int(D::kDropSlots));
     CHECK(count("CoopForm_Stalfos") == 1);
     CHECK(count("Enemy_Tektite_Blue") == int(D::kCopySlots - D::kShotSlots));

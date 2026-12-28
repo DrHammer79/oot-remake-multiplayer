@@ -190,6 +190,7 @@
 #include "coop_native_guard.h"
 #include "coop_wolfos_pack.h"
 #include "coop_friend_frees.h"
+#include "coop_ganon_helpers.h"
 #include "coop_native_player_game.h"
 #include "coop_native_look.h"
 #include "coop_local_layer.h"
@@ -7251,6 +7252,17 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                     }
                     x[2] = 1;
                 }
+            }
+        }
+        // Ganon's Keese do not all dive at one player at once (coop_ganon_helpers.h Dives): it asks again.
+        if (!t_own_call && CoopGanonHelpers::TheDives().Any()) {
+            const auto dive = CoopBossNative::ActionFromRequest(r);
+            std::int32_t running = 0;
+            if (dive && dive->slot == 0 && dive->verb == CoopGanonHelpers::Dives::kDive &&
+                CoopRuntime::Read(CoopBossNative::addr::ActionVerbAt(x[0], 0), &running, sizeof running) &&
+                CoopGanonHelpers::TheDives().Holds(x[0], dive->verb, running, FreesNowMs())) {
+                x[0] = CoopBossNative::addr::kActionSlotBusy;
+                return 1;
             }
         }
         // Row 222 part 2: the plug's name, the move's variation ('Ice', a feint, ...), kept by an owner to send.

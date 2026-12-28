@@ -34,6 +34,7 @@
 #include "coop_weak_point.h"  // fix-king-dodongo-bomb-eaten-0152: his bomb slot
 #include "coop_boss_down.h"
 #include "coop_boss_down_game.h"
+#include "coop_ganon_helpers.h"
 #include "coop_boss_fights.h"
 #include "coop_boss_group.h"
 #include "coop_boss_sisters_hold.h"
@@ -2308,9 +2309,11 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             const auto at = PlaceOf(guest, r.key);
             if (!at) continue;
             steered.push_back(r.key);
-            helpers.push_back({r.key, *at, candidates, CoopBossAim::TheBoard().MoodOf(r.key, now_us).hitter});
+            helpers.push_back({r.key, *at, candidates, CoopBossAim::TheBoard().MoodOf(r.key, now_us).hitter,
+                               CoopGanonHelpers::KindOf(r.actor).has_value()});
             of.push_back(&r);
         }
+        for (const std::uint64_t key : CoopBossAim::TakeAnew()) TheHelperShare().Anew(key);
         const auto picks = TheHelperShare().Choose(helpers);
         for (std::size_t i = 0; i < picks.size(); ++i) {
             const auto& pick = picks[i];
