@@ -64,6 +64,11 @@ std::int32_t QuartersOf(std::uint8_t boss) {
     }
 }
 
+Rules RulesOf(std::uint8_t boss) {
+    if (boss == 9) return {30'000'000, 3, 5'000'000, 5'000'000};
+    return {};
+}
+
 Mood MoodOf(std::string_view actor, std::string_view animation) {
     if (actor == "Enemy_DungeonBoss_Dodongo") {
         // (He breathes in: the moment to run up and throw a bomb into his mouth.)
@@ -153,23 +158,73 @@ std::optional<CoopEnhance::Key> Attempt::Over(std::uint32_t visit) {
     return std::exchange(asked_, std::nullopt);
 }
 
-void Rings::Start(std::uint32_t id, Kind kind, const Vec3& at, std::uint64_t now_us) {
-    ring_ = Ring{};
-    ring_->id = id;
-    ring_->kind = kind;
-    ring_->at = at;
-    ring_->start_us = now_us;
-    turn_ = kind == Kind::fire ? Kind::ice : Kind::fire;
-    look_ = Look::warning;
-    waited_us_ = 0;
+Rings::Ring* Rings::Find(std::uint32_t id) {
+    const auto it = std::ranges::find(rings_, id, &Ring::id);
+    return it == rings_.end() ? nullptr : &*it;
 }
 
-void Rings::GoOut(std::uint64_t now_us, bool cancelled) {
-    if (!ring_ || ring_->out_us) return;
-    ring_->out_us = now_us;
-    ring_->cancelled = cancelled;
-    look_ = look_ == Look::burning ? Look::going_out : Look::none;   // (a cancelled warning just goes)
-    next_us_ = now_us + (cancelled ? kAfterCancelUs : kPauseUs);
+std::size_t Rings::Live() const {
+    return static_cast<std::size_t>(std::ranges::count_if(rings_, [](const Ring& r) { return !r.out_us; }));
+}
+
+namespace {
+// (splitmix64: the owner's picks. Only its game rolls, the others are told.)
+std::uint64_t Mix(std::uint64_t x) {
+    x += 0x9e3779b97f4a7c15;
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9;
+    x = (x ^ (x >> 27)) * 0x94d049bb133111eb;
+    return x ^ (x >> 31);
+}
+}  // namespace
+
+void Rings::Start(std::uint32_t id, Kind kind, const Vec3& at, std::uint64_t now_us) {
+    Ring r;
+    r.id = id;
+    r.kind = kind;
+    r.at = at;
+    r.start_us = now_us;
+    rings_.push_back(r);
+    turn_ = kind == Kind::fire ? Kind::ice : Kind::fire;
+    waited_us_ = 0;
+    // Every game keeps the time, so a new owner of the boss keeps to it too.
+    const Rules rules = RulesOf(boss_.value_or(0));
+    if (rules.every_us != 0) next_us_ = now_us + rules.every_us + Mix(id) % (rules.random_us + 1);
+}
+
+void Rings::GoOut(Ring& r, std::uint64_t now_us, bool cancelled) {
+    if (r.out_us) return;
+    r.out_us = now_us;
+    r.cancelled = cancelled;
+    r.look = r.look == Look::burning ? Look::going_out : Look::none;   // (a cancelled warning just goes)
+    if (cancelled) {
+        next_us_ = std::max(next_us_, now_us + kAfterCancelUs);
+    } else if (RulesOf(boss_.value_or(0)).every_us == 0) {
+        next_us_ = now_us + kPauseUs;
+    }
+}
+
+std::vector<Rings::View> Rings::views() const {
+    std::vector<View> out;
+    for (const Ring& r : rings_) out.push_back({r.id, r.kind, r.at, r.look});
+    return out;
+}
+
+std::optional<Vec3> Rings::Place(const std::vector<const Target*>& standing, std::uint64_t now_us) const {
+    const std::uint64_t id = now_us / 1000;
+    if (RulesOf(boss_.value_or(0)).every_us == 0) return standing[id % standing.size()]->at;
+    for (std::uint64_t i = 0; i < 16; ++i) {
+        const std::uint64_t h = Mix(now_us * 16 + i);
+        Vec3 at = standing[h % standing.size()]->at;
+        const float angle = 6.2831853f * static_cast<float>((h >> 16) & 0xffff) / 65536.0f;
+        const float far = kPlaceSpreadM * static_cast<float>((h >> 32) & 0xffff) / 65536.0f;
+        at[0] += far * std::cos(angle);
+        at[2] += far * std::sin(angle);
+        const bool clear = std::ranges::none_of(rings_, [&at](const Ring& r) {
+            return !r.out_us && std::hypot(at[0] - r.at[0], at[2] - r.at[2]) < 2.0f * kRadiusM;
+        });
+        if (clear) return at;
+    }
+    return std::nullopt;
 }
 
 void Rings::Clear() {
@@ -179,18 +234,36 @@ void Rings::Clear() {
 void Rings::Take(const proto::BossRing& m, std::uint64_t now_us) {
     if (!boss_ || m.boss != *boss_) return;
     if (m.what == proto::BossRingWhat::place) {
-        // One at a time. Two games that both started one (a hand-over between them) end with the same: the lower id.
-        const bool crossed = ring_ && look_ == Look::warning && m.id < ring_->id;
-        if (!ring_ || ring_->out_us || crossed) Start(m.id, m.kind, m.at, now_us);
+        if (Find(m.id) != nullptr) return;
+        // No more than the fight's rings. Games that both started one (a hand-over between them) end with the same: the
+        // lower ids.
+        // (one of ours about to go out does not count: the owner's went out first, and its next one is on the way)
+        const std::uint64_t ends = kWarnUs + RulesOf(*boss_).burn_us;
+        const auto holds = std::ranges::count_if(rings_, [now_us, ends](const Ring& r) {
+            return !r.out_us && now_us + kLateUs < r.start_us + ends;
+        });
+        if (static_cast<std::size_t>(holds) >= RulesOf(*boss_).most) {
+            auto worst = rings_.end();
+            for (auto it = rings_.begin(); it != rings_.end(); ++it) {
+                if (!it->out_us && it->look == Look::warning && it->id > m.id && (worst == rings_.end() || it->id > worst->id)) {
+                    worst = it;
+                }
+            }
+            if (worst == rings_.end()) return;
+            rings_.erase(worst);
+        }
+        Start(m.id, m.kind, m.at, now_us);
         return;
     }
-    if (!ring_ || ring_->id != m.id) return;   // (we came in after it started: not ours)
+    Ring* const r = Find(m.id);
+    if (r == nullptr) return;   // (we came in after it started: not ours)
     if (m.what == proto::BossRingWhat::touched) {
-        ring_->touched = true;
+        r->touched = true;
+        if (RulesOf(*boss_).every_us != 0 && r->settled) r->settled = r->judged_whose = r->kept = false;
     } else if (m.what == proto::BossRingWhat::ask) {
-        ring_->asked = true;
+        r->asked = true;
     } else {
-        GoOut(now_us, true);
+        GoOut(*r, now_us, true);
     }
 }
 
@@ -205,6 +278,7 @@ Out Rings::Step(const In& in) {
     const std::uint64_t step = in.now_us - std::min(in.now_us, step_us_);
     step_us_ = in.now_us;
     if (!boss_ || QuartersOf(*boss_) == 0) return out;
+    const Rules rules = RulesOf(*boss_);
 
     std::map<std::uint8_t, Height> heights;
     for (const Target& t : in.targets) {
@@ -225,24 +299,33 @@ Out Rings::Step(const In& in) {
         costs_since_ = in.now_us;
     }
 
-    // His attacks do not end it. (A beaten sister's ring goes with her.) A game whose own fight is the game's own shows
-    // no ring and is not hurt by one, whoever placed it: only the game that leads calls it off for the others.
-    if (ring_ && !ring_->out_us &&
-        (!in.on || (in.judged.lead && (in.cutscene || !in.judged.of(ring_->kind).living)))) {
-        if (in.judged.lead) {
-            out.send.push_back({0, proto::BossRingWhat::cancelled, ring_->kind, ring_->id, *boss_, ring_->at});
+    const auto in_ring = [&in](const Ring& r) {
+        return in.ours && std::hypot((*in.ours)[0] - r.at[0], (*in.ours)[2] - r.at[2]) <= kRadiusM &&
+               std::abs((*in.ours)[1] - r.at[1]) <= kHeightM;
+    };
+    // Our Link is in a ring's fire, this one or another: who stands in one pays in full whoever's touch is counted.
+    const bool in_fire = std::ranges::any_of(rings_, [&](const Ring& r) {
+        return !r.out_us && in.now_us >= r.start_us + kWarnUs && in_ring(r) && in.seen &&
+               std::ranges::find(in.not_seen, r.id) == in.not_seen.end();
+    });
+    std::int32_t quarters = 0;
+    for (Ring& r : rings_) {
+        // His attacks do not end it. (A beaten sister's ring goes with her.) A game whose own fight is the game's own
+        // shows no ring and is not hurt by one, whoever placed it: only the game that leads calls it off for the others.
+        if (!r.out_us && (!in.on || (in.judged.lead && (in.cutscene || !in.judged.of(r.kind).living)))) {
+            if (in.judged.lead) {
+                out.send.push_back({0, proto::BossRingWhat::cancelled, r.kind, r.id, *boss_, r.at});
+            }
+            GoOut(r, in.now_us, true);
         }
-        GoOut(in.now_us, true);
-    }
-    if (ring_) {
-        Ring& r = *ring_;
         const std::uint64_t age = in.now_us - std::min(in.now_us, r.start_us);
-        if (!r.out_us && age >= kWarnUs + kBurnUs) GoOut(in.now_us, false);
-        if (!r.out_us && age >= kWarnUs + (in.judged.lead ? 0 : kFollowUs)) look_ = Look::burning;
-        if (look_ == Look::burning && age >= kWarnUs + kGraceUs && !r.touched && in.may_be_hurt && in.shown &&
-            in.seen && in.ours &&
-            std::hypot((*in.ours)[0] - r.at[0], (*in.ours)[2] - r.at[2]) <= kRadiusM &&
-            std::abs((*in.ours)[1] - r.at[1]) <= kHeightM && touch_counts(in.now_us)) {
+        const bool seen = in.seen && std::ranges::find(in.not_seen, r.id) == in.not_seen.end();
+        if (!r.out_us && age >= kWarnUs + rules.burn_us) GoOut(r, in.now_us, false);
+        if (!r.out_us && age >= kWarnUs + (in.judged.lead ? 0 : kFollowUs)) r.look = Look::burning;
+        const bool inside = in_ring(r);
+        const bool may_again = !r.touched || (rules.every_us != 0 && r.settled);
+        if (r.look == Look::burning && age >= kWarnUs + kGraceUs && may_again && in.may_be_hurt && in.shown && seen &&
+            inside && touch_counts(in.now_us)) {
             // Ours is late where another game leads (his opening may have begun there): that game says whether it counts.
             if (in.judged.lead) {
                 r.asked = true;
@@ -251,25 +334,44 @@ Out Rings::Step(const In& in) {
                 out.send.push_back({0, proto::BossRingWhat::ask, r.kind, r.id, *boss_, r.at});
             }
         }
-        if (std::exchange(r.asked, false) && in.judged.lead && !r.touched && !r.cancelled && age >= kWarnUs &&
+        const bool tell = rules.every_us == 0 ? !r.touched : !r.told_us || in.now_us - *r.told_us >= kTouchAgainUs;
+        if (std::exchange(r.asked, false) && in.judged.lead && tell && !r.cancelled && age >= kWarnUs &&
             touch_counts(in.now_us)) {
             r.touched = true;
+            r.told_us = in.now_us;
+            if (rules.every_us != 0 && r.settled) r.settled = r.judged_whose = r.kept = false;
             out.send.push_back({0, proto::BossRingWhat::touched, r.kind, r.id, *boss_, r.at});
         }
-        if (r.touched && !r.settled) {
-            r.settled = true;
-            if (in.on && in.may_be_hurt && in.seen) out.hurt_quarters = QuartersOf(*boss_);
+        // Whose touch: ours when our Link is in the fire as we hear of it, or asked a moment ago. The player field of the
+        // message cannot say (the server writes the sender there, the game that leads).
+        if (r.touched && !std::exchange(r.judged_whose, true)) {
+            r.ours = (inside && age >= kWarnUs) || in_fire || (r.we_asked_us && in.now_us - *r.we_asked_us < kOursUs);
         }
-        // (a call-off the network thread took may be newer than this step's clock)
-        if (r.out_us && in.now_us >= *r.out_us + kOutUs) {
-            ring_.reset();
-            look_ = Look::none;
+        // The games light up to half a second apart: a touch told before ours burns waits for it. One never seen here
+        // goes with the ring and hurts nobody.
+        if (r.touched && !r.settled && !seen) r.kept = true;
+        if (r.touched && !r.settled && seen) {
+            r.settled = true;
+            const std::int32_t its = r.ours ? QuartersOf(*boss_) : kOthersQuarters;
+            if (in.on && in.may_be_hurt && in.now_us >= free_until_us_ && its > quarters) {
+                quarters = its;
+                out.from = r.at;
+                out.touch_was_kept = r.kept;
+            }
         }
     }
+    if (quarters != 0) {
+        out.hurt_quarters = quarters;
+        free_until_us_ = in.now_us + kHurtEveryUs;
+    }
+    // (a call-off the network thread took may be newer than this step's clock)
+    std::erase_if(rings_, [&in](const Ring& r) { return r.out_us && in.now_us >= *r.out_us + kOutUs; });
 
     // Both kinds: in turn, each placed by the game that owns its sender. One kind: always that one.
     const Kind other = turn_ == Kind::fire ? Kind::ice : Kind::fire;
-    if (ring_ || !in.on || !in.shown || !calm_since_ || in.now_us - *calm_since_ < kCalmUs || in.now_us < next_us_) {
+    // (one at a time: also not while the last one goes out)
+    const bool full = rules.every_us == 0 ? !rings_.empty() : Live() >= rules.most;
+    if (full || !in.on || !in.shown || !calm_since_ || in.now_us - *calm_since_ < kCalmUs || in.now_us < next_us_) {
         return out;
     }
     // The turn is each game's own memory (one that came in later starts at fire), and the other sister's game may be unable
@@ -284,9 +386,10 @@ Out Rings::Step(const In& in) {
     }
     if (standing.empty()) return out;
     const auto id = static_cast<std::uint32_t>(in.now_us / 1000);
-    const Vec3 at = standing[id % standing.size()]->at;
-    Start(id, kind, at, in.now_us);
-    out.send.push_back({0, proto::BossRingWhat::place, kind, id, *boss_, at});
+    const auto at = Place(standing, in.now_us);
+    if (!at) return out;   // (no clear floor near anybody: the next step looks again)
+    Start(id, kind, *at, in.now_us);
+    out.send.push_back({0, proto::BossRingWhat::place, kind, id, *boss_, *at});
     return out;
 }
 
