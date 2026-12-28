@@ -393,7 +393,7 @@ off: the game's own fight. Not proven in game yet.
 - Who he goes at, both stages: "Ganon's target" below.
 - **Turns faster (Multiplayer fights on; not yet seen in a game):** with two or more players there (an open fight: a game that
   loads first is alone until the next is in, up to his first lost life), his own
-  turn speeds are 15% higher in both stages: `Enemy_DungeonBoss_Ganon.action.root`'s floats `BasicAttackMaxRotSpeed`,
+  turn speeds are 20% higher in both stages: `Enemy_DungeonBoss_Ganon.action.root`'s floats `BasicAttackMaxRotSpeed`,
   `ClimaxBasicAttackMaxRotSpeed`, `WalkRotateSpeed` and `RunRotateSpeed`, in every game of the
   fight. They stand in his parameter files (`DungeonBossGanon`, `MovementParam`), not on his AI board. The files give
   degrees a second, the game holds radians (read in it: 2.793, 2.985, 0.5236, 1.047). Written once (the log line gives each old and new value), put back when he is dead or gone or the session ends (`coop_boss_pieces.h`; test:

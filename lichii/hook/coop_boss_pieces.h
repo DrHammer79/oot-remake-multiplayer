@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Small things that fights played together get while the host's Enhancement option is on (docs/boss-multiplayer.md):
-// - Ganon turns 15% faster (his own turn speeds, as his AI reads them).
+// - Ganon turns 20% faster (his own turn speeds, as his AI reads them).
 // - A Like Like holds its catch up to 8 seconds instead of 5.5 while a friend is near to free them.
 // Solo, with the option off or with one player there, nothing is written: the game's own values.
 //
@@ -35,7 +35,7 @@ bool IsGanon(std::string_view actor);
 // Enemy_DungeonBoss_Ganon.action.root: how fast he turns in an attack, in the last part's attack, walking, running.
 inline constexpr std::array<std::string_view, 4> kGanonTurnKeys{"BasicAttackMaxRotSpeed", "ClimaxBasicAttackMaxRotSpeed",
                                                                 "WalkRotateSpeed", "RunRotateSpeed"};
-inline constexpr float kGanonTurn = 1.15f;
+inline constexpr float kGanonTurn = 1.20f;
 
 // Ganon's fight under Multiplayer fights, per body (by its shared id). Asked as an open fight: a game that loads his
 // scene first counts one player, and the next one in before his first lost life turns it on for both. Over when he is
