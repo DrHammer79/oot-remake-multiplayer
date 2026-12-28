@@ -92,10 +92,10 @@ std::size_t Turn(Tuner& t, Game& g, std::uint64_t now) {
                  g.read, g.write);
 }
 const std::vector<std::pair<std::string, float>> kGanonFloats{{"WalkRotateSpeedX", 7.0f},
-                                                              {"BasicAttackMaxRotSpeed", 160.0f},
-                                                              {"ClimaxBasicAttackMaxRotSpeed", 100.0f},
-                                                              {"WalkRotateSpeed", 10.0f},
-                                                              {"RunRotateSpeed", 14.0f}};
+                                                              {"BasicAttackMaxRotSpeed", 2.793f},
+                                                              {"ClimaxBasicAttackMaxRotSpeed", 2.985f},
+                                                              {"WalkRotateSpeed", 0.5236f},
+                                                              {"RunRotateSpeed", 1.047f}};  // as read in the game: radians a second
 }  // namespace
 
 TEST_CASE("boss pieces: Ganon turns 15% faster, once, and as the game has him afterwards") {
@@ -103,15 +103,15 @@ TEST_CASE("boss pieces: Ganon turns 15% faster, once, and as the game has him af
     Tuner t;
     CHECK(Turn(t, g, 1000) == 4);
     CHECK(g.F(Game::kValues) == 7.0f);  // a longer name that starts alike is not his key
-    CHECK(g.F(Game::kValues + 4) == doctest::Approx(184.0f));
-    CHECK(g.F(Game::kValues + 8) == doctest::Approx(115.0f));
-    CHECK(g.F(Game::kValues + 12) == doctest::Approx(11.5f));
-    CHECK(g.F(Game::kValues + 16) == doctest::Approx(16.1f));
+    CHECK(g.F(Game::kValues + 4) == doctest::Approx(3.21195f));
+    CHECK(g.F(Game::kValues + 8) == doctest::Approx(3.43275f));
+    CHECK(g.F(Game::kValues + 12) == doctest::Approx(0.60214f));
+    CHECK(g.F(Game::kValues + 16) == doctest::Approx(1.20405f));
     CHECK(Turn(t, g, 9000) == 0);  // never twice
-    CHECK(g.F(Game::kValues + 12) == doctest::Approx(11.5f));
+    CHECK(g.F(Game::kValues + 12) == doctest::Approx(0.60214f));
     CHECK(t.RestoreAll(g.read, g.write) == 4);
-    CHECK(g.F(Game::kValues + 4) == 160.0f);
-    CHECK(g.F(Game::kValues + 16) == 14.0f);
+    CHECK(g.F(Game::kValues + 4) == 2.793f);
+    CHECK(g.F(Game::kValues + 16) == 1.047f);
     CHECK_FALSE(t.Any());
 }
 
@@ -119,9 +119,9 @@ TEST_CASE("boss pieces: a value the game wrote since is the game's, and a new ac
     Game g(kGanonFloats);
     Tuner t;
     REQUIRE(Turn(t, g, 1000) == 4);
-    g.Put<float>(Game::kValues + 12, 10.0f);  // made again at the same address: its own value once more
+    g.Put<float>(Game::kValues + 12, 0.5236f);  // made again at the same address: its own value once more
     CHECK(Turn(t, g, 1001) == 1);
-    CHECK(g.F(Game::kValues + 12) == doctest::Approx(11.5f));
+    CHECK(g.F(Game::kValues + 12) == doctest::Approx(0.60214f));
     g.Put<float>(Game::kValues + 12, 99.0f);
     CHECK(t.Restore(Game::kActor, g.read, g.write) == 3);
     CHECK(g.F(Game::kValues + 12) == 99.0f);
@@ -259,7 +259,7 @@ TEST_CASE("boss pieces: the log has the old and new value, and a value out of ra
 }
 
 TEST_CASE("boss pieces: two bodies of one parameter file change it once, and the last one puts it back") {
-    Game g = FromFile("WalkRotateSpeed", 10.0f);
+    Game g = FromFile("WalkRotateSpeed", 0.5236f);
     Tuner t;
     const auto turn = [&](std::uint64_t actor, std::uint64_t now) {
         return t.Set(actor, kGanonTurnKeys.data(), kGanonTurnKeys.size(), Tuner::Mode::times, kGanonTurn, kTurnRange,
@@ -268,20 +268,20 @@ TEST_CASE("boss pieces: two bodies of one parameter file change it once, and the
     CHECK(turn(Game::kActor, 1000) == 1);
     CHECK(turn(0x9000, 1000) == 0);
     CHECK(turn(0x9000, 9000) == 0);
-    CHECK(g.F(kParam) == doctest::Approx(11.5f));
+    CHECK(g.F(kParam) == doctest::Approx(0.60214f));
     CHECK(t.Restore(Game::kActor, g.read, g.write) == 0);
-    CHECK(g.F(kParam) == doctest::Approx(11.5f));
+    CHECK(g.F(kParam) == doctest::Approx(0.60214f));
     CHECK(t.Restore(0x9000, g.read, g.write) == 1);
-    CHECK(g.F(kParam) == 10.0f);
+    CHECK(g.F(kParam) == 0.5236f);
     // Loaded again with both there: set once more, and still put back only by the last.
     CHECK(turn(Game::kActor, 12000) == 1);
     CHECK(turn(0x9000, 12000) == 0);
-    g.Put<float>(kParam, 10.0f);
+    g.Put<float>(kParam, 0.5236f);
     CHECK(turn(Game::kActor, 13000) == 1);
     CHECK(turn(0x9000, 13000) == 0);
     CHECK(t.Restore(Game::kActor, g.read, g.write) == 0);
     CHECK(t.Restore(0x9000, g.read, g.write) == 1);
-    CHECK(g.F(kParam) == 10.0f);
+    CHECK(g.F(kParam) == 0.5236f);
     // Loaded again meanwhile: the game's value is not touched, and is what the next change starts from.
     CHECK(turn(Game::kActor, 20000) == 1);
     g.Put<float>(kParam, 20.0f);

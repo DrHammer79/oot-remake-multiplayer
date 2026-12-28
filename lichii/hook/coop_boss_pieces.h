@@ -61,7 +61,7 @@ private:
 inline constexpr std::string_view kLikeLike = "Enemy_LikeLike";
 // Enemy_LikeLike.action.BasicAttack.module: frames (60 a second) it keeps its catch; read as the hold starts.
 inline constexpr std::array<std::string_view, 1> kHoldKeys{"GachaInputFrame"};
-inline constexpr float kHoldFrames = 480.0f;  // 8 s (its own: 330)
+inline constexpr float kHoldFrames = 480.0f;  // 8 s by the number (its own: 330); seen: 7.3 s and 5.2 to 5.5 s
 inline constexpr float kFriendNearM = 30.0f;  // a friend this near can come and hit it
 
 // ---- floats on an actor's AI boards ----
@@ -89,7 +89,7 @@ struct Range {
     float low = 0, high = 0;
 };
 inline constexpr Range kHoldRange{60.0f, 1800.0f};  // frames (the Like Like's file: 330)
-inline constexpr Range kTurnRange{5.0f, 720.0f};    // degrees a second (Ganon's files: 30, 60, 160)
+inline constexpr Range kTurnRange{0.1f, 12.5f};     // radians a second (Ganon in the game: 0.5236, 1.047, 2.793, 2.985)
 
 class Tuner {
 public:
