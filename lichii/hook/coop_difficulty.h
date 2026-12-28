@@ -73,6 +73,9 @@ bool SetNextLobby(const Choice& choice);
 // Any thread: the values in force now (the game as it is while not in a
 // session or before the server said them).
 Values Now();
+// The players the server counted in our boss room at the boss's first hit (its life and damage are for them), fixed for
+// the fight; 0: no boss fight counted here (yet).
+unsigned BossPlayers();
 // The enemy count this scene's extra enemies are planned with (SceneEnemies::Count of what the server told us).
 std::uint16_t SceneCount(std::string_view scene);
 // Whether the server tells the scenes' counts (SceneEnemies::Told): not one older than SCENE_ENEMIES.

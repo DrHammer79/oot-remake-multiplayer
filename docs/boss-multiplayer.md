@@ -410,6 +410,14 @@ off: the game's own fight. Not proven in game yet.
   `ClimaxBasicAttackMaxRotSpeed`, `WalkRotateSpeed` and `RunRotateSpeed`, on his own AI board in every game of the
   fight. Written once, put back when he is dead or gone or the session ends (`coop_boss_pieces.h`; test:
   `tests/lichii/boss_pieces_test.cpp`). His turn on the spot is an animation and keeps its speed.
+- **Attacks faster (Multiplayer fights on; not yet seen in a game):** his attack animations play at 120 / 125 / 130% with
+  2 / 3 / 4 or more players in his fight, never faster (`kGanonSteps`, `kGanonMostSpeed` in `coop_boss_pieces.h`: the one
+  table to tune). Only the rate in the game's own play request is changed as an attack starts (main+0x2022a0 and
+  main+0xace1b0, +0x14; `IsGanonAttack` has the names), in both stages; an attack already running keeps its rate. A copy
+  plays its owner's rate. Stuns, falls, downs, turns, walking, running and the middle scene keep the game's speed, and
+  so do `JumpAttack_Start` and `_Loop`: his AI sets the jump's speed by the frames left, so he would land short (his
+  landing plays faster). The count is the server's at his first lost life (as his life), before it the one the changes
+  came on with; players who leave or come later change nothing.
 
 ### Ganon's helpers (multiplayer fights)
 
