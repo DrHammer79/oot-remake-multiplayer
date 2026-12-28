@@ -592,7 +592,7 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
     out.push_back({Choice("Game", kind == kKindSteam ? "Steam friends only" : kind == kKindPublic ? "Public game" : "Private game"),
                    Act::kGameKind,
                    guest ? std::string(kYourNextHost)
-                   : session_.hosting && kind != HostedKind() ? std::string(kNextHostNote)
+                   : RoleOf(session_) == Role::kHost && kind != HostedKind() ? std::string(kNextHostNote)
                                                               : std::string(KindHelp(kind))});
     out.push_back({Toggle("Approve joins", ApproveJoinsChoice()), Act::kApproveJoins,
                    guest ? std::string(kYourNextHost)
@@ -4153,7 +4153,7 @@ void Menu::Change(Act act, int step) {
         // (while hosting, the page shows the session's lines in place of a row's help: the note says it plainly)
         if (session_.hosting) {
             note_.clear();
-            if (NextKind() != HostedKind()) {
+            if (RoleOf(session_) == Role::kHost && NextKind() != HostedKind()) {   // (not after a refused Host)
                 note_ = {kNextHostNote};
             }
         }
@@ -5405,7 +5405,7 @@ void Menu::WhoCanJoinLines(std::vector<Line>& out) const {
                                               : kind == kKindPublic ? "Anyone (public list)"
                                                                     : "Friends with the code"),
                        Act::kGameKind,
-                       kind == HostedKind() ? std::string(KindHelp(kind)) : std::string(kNextHostNote)});
+                       RoleOf(session_) != Role::kHost || kind == HostedKind() ? std::string(KindHelp(kind)) : std::string(kNextHostNote)});
     std::vector<Line> rules;
     HostRuleLines(rules, false);
     for (const Line& l : rules) {

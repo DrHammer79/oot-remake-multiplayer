@@ -522,6 +522,7 @@ TEST_CASE("coop i18n walk: the menu's note lines are in Chinese") {
         "Trial of Courage: the title took too long. Start it from the menu.",
         "Trial of Courage: in local co-op, start it from the menu.",
         "Trial of Courage: Not on this version.",
+        "coop-options.ini could not be read: close the program that has it open, then Host again.",
     };
     // names of files, tools and keys a note names
     static const std::set<std::string> more{"coop", "ini", "options", "txt", "wl", "clipboard", "Wayland", "xclip",
