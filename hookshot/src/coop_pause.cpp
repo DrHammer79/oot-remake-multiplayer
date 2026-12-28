@@ -1282,6 +1282,14 @@ bool TakeJoinPassword(std::string_view typed, std::string* why) {
 // no invite).
 bool Host(const CoopTitleMenu::Options& o, bool test) {
     Fresh();
+    // (server_allow and server_bind as the file has them at this press; not readable: who may join is not known, so
+    // nothing is hosted. Local co-op and the test host are this PC's alone: they need neither)
+    const std::optional<std::string> host_options = CoopTitle::ReadHostOptions();
+    if (!host_options && !test) {
+        LOG_WARNING(Core, "coop: multiplayer tab: host: coop-options.ini is there but could not be read: not hosting");
+        g_menu.SetNote({"coop-options.ini could not be read: close the program that has it open, then Host again."});
+        return false;
+    }
     DropJoinWait();   // (a join still waiting for its name lookup: dropped)
     g_save_first.reset();   // (... or for its save)
     g_unsaved.reset();
@@ -1333,8 +1341,8 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
     h.approve_joins = (o.public_game ? o.public_approve_joins : o.approve_joins) ? 1 : 0;
     h.open_joins = o.public_game && !o.public_approve_joins ? 1 : 0;
     h.same_network_open = o.same_network_open ? 1 : 0;   // (on, the default: this network's players need no password)
-    // (the file as it is at this press; `access` lives until HostStart has copied the two)
-    const CoopTitleMenu::Options access = CoopTitleMenu::WithAccessNow(o, CoopTitle::ReadKitOptions());
+    // (`access` lives until HostStart has copied the two)
+    const CoopTitleMenu::Options access = CoopTitleMenu::WithAccessNow(o, host_options.value_or(std::string()));
     h.server_allow = access.server_allow.c_str();
     h.server_bind = access.server_bind.c_str();
     g_host_bind = access.server_bind;

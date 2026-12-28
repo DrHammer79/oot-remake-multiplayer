@@ -2364,6 +2364,10 @@ TEST_CASE("title menu: server_allow and server_bind are read from coop-options.i
     CHECK(o.server_allow == "25.1.2.3, 26.0.0.0/8");
     CHECK(o.server_bind == "25.1.2.3");
     CHECK(CoopTitleMenu::Options::Read("", "# server_allow = 25.1.2.3\n").server_allow.empty());
+    // (in any case, as the start scripts take the line)
+    const auto mixed = CoopTitleMenu::Options::Read("", "Server_Allow = 25.1.2.3\nSERVER_BIND = 25.4.5.6\n");
+    CHECK(mixed.server_allow == "25.1.2.3");
+    CHECK(mixed.server_bind == "25.4.5.6");
 }
 
 TEST_CASE("title menu: with server_bind only that address is shown to friends") {

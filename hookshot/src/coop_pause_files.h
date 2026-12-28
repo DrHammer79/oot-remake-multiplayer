@@ -30,6 +30,8 @@ std::string Utf8Path(const std::filesystem::path& p);
 // failure is logged (LOG_WARNING: the file's name, the step, the error) and given
 // in *why when asked for.
 std::string ReadText(const std::filesystem::path& p);
+// The same, but nothing when the file is there and could not be read (another program holds it); "" when there is none.
+std::optional<std::string> ReadTextIfAble(const std::filesystem::path& p);
 bool WriteText(const std::filesystem::path& p, const std::string& text, CoopFileWrite::Failure* why = nullptr);
 
 // The kit this game belongs to: OOT_COOP_KIT, the first line of coop-kit.txt
