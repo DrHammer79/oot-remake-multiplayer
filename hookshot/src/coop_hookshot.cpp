@@ -89,6 +89,7 @@
 #include "coop_rogue_items_game.h"
 #include "coop_actor_events.h"
 #include "coop_boss_down.h"
+#include "coop_boss_tail.h"
 #include "coop_boss_sisters_hold.h"
 #include "coop_boss_group.h"
 #include "coop_boss_native.h"
@@ -5325,6 +5326,61 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                                                      CoopHitReplay::ResolveAttacker(rec, CoopRuntimeRead), *sum, kind);
             }
         }
+        // ganon-tail (coop_boss_tail.h): while his tail is closed, a hit on it takes nothing here, before it is told to
+        // anyone, and the game's own guard type on him makes the hitter's game bounce the blade off (recoil, spark,
+        // clang), as off a shield. Held in every step while closed, so the order of the two Lives' steps does not
+        // matter; what was found is put back once it is open.
+        bool tail_closed_ours = false;
+        {
+            static CoopPvpNative::HeldWord tail_word;  // (the game's thread only)
+            const std::uint64_t now_ms = CoopEvery::NowUs() / 1000;
+            const CoopBossTail::Tail::Bodies seen = CoopBossTail::TheTail().Seen(now_ms);
+            std::uint64_t parts_table = 0, his_life = 0;
+            const bool his = seen.boss != 0 && a != 0 &&
+                             CoopRuntime::Read(seen.boss + CoopBossNative::addr::kActorComponents, &parts_table,
+                                               sizeof parts_table) &&
+                             parts_table != 0 &&
+                             CoopRuntime::Read(parts_table + CoopBossNative::addr::kComponentLife, &his_life,
+                                               sizeof his_life) &&
+                             his_life == a;
+            const CoopBossTail::State state = his ? CoopBossTail::TheTail().Now(now_ms) : CoopBossTail::State::game;
+            if (state == CoopBossTail::State::closed) {
+                tail_closed_ours = seen.ours;
+                if (CoopPvpNative::GuardWord found; read_guard_word(&found)) {
+                    const bool first = tail_word.Life() != a;
+                    const CoopPvpNative::GuardWord ours =
+                        tail_word.Hold(a, found, CoopPvpNative::kGuardSuccessRepelAttacker);
+                    const bool wrote = found == ours || write_guard_word(ours);
+                    static std::atomic<std::uint32_t> rewrites{0};
+                    if (first || (found != ours && rewrites.fetch_add(1, std::memory_order_relaxed) < 4)) {
+                        LOG_INFO(Core, "coop: boss tail: guard type on Ganon {} -> {}{}{}", found.type, ours.type,
+                                 first ? "" : " (the game had changed it)", wrote ? "" : " (not written)");
+                    }
+                    const std::uint32_t none = 0;
+                    CoopRuntime::Write(a + CoopBossTail::kLifeGuardTaken, &none, sizeof none);
+                }
+            } else if (tail_word.Held() && tail_word.Life() == a) {
+                if (CoopPvpNative::GuardWord found; read_guard_word(&found)) {
+                    const bool still_ours = found.type == CoopPvpNative::kGuardSuccessRepelAttacker;
+                    const auto saved = tail_word.Release(found);
+                    if (saved && still_ours && write_guard_word(*saved)) {
+                        LOG_INFO(Core, "coop: boss tail: guard type on Ganon {} -> {} (put back)", found.type,
+                                 saved->type);
+                    }
+                }
+            }
+            if (state != CoopBossTail::State::game && *sum > 0) {
+                std::uint32_t parts = 0;
+                CoopRuntime::Read(a + CoopHitReplay::kHitRecord + 4 * CoopHitReplay::kRecPart, &parts, sizeof parts);
+                const std::int32_t taken = CoopBossTail::Taken(state, parts, *sum);
+                static std::atomic<std::uint32_t> hits_said{0};
+                if (hits_said.fetch_add(1, std::memory_order_relaxed) < 64) {
+                    LOG_INFO(Core, "coop: boss tail: a hit on Ganon (parts {:#x}, tail {}): {} -> {}", parts & 0xffffu,
+                             state == CoopBossTail::State::closed ? "closed" : "open", *sum, taken);
+                }
+                *sum = taken;
+            }
+        }
         // Difficulty (coop_difficulty.h): what the game takes of the frame's own damage. What another
         // game's hit gives (the life table) was scaled where that hit was dealt.
         // Trial of Courage P0a (coop_rogue_effects_game.h): after it, a hit of the Effect Runner's own bomb (the
@@ -5497,6 +5553,12 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                     *sum = *held;
                 }
             }
+        }
+        // ganon-tail: the owner decides. Another game's hit that left it while its tail was still open takes nothing here.
+        if (tail_closed_ours && !finishing && *sum > std::max(own, 0)) {
+            LOG_INFO(Core, "coop: boss tail: another player's hit came after the tail closed: {} -> {}", *sum,
+                     std::max(own, 0));
+            *sum = std::max(own, 0);
         }
         // boss-down-limit: one down of a rally boss of ours takes at most its share of his life, whoever hits him
         // (CoopBossDown::Budget). A test kill (`finishing`) goes through.

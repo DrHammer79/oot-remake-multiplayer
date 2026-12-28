@@ -105,6 +105,8 @@
 #include "coop_boss_aim.h"  // design-boss-rally-0151 P-C: Board().Self()
 #include "coop_boss_down.h"
 #include "coop_boss_down_game.h"
+#include "coop_boss_tail.h"
+#include "coop_boss_tail_game.h"
 #include "coop_boss_fights.h"  // whether a fight has the multiplayer changes
 #include "coop_boss_group.h"
 #include "coop_boss_rally.h"  // design-boss-rally-0151 P-C
@@ -4645,6 +4647,10 @@ public:
                                       std::uint64_t result, std::uint64_t) {
                                        return CoopBossNative::TheTable().Step(guest, after_call, result,
                                                                               TheBossMain().load());
+                                   });
+                CoopSvc::AddCaller(CoopCallerOrders::kBossTail,
+                                   [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t result, std::uint64_t) {
+                                       return CoopBossTail::Frame(guest, after_call, result, TheBossMain().load());
                                    });
                 CoopSvc::AddCaller(CoopCallerOrders::kHorseLives,
                                    [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t,
@@ -15961,6 +15967,25 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
                  look.ours, changes},
                 now_ms);
             CoopBossDown::TheBudget().See(s.name, look, now_ms);
+            if (s.name == CoopBossTail::kBoss) {  // ganon-tail: open or closed, the same rule in every game
+                const std::string playing = s.animation ? s.animation->name : std::string();
+                const bool chance = playing.find("Chance") != std::string::npos;
+                CoopBossTail::Tail::Look tail;
+                tail.actor = s.address;
+                for (const Seen& other : g_bosses) {
+                    if (other.name == CoopBossTail::kAttention) tail.attention = other.address;
+                }
+                tail.life = look.life;
+                tail.down = look.down;
+                tail.hurt = look.reaction || chance;
+                tail.attacking = !chance && playing.find("Attack") != std::string::npos;
+                tail.ours = look.ours;
+                tail.on = look.others;
+                if (const std::string line = CoopBossTail::TheTail().See(tail, now_ms); !line.empty()) {
+                    LOG_INFO(Core, "coop: boss tail: Ganon's tail: {} [{}, {}]", line, look.ours ? "ours" : "a copy",
+                             playing);
+                }
+            }
         }
         if (s.life && CoopBossSistersHold::IndexOf(s.name)) {  // boss-group-hits: Koume and Kotake
             CoopBossSistersHold::TheHold().See(
