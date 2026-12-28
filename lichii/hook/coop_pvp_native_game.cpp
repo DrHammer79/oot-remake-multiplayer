@@ -903,7 +903,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             g.ledger.Sent(strike->victim, strike->seq, *key);
         }
         LOG_INFO(Core, "coop: pvp native: strike {} on P{} (source {}, our game counted {}) seen at {}; U7: our main AS "
-                       "{}, weapon {}", strike->seq, strike->victim, static_cast<int>(strike->source), strike->amount,
+                       "{}, weapon {}", strike->seq, strike->victim, static_cast<int>(strike->source),
+                 hit.uncounted ? 0 : strike->amount,
                  strike->seen_us, reading && reading->animation ? reading->animation->name : std::string("?"),
                  weapon_of(self));
         send.emplace_back(*strike);

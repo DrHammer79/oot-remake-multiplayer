@@ -2099,15 +2099,24 @@ struct CopyHit {
     std::uint8_t cause = 0;   // a shot's or blast's item (OwnShots::Shot::cause), for the 242 ledger's kind
     std::uint32_t attack = 0;  // the record's +0x2c4: the attack's own id, one per swing (0: not known)
     bool withheld = false;     // build-pvp-shield-block-p1: its Life step showed no flinch (CopyStepHit::withheld)
+    bool uncounted = false;    // our game counted 0; `amount` is the shot's own item's (NameOurShot)
 };
 
 // fix-pvp-shot-taken-for-sword-0144: a hit our Link is named for whose record says an arrow, a seed or the boomerang
 // struck (the walk: CoopRogueItems::ShotCauseOfWord, StunKindOf) takes our newest such shot's made object and cause, so
 // it goes as a shot, not as a sword strike (StrikeSource). True: named. Left as it was, a sword strike: a stun (the nut
-// and the hook have their own rule), no such shot known (the codec's rule: a shot names its object), and a hit our game
-// counted 0 for (a shot's 0 is a stun and takes nothing, a sword's 0 takes the weapon's count: CountPathB).
+// and the hook have their own rule) and no such shot known (the codec's rule: a shot names its object).
+// Issue 566: a hit our game counted 0 for is named too (every arrow on a Villain's form's copy was: the record still says
+// arrow). A shot's 0 takes nothing on the victim (CountPathB), so it goes with its item's own amount (CoopPvp::AmountOf,
+// the PVP_HIT path's). An item that takes no life (a nut) is left as it was.
 inline bool NameOurShot(CopyHit& hit, const std::optional<proto::ObjectId>& made, std::uint8_t cause) {
-    if (!hit.from.our_link || hit.from.stun || hit.from.made || hit.amount <= 0 || !made) return false;
+    if (!hit.from.our_link || hit.from.stun || hit.from.made || !made) return false;
+    if (hit.amount <= 0) {
+        const std::int32_t own = CoopPvp::AmountOf(static_cast<proto::DamageCause>(cause));
+        if (own <= 0) return false;
+        hit.amount = own;
+        hit.uncounted = true;
+    }
     hit.from.made = made;
     hit.cause = cause;
     return true;
@@ -2185,7 +2194,7 @@ public:
             return false;
         }
         std::uint32_t& last = last_[hit.victim];
-        if (hit.amount <= 0 && hit.attack == last) {
+        if ((hit.amount <= 0 || hit.uncounted) && hit.attack == last) {
             return true;
         }
         last = hit.attack;
