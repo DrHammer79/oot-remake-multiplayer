@@ -269,7 +269,7 @@ her param, own file in the puppet pack), and on the owner game a "lifted" state 
   in a third player's) its entity bodies leave every layer by the game's own setter (`kLayerMaskSetter`), and get their
   own masks back on the frame the hold ends. The sensors stay (but at a door, below). In a game the carrier still stopped at the door with this
   on, so the held body is not shown to be the cause.
-- **A at a door while a player is carried** (2026-12-27, `coop_carry_door.h`; this start not yet played in the game).
+- **A at a door while a player is carried** (2026-12-27, `coop_carry_door.h`; this start was played the same day: Forest Temple, PvP on, a plain door and the boss door, both players through).
   While Link carries, the game's do-action picker offers only the actions 24, 5 (`OpenShutter`) and 4 (`OpenDoor`),
   only for a held thing of `LiftableType` 7 and after more checks, and never 20 (`OpenForEvent`); without an offer A
   is the throw. When a door event did begin while carrying, the carrier did not get through; alone he does. The first
@@ -283,8 +283,8 @@ her param, own file in the puppet pack), and on the owner game a "lifted" state 
   Enemy, and the query leaves out a held thing only for contacts on Object and NPC. So the player in our hands, or set
   down before the door, shut it. While a dungeon door is within 6 m of a carrier, and from the set-down until the door
   is done, that one player's sensors on those layers are off (`Passenger`, `BlocksDoor`, `HeldBodiesCaller`), then
-  they get their own masks back. The door's own word is still asked, so a locked or barred door stays shut. That the
-  played session had PvP on is not known. Any other player's copy standing right before a door shuts it in the same way,
+  they get their own masks back. The door's own word is still asked, so a locked or barred door stays shut. PvP was on in the
+  played session that failed, which fits. Any other player's copy standing right before a door shuts it in the same way,
   also for empty hands: not changed here. So
   the door is also found by its own actor (`NearDoor`): one of the dungeon doors (Forest, Shadow, Fire Temple) or a
   `*_SwitchShutter_*` (boss doors too), Link in front of it (within the game's own box, 1.5 m, and its 0.1 m margin, in the width of the way) and facing it
