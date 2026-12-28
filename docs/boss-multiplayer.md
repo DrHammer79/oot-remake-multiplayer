@@ -1165,6 +1165,8 @@ No other fight has one. Code: `lichii/hook/coop_boss_rings.{h,cpp}` (rules), `co
   (`BOSS_RING` ask); the game that owns the first living body has the last word by its own view of the boss (touched). Every
   game then hurts its own Link through the game's own hit; one the game refuses (his invincible frames just after another
   hit) is dropped, as any enemy's. Down, gone or in a cutscene: not hurt, not waited for.
+- **A touch told early (not yet seen in game):** a game whose own ring does not burn yet keeps the touch and loses its
+  hearts when it does. A ring it never sees burn costs it nothing.
 - **Hand-over, joiner, wipe:** the ring runs by itself in every game, so a new owner changes nothing; one who comes in
   later has no part in it; leaving the fight forgets it.
 - **Try Again:** a wipe ends the option's fight in that game (`Attempt`): with our Link's visit to the boss room, and for

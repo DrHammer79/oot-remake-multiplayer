@@ -142,6 +142,7 @@ enum class Look : std::uint8_t { none, warning, burning, going_out };
 struct Out {
     std::vector<coop::protocol::BossRing> send;
     std::int32_t hurt_quarters = 0;     // our Link is hurt now
+    bool touch_was_kept = false;        // a touch told before our ring burned counts now
 };
 
 class Rings {
@@ -165,6 +166,7 @@ private:
         std::optional<std::uint64_t> out_us;   // it goes (or went) out then
         bool cancelled = false;                // called off (a cutscene, the option off, its sender gone)
         bool touched = false;
+        bool kept = false;                     // told before ours burned
         bool asked = false;                    // another game asked for a touch since our last step
         std::optional<std::uint64_t> we_asked_us;
         bool settled = false;                  // our Link's part is done: hurt, or not to be hurt

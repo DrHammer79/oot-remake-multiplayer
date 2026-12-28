@@ -237,6 +237,9 @@ void Frame(const std::optional<std::string>& scene, const std::optional<Vec3>& p
                  out.hurt_quarters);
         Hurt(out.hurt_quarters, *in.ours, middle);
     }
+    if (out.touch_was_kept) {
+        LOG_INFO(Core, "coop: ring: a touch told before ours burned counts now");
+    }
     if (out.send.empty() || session == nullptr) return;
     session->with_client([&](coop::net::Client& client) {
         if (client.state() != coop::net::State::connected) return;
