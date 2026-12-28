@@ -593,3 +593,151 @@ TEST_CASE("carry door: what only delays the move does not leave the carried play
     REQUIRE(c.to);
     CHECK((*c.to)[2] == doctest::Approx(-4));
 }
+
+namespace {
+// The Forest Temple's first door: its event walks Link 3.5 m on and then plays the Poe Sisters' scene inside itself.
+cd::Door HallDoor() {
+    cd::Door d;
+    d.name = "Obj_ForestTemple_Door_A_01";
+    d.at = {0.75f, 100.0f, 25.5f};
+    d.turn = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    d.kind = {-0.75f, 0.625f};
+    return d;
+}
+struct AtHall : Carried {
+    AtHall() {
+        f.SetDown(1, {0, 100, 26.2f}, now);
+        n.us = cd::Vec3{0, 100, 26.2f};
+        n.carrier = cd::Vec3{0, 100, 26.9f};
+        n.door = HallDoor();
+        Run(3);
+    }
+    void Walk() {  // the door's own part of the event
+        Door(true);
+        for (float z = 26.9f; z > 22.0f; z -= 0.1f) {
+            n.carrier = cd::Vec3{0, 100, z};
+            Run(1);
+        }
+    }
+};
+}  // namespace
+
+TEST_CASE("carry door: a scene inside the door's event, long and far off, does not leave the carried player behind") {
+    AtHall c;
+    bool passage = true;
+    SUBCASE("the scene keeps the door's name") {}
+    SUBCASE("the scene is another request") { passage = false; }
+    c.Walk();
+    c.n.carrier_passage = passage;
+    c.n.carrier = cd::Vec3{0, 100, 0};  // 26 m from where we were set down
+    c.Run(40 * 30);                     // 40 s
+    CHECK_FALSE(c.to);
+    c.Door(false);
+    c.Run(20);
+    REQUIRE(c.to);
+    CHECK((*c.to)[2] == doctest::Approx(22.0f).epsilon(0.01));  // just past the door, not in the middle of the hall
+    CHECK(c.f.TakeSaid().value_or("").find("Obj_ForestTemple_Door_A_01") != std::string::npos);
+}
+
+TEST_CASE("carry door: a door whose event has a scene's name (Darunia's, Dark Link's) brings the carried player too") {
+    AtHall d;
+    d.n.carrier_event = true;
+    for (float z = 26.9f; z > 22.0f; z -= 0.1f) {
+        d.n.carrier = cd::Vec3{0, 100, z};
+        d.Run(1);
+    }
+    d.n.carrier_event = false;
+    d.Run(20);
+    CHECK(d.to);
+}
+
+TEST_CASE("carry door: with the door known, a carrier who did not go through brings nobody") {
+    AtHall c;
+    SUBCASE("the door's event ends on this side") {
+        c.Door(true);
+        c.Run(60);
+    }
+    SUBCASE("a scene on this side moves them, further than a door's way") {
+        c.Door(true);
+        c.Run(30);
+        c.n.carrier = cd::Vec3{0, 100, 36};
+        c.Run(30);
+    }
+    SUBCASE("through and back again") {
+        c.Walk();
+        for (float z = 22.0f; z < 27.0f; z += 0.1f) {
+            c.n.carrier = cd::Vec3{0, 100, z};
+            c.Run(1);
+        }
+    }
+    SUBCASE("through, died there, and back at the entrance") {
+        c.Walk();
+        c.n.carrier_dead = true;
+        c.Run(30);
+        c.n.carrier_dead = false;
+        c.n.carrier = cd::Vec3{0, 100, 80};
+    }
+    c.Door(false);
+    c.Run(30);
+    CHECK_FALSE(c.to);
+    CHECK(c.f.By() == 0);
+    CHECK(c.f.TakeSaid());
+}
+
+TEST_CASE("carry door: another dungeon door a few metres off is not the one we were set down at") {
+    Carried c;
+    c.n.door = HallDoor();
+    c.n.door->at = {0.75f, 0, 5};  // 5 m off; the door that opens is one we do not know by its name
+    c.Run(3);
+    c.Door(true);
+    c.Run(30);
+    c.n.carrier = cd::Vec3{0, 0, -4};
+    c.Door(false);
+    c.Run(20);
+    CHECK(c.to);
+}
+
+TEST_CASE("carry door: a scene we joined ourselves") {
+    AtHall c;
+    c.Walk();
+    c.n.busy = true;
+    SUBCASE("it left us past the door: we stay there") {
+        c.n.us = cd::Vec3{0, 100, 4};
+        c.Run(30);
+        c.n.busy = false;
+        c.Door(false);
+        c.Run(30);
+        CHECK_FALSE(c.to);
+    }
+    SUBCASE("it left us before the door: we go through") {
+        c.n.us = cd::Vec3{0, 100, 32};
+        c.Run(30);
+        c.n.busy = false;
+        c.Door(false);
+        c.Run(30);
+        CHECK(c.to);
+    }
+}
+
+TEST_CASE("carry door: the end line names the door found at the start, both places and the reason") {
+    Carrier c;
+    c.n.door = HallDoor();
+    c.n.us = {0, 100, 26.9f};
+    c.Tick(false);
+    c.Tick(true);
+    c.n.hands_empty = c.n.door_prompt = true;
+    for (int i = 0; i < 20 && c.o.At() != Opener::State::through; ++i) c.Tick(false);
+    REQUIRE(c.o.At() == Opener::State::through);
+    c.n.in_event = true;
+    c.n.us = {0, 100, 22};
+    c.Tick(false);
+    c.n.door.reset();
+    c.n.us = {0, 100, 0};
+    for (int i = 0; i < 40 * 30; ++i) c.Tick(false);
+    CHECK(c.o.At() == Opener::State::through);  // the scene goes on: not over yet
+    c.n.in_event = false;
+    const auto end = c.o.Frame(c.n, c.now += kStep);
+    REQUIRE(end.said != nullptr);
+    CHECK(end.trip == "the door at the start: Obj_ForestTemple_Door_A_01 at 0.75 100.00 25.50; from 0.00 100.00 26.90 to "
+                      "0.00 100.00 0.00: through it");
+}
