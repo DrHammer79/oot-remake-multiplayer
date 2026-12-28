@@ -238,7 +238,7 @@ TEST_CASE("shield shots: a player's reflect is shot by their copy's shield here,
     REQUIRE(made.size() == 1);
     CHECK(made[0].function == addr::kSetLayer);
     CHECK(made[0].x[0] == kP1.Set(1));
-    CHECK(made[0].x[1] == 0);
+    CHECK(made[0].x[1] == kBodyBullet);
     CHECK(made[0].x[2] == kLayerNoHit);
     CHECK(CountOf(Frame(f.p2, f.g2, 2090, f.in2, kP2.link), sa::kShoot) == 0);
     made = Frame(f.p2, f.g2, 2130, f.in2, kP2.link);
@@ -264,6 +264,25 @@ TEST_CASE("shield shots: a player's reflect is shot by their copy's shield here,
     CHECK(Frame(f.p2, f.g2, 2350, f.in2, kP2.link).empty());
     // The shown shot is not ours: it is not sent on.
     CHECK(f.p2.Ours(2350)->calls.seq == 0);
+}
+
+TEST_CASE("twinrova-blast-twice: the shown beam's shot itself is on NoHit, so its hits take no life a second time") {
+    Fight f;
+    f.Reflect(2000);
+    f.Send(2020);
+    std::vector<Made> shots;
+    for (const std::uint64_t now : {2030, 2060, 2130}) {
+        for (const Made& m : Frame(f.p2, f.g2, now, f.in2, kP2.link)) {
+            if (m.function == sa::kShoot) shots.push_back(m);
+        }
+    }
+    REQUIRE(shots.size() == 1);
+    const std::uint64_t block = shots[0].x[1];
+    CHECK(f.g2.Get<std::uint32_t>(block + sa::kShootLayer) == kLayerNoHit);
+    CHECK((f.g2.Get<std::uint8_t>(block + sa::kShootLayerSet) & sa::kLayerSetBit) != 0);
+    // The reflecting player's own shot keeps its layer: it is the one that hits.
+    CHECK(f.g1.Get<std::uint32_t>(kParams + sa::kShootLayer) == 0);
+    CHECK((f.g1.Get<std::uint8_t>(kParams + sa::kShootLayerSet) & sa::kLayerSetBit) == 0);
 }
 
 TEST_CASE("shield shots: a beam that ends with no sleep call ends in the other game too, once") {
