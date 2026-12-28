@@ -175,10 +175,10 @@ TEST_CASE("shots: every projectile kind is known, with its cause") {
     CHECK(shots::CauseOf(shots::Kind::arrow, shots::Element::fire) == proto::DamageCause::fire_arrow);
     CHECK(shots::CauseOf(shots::Kind::arrow, shots::Element::ice) == proto::DamageCause::ice_arrow);
     CHECK(shots::CauseOf(shots::Kind::arrow, shots::Element::light) == proto::DamageCause::light_arrow);
-    CHECK(shots::CauseOf(shots::Kind::arrow) == proto::DamageCause::arrow);
-    CHECK(shots::CauseOf(shots::Kind::bombchu) == proto::DamageCause::bomb);
-    CHECK(shots::CauseOf(shots::Kind::hook_long) == proto::DamageCause::hookshot);
-    CHECK(shots::CauseOf(shots::Kind::seed) == proto::DamageCause::seed);
+    CHECK(shots::CauseOf(shots::Kind::arrow, shots::Element::none) == proto::DamageCause::arrow);
+    CHECK(shots::CauseOf(shots::Kind::bombchu, shots::Element::none) == proto::DamageCause::bomb);
+    CHECK(shots::CauseOf(shots::Kind::hook_long, shots::Element::none) == proto::DamageCause::hookshot);
+    CHECK(shots::CauseOf(shots::Kind::seed, shots::Element::none) == proto::DamageCause::seed);
     CHECK(std::string(shots::NameOf(shots::Kind::boomerang)) == "boomerang");
     CHECK(std::string(shots::NameOf(shots::Element::ice)) == "ice");
 }
@@ -1474,7 +1474,7 @@ TEST_CASE("shots: design-pvp-nut-stun fact 16, the newest of our nuts names the 
     shots::OwnShots own;
     const auto nut_cause = static_cast<std::uint8_t>(proto::DamageCause::nut);
     const auto arrow_cause = static_cast<std::uint8_t>(proto::DamageCause::arrow);
-    CHECK(shots::CauseOf(shots::Kind::nut) == proto::DamageCause::nut);
+    CHECK(shots::CauseOf(shots::Kind::nut, shots::Element::none) == proto::DamageCause::nut);
     CHECK_FALSE(own.NewestOf(nut_cause, 1'000'000));  // none thrown
     const proto::ObjectId nut1{proto::ObjectKind::made, 1, 40};
     const proto::ObjectId nut2{proto::ObjectKind::made, 1, 41};

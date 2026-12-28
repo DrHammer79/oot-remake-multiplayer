@@ -10603,7 +10603,9 @@ private:
             }
             // fix-pvp-shot-taken-for-sword-0144: the game names our Link for his arrow's, seed's and boomerang's hit
             // too; the record's word says which struck, and the strike names our newest such shot.
-            if (hit.from.our_link && !hit.from.stun && hit.amount > 0) {
+            // Issue 566: also when our game counted 0 for it (NameOurShot gives it its item's amount).
+            const std::int32_t counted = hit.amount;
+            if (hit.from.our_link && !hit.from.stun) {
                 auto cause = CoopRogueItems::ShotCauseOfWord((*rec)[CoopHitReplay::kRecStrength]);
                 if (!cause && CoopRogueItems::IsBoomerangKind(hit.kind[0], hit.kind[1])) {
                     cause = CoopRogueItems::kCauseBoomerang;
@@ -10616,8 +10618,12 @@ private:
                     if (n_shot <= 32 || (n_shot & (n_shot - 1)) == 0) {
                         LOG_INFO(Core, "coop: pvp native: our shot (cause {}) on P{}'s copy: {} ({} so far)",
                                  named ? ours->cause : *cause, n,
-                                 named ? fmt::format("sent as a shot (#{})", ours->made->value)
-                                       : std::string("no such shot of ours known: sent as a sword strike"),
+                                 named ? fmt::format("sent as a shot (#{}){}", ours->made->value,
+                                                     hit.uncounted ? fmt::format(", our game counted 0: its item's {} "
+                                                                                 "quarters go with it", hit.amount)
+                                                                   : std::string())
+                                       : std::string("not named (no such shot of ours, or it takes no "
+                                                     "life): sent as before"),
                                  n_shot);
                     }
                 }
@@ -10636,7 +10642,7 @@ private:
                     words += fmt::format("{:08x} ", w);
                 }
                 LOG_INFO(Core, "coop: pvp native: U2 record of our hit on P{}'s copy (id {:#x}, +0x228 {}): {}", n,
-                         hit.attack, hit.amount, words);
+                         hit.attack, counted, words);
             }
             CoopPvpNativeGame::NoteCopyHit(hit);
         }

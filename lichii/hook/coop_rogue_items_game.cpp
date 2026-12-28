@@ -298,7 +298,12 @@ void Walk(State& s, CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t 
         }
         if (made.count(a) == 0) {
             if (const auto* info = CoopProjectiles::Find(name)) {
-                if (s.solo) s.shots[a] = {static_cast<std::uint8_t>(CoopProjectiles::CauseOf(info->kind)), now_ms};
+                // The element is not read here: an item row knows only the bow, whatever the arrow (ItemOfCause).
+                if (s.solo) {
+                    s.shots[a] = {static_cast<std::uint8_t>(
+                                      CoopProjectiles::CauseOf(info->kind, CoopProjectiles::Element::none)),
+                                  now_ms};
+                }
                 // design-trial-weapon-looks-0144 P5: our own shot or thrown thing wears its item's look (keys started
                 // once on its own user). In a session OwnShots names ours; another player's copy never.
                 if (s.solo || CoopProjectiles::TheOwnShots().Find(a, CoopEvery::NowUs())) {

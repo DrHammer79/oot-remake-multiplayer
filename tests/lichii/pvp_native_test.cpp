@@ -251,7 +251,11 @@ TEST_CASE("pvp native: review-b213-1: the 242 hand-over is per item kind and per
     SUBCASE("the victim knows a shot's kind from the attacker's OBJECT_SPAWN") {
         MadePaths paths;
         const proto::ObjectId nut{proto::ObjectKind::made, 2, 7};
-        paths.Spawn(nut, Vec3{0, 1, 0}, 1'000'000, c(proto::DamageCause::nut));
+        proto::ObjectSpawn spawn;
+        spawn.id = nut;
+        spawn.actor = "Item_DekuNut";
+        spawn.state.position = Vec3{0, 1, 0};
+        paths.See(spawn, 1'000'000);
         CHECK(paths.Cause(nut, 2, 1'500'000) == c(proto::DamageCause::nut));
         CHECK_FALSE(paths.Cause(nut, 3, 1'500'000));
         CHECK_FALSE(paths.Cause(nut, 2, 1'000'001 + MadePaths::kKeepUs));
@@ -2033,16 +2037,13 @@ TEST_CASE("pvp native: our arrow and seed hit naming our Link goes as a shot, a 
     }
     // A slash, a finisher and a spin are no shot.
     for (const std::uint32_t word : {0x03010102u, 0x03010302u, 0x03020302u}) CHECK_FALSE(ri::ShotCauseOfWord(word));
-    // Left a sword strike: no shot of ours known, one that is not ours, a 0 count (a shot's 0 would take nothing).
+    // Left a sword strike: no shot of ours known, one that is not ours.
     CopyHit none = hit_of(0x03010106, 2);
     CHECK_FALSE(NameOurShot(none, std::nullopt, 2));
     CHECK(StrikeSource(none.from, 1) == proto::PvpSource::sword);
     CopyHit foreign = hit_of(0x03010106, 2);
     foreign.from.made = theirs;
     CHECK(StrikeSource(foreign.from, 1) == proto::PvpSource::sword);
-    CopyHit zero = hit_of(0x03010106, 0);
-    CHECK_FALSE(NameOurShot(zero, ours, 2));
-    CHECK(StrikeSource(zero.from, 1) == proto::PvpSource::sword);
     // Never over the nut's or the hook's stun, nor a hit that is not our Link's.
     CopyHit stun = hit_of(0x03000001, 1);
     stun.from.stun = true;
@@ -2056,6 +2057,65 @@ TEST_CASE("pvp native: our arrow and seed hit naming our Link goes as a shot, a 
     REQUIRE(NameOurShot(arrow, ours, 2));
     CHECK_FALSE(once.Again(arrow));
     CHECK(once.Again(hit_of(0x03010106, 0)));
+}
+
+// Issue 566 (a two-game run of 12-27): three ice arrows on a Villain's Moblin form. Each record said arrow (its strength
+// word 03010006), our game counted 0, and each went as a sword strike: a quarter heart and no ice.
+TEST_CASE("pvp native: a shot our game counted 0 for still goes as that shot, with its own item's amount") {
+    namespace ri = CoopRogueItems;
+    using C = proto::DamageCause;
+    const proto::ObjectId ours{proto::ObjectKind::made, 1, 60};
+    const auto hit_of = [](std::uint32_t word, std::uint32_t attack) {
+        CopyHit h;
+        h.victim = 2;
+        h.from.our_link = true;
+        h.kind = StrikeKind(proto::PvpKind{0, 0, 0x0a, 0, 0x200}, word);
+        h.amount = 0;
+        h.attack = attack;
+        return h;
+    };
+    const Tables t = FirstTables();
+    Scene sc;
+    SeqGate seq;
+    Mercy mercy;
+    PathBInput in;
+    in.weapon = kWeaponKokiri;
+    std::uint32_t n = 0;
+    for (const C cause : {C::arrow, C::fire_arrow, C::ice_arrow, C::light_arrow, C::seed, C::boomerang}) {
+        CAPTURE(static_cast<int>(cause));
+        if (cause != C::seed && cause != C::boomerang) CHECK(ri::ShotCauseOfWord(0x03010006) == std::uint8_t{2});
+        SwingOnce once;
+        CopyHit hit = hit_of(0x03010006, 0x3cc);
+        REQUIRE(NameOurShot(hit, ours, static_cast<std::uint8_t>(cause)));
+        auto s = MakeStrike(hit, 1, ++n, kSeen, Vec3{0, 0, 0});
+        REQUIRE(s);
+        CHECK(s->source == proto::PvpSource::shot);
+        CHECK(s->object == ours);
+        CHECK(s->amount == CoopPvp::AmountOf(cause));
+        CHECK(KeyOfStrike(s->source, hit.cause) != LegacyKey::melee);
+        CHECK((StrikeCondition(s->source, hit.cause) == BadCondition::frozen) == (cause == C::ice_arrow));
+        // The victim takes that amount, no stun and no sword's count.
+        auto judged = Strike(n);
+        judged.source = s->source;
+        judged.object = s->object;
+        judged.kind = s->kind;
+        judged.amount = s->amount;
+        const auto d = DecidePathB(judged, true, sc.view, in, t, seq, mercy, kNow);
+        REQUIRE(d);
+        CHECK_FALSE(d->stun);
+        CHECK(d->take == std::min(CoopPvp::AmountOf(cause), *sc.view.local.life));
+        // One strike a shot: the same shot touching again is not a second one, the next shot is.
+        CHECK_FALSE(once.Again(hit));
+        CopyHit again = hit_of(0x03010006, 0x3cc);
+        REQUIRE(NameOurShot(again, ours, static_cast<std::uint8_t>(cause)));
+        CHECK(once.Again(again));
+        CHECK_FALSE(once.Again(hit_of(0x03010006, 0x3d0)));
+    }
+    // What takes no life of its own (a nut) is not named by a 0 count: its flash has its own rule.
+    CopyHit nut = hit_of(0x03000001, 0x3d4);
+    CHECK_FALSE(NameOurShot(nut, ours, static_cast<std::uint8_t>(C::nut)));
+    // A sword's 0 stays a sword strike.
+    CHECK_FALSE(ri::ShotCauseOfWord(0x03010002));
 }
 
 TEST_CASE("pvp native: an arrow taken as a shot: the same life, the shield by its element, never a sword's credit") {
@@ -2656,6 +2716,64 @@ TEST_CASE("pvp native fix-pvp-copy-drop-line-0144: a dropped copy hit is counted
     CHECK_FALSE(note.Due(6'500));
     CHECK(note.Due(60'000));
     CHECK(note.Dropped() == 6);
+}
+
+// Issue 566: the ice arrow reached the victim as a plain one, because the arrow's type was dropped on the way to the cause.
+// From the messages the shooter's game sends (the arrow's type in them) to the condition the freeze asks for.
+TEST_CASE("pvp native: an arrow's own type, as its shooter sent it, gives the strike's cause and condition") {
+    using C = proto::DamageCause;
+    using S = proto::PvpSource;
+    const auto c = [](C cause) { return std::optional<std::uint8_t>(static_cast<std::uint8_t>(cause)); };
+    const proto::ObjectId id{proto::ObjectKind::made, 1, 12};
+    constexpr std::uint64_t t0 = 50'000'000;
+    const auto spawn_of = [&](std::optional<std::uint8_t> type) {
+        proto::ObjectSpawn m;
+        m.id = id;
+        m.actor = "NormalArrow";
+        m.state.time = {9'000'000, 0};
+        m.state.position = Vec3{10, 1, 0};
+        m.state.arrow_type = type;
+        return m;
+    };
+    const auto sample_of = [&](std::uint8_t type, std::uint64_t sent_us) {
+        proto::ObjectSample m;
+        m.id = id;
+        m.state.time = {sent_us, 1};
+        m.state.position = Vec3{9, 1, 0};
+        m.state.arrow_type = type;
+        return m;
+    };
+    struct Row {
+        std::uint8_t type;
+        C cause;
+        std::optional<BadCondition> condition;
+    };
+    for (const Row& row : {Row{0, C::arrow, std::nullopt}, Row{1, C::fire_arrow, BadCondition::burning},
+                           Row{2, C::ice_arrow, BadCondition::frozen}, Row{6, C::light_arrow, std::nullopt},
+                           Row{11, C::arrow, std::nullopt}}) {
+        CAPTURE(int(row.type));
+        MadePaths paths;
+        paths.See(spawn_of(row.type), t0);
+        const auto cause = paths.Cause(id, 1, t0 + 100'000);
+        CHECK(cause == c(row.cause));
+        CHECK(StrikeCondition(S::shot, cause) == row.condition);
+        CHECK(KeyOfStrike(S::shot, cause) == LegacyKey::arrow);
+        CHECK(paths.ArrowType(id, 1, t0 + 100'000) == std::optional<std::uint8_t>(row.type));
+        CHECK_FALSE(paths.Cause(id, 3, t0 + 100'000));  // another player's word names nothing of P1's
+    }
+    MadePaths paths;
+    paths.See(spawn_of(std::nullopt), t0);
+    CHECK(paths.Cause(id, 1, t0) == c(C::arrow));  // no type yet
+    paths.See(sample_of(2, 9'100'000), t0 + 100'000);  // ice picked with the arrow nocked, or read a walk later
+    CHECK(StrikeCondition(S::shot, paths.Cause(id, 1, t0 + 100'000)) == BadCondition::frozen);
+    paths.See(sample_of(0, 9'050'000), t0 + 120'000);  // sent before it, here after it: not its newest word
+    CHECK(paths.Cause(id, 1, t0 + 120'000) == c(C::ice_arrow));
+    paths.Remove(id, Vec3{8, 1, 0}, t0 + 150'000);  // the strike can come after the arrow's end
+    CHECK(paths.Cause(id, 1, t0 + 200'000) == c(C::ice_arrow));
+    MadePaths early;  // a sample that outran the spawn holds the newer type
+    early.See(sample_of(2, 9'100'000), t0);
+    early.See(spawn_of(std::uint8_t{0}), t0 + 10'000);
+    CHECK(early.Cause(id, 1, t0 + 20'000) == c(C::ice_arrow));
 }
 
 TEST_CASE("pvp native: a late object sample (order-free) does not set the shot's path back") {
