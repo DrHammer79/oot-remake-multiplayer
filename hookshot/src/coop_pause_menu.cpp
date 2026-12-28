@@ -1440,7 +1440,8 @@ std::vector<Menu::Line> Menu::Lines() const {
                                                 : host_now                         ? "Hosting"
                                                 : session_.state == State::kJoined ? "Joined" : "Joining..."),
                            Act::kOpenYourGame,
-                           session_.hosting ? "The invite code, who is in, the join password, the rules, and Stop hosting."
+                           session_.hosting && session_.this_pc_only ? "Who is in, the join password, the rules, and Stop hosting."
+                           : session_.hosting ? "The invite code, who is in, the join password, the rules, and Stop hosting."
                            : host_now       ? "You host this game: who is in, the rules, Auto-rejoin, and Leave the game."
                                             : "Your friend's game: resync, Auto-rejoin, and Leave the game."});
             if (session_.hosting && !session_.this_pc_only) {   // (M11: only the host has a code to give; a guest's next button is Local co-op)

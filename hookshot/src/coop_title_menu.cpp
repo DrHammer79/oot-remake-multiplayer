@@ -1306,7 +1306,7 @@ bool NextHostChange(const Options& a, const Options& b) {
     const auto rules = [](const Options& o) {
         return std::tie(o.public_game, o.friends_only, o.approve_joins, o.public_approve_joins, o.ask_new_players,
                         o.same_network_open, o.max_players, o.gold_own, o.race, o.floor_switches, o.pickups_shared,
-                        o.pause_world);
+                        o.pause_world, o.relay, o.relay_room, o.list_room, o.host_port);
     };
     return rules(a) != rules(b);
 }

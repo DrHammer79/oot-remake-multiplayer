@@ -170,6 +170,7 @@ bool g_native = false;       // the title's own rows show its pages instead (Ope
 std::string g_doing;         // what the tab started: "hosting", "joined", "" none
 bool g_hosted_public = false;  // the game hosting now was started as a public game (the Host page's Game row)
 bool g_hosted_friends_only = false;  // ... as Steam friends only (design-lobby-sections-0144 phase 2)
+bool g_hosted_local = false;         // ... as local co-op's host: 127.0.0.1 only, with or without a server_bind
 // Auto-rejoin (coop_auto_rejoin.h): the planner, and what the player did since its last update (its own Host or Join,
 // a Leave), which stop what it planned; g_auto_join: the Join() being called now is the planner's, not the player's.
 // Row 385: a join is in only updates later, so what it is stays with it: g_join_planned (g_auto_join's word) and
@@ -941,8 +942,9 @@ bool g_name_retry = false;   // (the Join now is that one: its suffix kept)
 // clipboard): the join password after a relay line, so a friend's paste joins (a line without it never did); shown on
 // the Host page: bare (the password only when the player asks for it).
 constexpr std::uint64_t kRelayWaitMs = 6000;
-// Hosting with a loopback server_bind: only this PC reaches the server, so no code or address is given out.
-bool HostThisPcOnly() { return g_doing == "hosting" && CoopTitleMenu::ThisPcAddress(g_host_bind); }
+// Hosting on a loopback address (server_bind, or local co-op's host): only this PC reaches the server, so no code or
+// address is given out.
+bool HostThisPcOnly() { return g_doing == "hosting" && (g_hosted_local || CoopTitleMenu::ThisPcAddress(g_host_bind)); }
 
 std::string ShareCode(const HosCoopStatus& st, bool copied, bool steam) {
     if (HostThisPcOnly()) return {};
@@ -1079,7 +1081,7 @@ void Follow(const HosCoopStatus& st) {
     }
     // (a public game, in the game or Host.bat's (coop-options.ini public_game): the relay only, no LAN line; Steam
     // friends only: Steam is the one door, so no LAN line either; nor with server_bind, one address only)
-    if ((host && st.state == HOS_COOP_HOSTING && !g_hosted_public && !g_hosted_friends_only && g_host_bind.empty()) ||
+    if ((host && st.state == HOS_COOP_HOSTING && !g_hosted_public && !g_hosted_friends_only && !g_hosted_local && g_host_bind.empty()) ||
         (launcher_port != 0 && !g_menu.options().public_game && !g_menu.options().friends_only && g_host_bind.empty())) {
         const CoopTitleMenu::Options& o = g_menu.options();
         CoopLan::Game g;
@@ -1287,7 +1289,7 @@ bool TakeJoinPassword(std::string_view typed, std::string* why) {
 // False when it did not start: refused (co-op is on already; the menu's note says so) or the host could not start
 // (the session's lines say why). `o`: the menu's options (the Host row), or the autotest's (TestHost: no router port,
 // no invite).
-bool Host(const CoopTitleMenu::Options& o, bool test) {
+bool Host(const CoopTitleMenu::Options& o, bool test, bool local = false) {
     Fresh();
     // (server_allow and server_bind as the file has them at this press; not readable: who may join is not known, so
     // nothing is hosted. Local co-op and the test host are this PC's alone: they need neither)
@@ -1381,6 +1383,7 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
     h.password = password.empty() ? nullptr : password.c_str();
     g_hosted_public = o.public_game && !friends_only;
     g_hosted_friends_only = friends_only;
+    g_hosted_local = local;
     g_doing = "hosting";
     g_menu.SetEnded({});   // (the next game: how the last one ended is old)
     ++g_session;
@@ -2089,7 +2092,7 @@ void CopyLan(bool vpn) {
         g_menu.SetNote({"The server is not running yet."});
         return;
     }
-    if (CoopTitleMenu::ThisPcAddress(g_host_bind)) {
+    if (HostThisPcOnly() || CoopTitleMenu::ThisPcAddress(g_host_bind)) {   // (the second: a launcher's session)
         g_menu.SetNote({"Only this PC can join."});
         return;
     }
@@ -2952,7 +2955,7 @@ void LocalHostStep() {
     LOG_INFO(Core, "coop: multiplayer tab: local co-op: this game hosts the session of this PC's games (port {}, "
                    "127.0.0.1 only)", port);
     CoopHookshot::HostMenu().LoopbackNextHost();   // (this host only: a later Host from the menu is a usual one)
-    if (!Host(o, true)) LOG_WARNING(Core, "coop: multiplayer tab: local co-op: the host did not start");
+    if (!Host(o, true, true)) LOG_WARNING(Core, "coop: multiplayer tab: local co-op: the host did not start");
 }
 
 // Local co-op from the game (the Local co-op page's Start, coop_local_start.h): this game hosts the session (as the
@@ -4882,7 +4885,7 @@ void PageCopyNow(PageCopy what) {
             SetPageNote(kNetworksReading);
             return;
         }
-        if (CoopTitleMenu::ThisPcAddress(g_host_bind)) {
+        if (HostThisPcOnly() || CoopTitleMenu::ThisPcAddress(g_host_bind)) {
             SetPageNote("Only this PC can join.");
             return;
         }

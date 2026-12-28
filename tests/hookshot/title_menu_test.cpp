@@ -2415,4 +2415,12 @@ TEST_CASE("title menu: which settings changed while hosting count at the next Ho
     now = before;
     now.same_network_open = !now.same_network_open;
     CHECK(CoopTitleMenu::NextHostChange(before, now));
+    for (const auto change : {+[](CoopTitleMenu::Options& o) { o.relay = "relay.example"; },
+                              +[](CoopTitleMenu::Options& o) { o.relay_room = "a-room"; },
+                              +[](CoopTitleMenu::Options& o) { o.list_room = !o.list_room; },
+                              +[](CoopTitleMenu::Options& o) { o.host_port = 1234; }}) {
+        now = before;
+        change(now);
+        CHECK(CoopTitleMenu::NextHostChange(before, now));
+    }
 }

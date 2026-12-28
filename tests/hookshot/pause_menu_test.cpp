@@ -8790,4 +8790,8 @@ TEST_CASE("pause tab: a host only this PC reaches has no row that gives a code o
     m.SetSession(s);
     SelectRow(m, "Who can join");
     CHECK(m.view().help == "Only this PC can join.");
+    m.Open(Page::kMain);
+    m.SetSession(s);
+    SelectRow(m, "Your game");
+    CHECK(m.view().help.find("invite code") == std::string::npos);
 }
