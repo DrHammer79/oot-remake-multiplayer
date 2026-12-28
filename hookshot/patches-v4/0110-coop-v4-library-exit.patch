@@ -1,0 +1,98 @@
+coop: v4 Linux: a library's exit() ends the game as its close does, with no library's destructors run
+
+Base: Longshot v4.3.1 (d5018a967) + patches-v4 0001-0109. Apply with: git apply hookshot/patches-v4/0110-coop-v4-library-exit.patch
+
+fix-linux-overlay-crash-0152 (rows 2722 and 2587, Linux 0.15.1): two crashes in Steam's overlay Vulkan layer, in the same
+lookup of its table of Vulkan instances and devices: from vkQueuePresentKHR and from vkDestroySurfaceKHR. Both faults are
+what that lookup does once the layer's own exit handler has emptied the table. Longshot's close ends in _exit, which runs
+no exit handler; a library's exit() does (libX11's when the window server goes, as row 2416 showed), with every other
+thread of the game still running.
+- host/hos_close.c: on Linux the executable has its own exit(), which every library's call reaches: the close work
+  (co-op's leave, a save being committed waited for, the log), then ExitProcess (_exit). Before hos_library_exit_arm
+  (host/hos_main.c, after co-op's start) and in a forked child it is the C library's.
+- builder/crates/build-compile/src/lib.rs: the symbol exported from the game's executable.
+- host/tests/crash/record.cpp: the new way out in its list.
+Windows and macOS: unchanged.
+
+diff --git a/builder/crates/build-compile/src/lib.rs b/builder/crates/build-compile/src/lib.rs
+index d187e0898..0d67929a6 100644
+--- a/builder/crates/build-compile/src/lib.rs
++++ b/builder/crates/build-compile/src/lib.rs
+@@ -1354,6 +1354,8 @@ fn links(
+                 // host/coop_screens.c; these two only, so no other co-op name of the game's shadows the module's own)
+                 "-Wl,--export-dynamic-symbol=hos_coop_menu_state".into(),
+                 "-Wl,--export-dynamic-symbol=hos_coop_hud_refresh".into(),
++                // (co-op, patches-v4 0110: a library's exit() ends the game as its close does, host/hos_close.c)
++                "-Wl,--export-dynamic-symbol=exit".into(),
+                 format!("@{}", rsp.display()),
+             ]);
+             cmd.extend(linux_file_wraps());
+diff --git a/host/hos_close.c b/host/hos_close.c
+index 05ceef87a..932d258e7 100644
+--- a/host/hos_close.c
++++ b/host/hos_close.c
+@@ -88,6 +88,36 @@ void hos_quit(int code) {
+     ExitProcess((UINT)code);
+ }
+ 
++#ifdef __linux__
++#include <dlfcn.h>
++#include <unistd.h>
++/* (oot-remake-multiplayer, patch-v4 0110) A library's exit(): libX11 calls it when the window server goes (its I/O error
++   handler; Game Mode's goes with the game's window). The C library's exit() destroys every library's static objects while
++   the game's other threads still run: Steam's overlay layer lost its table of Vulkan devices that way, and the presenter
++   and the renderer's lost-surface path crashed in it (rows 2722 and 2587). The executable is first in every library's
++   lookup, so their exit() is this one (build-compile exports it): the close work, then ExitProcess, whose _exit destroys
++   nothing. Before hos_library_exit_arm, and in a forked child, it is the C library's. */
++static pid_t library_exit_pid;
++void hos_library_exit_arm(void) { __atomic_store_n(&library_exit_pid, getpid(), __ATOMIC_RELEASE); }
++__attribute__((noreturn, used, visibility("default"))) void exit(int code) {
++    static int asked;
++    static __thread int ours;
++    if (__atomic_load_n(&library_exit_pid, __ATOMIC_ACQUIRE) != getpid()) {
++        void (*libc_exit)(int) = (void (*)(int))dlsym(RTLD_NEXT, "exit");
++        if (libc_exit) libc_exit(code);
++    }
++    /* (a second thread's waits for the first to end the process, at most 15 s; the closing thread's own ends it at once) */
++    const int again = __atomic_exchange_n(&asked, 1, __ATOMIC_ACQ_REL);
++    for (int i = 0; again && !ours && i < 1500; i++) Sleep(10);
++    if (!again) {
++        ours = 1;
++        hos_log("stop: a library ended the game with exit(%d) (the window server went away?): closing", code);
++        hos_close_finish();
++    }
++    ExitProcess((UINT)code);
++}
++#endif
++
+ /* The window was closed (host/display.c's WM_CLOSE, host/posix/display_sdl.c's quit): the game exits, and when the
+    menu asked for a restart, the builder is asked once to start it again (to build it first when a mod's code waits for
+    that). The close flushes the outcome. */
+diff --git a/host/hos_main.c b/host/hos_main.c
+index e56dd9afe..8066ea605 100644
+--- a/host/hos_main.c
++++ b/host/hos_main.c
+@@ -754,6 +754,10 @@ static int game_main(int argc, char **argv) {
+     driver_env_log();
+     void hos_coop_boot(void);   /* (oot-remake-multiplayer) host/coop_bridge.c: our co-op module loaded, one log line */
+     hos_coop_boot();
++#ifdef __linux__
++    void hos_library_exit_arm(void);   /* (oot-remake-multiplayer, patch-v4 0110) host/hos_close.c: a library's exit() */
++    hos_library_exit_arm();
++#endif
+ #ifndef __EMSCRIPTEN__
+     {   /* (longshot) what the process sandbox did before the log was open (host/sandbox_linux.c, host/sandbox_windows.c), and
+            the game side told whether this run is confined: a player's script mod starts only when files and the network both
+diff --git a/host/tests/crash/record.cpp b/host/tests/crash/record.cpp
+index cff1bd9d5..6d843b057 100644
+--- a/host/tests/crash/record.cpp
++++ b/host/tests/crash/record.cpp
+@@ -58,7 +58,7 @@ TEST_CASE("every exit of the game is classified: a normal one marks a clean end
+         {"control.c", {"ExitProcess(0);"}},
+         {"display.c", {"ExitProcess(1);", "ExitProcess(1);"}},   // (a window or the renderer that did not start, #2102)
+         {"hos_main.c", {"ExitProcess(1);", "ExitProcess(result);", "ExitProcess(0);"}},   // (first: a mod's module refused)
+-        {"hos_close.c", {"ExitProcess((UINT)quit_code);", "ExitProcess((UINT)code);", "ExitProcess(0);"}},
++        {"hos_close.c", {"ExitProcess((UINT)quit_code);", "ExitProcess((UINT)code);", "ExitProcess((UINT)code);", "ExitProcess(0);"}},
+         {"hos_svc.c", {"ExitProcess(0);"}},
+         {"hos_thread.c", {"ExitProcess(3);"}},   // (fatal: a record, not a clean end)
+         {"posix/display_sdl.c", {"ExitProcess(1);", "ExitProcess(1);", "ExitProcess(1);", "ExitProcess(1);"}},
