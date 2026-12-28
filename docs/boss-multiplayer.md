@@ -219,7 +219,9 @@ off: the game's own fight. Not proven in game yet.
   attack to a player who has not done it (`group_wait`). Six beams in a row with nobody new end the wait here too.
   After the first falls the count starts again for the other, and she waits for **every** such player, with no
   give-up count. In both steps only players up in the room who are adult and own the Mirror Shield count
-  (`PLAYER_SAMPLE` component 16; a build without it does not count); with fewer than two such players nothing is held.
+  (`PLAYER_SAMPLE` component 16; a build without it does not count, and neither does a split-screen seat, whose hits
+  arrive under its game's first Link). Who is paused, loading, in a cutscene, down or in another room is not up. With
+  fewer than two such players nothing is held.
 
 ### Phantom Ganon (Forest Temple, adult)
 - **Stage 1, paintings:** he rides out of a painting toward his target; the others can shoot him. With turns each

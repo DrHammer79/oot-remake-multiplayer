@@ -82,6 +82,9 @@ std::optional<Message> Seats::Wrap(int seat, const Message& own) const {
 }
 
 void ShareGameState(coop::host::PlayerReading& seat, const coop::host::PlayerReading& own) {
+    // twinrova-everyone: a split-screen seat is never waited for by a boss's group rules. Its hits arrive under the
+    // first Link's number, so one game counts once and is done once.
+    seat.mirror_owned = false;
     seat.scene = own.scene;
     seat.age = own.age;
     seat.event_running = own.event_running;

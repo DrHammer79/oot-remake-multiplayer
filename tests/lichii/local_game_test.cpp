@@ -807,6 +807,7 @@ TEST_CASE("local net: a seat's reading shares the game's menu and whether the wo
     coop::host::PlayerReading seat;
     seat.in_menu = false;
     CoopLocalNet::ShareGameState(seat, own);
+    CHECK(seat.mirror_owned == std::optional<bool>(false));  // twinrova-everyone: a seat is never waited for
     CHECK(seat.scene == own.scene);
     CHECK(seat.in_menu == std::optional<bool>(true));
     CHECK(seat.menu_world_runs);

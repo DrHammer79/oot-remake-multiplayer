@@ -4,6 +4,9 @@
 
 #include <doctest/doctest.h>
 
+#include "../../lichii/hook/coop_boss_shield.h"
+#include "../../lichii/hook/coop_boss_sisters_hold.h"
+
 using CoopBossBlast::kFallGraceMs;
 using CoopBossBlast::Round;
 
@@ -134,4 +137,41 @@ TEST_CASE("blast: a new owner goes on with the count, a new fight starts at none
     next.See();
     CHECK(next.round.Out()->done == 0);
     CHECK(next.round.Out()->opening == 1);
+}
+
+TEST_CASE("blast: a split-screen seat, another room or loading, and an older build are never waited for") {
+    CoopBossShield::Table t;
+    t.SetOwnOwned(true);      // player 1, the owner
+    t.SetOwned(2, true);      // a guest
+    t.SetOwned(3, false);     // the guest's split-screen seat (its samples say so)
+    t.SetOwned(4, true);      // up, but in another room or still loading: not in the up mask
+    t.SetOwned(5, std::nullopt);  // an older build
+    Fight f;
+    f.who = t.Owners(0x0017, 1);  // up in her room: 1, 2, 3, 5
+    CHECK(f.who == 0x0003);
+    f.See();
+    f.DownAndUp(14);
+    f.round.TakeLines();
+    f.round.Blast(2);  // the guest's machine, whichever of its Links shot
+    const auto lines = f.round.TakeLines();
+    REQUIRE(lines.size() == 2);
+    CHECK(lines[1] == "Still to do: P1");
+    f.round.Blast(1);
+    CHECK_FALSE(f.round.Held());
+}
+
+TEST_CASE("sisters: the same players are the only ones waited for") {
+    CoopBossSistersHold::Hold hold;
+    CoopBossShield::Table t;
+    t.SetOwnOwned(true);
+    t.SetOwned(2, true);
+    t.SetOwned(3, false);  // a seat
+    const std::uint16_t who = t.Owners(0x0007, 1);
+    hold.See("Enemy_DungeonBoss_Koume", {0x100, 0, 12, true, true, who}, 1'000);
+    hold.See("Enemy_DungeonBoss_Kotake", {0x200, 1, 12, true, true, who}, 1'000);
+    CHECK(hold.Step(0x200, 1, 4, 1'100) == 0);
+    hold.Hit("Enemy_DungeonBoss_Kotake", 2, false, 1'100);  // the guest's machine
+    CHECK(hold.Step(0x200, 1, 4, 3'000) == 0);
+    hold.Hit("Enemy_DungeonBoss_Kotake", 1, false, 3'000);
+    CHECK(hold.Step(0x200, 1, 4, 5'000) == 4);
 }
