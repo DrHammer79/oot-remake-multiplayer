@@ -79,6 +79,10 @@
 //                          on him (CoopObjects::HurtOurLink, PvP's path: he
 //                          flinches; a lethal one runs the game's death);
 //                          logs "coop: test hurt N: asked" (or "no Link")
+//   shieldcharge fire 3    test only, the play-test bridge only: the charge (0, 2 or 3; 3 when left out) and the
+//                          element of our own Link's worn Mirror Shield (coop_shield_charge.h); at 3 one caught
+//                          ball of that element fills it the game's own way; logs
+//                          "coop: test shieldcharge: fire charge a -> b"
 //   give bombs             test only: gives an item through coop_cheats
 //                          (needs LICHII_COOP_CHEATS=1): bombs, bow, hookshot,
 //                          or any item flag name coop_cheats knows
@@ -170,6 +174,7 @@ enum class Kind {
     event,   // test only (boss-route-01112): an event setting asked of our game by name (the live-event requester)
     autosave,  // test only (rejoin-host-273-2): our game asked for its own autosave (CoopSave::AskOwnAutoSave)
     settime,   // test only (field-night): our clock set to a time of day (CoopTime::RequestSet); start: the seconds
+    shieldcharge,  // test only (shield-charge-cmd): our Mirror Shield's charge and element, the bridge only
     trialkill, // test only (build-trial-counts-0144): the nearest bound Trial run enemy of ours killed as the run counts
                // one (CoopRogueSpawn::QueueTestKill); the play-test bridge only: a commands file's is refused
 };
@@ -438,7 +443,7 @@ void OnFrame(Core::System& system);
 // `allowed` (the bridge's `act` gives ActKinds()): a script with a step of another kind is refused whole, before any
 // step runs. Null: every kind PlayNow can do (the bridge's warp, flag and give lines).
 bool PlayNow(Core::System& system, std::string_view lines, std::string& error,
-             const std::vector<Kind>* allowed = nullptr);
+             const std::vector<Kind>* allowed = nullptr, std::string* said = nullptr);
 // What the last `give` did, one text for all its flags ("NAME was -> now; ..."; "no change: ... already N"; "NOT
 // given: why"). Any thread. Empty before the first give.
 std::string LastGive();

@@ -534,6 +534,7 @@ std::string Handle(const Request& r) {
     // strike between two calls cannot give an act with no strike a number).
     struct Asked {
         std::uint64_t before = 0, after = 0;
+        std::string said;  // what a line answered at once (shieldcharge's charge read back)
     };
     const auto played = [&](const std::string& lines, std::string& error,
                             const std::vector<CoopTestInput::Kind>* allowed = nullptr, Asked* asked = nullptr) {
@@ -541,7 +542,7 @@ std::string Handle(const Request& r) {
         const bool ran = gate.RunHeld(
             [&] {
                 if (asked) asked->before = CoopStrike::TheBook().LastAsked();
-                done = CoopTestInput::PlayNow(*g_system, lines, error, allowed);
+                done = CoopTestInput::PlayNow(*g_system, lines, error, allowed, asked ? &asked->said : nullptr);
                 if (asked) asked->after = CoopStrike::TheBook().LastAsked();
             },
             kHoldWait);
@@ -641,6 +642,7 @@ std::string Handle(const Request& r) {
             return fail("refused", "the strike queue is full (16 wait for the walk): step a few frames and send it again");
         }
         return ok("\"lines\":" + Quote(r.lines) + ",\"note\":\"asked: the game does it on its next frames\"" +
+                  (asked.said.empty() ? std::string() : ",\"said\":" + Quote(asked.said)) +
                   (asked.after != asked.before ? ",\"strike_seq\":" + std::to_string(asked.after) : std::string()));
     }
     if (r.cmd == "warp") {

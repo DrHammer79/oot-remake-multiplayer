@@ -716,6 +716,18 @@ std::optional<Script> Parse(std::string_view text, std::string& error) {
             }
             step.kind = Kind::hurt;
             step.mark = std::to_string(quarters);
+        } else if (cmd == "SHIELDCHARGE") {
+            // shieldcharge fire|ice [0|2|3]: see coop_shield_charge.h. 4 is not offered: whether a full shield then
+            // fires by itself is not known.
+            const std::string element = w.size() >= 2 ? std::string(w[1]) : std::string();
+            const std::string_view charge = w.size() == 3 ? std::string_view(w[2]) : std::string_view("3");
+            if (w.size() < 2 || w.size() > 3 || (element != "fire" && element != "ice") ||
+                (charge != "0" && charge != "2" && charge != "3")) {
+                return fail("want: shieldcharge fire|ice [0|2|3]");
+            }
+            step.kind = Kind::shieldcharge;
+            step.mark = element;
+            step.start = std::string(charge);
         } else if (cmd == "TRIALKILL") {
             // trialkill: test only (build-trial-counts-0144, fix 7): the play-test bridge's way to a run's kills
             // (level-ups, picks, the wave-10 boss) without the game's Life step; a commands file's is refused (Do).
@@ -1007,7 +1019,8 @@ void Runner::Advance(double now_s, std::optional<std::array<float, 2>> player,
             s.kind == Kind::assign || s.kind == Kind::dress || s.kind == Kind::chat || s.kind == Kind::kill || s.kind == Kind::drop || s.kind == Kind::verb || s.kind == Kind::bossvar || s.kind == Kind::hurt ||
             s.kind == Kind::hit || s.kind == Kind::stun ||
             s.kind == Kind::setflag || s.kind == Kind::setenum || s.kind == Kind::menu || s.kind == Kind::dump ||
-            s.kind == Kind::event || s.kind == Kind::autosave || s.kind == Kind::settime || s.kind == Kind::trialkill) {
+            s.kind == Kind::event || s.kind == Kind::autosave || s.kind == Kind::settime || s.kind == Kind::trialkill ||
+            s.kind == Kind::shieldcharge) {
             requests_.push_back(Request{s.kind, s.mark, s.start, {}, s.id});
             ++index_;
             continue;
@@ -1184,7 +1197,8 @@ const std::vector<Kind>& ActKinds() {
     static const std::vector<Kind> kinds = {Kind::kill, Kind::hit,  Kind::hurt,    Kind::place, Kind::face,
                                             Kind::aim,  Kind::wear, Kind::dress,   Kind::assign, Kind::chat,
                                             Kind::menu, Kind::setflag, Kind::setenum, Kind::verb, Kind::bossvar,
-                                            Kind::event, Kind::settime, Kind::trialkill};   // a boss stage's boot event after a warp (boss-hit-react-138)
+                                            Kind::event, Kind::settime, Kind::trialkill,
+                                           Kind::shieldcharge};   // a boss stage's boot event after a warp (boss-hit-react-138)
     return kinds;
 }
 
@@ -1219,6 +1233,7 @@ const char* KindWord(Kind kind) {
     case Kind::autosave: return "autosave";
     case Kind::settime: return "settime";
     case Kind::trialkill: return "trialkill";
+    case Kind::shieldcharge: return "shieldcharge";
     }
     return "?";
 }
@@ -1267,6 +1282,7 @@ std::string NotAllowed(const Script& script, const std::vector<Kind>& allowed) {
 #include "coop_rogue_spawn.h"
 #include "coop_save.h"
 #include "coop_saved_fights.h"
+#include "coop_shield_charge.h"
 #include "coop_story.h"
 #include "coop_time.h"
 #include "coop_world_snapshot.h"
@@ -1931,7 +1947,7 @@ bool NowKind(Kind k) {
     case Kind::mark: case Kind::give: case Kind::wear: case Kind::assign: case Kind::dress: case Kind::chat:
     case Kind::place: case Kind::face: case Kind::aim: case Kind::kill: case Kind::hurt: case Kind::hit:
     case Kind::stun: case Kind::drop: case Kind::verb: case Kind::bossvar: case Kind::setflag: case Kind::setenum: case Kind::menu: case Kind::dump:
-    case Kind::event: case Kind::autosave: case Kind::settime: case Kind::trialkill:
+    case Kind::event: case Kind::autosave: case Kind::settime: case Kind::trialkill: case Kind::shieldcharge:
         return true;
     default:
         return false;
@@ -1985,12 +2001,32 @@ void WarpFrame(Core::System& system, const std::optional<std::array<float, 2>>& 
     }
 }
 
+// shieldcharge (coop_shield_charge.h), for the play-test bridge only: PlayNow runs on the held game thread, so the two
+// words are written between frames and read back at once. Logs "coop: test shieldcharge: ...".
+CoopShieldCharge::Result ShieldChargeNow(Core::System& system, const Runner::Request& request) {
+    auto& memory = system.ApplicationMemory();
+    const auto read = [&memory](std::uint64_t at, void* out, std::size_t size) {
+        return memory.IsValidVirtualAddressRange(at, size) && memory.ReadBlockUnsafe(at, out, size);
+    };
+    const auto write = [&memory](std::uint64_t at, const void* in, std::size_t size) {
+        return memory.IsValidVirtualAddressRange(at, size) && memory.WriteBlockUnsafe(at, in, size);
+    };
+    const auto link = CoopObjects::FindOurLinkActor(system, g_state.main);
+    const auto result = CoopShieldCharge::Set(read, write, link.value_or(0), request.name,
+                                              static_cast<std::uint32_t>(Whole(request.start)));
+    LOG_INFO(Core, "coop: test shieldcharge: {}{}", result.ok ? "" : "refused: ", result.text);
+    return result;
+}
+
 // One test-only step the runner (or the play-test bridge's PlayNow) asked for, done now. `now`: the running
 // script's clock (a warp's retries count from it); `player`: Link's x, z this frame. `bridge`: asked by the play-test
 // bridge (PlayNow), not a commands file (trialkill is the bridge's only).
 void Do(Core::System& system, const Runner::Request& request, double now,
         std::optional<std::array<float, 2>> player, bool bridge) {
-    if (request.kind == Kind::trialkill) {
+    if (request.kind == Kind::shieldcharge) {
+        // (PlayNow runs the bridge's own, ShieldChargeNow: only a commands file's gets here)
+        LOG_INFO(Core, "coop: test shieldcharge: refused (the play-test bridge only)");
+    } else if (request.kind == Kind::trialkill) {
         if (bridge) {
             CoopRogueSpawn::QueueTestKill();  // logged where it is done ('rogue: test kill ...')
         }
@@ -2131,7 +2167,8 @@ void SetMenuOpener(MenuOpener opener) {
     g_menu_opener = std::move(opener);
 }
 
-bool PlayNow(Core::System& system, std::string_view lines, std::string& error, const std::vector<Kind>* allowed) {
+bool PlayNow(Core::System& system, std::string_view lines, std::string& error, const std::vector<Kind>* allowed,
+             std::string* said) {
     auto script = Parse(lines, error);
     if (!script) {
         return false;
@@ -2171,6 +2208,15 @@ bool PlayNow(Core::System& system, std::string_view lines, std::string& error, c
     runner.Advance(0.0, player, log, std::nullopt);
     for (const auto& line : log) LOG_INFO(Core, "coop: test {}", line);
     for (const auto& request : runner.TakeRequests()) {
+        if (request.kind == Kind::shieldcharge) {
+            const auto result = ShieldChargeNow(system, request);
+            if (!result.ok) {
+                error = result.text;
+                return false;
+            }
+            if (said) *said = result.text;
+            continue;
+        }
         Do(system, request, 0.0, player, true);
     }
     return true;

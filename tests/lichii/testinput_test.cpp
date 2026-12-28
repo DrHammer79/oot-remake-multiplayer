@@ -10,9 +10,11 @@
 #include <fstream>
 #include <iterator>
 #include <sstream>
+#include <map>
 #include <string>
 #include <vector>
 
+#include "coop_shield_charge.h"
 #include "coop_testinput.h"
 
 using namespace CoopTestInput;
@@ -615,6 +617,78 @@ TEST_CASE("testinput: hurt hands the hook a hit on our own Link in quarter heart
     REQUIRE(log.size() == 1);
     CHECK(log[0] == "mark hurt");
     CHECK(r.Done());
+}
+
+TEST_CASE("testinput: shieldcharge takes fire or ice and 0, 2 or 3 (3 when left out)") {
+    std::string error;
+    for (const char* bad : {"shieldcharge\n", "shieldcharge light\n", "shieldcharge fire 4\n", "shieldcharge ice 1\n",
+                            "shieldcharge fire 3 3\n"}) {
+        CHECK_FALSE(Parse(bad, error));
+    }
+    Runner r(Must("shieldcharge ice\nshieldcharge fire 0\n"));
+    std::vector<std::string> log;
+    r.Advance(0.0, std::nullopt, log);
+    const auto requests = r.TakeRequests();
+    REQUIRE(requests.size() == 2);
+    CHECK(requests[0].kind == Kind::shieldcharge);
+    CHECK(requests[0].name == "ice");
+    CHECK(requests[0].start == "3");
+    CHECK(requests[1].name == "fire");
+    CHECK(requests[1].start == "0");
+}
+
+TEST_CASE("shield charge: written on our worn Mirror Shield and read back, refused with a reason") {
+    namespace ms = coop::host::mirror_shield;
+    std::map<std::uint64_t, std::uint8_t> mem;
+    const auto put = [&mem](std::uint64_t at, std::uint64_t v, std::size_t size) {
+        for (std::size_t i = 0; i < size; ++i) mem[at + i] = static_cast<std::uint8_t>(v >> (8 * i));
+    };
+    const auto read = [&mem](std::uint64_t at, void* out, std::size_t size) {
+        for (std::size_t i = 0; i < size; ++i) {
+            const auto it = mem.find(at + i);
+            if (it == mem.end()) return false;
+            static_cast<std::uint8_t*>(out)[i] = it->second;
+        }
+        return true;
+    };
+    const auto write = [&mem](std::uint64_t at, const void* in, std::size_t size) {
+        for (std::size_t i = 0; i < size; ++i) mem[at + i] = static_cast<const std::uint8_t*>(in)[i];
+        return true;
+    };
+    constexpr std::uint64_t kLink = 0x1000, kParts = 0x2000, kEquip = 0x3000, kHolder = 0x4000, kShield = 0x5000,
+                            kShieldParts = 0x6000, kComp = 0x7000;
+    const std::uint64_t slot = kEquip + ms::kEquipSlots + ms::kSlotStride * ms::kShieldSlot;
+    put(kLink + ms::kActorParts, kParts, 8);
+    put(kParts + ms::kPartsEquipmentUser, kEquip, 8);
+    put(slot + ms::kLinkId, 7, 4);
+    put(slot + ms::kLinkHolder, kHolder, 8);
+    put(kHolder + ms::kHolderId, 7, 4);
+    put(kHolder + ms::kHolderActor, kShield, 8);
+    put(kShield + ms::kActorState, 0, 4);
+    put(kShield + ms::kActorParts, kShieldParts, 8);
+    put(kShieldParts + ms::kPartsShield, kComp, 8);
+    put(kComp + ms::kShieldCharge, 0, 4);
+    put(kComp + ms::kShieldElement, 9, 4);
+    const auto word = [&read](std::uint64_t at) {
+        std::uint32_t v = 0;
+        REQUIRE(read(at, &v, sizeof v));
+        return v;
+    };
+
+    auto r = CoopShieldCharge::Set(read, write, kLink, "ice", 3);
+    CHECK(r.ok);
+    CHECK(r.text == "ice charge 0 -> 3");
+    CHECK(word(kComp + ms::kShieldElement) == CoopShieldCharge::kElementIce);
+    r = CoopShieldCharge::Set(read, write, kLink, "fire", 0);
+    CHECK(r.text == "fire charge 3 -> 0");
+    CHECK(word(kComp + ms::kShieldElement) == CoopShieldCharge::kElementNone);
+
+    CHECK(CoopShieldCharge::Set(read, write, 0, "fire", 3).text == "no Link in play");
+    put(kShieldParts + ms::kPartsShield, 0, 8);  // another shield: no such component
+    r = CoopShieldCharge::Set(read, write, kLink, "fire", 3);
+    CHECK_FALSE(r.ok);
+    CHECK(r.text == "no Mirror Shield worn");
+    CHECK(word(kComp + ms::kShieldCharge) == 0);
 }
 
 TEST_CASE("testinput: kill hands the hook an actor name as written, then the script goes on (items-sync)") {

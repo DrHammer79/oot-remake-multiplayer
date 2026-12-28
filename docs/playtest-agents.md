@@ -82,6 +82,7 @@ tool has no row here: add the row with the tool.
 | hold the shield up at an enemy | `guard` |
 | go back to the title screen | `to_title` |
 | damage an enemy or Link | `kill`, `hit`, `hurt` |
+| charge our own Mirror Shield (test only) | `shield_charge` |
 | change what Link wears, open co-op's menu, chat | `wear`, `dress`, `menu`, `chat` |
 | compare the shared flags of the games | `checkpoint`, `desync_check` |
 

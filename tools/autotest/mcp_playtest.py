@@ -254,6 +254,14 @@ def act_line(name, args):
                                   " real" if args.get("real") else "")
     if name == "hurt":
         return "hurt " + _num(args, "quarter_hearts", 1, 80)
+    if name == "shield_charge":
+        element = str(args.get("element", ""))
+        charge = args.get("charge", 3)
+        if element not in ("fire", "ice"):
+            raise ValueError("element: fire or ice")
+        if charge not in (0, 2, 3):
+            raise ValueError("charge: 0, 2 or 3")
+        return "shieldcharge %s %d" % (element, charge)
     if name == "place":
         return "place %s %s %s" % (_num(args, "x"), _num(args, "y"), _num(args, "z"))
     if name == "wear":
@@ -309,6 +317,11 @@ ACT_TOOLS = [
                      "properties": {"actor": {"type": "string"}, "id": {"type": ["integer", "string"]},
                                     "amount": {"type": "integer", "minimum": 1, "maximum": 80},
                                     "real": {"type": "boolean"}}}},
+    {"name": "shield_charge", "description": "Set the charge (0, 2 or 3; default 3) and element of our own worn Mirror "
+     "Shield: at 3 one caught ball of that element fills it. The reply says the charge read back. " + ACT_NOTE,
+     "inputSchema": {"type": "object", "required": ["element"],
+                     "properties": {"element": {"type": "string", "enum": ["fire", "ice"]},
+                                    "charge": {"type": "integer", "enum": [0, 2, 3]}}}},
     {"name": "hurt", "description": "Hurt Link for N quarter hearts (a hit from a metre east). " + ACT_NOTE,
      "inputSchema": {"type": "object", "required": ["quarter_hearts"],
                      "properties": {"quarter_hearts": {"type": "integer", "minimum": 1, "maximum": 80}}}},

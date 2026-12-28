@@ -34,7 +34,7 @@ inline constexpr std::string_view kHas =
     " cmd:hello cmd:state cmd:pause cmd:resume cmd:step cmd:input cmd:move cmd:act cmd:warp cmd:flag"
     " cmd:flag_read cmd:text cmd:give cmd:dump cmd:to_title cmd:shot cmd:key act:chat act:give act:wear"
     " act:dress act:assign act:place act:face act:guard act:aim act:kill act:hit act:stun act:drop"
-    " act:verb act:bossvar act:hurt act:setflag act:setenum act:menu act:dump act:event act:autosave"
+    " act:verb act:bossvar act:hurt act:shieldcharge act:setflag act:setenum act:menu act:dump act:event act:autosave"
     " menu:customize menu:close menu:host menu:paste menu:leave menu:main menu:report menu:window flag-refuses"
     " warp-event solo-world chat-note";
 inline constexpr std::uint32_t kMaxFrames = 3600;   // step, input
