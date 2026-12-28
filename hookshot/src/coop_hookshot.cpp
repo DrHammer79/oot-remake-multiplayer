@@ -936,6 +936,18 @@ void SetBossShooter() {
     const bool bodies = Env("LICHII_COOP_BOSS_SHOT_BODY") != "0";
     t.SetBodies(bodies);
     CoopShieldShots::TheShields().SetBodies(bodies);
+    // feat/twinrova-phase2-shots: LICHII_COOP_TWINROVA_EACH_SHOT=0: the fused Twinrova shoots at one player, as before.
+    const bool each_shot = Env("LICHII_COOP_TWINROVA_EACH_SHOT") != "0";
+    // LICHII_COOP_TWINROVA_MAX_TURN=degrees: a shot that would turn farther (a Link behind her) stays the owner's.
+    float max_turn = 180.0f;
+    if (const std::string text = Env("LICHII_COOP_TWINROVA_MAX_TURN"); !text.empty()) {
+        max_turn = std::clamp(std::strtof(text.c_str(), nullptr), 0.0f, 180.0f);
+        LOG_INFO(Core, "coop: bosses: boss shots: Twinrova's are turned at most {} degrees", max_turn);
+    }
+    t.SetAims(each_shot, max_turn);
+    if (on && !each_shot) {
+        LOG_INFO(Core, "coop: bosses: boss shots: Twinrova shoots at one player (LICHII_COOP_TWINROVA_EACH_SHOT=0)");
+    }
     if (on && !bodies) {
         LOG_INFO(Core, "coop: bosses: boss shots: no bodies sent or used (LICHII_COOP_BOSS_SHOT_BODY=0)");
     }

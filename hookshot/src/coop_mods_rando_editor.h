@@ -46,8 +46,8 @@ public:
         std::string preset;            // the stored preset
         std::vector<Preset> offered;   // what the Settings row offers (the presets the installed OOTRR builds)
         bool locked = false;           // a guest's: the host's settings, read only
-        bool session = false;          // co-op is on: the Apply question says everyone restarts
-        // One Set of the randomizer's setting "key" (the Loader's); false with the reason when refused.
+        // The picked settings to the randomizer's page ("settings" or "preset"; nothing is stored or made by it, that is
+        // the page's Generate seed: design-rando-page-simple-0152); false with the reason when refused.
         std::function<bool(const std::string& key, const std::string& value, std::string* problem)> set;
     };
     enum class Act { kNote, kHeading, kPage, kApply, kReset, kFrom, kSetting, kMulti, kPick, kList, kSearch, kAdd,
@@ -81,7 +81,9 @@ public:
     std::string TakeNote() { return std::exchange(note_, std::string()); }
     // After a press that changed the screen: the line to put the cursor on ("" the first), taken once.
     std::optional<std::string> TakeFocus() { return std::exchange(focus_, std::nullopt); }
-    bool busy() const { return wait_ != Wait::kNone; }
+    bool ready() const { return have_base_; }                  // the settings are read: Copy can be asked
+    bool copying() const { return wait_ == Wait::kCopy; }
+    const std::string& broken() const { return broken_; }      // why the editor cannot work; "" it can
     // Copy settings string (phase 5): the string to put on the clipboard, once it is known (the one in use, or
     // OOTRR's for the draft a moment later); taken once by the module (CoopModsTab::TakeCopyRequest).
     std::optional<std::string> TakeCopy() { return std::exchange(copy_, std::nullopt); }

@@ -1362,6 +1362,9 @@ class Session {
     protocol::spawn_guard::Rate world_rate;
     protocol::spawn_guard::MoveBudget world_moves;  // fix-regress-hookshot-0144: per moving object
     protocol::spawn_guard::Rate placed_announce_rate;
+    // fix-placed-announce-residual-0152: the placed objects it listed since it entered its scene (at most
+    // kPlacedVisitMax), each with the name its announce was taken with ("" none yet).
+    std::map<protocol::ObjectId, std::string> placed_visit;
     std::uint64_t guard_refused = 0;
     std::deque<std::pair<std::string, std::string>> mod_data_held;
     // The scene the player is in, from its latest OBJECT_PRESENT or

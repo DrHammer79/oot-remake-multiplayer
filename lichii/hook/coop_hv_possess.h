@@ -179,6 +179,7 @@ public:
     }
     // Masks still kept: give them back (Step false) before the put-back.
     bool Kept() const { return off_.Kept() != 0; }
+    bool Keeps(std::uint64_t body) const { return off_.Keeps(body); }
     // The enemy is gone: nothing to give back.
     void Reset() {
         off_.Reset();

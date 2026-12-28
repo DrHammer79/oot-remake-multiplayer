@@ -1404,6 +1404,29 @@ and main+0x49df468 (0x1998); any other class, or a list that is not laid out as 
 template path as before, as do shots of an older owner. A prepare's name lies in our own block (16 names, never changed:
 the game's record keeps the pointer). `LICHII_COOP_BOSS_SHOT_BODY=0` turns it off (nothing sent or used).
 
+**The fused Twinrova: a shot for every player** (`feat/twinrova-phase2-shots`, 2026-12-26; read from the game's data). Her attack is one `shoot` of one bullet. The shoot's own vector (+0x1964) is 0 0 0; the bullet sets its
+speed along the vec3 `Twinrova_FireBullet_InitDir` of the shoot params' overwrite list each frame and does not home, so
+turning the vector does nothing and turning that value steers it. `Table::SetAim` turns it from where the bullet is to
+our own Link (1 m up), its length kept, in all three ways a shoot is made here: the owner's own call, a copy's own AI's
+call, and ours from the owner's list. Seen in two games (2026-12-26, before the wait below): shots 3 and 4 hit player A
+in A's game, shots 1 and 2 went over A. Those two were aimed from her body, 7 m under her hand, because the bullet had not
+moved there yet. So a copy's shot to be turned waits, in game frames, until 4 frames are over since its prepare here and
+the bullet is 1 m or more from her actor's place; after 30 frames of waiting it flies the owner's way (`shot N waited F
+frames for her hand, from x y z`, or `not turned: still at her body`). Her shoot asks record -1, "the first prepared
+one": the wait, the aim and the log all read the key's record in state 1 (the line says `asked -1 = record R`). Reading
+record -1 itself answered nothing, so an earlier wait never ran (seen in a run's log, 2026-12-27: at her body at the
+prepare, away from it 4 frames later). Played by its author in two games (2026-12-27): the player who does not own her lost life in 6 of 6 volleys, all 12 shots
+turned after 2 to 4 frames; with the switch off, in 0 of 6. Not checked in a game: a catch on the Mirror Shield, a player
+behind her, more than two players. The owner's own shoot call does not wait. The owner's body for the copies is read first, so the wire carries her own way.
+On when our Link is up and another living player is within 40 m of her (Heroes vs Villains: villains never count), by the
+place they send: she is not steered, so FIGHT KEEP does not keep their body in place while they hold the shield up. The
+log says `a shot for every player: yes` or `no` with each player's reason when it changes.
+Alone, or down: as the owner shot it. The bullet asks the shield that guarded it, so a catch or a guard break is each
+game's own. Its speed still goes by the distance to her target. `LICHII_COOP_TWINROVA_EACH_SHOT=0` turns it off. With
+`LICHII_COOP_TWINROVA_MAX_TURN=degrees` a shot that would turn farther (a Link behind her) keeps the owner's way (off by
+default). Each shot writes one line: whose it is, the way before and after, our Link's body; then whether our Mirror
+Shield took it in (its charge, `coop/host/mirror_shield.hpp`) or not within 5 s.
+
 Log: `<boss>: shots: the owner's prepare of key ... made from the owner's body` (the first), `...: our shoot of key ... is
 sent with no body (why)` on the owner, and in the 10 s counts line `N made from the owner's body, N carried with it`.
 Tests: boss_shooter_table_test (ganon-copy-shots cases), codec_test (component 39).

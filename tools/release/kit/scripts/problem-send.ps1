@@ -489,6 +489,7 @@ function Get-ProblemDevLostLines([string]$Record, [string[]]$Logs) {
 # (problem_report.py CRASH_HINTS) and docs/setup.md's; tools/release/tests/fixtures/crash-hints.txt holds it for both tests.
 $script:CrashHintText = [ordered]@{
     'overlay'     = 'Last time the game closed by itself in the graphics driver or an overlay (OBS game capture, Overwolf); not caused by co-op. Close OBS game capture (use Window or Display capture instead) and other overlays, update the GPU driver, then play.'
+    'steam-overlay' = 'Last time the game closed by itself and Steam''s overlay was in the crash. If it happens again, turn that overlay off for this game: in Steam, Properties > Launch Options, put DISABLE_VK_LAYER_VALVE_steam_overlay_1=1 before %command% (Steam''s overlay then does not open in the game).'   # (the Linux kit says it: steamoverlayvulkanlayer.so)
     'device-lost' = 'Last time the game closed by itself: the graphics driver reset ("device lost"); not caused by co-op. Update the GPU driver and close overlays such as OBS game capture or Overwolf; on a small graphics card do not run two games at once.'
     'other'       = 'The game closed by itself last time; a report was made.'
 }

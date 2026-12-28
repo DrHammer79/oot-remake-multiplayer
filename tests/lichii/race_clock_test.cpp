@@ -171,3 +171,26 @@ TEST_CASE("race clock: a lost link holds nobody and a reconnect keeps my splits"
     CHECK(said.empty());
     CHECK(FrameOnce(true, 501, kGo + 7'000'000, 2, others, Save(1)) == before);
 }
+
+TEST_CASE("race clock: a guest who became host sees the running race's goal in the menu's row, not their own pick") {
+    constexpr std::uint64_t t0 = 5 * kT0, go = t0 + kCountdownUs;   // (its own race: no other case's one is put back)
+    Race host;
+    host.Start(t0, Goal::forest, 1);
+    const std::map<std::uint8_t, Value> others{{1, *host.Mine()}};
+    std::vector<std::uint8_t> value;
+    SetGoal(Goal::medallions);   // this player's own pick
+    CHECK(RowGoal() == Goal::medallions);
+    Frame(true, true, false, 9, go, 2, 1, kPlayers, others, Save(), value);
+    REQUIRE(Now().on);
+    CHECK(RowGoal() == Goal::forest);
+    Frame(true, true, true, 9, go + 1'000'000, 2, 2, {{2, "Malon"}}, {}, Save(), value);   // the host left
+    REQUIRE(Now().on);
+    CHECK(RowGoal() == Goal::forest);
+    CHECK(GoalChoice() == Goal::medallions);
+    RequestStop();
+    Frame(true, true, true, 9, go + 2'000'000, 2, 2, {{2, "Malon"}}, {}, Save(), value);
+    CHECK_FALSE(Now().on);
+    CHECK(RowGoal() == Goal::medallions);   // the next race is theirs to pick
+    SetGoal(Goal::ganon);
+    Frame(true, false, true, 9, go + 3'000'000, 2, 2, {}, {}, Save(), value);
+}

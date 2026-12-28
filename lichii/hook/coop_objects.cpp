@@ -131,6 +131,9 @@
 #include "coop_joint_costs.h"
 #include "coop_shop_sale.h"
 #include "coop_shot_reflect.h"
+#include "coop/host/mirror_shield.hpp"
+#include "coop_hv_mode.h"
+#include "coop_hv_side_game.h"
 #include "coop_pvp.h"
 #include "coop_pvp_game.h"
 #include "coop_pvp_native.h"
@@ -223,6 +226,7 @@
 #include "coop/protocol/spawn_guard.hpp"
 #include "coop_race_mode.h"
 #include "coop_switch_stand_mode.h"
+#include "coop_carry_door.h"
 #include "coop_held_bodies.h"
 #include "coop_form_drive.h"
 #include "coop_lift_player.h"
@@ -3214,6 +3218,82 @@ CoopFresh::Stamp& TheHitGiverAt() {
     static CoopFresh::Stamp ms;
     return ms;
 }
+
+// feat/twinrova-phase2-shots: her shots in this game go at our own Link (CoopBossAim::ShotsForEach has the rule). `places`:
+// the other players' sent places in our scene. Alone, or offline: never.
+bool ShotsForEach(const std::optional<coop::protocol::Vec3>& boss_at,
+                  const std::map<u8, coop::protocol::Vec3>& places) {
+    const bool sides = CoopHvMode::InForce().on;
+    const std::string_view ours =
+        CoopDbno::OurState() != CoopDbno::State::up       ? "down"
+        : TheLinkActorAt().Old(SteadyNowMs(), 1500)       ? "not read"
+        : sides && CoopHvSideGame::MySide() == coop::protocol::HvSide::villain ? "a villain"
+                                                                               : "";
+    const std::uint32_t unfightable = CoopPuppet::UnfightablePlayers();  // downed or away
+    const std::uint8_t self = CoopBossAim::TheBoard().Self();
+    std::vector<CoopBossAim::ShotPlayer> others;
+    for (std::uint8_t p = 1; p <= coop::protocol::kMaxPlayers; ++p) {
+        const auto place = places.find(p);
+        const bool out = (unfightable >> p & 1u) != 0;
+        if (p == self || (place == places.end() && !out)) {
+            continue;
+        }
+        CoopBossAim::ShotPlayer o;
+        o.number = p;
+        o.downed = CoopDbno::StateOfPlayer(p) != CoopDbno::State::up;
+        o.away = out;
+        o.villain = sides && CoopHvSideGame::SideOf(p) == coop::protocol::HvSide::villain;
+        if (place != places.end()) {
+            o.place = place->second;
+        }
+        if (!CoopPuppet::FightCandidatePlace(p)) {
+            o.body = CoopPuppet::FightOutWhy(p);
+        }
+        others.push_back(std::move(o));
+    }
+    const CoopBossAim::ShotsEach each = CoopBossAim::ShotsForEach(ours, boss_at, others);
+    static std::string said;  // (the walk's thread only)
+    if (each.key != said) {
+        said = each.key;
+        LOG_INFO(Core, "coop: bosses: Twinrova: a shot for every player: {}", each.why);
+    }
+    return each.on;
+}
+// What became of her shots at our own Link, for the log: did our Mirror Shield take the last one in (its charge goes up,
+// coop/host/mirror_shield.hpp charge_of), and when was the charge let go. `shots`: Table::ShotsSeen.
+template <typename GuestReader>
+void SayShieldTook(GuestReader& r, std::uint64_t shots) {
+    constexpr u64 kFlightMs = 5000;  // a shot not taken in by then was not caught
+    static std::uint64_t seen = 0;
+    static u64 waits_since = 0;  // 0: no shot is out
+    static std::optional<coop::host::mirror_shield::Charge> last;
+    const u64 link = TheLinkActor().load();
+    const auto now = link == 0 ? std::nullopt
+                               : coop::host::mirror_shield::charge_of(
+                                     [&r](u64 at, void* out, std::size_t size) { return r.Read(at, out, size); }, link);
+    if (shots != seen) {
+        if (waits_since != 0) {
+            LOG_INFO(Core, "coop: bosses: Twinrova: shot {} was not absorbed before the next", seen);
+        }
+        seen = shots;
+        waits_since = SteadyNowMs();
+    }
+    if (now && last && *now != *last) {
+        const bool took = now->step > last->step || (now->step != 0 && now->element != last->element);
+        LOG_INFO(Core, "coop: bosses: Twinrova: {} (after shot {}): our Mirror Shield's charge {} -> {}, element {} -> {}",
+                 took ? "absorbed" : "the charge was let go", seen, last->step, now->step, last->element, now->element);
+        if (took) {
+            waits_since = 0;
+        }
+    }
+    if (now) {
+        last = now;
+    }
+    if (waits_since != 0 && SteadyNowMs() - waits_since > kFlightMs) {
+        LOG_INFO(Core, "coop: bosses: Twinrova: shot {} was not absorbed within 5 s", seen);
+        waits_since = 0;
+    }
+}
 // True PvP's guard probe (docs/native-puppets.md 5.3 B, U5; reports/fable-puppet-pvp-2.md step 2): our Link's two
 // guard words as the last walk read them, packed: bits 0-7 the player part's byte +0x32 (QueryDynamicEquipmentIs
 // PlayerGuardFront's bit 4), bits 8-39 the low word at EquipmentUser +0x13a0 (QueryTargetIsGuarding's bit 5), bit 63
@@ -5420,6 +5500,14 @@ public:
                                        b.owner, b.name, CoopEnemyShots::FiresGuardBall(b.name)});
                 }
                 shooter.Publish(members, SteadyNowMs());
+                // feat/twinrova-phase2-shots: the fused Twinrova's shots, one for each living player.
+                for (const CoopBossNative::Boss& b : list) {
+                    if (b.name == "Enemy_DungeonBoss_Twinrova") {
+                        shooter.SetAim(b.actor, TheLinkActor().load(),
+                                       ShotsForEach(b.position, sync_.OtherPlacesHere(share_now_us_)));
+                        SayShieldTook(r, shooter.ShotsSeen());
+                    }
+                }
                 ShooterCallsIn(server_now_us);
                 // fix-twinrova-field (coop_boss_fields.h): the same parts, then what the owners' shots left.
                 CoopBossFields::Table& fields = CoopBossFields::TheTable();
@@ -15160,19 +15248,24 @@ std::optional<CoopPuppet::Call> HeldBodiesCaller(CoopPuppet::Guest& guest, bool 
     // carry-doors-2: the one set down at a door blocks nobody until the carrier's door is done: off the players' layers
     // only. It stands on its own feet, so the ground stays (off every layer a real Player falls through the floor).
     static CoopHeldBodies::Keeper at_door_keeper{CoopHvPossess::kCarriedOffBits};
+    // The player we take to a door: a door shuts itself while their target (sensor layer Enemy, PvP on) is before it
+    // (CoopCarryDoor::BlocksDoor), so those sensors are off until the door is done. Sensors only: never the bodies above.
+    static CoopHeldBodies::Keeper door_sensor_keeper;
     static u64 seen_main = 0;
     const u64 main = TheBossMain().load();
     if (main == 0) return std::nullopt;
     if (after_call) {
-        (keeper.Next() ? keeper : at_door_keeper).Done();
+        (keeper.Next() ? keeper : at_door_keeper.Next() ? at_door_keeper : door_sensor_keeper).Done();
     } else {
         if (main != seen_main) {  // a new game process
             seen_main = main;
             keeper.Reset();
             at_door_keeper.Reset();
+            door_sensor_keeper.Reset();
         }
         keeper.FrameCut();  // (the last frame's calls the cap cut off)
         at_door_keeper.FrameCut();
+        door_sensor_keeper.FrameCut();
         CoopLiftPlayerGame::ReadDoor(guest, main, OurLinkActor().value_or(0));  // carry-doors-2
         std::vector<CoopHeldBodies::Seen> now, now_at_door;
         const auto see = [&](u64 actor, bool held, bool at_door) {
@@ -15201,9 +15294,43 @@ std::optional<CoopPuppet::Call> HeldBodiesCaller(CoopPuppet::Guest& guest, bool 
         if (our_held || keeper.Size() != 0) see(OurLinkActor().value_or(0), our_held, false);
         const std::uint8_t partner = CoopLiftPlayerGame::DoorPartner();
         for (const auto& c : copies) see(c.actor, c.held, partner != 0 && c.player == partner && !c.held);
+        std::vector<CoopHeldBodies::Seen> now_sensors;
+        const std::uint8_t passenger = CoopLiftPlayerGame::DoorPassenger();
+        std::size_t sensors_off = 0;
+        const auto see_sensors = [&](u64 actor, bool off) {
+            if (actor == 0 || (!off && !door_sensor_keeper.Keeps(actor))) return;
+            for (const auto& s : now_sensors) {
+                if (s.actor == actor) return;
+            }
+            CoopHeldBodies::Seen s{actor, 0, off, {}};
+            std::uint32_t state = 0;
+            if (!guest.Read(actor + CoopPuppet::addr::kActorState, &state, sizeof state) ||
+                state != CoopPuppet::addr::kStatePresent ||
+                !guest.Read(actor + CoopLiftPlayer::held::kActorId, &s.id, sizeof s.id)) {
+                return;
+            }
+            if (!off) {  // the ones we took off, whatever layer they are on by now: each gets its own mask back
+                s.bodies = CoopFormAnchor::Anchor::SensorsOnLayers(
+                    guest, actor, 0, [&](u64 body) { return door_sensor_keeper.KeepsBody(actor, body); });
+            } else {
+                s.bodies = CoopFormAnchor::Anchor::SensorsOnLayers(guest, actor, CoopCarryDoor::kDoorCheckMask);
+                for (const auto& b : s.bodies) sensors_off += b.settled && b.mask == 0 ? 1 : 0;
+            }
+            now_sensors.push_back(std::move(s));
+        };
+        // (their lifted copy, and the body PvP hits when that is another one)
+        for (const auto& c : copies) see_sensors(c.actor, passenger != 0 && c.player == passenger);
+        if (passenger != 0) see_sensors(CoopPuppet::TheDirector().LivePvpAimActor(passenger), true);
+        // Every other body still kept is the passenger's no more: an enemy form's copy is in no list above, so its masks
+        // would never come back. (No copies while there is a passenger: the director did not run this frame.)
+        if (passenger == 0 || !copies.empty()) {
+            for (const u64 actor : door_sensor_keeper.Actors()) see_sensors(actor, false);
+        }
+        CoopLiftPlayerGame::SetDoorSensorsOff(sensors_off);
         const std::size_t players = keeper.Size();
         keeper.Begin(now);
         at_door_keeper.Begin(now_at_door);
+        door_sensor_keeper.Begin(now_sensors);
         if (keeper.Size() != players) {
             LOG_INFO(Core, "coop: lift: {} lifted player(s) here with their bodies off every layer (was {})",
                      keeper.Size(), players);
@@ -15211,6 +15338,7 @@ std::optional<CoopPuppet::Call> HeldBodiesCaller(CoopPuppet::Guest& guest, bool 
     }
     auto set = keeper.Next();
     if (!set) set = at_door_keeper.Next();
+    if (!set) set = door_sensor_keeper.Next();
     if (!set) return std::nullopt;
     CoopPuppet::Call c;
     c.function = main + CoopFormAnchor::addr::kLayerMaskSetter;

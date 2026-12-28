@@ -154,6 +154,26 @@ inline std::optional<Candidate> FromPlace(std::uint8_t player, bool unfightable,
     if (unfightable || !place) return std::nullopt;
     return Candidate{player, *place, true};
 }
+// feat/twinrova-phase2-shots: may a boss's shots in this game go at our own Link, one for each player? Only when we are
+// up and another player on the heroes' side is up within kAreaM of her. By the place they send, not by a body a boss
+// could aim at (FightCandidatePlace): in the fight of a boss that is not steered (kNotSteered) nothing keeps a player's
+// real Player in place through an action (the Mirror Shield held up), and nothing here is aimed at that body.
+struct ShotPlayer {
+    std::uint8_t number = 0;
+    bool downed = false;
+    bool away = false;  // an event, a menu, a load
+    bool villain = false;
+    std::optional<coop::protocol::Vec3> place;  // in our scene, as last sent; none: elsewhere or not heard from
+    std::string body;  // for the log only: why no boss could aim at their body now; empty: one could
+};
+struct ShotsEach {
+    bool on = false;
+    std::string key;  // the answer and each player's reason: a new log line only when this changes
+    std::string why;  // the log's words
+};
+// `ours`: why we are out ourselves, empty when we are up. `boss`: her place, none when it was not read.
+ShotsEach ShotsForEach(std::string_view ours, const std::optional<coop::protocol::Vec3>& boss,
+                       const std::vector<ShotPlayer>& others);
 // Phase 2: what the owner's game knows of the boss this frame besides places (Board::MoodOf).
 struct Mood {
     std::optional<std::uint8_t> hitter;  // who hit it within kHitterUs (0 = our Link)

@@ -122,10 +122,10 @@ std::string Quote(const std::string& arg) {
 // its line is left out here and the table's line for it is simply unused.
 std::string PresetNames(const std::string& value) {
     // (nullptr: no zh name; we add no new zh strings, the loader then shows the English one)
-    static constexpr const char* kValues[] = {"default", "races", "easy", "open_world", "keysanity", "full_shuffle", "open", "open_fast", "full_open", "dungeons_hard"};
-    static constexpr const char* kNames[] = {"Default", "Races (pre-release ruleset)", "Easy", "Open world", "Keysanity", "Full shuffle", "Open areas", "Open areas, fast fortress", "Full shuffle (all open)", "Shuffled dungeons (hard)"};
-    static constexpr const char* kNamesHans[] = {"默认", nullptr, "简单", "开放世界", "钥匙乱序", "完全乱序", "区域全开", "区域全开（速通要塞）", nullptr, nullptr};
-    static constexpr const char* kNamesHant[] = {"預設", nullptr, "簡單", "開放世界", "鑰匙亂序", "完全亂序", "區域全開", "區域全開（速通要塞）", nullptr, nullptr};
+    static constexpr const char* kValues[] = {"default", "races", "easy", "keysanity", "full_shuffle", "open_world", "open", "open_fast", "full_open", "dungeons_hard"};
+    static constexpr const char* kNames[] = {"Default", "Races (pre-release ruleset)", "Easy", "Keysanity", "Full shuffle", "Open world", "Open areas", "Open areas, fast fortress", "Full shuffle (all open)", "Shuffled dungeons (hard)"};
+    static constexpr const char* kNamesHans[] = {"默认", nullptr, "简单", "钥匙乱序", "完全乱序", "开放世界", "区域全开", "区域全开（速通要塞）", nullptr, nullptr};
+    static constexpr const char* kNamesHant[] = {"預設", nullptr, "簡單", "鑰匙亂序", "完全亂序", "開放世界", "區域全開", "區域全開（速通要塞）", nullptr, nullptr};
     static_assert(std::size(kValues) == std::size(kPresets) && std::size(kNames) == std::size(kValues) &&
                   std::size(kNamesHans) == std::size(kValues) && std::size(kNamesHant) == std::size(kValues));
     for (std::size_t i = 0; i < std::size(kValues); ++i) {
@@ -171,16 +171,15 @@ std::string ManifestText(const std::vector<std::string>& offered) {
      "help": "Letters and digits. Empty: a new one is made. In co-op the host's seed is everyone's.",
      "help_zh-Hans": "字母和数字。留空：自动生成。联机时所有人用房主的种子。",
      "help_zh-Hant": "字母和數字。留空：自動產生。連線時所有人用房主的種子。"},
-    {"key": "preset", "name": "Settings", "type": "choice", "choices": [)") +
+    {"key": "preset", "name": "Preset", "type": "choice", "choices": [)") +
            presets + R"(], "shared": true, "restart": true,
-     "name_zh-Hans": "设定", "name_zh-Hant": "設定",
      "help": "OOTRR's presets: only the ones the installed OOTRR can build are offered.",
      "help_zh-Hans": "OOTRR 的预设：只列出已安装的 OOTRR 能构建的那些。",
      "help_zh-Hant": "OOTRR 的預設：只列出已安裝的 OOTRR 能建置的那些。"},
     {"key": "settings", "name": "Settings string", "type": "text", "max_length": )" +
            std::to_string(kSettingsMax) + R"(, "shared": true, "restart": true,
      "name_zh-Hans": "设定字符串", "name_zh-Hant": "設定字串",
-     "help": "Optional: a settings string from OOTRR's own page (OOTRR1-...), used in place of Settings. In co-op the host's is everyone's.",
+     "help": "Optional: a settings string from OOTRR's own page (OOTRR1-...), used in place of the preset. In co-op the host's is everyone's.",
      "help_zh-Hans": "可选：OOTRR 官网的设定字符串（OOTRR1-...），代替上面的设定。联机时所有人用房主的。",
      "help_zh-Hant": "選填：OOTRR 官網的設定字串（OOTRR1-...），取代上面的設定。連線時所有人用房主的。"},
     {"key": "game_folder", "name": "Game folder", "type": "text", "max_length": 260,
@@ -1717,6 +1716,7 @@ std::string BuildFailureHint(std::string_view out) {
                "update and build the kit's game again (Build-Hookshot-Coop)";
     }
     if (out.find("Silver Rupee not found in the scenes") != std::string_view::npos) return kSilverRupeesLine;
+    if (out.find("paths of 260 characters or more") != std::string_view::npos) return kLongPathLine;
     return {};
 }
 
@@ -1742,7 +1742,8 @@ std::vector<std::string> MergeEnvironment(const std::vector<std::string>& base, 
 
 int RunProgram(const fs::path& program, const std::vector<std::string>& args, const fs::path& log_file,
                std::chrono::milliseconds limit, const std::atomic<bool>* stop, const fs::path& stdin_file,
-               const std::vector<std::string>& env) {
+               const std::vector<std::string>& env, const std::atomic<bool>* cancel) {
+    const auto stopping = [&] { return (stop != nullptr && stop->load()) || (cancel != nullptr && cancel->load()); };
 #ifdef _WIN32
     const std::wstring command_line = CommandLine(program, args);
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};  // the child writes into it
@@ -1805,7 +1806,7 @@ int RunProgram(const fs::path& program, const std::vector<std::string>& args, co
     bool ended = false;
     for (;;) {
         ended = WaitForSingleObject(pi.hProcess, 200) != WAIT_TIMEOUT;
-        if (ended || (stop != nullptr && stop->load()) || std::chrono::steady_clock::now() >= until) {
+        if (ended || stopping() || std::chrono::steady_clock::now() >= until) {
             break;
         }
     }
@@ -1819,7 +1820,7 @@ int RunProgram(const fs::path& program, const std::vector<std::string>& args, co
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     if (ended) return static_cast<int>(code);
-    return stop != nullptr && stop->load() ? kStopped : kTimedOut;
+    return stopping() ? kStopped : kTimedOut;
 #else
     const int log = open(log_file.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
     if (log < 0) {
@@ -1860,14 +1861,14 @@ int RunProgram(const fs::path& program, const std::vector<std::string>& args, co
             if (WIFEXITED(status)) return WEXITSTATUS(status);
             return 1;  // ended by a signal
         }
-        if (done < 0 || (stop != nullptr && stop->load()) || std::chrono::steady_clock::now() >= until) {
+        if (done < 0 || stopping() || std::chrono::steady_clock::now() >= until) {
             break;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
     }
     kill(pid, SIGKILL);
     waitpid(pid, &status, 0);
-    return stop != nullptr && stop->load() ? kStopped : kTimedOut;
+    return stopping() ? kStopped : kTimedOut;
 #endif
 }
 
@@ -1918,28 +1919,65 @@ void Rando::Say(std::string line, std::string_view log_detail) {
     status_ = std::move(line);
 }
 
+std::string OfferedManifest(const fs::path& control) {
+    std::vector<std::string> offered;
+    const PresetCache cache = ReadPresetCache(ReadFileText(control / kPresetsFile));
+    for (const char* p : kPresets) {
+        if (const auto known = cache.ok.find(p); known == cache.ok.end() || known->second) offered.emplace_back(p);
+    }
+    return ManifestText(offered);
+}
+
+bool WriteOfferedManifest(const fs::path& control) {
+    const std::string manifest = OfferedManifest(control);
+    if (ReadFileText(control / CoopMods::kManifestFile) == manifest) return true;
+    std::error_code ec;
+    fs::create_directories(control, ec);
+    return WriteText(control / CoopMods::kManifestFile, manifest);
+}
+
+bool AnySeed(std::string_view folder, std::string_view id) {
+    std::string low(folder);
+    for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return coop::protocol::is_seed_id(id) || low.rfind(kSeedPrefix, 0) == 0 || IsOotrrFolder(std::string(folder));
+}
+
+bool SeedRowsOff(CoopMods::Loader& loader, const std::string& keep, std::string* problem) {
+    bool ok = true;
+    for (const CoopMods::Row& r : loader.Rows()) {
+        if (AnySeed(r.name, r.id) && r.on && (keep.empty() || !CoopMods::NameSame(r.name, keep))) {
+            ok = loader.AskOn(r.name, false, problem) && ok;   // (v4 with no window: at the next start)
+        }
+    }
+    return ok;
+}
+
+std::string NoOotrrLine(const std::string& setting, const fs::path& game_dir, const fs::path& squadala_home) {
+    return setting.empty() ? OotrrMissingText(game_dir, squadala_home)
+                           : "OOTRR not found at \"" + setting + "\" (the OOTRR program setting): empty it to use the kit's own";
+}
+
+std::string NoGameLine(const std::string& setting, const fs::path& squadala_home) {
+    return !setting.empty() ? "no game files (Pack and System, or a .nup/.nx file) in \"" + setting +
+                                  "\" (the Game folder setting): empty it to use the kit's own"
+           : !squadala_home.empty()
+               ? std::string("your game file (the .nup in Squadala's profile) is not there: start the game with "
+                             "\"Start Squadala.bat\" and drag your .nup into its window")
+               : std::string("the game's files (romfs beside the game, with Pack and System) are not there: "
+                             "build the kit's game again (Build-Hookshot-Coop)");
+}
+
 void Rando::Start() {
     const fs::path folder = loader_.Root() / kFolder;
-    std::error_code ec;
     // The manifest is rewritten when its text changes, not only when it is missing:
     // the text carries the settings' names and helps in the player's language, and a
     // mod folder installed by an older build has the English one. The presets an earlier
     // try found this OOTRR cannot make (kPresetsFile) stay left out: the probe that would
     // trim them again is skipped on a cache hit. A new OOTRR is tried again before its
     // first build, and that probe writes the manifest anew.
-    std::vector<std::string> offered;
-    {
-        const PresetCache cache = ReadPresetCache(ReadFileText(folder / kPresetsFile));
-        for (const char* p : kPresets) {
-            if (const auto known = cache.ok.find(p); known == cache.ok.end() || known->second) offered.emplace_back(p);
-        }
-    }
-    const std::string manifest = ManifestText(offered);
-    if (!fs::exists(folder / CoopMods::kManifestFile, ec)) {
-        fs::create_directories(folder, ec);
-    }
-    if (std::string have = ReadFileText(folder / CoopMods::kManifestFile); have != manifest) {
-        if (!WriteText(folder / CoopMods::kManifestFile, manifest)) {
+    if (const std::string manifest = OfferedManifest(folder);
+        ReadFileText(folder / CoopMods::kManifestFile) != manifest) {
+        if (!WriteOfferedManifest(folder)) {
             Say("could not write " + CoopMods::ToUtf8(folder / CoopMods::kManifestFile));
             return;
         }
@@ -2130,9 +2168,14 @@ void Rando::Start() {
         on_now_ = on_said_ = on_now;
     }
     loader_.OnSetting([this](const std::string& id, const std::string&, const std::string&) {
-        if (id == kId) Check();
+        if (id != kId) return;
+        {
+            const std::lock_guard lock(mutex_);
+            make_failed_.clear();   // (the player went on)
+        }
+        Check();
     });
-    Check();
+    if (hooks_.check_at_start) Check();
 }
 
 std::map<std::string, bool> Rando::ProbePresets(const fs::path& ootrr, const fs::path& control) {
@@ -2172,7 +2215,7 @@ std::map<std::string, bool> Rando::ProbePresets(const fs::path& ootrr, const fs:
             // tries the rest), and the build that asked for it ends here (Build: no generate is started at the close).
             fs::remove_all(stage, ec);
             const std::lock_guard lock(mutex_);
-            stopped_ = true;
+            if (!making_ || !hooks_.cancel->load()) stopped_ = true;   // (not the player's Cancel)
             return {};
         }
         if (code == 0) {
@@ -2763,6 +2806,10 @@ void Rando::Check() {
     bool seed_locked = false;
     const Want want = Wanted(&seed_locked);
     {
+        const std::lock_guard lock(mutex_);
+        state_at_.reset();
+    }
+    {
         // A line for the others not sent yet is about the host's seed it named: gone with the host's values, or
         // when the host's seed changed.
         const std::lock_guard lock(mutex_);
@@ -2778,14 +2825,16 @@ void Rando::Check() {
         // Row 470: a guest whose run plays the host's seed (run_same) keeps the switch as the game started.
         if (want_on != on_said_) {
             on_said_ = want_on;
-            restart_.clear();  // a restart line said before is about the other switch
+            if (!making_) restart_.clear();  // a restart line said before is about the other switch
             // Switched on (the player's box, the seed gate's Yes, a host's switch): a seed whose build failed before in
             // this run is tried again (row 643 / Discord 12-10: "restart needed: randomizer on" and never a seed).
             if (want_on) {
                 last_failed_.clear();
                 failed_why_.clear();
             }
-            if (want_on != on_now_) {
+            if (making_ && want_on) {
+                // (Make: its seed is there already and its line said "restart")
+            } else if (want_on != on_now_) {
                 lines_.push_back(SwitchLine(want_on));
                 if (hooks_.log) hooks_.log("randomizer: " + lines_.back());
             }
@@ -2829,13 +2878,7 @@ void Rando::Check() {
             }
         }
     }
-    if (want.on && want.seed.empty() && !seed_locked) {
-        // Our own seed (we host or play alone): made once, kept as our setting, sent to the guests.
-        const std::string seed = NewSeed(hooks_.entropy ? hooks_.entropy() : 0x9E3779B97F4A7C15ull);
-        if (loader_.Set(kFolder, "seed", seed)) {
-            return;  // the change calls Check again
-        }
-    }
+    // (our own switch on with no seed word makes nothing: only Make, the page's "Generate seed", starts a new seed)
     {
         const std::lock_guard lock(mutex_);
         if (building_) {
@@ -2930,6 +2973,234 @@ void Rando::Work(Plan plan, Want want) {
 
 // One seed: generate, build, check. A failure is said and remembered, so the same settings are not built again in a
 // loop (a change of the settings tries again).
+bool Rando::Make(const Draft& draft, std::string* problem) {
+    const auto no = [&](const char* why) {
+        if (problem != nullptr) *problem = why;
+        return false;
+    };
+    const auto trim = [](const std::string& s) {
+        const std::size_t a = s.find_first_not_of(" \t\r\n");
+        return a == std::string::npos ? std::string() : s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
+    };
+    Want want = Wanted(nullptr);
+    if (want.guest) return no("The host's seed counts in this co-op game: there is nothing to make here.");
+    const std::string settings = SettingsString(draft.settings);
+    if (settings.empty() && !trim(draft.settings).empty()) {
+        return no("That is not a settings string of OOTRR's: it starts with OOTRR1- and has letters, digits and - only. Copy "
+                  "it again, or clear it and pick a preset.");
+    }
+    const std::string preset = draft.preset.empty() ? "default" : draft.preset;
+    want.on = true;
+    want.turned_off = false;
+    want.seed = trim(draft.seed);
+    if (want.seed.empty()) want.seed = NewSeed(hooks_.entropy ? hooks_.entropy() : 0x9E3779B97F4A7C15ull);
+    want.preset = settings.empty() ? preset : settings;
+    const std::vector<std::pair<std::string, std::string>> values = {
+        {"seed", want.seed}, {"preset", preset}, {"settings", settings}, {"on", "1"}};
+    const std::vector<CoopMods::SettingRow> rows = loader_.Settings(kFolder);
+    for (const auto& [key, value] : values) {   // (before the minute's work, not after it)
+        const auto row = std::find_if(rows.begin(), rows.end(),
+                                      [&key = key](const CoopMods::SettingRow& s) { return s.setting.key == key; });
+        if (row == rows.end()) return no("The randomizer's files are missing. Restart the game, then try again.");
+        if (!CoopMods::ValidValue(row->setting, value)) {
+            return no(key == "seed" ? "That seed word cannot be used: shorten it, or leave it empty for a random one."
+                                    : "Those settings cannot be used. Pick another preset.");
+        }
+    }
+    const Plan plan = Decide(want, Scan(loader_.Root()), loader_.Rows());
+    std::thread old;
+    {
+        const std::lock_guard lock(mutex_);
+        if (stopped_) return no("The game is closing.");
+        if (building_) return no("A seed is being made already.");
+        *hooks_.cancel = false;
+        make_failed_.clear();
+        building_ = making_ = true;
+        generating_ = plan.what == Plan::Do::build;
+        again_ = false;
+        state_at_.reset();
+        now_seed_ = want.seed;
+        now_preset_ = want.preset;
+        began_ = Now();
+        step_ = 0;
+        old = std::move(worker_);  // a worker that has ended
+    }
+    if (old.joinable()) old.join();
+    const std::lock_guard lock(mutex_);
+    worker_ = std::thread([this, plan, want, values] { MakeWork(plan, want, values); });
+    return true;
+}
+
+// Make's worker. The seed before it stays on until the new one is there and stored (no SwitchOthersOff: a game closed
+// midway changes nothing); then the settings are stored at once and the switches are Work's, as for any stored seed.
+void Rando::MakeWork(Plan plan, Want want, std::vector<std::pair<std::string, std::string>> values) {
+    const bool builds = plan.what == Plan::Do::build;
+    const fs::path target = loader_.Root() / CoopMods::FromUtf8(plan.folder);
+    bool ok = !builds;  // (made before: only stored and switched on)
+    if (builds) {
+        Build(plan, want);
+        const std::vector<Built> built = Scan(loader_.Root());
+        ok = std::any_of(built.begin(), built.end(), [&](const Built& b) {
+            return CoopMods::NameSame(b.name, plan.folder) && !b.preset.empty();
+        });
+    }
+    {
+        const std::lock_guard lock(mutex_);
+        if (hooks_.cancel->load()) ok = false;
+        storing_ = ok;   // (from here on Cancel comes too late)
+    }
+    if (ok) {
+        std::string why;
+        if (!loader_.SetAll(kFolder, values, &why)) {
+            ok = false;
+            const std::lock_guard lock(mutex_);
+            if (loader_.HostValuesSet()) {   // (joined a host meanwhile: no failure to try again)
+                lines_.push_back("Randomizer: your own seed was not made: the host's seed counts in this game.");
+            } else {
+                make_failed_ = "The settings could not be saved: " + why;
+            }
+            loader_.NoteChanged(kFolder, "");   // (Build said it is ready)
+        } else if (!SeedRowsOff(loader_, plan.folder, &why) && hooks_.log) {   // (one put in by hand too: two do not work)
+            hooks_.log("randomizer: another seed folder could not be switched off: " + why);
+        }
+    }
+    if (!ok && builds) {   // (a seed not stored is not left in the list for the next start)
+        std::error_code ec;
+        fs::remove_all(target, ec);
+    }
+    loader_.Refresh();
+    {
+        const std::lock_guard lock(mutex_);
+        making_ = storing_ = false;
+        generating_ = false;
+        *hooks_.cancel = false;   // (it is this make's: the next build is not stopped by it)
+        state_at_.reset();
+        if (ok) last_failed_.clear();
+        if (stopped_ || (!ok && !again_)) {
+            building_ = false;
+            return;
+        }
+        again_ = false;
+    }
+    want = Wanted(nullptr);
+    plan = Decide(want, Scan(loader_.Root()), loader_.Rows(), TablesFor(want), CurrentInputs());
+    NoteMergeSeed(plan);
+    Work(plan, want);
+}
+
+bool Rando::Cancel() {
+    const std::lock_guard lock(mutex_);
+    if (!making_ || storing_) return false;
+    *hooks_.cancel = true;
+    return true;
+}
+
+const char* KindWord(State::Kind kind) {
+    switch (kind) {
+        case State::Kind::none: return "none";
+        case State::Kind::making: return "making";
+        case State::Kind::ready: return "ready";
+        case State::Kind::playing: return "playing";
+        case State::Kind::off: return "off";
+        case State::Kind::turning_off: return "turning_off";
+        case State::Kind::failed: return "failed";
+        case State::Kind::guest: return "guest";
+        case State::Kind::guest_none: return "guest_none";
+        case State::Kind::hand: return "hand";
+    }
+    return "none";
+}
+
+State StateFrom(const StateIn& in) {
+    State s;
+    s.seed = SeedWord(in.seed);
+    s.preset = in.preset;
+    s.built = in.built;
+    if (in.making) {
+        s.kind = State::Kind::making;
+        s.seed = SeedWord(in.making_seed);
+        s.preset = in.making_preset;
+        s.step = in.step;
+        s.seconds = in.seconds;
+    } else if (in.guest) {
+        s.kind = in.on && !in.seed.empty() ? State::Kind::guest : State::Kind::guest_none;
+        s.reason = in.failed;
+    } else if (!in.failed.empty()) {
+        s.kind = State::Kind::failed;
+        s.reason = in.failed;
+    } else if (in.on && in.built) {
+        s.kind = in.plays ? State::Kind::playing : State::Kind::ready;
+    } else if (!in.hand.empty()) {
+        s.kind = State::Kind::hand;
+        s.seed = in.hand;
+        s.preset.clear();
+    } else if (!in.on && in.plays_any) {
+        s.kind = State::Kind::turning_off;
+    } else if (in.built) {
+        s.kind = State::Kind::off;
+    } else {
+        s.kind = State::Kind::none;
+        s.seed.clear();
+    }
+    return s;
+}
+
+CoopRando::State Rando::State() const {
+    const auto now = Now();
+    {
+        const std::lock_guard lock(mutex_);
+        if (generating_ || making_) {
+            StateIn in;
+            in.making = true;
+            in.making_seed = now_seed_;
+            in.making_preset = now_preset_;
+            in.step = step_;
+            in.seconds = static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(now - began_).count());
+            CoopRando::State s = StateFrom(in);
+            s.can_cancel = making_ && !storing_ && !hooks_.cancel->load();
+            return s;
+        }
+        if (state_at_ && now - *state_at_ < std::chrono::milliseconds(500)) return state_kept_;   // (asked every frame)
+    }
+    const Want want = Wanted(nullptr);
+    const std::vector<Built> built = Scan(loader_.Root());
+    const auto ours = [&](std::string_view name) {
+        return std::any_of(built.begin(), built.end(),
+                           [&](const Built& b) { return CoopMods::NameSame(b.name, name) && !b.preset.empty(); });
+    };
+    StateIn in;
+    in.guest = want.guest;
+    in.on = want.on;
+    in.seed = want.seed;
+    in.preset = want.preset.empty() ? "default" : want.preset;
+    const std::string folder = want.seed.empty() ? std::string() : FolderFor(want.seed, in.preset);
+    in.built = !folder.empty() && ours(folder);
+    if (want.guest) {   // (its run may hold the host's seed already, whatever Wanted plans for it: run_same)
+        in.on = false;
+        for (const CoopMods::SettingRow& s : loader_.Settings(kFolder)) {
+            if (s.setting.key == "on") in.on = s.locked && s.value == "1";
+        }
+        if (!want.host_hand.empty()) {
+            in.on = true;
+            in.seed = want.host_hand;
+        }
+    }
+    for (const CoopMods::Row& r : loader_.Rows()) {
+        if (!AnySeed(r.name, r.id)) continue;
+        if (r.on_now && ours(r.name)) in.plays_any = true;
+        if (r.on_now && !folder.empty() && CoopMods::NameSame(r.name, folder)) in.plays = true;
+        if (r.on && !ours(r.name) && in.hand.empty() && !CoopMods::NameSame(r.name, folder)) in.hand = r.name;
+    }
+    const std::lock_guard lock(mutex_);
+    // (a guest: only about the host's seed, never our own Generate cut off by joining)
+    in.failed = !make_failed_.empty() && !want.guest ? make_failed_
+                : in.on && !in.built && !folder.empty() && CoopMods::NameSame(last_failed_, folder) ? failed_why_
+                                                                                                      : std::string();
+    state_kept_ = StateFrom(in);
+    state_at_ = now;
+    return state_kept_;
+}
+
 void Rando::Build(const Plan& plan, const Want& want) {
     const fs::path root = loader_.Root();
     const fs::path control = root / kFolder;
@@ -2945,8 +3216,30 @@ void Rando::Build(const Plan& plan, const Want& want) {
     // `line` is for this game only (the tab and the log: it may name local folders); `reason` is what the others
     // are told, a fixed plain text with no path or setting value in it (a path can hold the Windows user name).
     const bool refresh = plan.what == Plan::Do::refresh;  // the seed stays: only its size table is taken
+    bool making = false;  // Make's: nothing is stored yet, and the seed before it stays on when this one fails
+    {
+        const std::lock_guard lock(mutex_);
+        making = making_;
+        now_seed_ = want.seed;
+        now_preset_ = want.preset.empty() ? "default" : want.preset;
+        began_ = Now();
+        step_ = 0;
+    }
+    const auto step = [&](int at) {
+        const std::lock_guard lock(mutex_);
+        step_ = at;
+    };
     const auto fail = [&](std::string line, std::string_view reason, std::string_view log_detail = {}) {
         std::string switch_note;  // (the seed this run would play after a restart: none)
+        if (making) {
+            {
+                const std::lock_guard lock(mutex_);
+                make_failed_ = line;
+                lines_.push_back(ChatSafe("Randomizer: the seed was not made, nothing was changed: " + line));
+            }
+            Say(std::move(line), log_detail);
+            return;
+        }
         {
             const std::lock_guard lock(mutex_);
             last_failed_ = plan.folder;
@@ -2980,12 +3273,17 @@ void Rando::Build(const Plan& plan, const Want& want) {
     // A run ended by the game's close (Stop): not a failure. Nothing is said in the chat, told to the others or
     // remembered as failed; the half-made files go (the caller), and Decide builds the seed (or its refresh) again at
     // the next start, as its folder has no finished seed (or its tables are still not current).
-    const auto closed = [&](std::string_view step) {
+    const auto closed = [&](std::string_view what) {
+        if (making && hooks_.cancel->load()) {   // the player's Cancel: the game goes on
+            Say("Stopped. Nothing was changed.");
+            return;
+        }
         {
             const std::lock_guard lock(mutex_);
             stopped_ = true;
         }
-        Say("the seed's " + std::string(step) + " was ended by the game's close: the next start makes it again");
+        Say("the seed's " + std::string(what) + " was ended by the game's close" +
+            (making ? ": nothing was changed" : ": the next start makes it again"));
     };
     // OOTRR's own failure (player report: the tab cut the log's path off): the tab names the file plainly, the chat has
     // its full path (once per run) and its first error lines (#16), longshot_log.txt the path and OOTRR's last lines.
@@ -3014,23 +3312,11 @@ void Rando::Build(const Plan& plan, const Want& want) {
     }
     const auto ootrr = FindOotrr(ootrr_setting, hooks_.game_dir, root, hooks_.squadala_home);
     if (!ootrr) {
-        return fail(ootrr_setting.empty()
-                        ? OotrrMissingText(hooks_.game_dir, hooks_.squadala_home)
-                        : "OOTRR not found at \"" + ootrr_setting + "\" (the OOTRR program setting): empty it to use "
-                                                                    "the kit's own",
-                    "OOTRR not found");
+        return fail(NoOotrrLine(ootrr_setting, hooks_.game_dir, hooks_.squadala_home), "OOTRR not found");
     }
     const auto game = FindGame(game_setting, hooks_.game_dir, hooks_.game_file);
     if (!game) {
-        return fail(!game_setting.empty()
-                        ? "no game files (Pack and System, or a .nup/.nx file) in \"" + game_setting +
-                              "\" (the Game folder setting): empty it to use the kit's own"
-                    : !hooks_.squadala_home.empty()
-                        ? std::string("your game file (the .nup in Squadala's profile) is not there: start the game with "
-                                      "\"Start Squadala.bat\" and drag your .nup into its window")
-                        : std::string("the game's files (romfs beside the game, with Pack and System) are not there: "
-                                      "build the kit's game again (Build-Hookshot-Coop)"),
-                    "game files not found");
+        return fail(NoGameLine(game_setting, hooks_.squadala_home), "game files not found");
     }
     bool in_use = false;
     for (const CoopMods::Row& r : loader_.Rows()) {
@@ -3047,11 +3333,15 @@ void Rando::Build(const Plan& plan, const Want& want) {
         bool closing = false;
         {
             const std::lock_guard lock(mutex_);
-            closing = stopped_;
+            closing = stopped_ || (making && hooks_.cancel->load());
         }
         if (closing) return closed("presets' try");  // (the seed is made at the next start)
         const std::string preset = want.preset.empty() ? "default" : want.preset;
         if (const auto it = ok.find(preset); it != ok.end() && !it->second && preset != "default") {
+            if (making) {   // (never another world than the one asked for)
+                return fail("This OOTRR cannot make the preset " + SettingsName(preset) + " yet. Pick another one.",
+                            "the preset is not in this OOTRR yet");
+            }
             bool hosts_preset = false;
             for (const CoopMods::SettingRow& s : loader_.Settings(kFolder)) {
                 if (s.setting.key == "preset") hosts_preset = s.locked;
@@ -3082,6 +3372,7 @@ void Rando::Build(const Plan& plan, const Want& want) {
     const fs::path seed_file = control / (plan.folder + ".ootrr");
     const fs::path spoiler = control / (plan.folder + ".spoiler.txt");  // kept beside the seed file (kSpoilerFile)
     fs::remove(spoiler, ec);  // (one an older run left is not this generate's)
+    step(1);
     const int made = hooks_.run(*ootrr, GenerateArgs(want.preset, want.seed, seed_file, spoiler), log);
     if (made == kStopped) {
         fs::remove(seed_file, ec);
@@ -3112,7 +3403,9 @@ void Rando::Build(const Plan& plan, const Want& want) {
         return fail("could not copy the other mods' size tables into " + CoopMods::ToUtf8(stage),
                     "the other mods' size tables could not be copied");
     }
+    step(2);
     const int built = hooks_.run(*ootrr, BuildArgs(seed_file, *game, stage, plan.folder, ExtraBehaviors(*ootrr)), log);
+    step(3);
     const fs::path made_at = stage / CoopMods::FromUtf8(plan.folder);
     // A built seed into the mods folder (player row 1296: the move's error went unchecked, so a seed folder held
     // by another program, or a move that cannot be done, read as "could not build the seed (exit 0)"). A target left
@@ -3213,7 +3506,15 @@ void Rando::Build(const Plan& plan, const Want& want) {
         move_failed = MoveBuiltSeed(made_at, target);
     }
     fs::remove_all(stage, ec);
+    if (built == 0 && making && hooks_.cancel->load()) {   // (Cancel while the files were moved)
+        fs::remove_all(target, ec);
+        return closed("build");
+    }
     if (built == kStopped) {
+        if (making) {   // (nothing half made stays)
+            fs::remove(seed_file, ec);
+            fs::remove(spoiler, ec);
+        }
         if (!refresh) fs::remove_all(target, ec);  // (a refresh keeps the seed as it was; the stage went above)
         return closed(refresh ? "refresh" : "build");
     }
@@ -3239,6 +3540,7 @@ void Rando::Build(const Plan& plan, const Want& want) {
         const std::string head = "OOTRR could not build the seed (" + exit_text(built) + ")";
         if (hint.empty()) return ootrr_failed(head, head, output);
         return fail(head + ": " + hint, hint == kSilverRupeesLine ? "the host's Settings string has Silver Rupee shuffle on"
+                                         : hint == kLongPathLine ? "the folder of the mods has too long a path"
                                                                   : "game files not version 1.1.1");
     }
     WriteText(target / kPresetFile, (want.preset.empty() ? std::string("default") : want.preset) + "\n");
