@@ -128,6 +128,7 @@
 #include "coop_shooter_probe.h"
 #include "coop_stance.h"
 #include "coop_puppet.h"
+#include "coop_playtest.h"             // the bridge's frame count, for the brood's log lines
 #include "coop_joint_costs.h"
 #include "coop_shop_sale.h"
 #include "coop_shot_reflect.h"
@@ -8018,6 +8019,9 @@ private:
                 sync_.GameDeleted(e.a, server_now_us, (e.flags & CoopActorEvents::kOwn) != 0);
                 NoteBossDeleted(e.a);  // (a boss body off the walk: removed, not away)
                 const auto known = names_.find(e.a);
+                if (known != names_.end()) {
+                    SayBroodDelete(e, known->second.first);
+                }
                 if (actor_event_lines_ < 40 && known != names_.end()) {
                     ++actor_event_lines_;
                     LOG_INFO(Core, "coop: actors: {} {:#x} '{}' (reason {})",
@@ -11151,6 +11155,47 @@ private:
         }
     }
 
+    // Log only (gohma-larvae-end): what becomes of Queen Gohma's eggs and larvae when she dies. One line for each when
+    // first seen, when its delete is asked (whose it is, the game's reason, the frame) and when it leaves the walk.
+    // Eggs and larvae carry the holder setting "Parent" (each to its maker) in the game's data, so her own delete is
+    // said too: the order shows whether they go with their maker.
+    std::string BroodWhose(u64 address) const {
+        const auto id = sync_.IdOf(address);
+        const auto owner = sync_.OwnerOf(address);
+        return fmt::format("{}{}, {}", brood_.Ours(address) ? "our extra egg, " : "",
+                           !owner ? std::string("owner not known")
+                                  : *owner == brood_self_ ? std::string("ours") : fmt::format("copy of player {}", *owner),
+                           id ? fmt::format("id {}/{}/{:x}", static_cast<unsigned>(id->kind), id->maker, id->value)
+                              : std::string("no id"));
+    }
+    void SayBroodDelete(const CoopActorEvents::Event& e, const std::string& name) {
+        namespace B = CoopGohmaBrood;
+        if (name != B::kGohma && name != B::kEgg && name != B::kLarva) {
+            return;
+        }
+        LOG_INFO(Core, "coop: gohma: brood: {} {:#x} '{}' (reason {}, {}) at frame {}",
+                 (e.flags & CoopActorEvents::kOwn) != 0 ? "co-op deletes" : "the game deletes", e.a, name, e.b,
+                 BroodWhose(e.a), CoopPlaytest::Frame());
+    }
+    void SayBroodWalk(std::uint8_t self, const std::vector<CoopGohmaBrood::Brood::Seen>& brood) {
+        brood_self_ = self;
+        std::map<u64, bool> now;
+        for (const auto& s : brood) {
+            now.emplace(s.address, s.egg);
+            if (!brood_seen_.contains(s.address)) {
+                LOG_INFO(Core, "coop: gohma: brood: {} {:#x} here ({}) at frame {}", s.egg ? "egg" : "larva", s.address,
+                         BroodWhose(s.address), CoopPlaytest::Frame());
+            }
+        }
+        for (const auto& [address, egg] : brood_seen_) {
+            if (!now.contains(address)) {
+                LOG_INFO(Core, "coop: gohma: brood: {} {:#x} left the walk at frame {}", egg ? "egg" : "larva", address,
+                         CoopPlaytest::Frame());
+            }
+        }
+        brood_seen_ = std::move(now);
+    }
+
     // Queen Gohma's brood in a multiplayer fight (coop_gohma_brood.h): the extra eggs of the game that runs her, and in
     // every game of the fight her larvae's speeds and rests (whoever a larva is handed to runs it the same).
     void PlanBrood(Reader& r, std::uint8_t self, u64 server_now_us, const std::vector<Seen>& seen,
@@ -11175,6 +11220,7 @@ private:
                              dead,
                              id && id->kind == coop::protocol::ObjectKind::made && id->maker == self});
         }
+        SayBroodWalk(self, brood);
         const CoopEnhance::Key fight{CoopEnhance::Kind::boss_room, B::kRoom};
         B::Rules rules;
         if (gohma != nullptr) {
@@ -14665,6 +14711,8 @@ private:
     bool rogue_props_loaded_ = false;  // the same for the run's props (CoopRoguePropGame::Walk::loaded)
     CoopGohmaBrood::Brood brood_;           // Queen Gohma's extra eggs in a multiplayer fight
     bool brood_fight_ = false;
+    std::uint8_t brood_self_ = 0;         // (SayBroodWalk, SayBroodDelete: log only)
+    std::map<u64, bool> brood_seen_;      // her eggs (true) and larvae in the last walk: log only
     CoopBongoHands::Hands hands_;           // Bongo Bongo's small hands in a multiplayer fight
     std::vector<LifeWrite> hands_go_;       // those to take off, for this walk's life writes
     bool hands_seen_boss_ = false;
