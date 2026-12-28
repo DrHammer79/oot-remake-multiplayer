@@ -3024,5 +3024,23 @@ TEST_CASE("twinrova-everyone: a held blast's store is dropped after 5 s with her
             CHECK(f.g.S32(kBoard, 1) == (players == 0x0003 && !down ? 0 : 12));
         }
     }
+    // Paused or in an event: the 5 s stand, then go on where they were.
+    round.Forget();
+    round.See({0x100, 48, 48, false, true, true, 0x0003, 1}, 1'000);
+    TwinFight f(true);
+    f.t.SetClock([] { return g_blast_us; });
+    f.Store();
+    CoopBossGroup::g_clock_stopped.store(true);
+    for (int i = 0; i < 8; ++i) {
+        g_blast_us += 1'000'000;
+        (void)Frame(f.t, f.g);
+    }
+    CHECK(f.g.S32(kBoard, 1) == 12);
+    CoopBossGroup::g_clock_stopped.store(false);
+    for (int i = 0; i < 8; ++i) {
+        g_blast_us += 1'000'000;
+        (void)Frame(f.t, f.g);
+    }
+    CHECK(f.g.S32(kBoard, 1) == 0);
     round.Forget();
 }
