@@ -16,7 +16,9 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "coop_pivot.h"
@@ -70,7 +72,7 @@ inline constexpr std::uint64_t kValues = 0x48;
 inline constexpr std::uint64_t kBindCount = 0xb0;
 inline constexpr std::uint64_t kBinds = 0xb8;
 inline constexpr std::uint64_t kBindParam = 0x8;   // in a bind: where the parameter file's value is; 0: none
-inline constexpr std::uint64_t kSharedF32 = 0x48;  // in [board + ai::kBoardShared]: a bit per float a file gives
+inline constexpr std::uint64_t kSharedF32 = 0x48;  // in [board + ai::kBoardShared]: a bit per float its setter leaves alone
 }  // namespace board
 struct FloatPlace {
     std::uint64_t at = 0;
@@ -82,24 +84,38 @@ std::optional<FloatPlace> FindFloat(const Read& read, std::uint64_t in, std::str
 std::optional<std::uint64_t> FloatAt(const Read& read, std::uint64_t in, std::string_view name);
 
 // The floats we changed, by actor, with what they were.
+// What the game's own value of a key can be. Anything else is not that value: left alone, and said.
+struct Range {
+    float low = 0, high = 0;
+};
+inline constexpr Range kHoldRange{60.0f, 1800.0f};  // frames (the Like Like's file: 330)
+inline constexpr Range kTurnRange{5.0f, 720.0f};    // degrees a second (Ganon's files: 30, 60, 160)
+
 class Tuner {
 public:
     enum class Mode { times, value };
     // Sets every key of `keys` on `actor`'s boards (its own value times `by`, or `by`). Looks at the boards only when
     // the actor is new, ours were overwritten, or (nothing found) every kRetryMs. Answers how many floats it wrote now.
     std::size_t Set(std::uint64_t actor, const std::string_view* keys, std::size_t count, Mode mode, float by,
-                    std::uint64_t now_ms, const Read& read, const Write& write);
+                    Range range, std::uint64_t now_ms, const Read& read, const Write& write);
     std::size_t Restore(std::uint64_t actor, const Read& read, const Write& write);
     std::size_t RestoreAll(const Read& read, const Write& write);
     std::vector<std::uint64_t> Actors() const;
     bool Any() const { return !actors_.empty(); }
-    // Whether Set found no float for `actor`: true once per actor, for the log.
-    bool Missed(std::uint64_t actor);
+    // For the log. What the last Set wrote: "GachaInputFrame 330 to 480, ...".
+    const std::string& Wrote() const { return wrote_; }
+    // The values the last Set found outside their range, each told once per actor until Forget; empty: none.
+    const std::string& Odd() const { return odd_; }
+    // Whether Set has looked for kMissMs and found none of the actor's keys: true once per actor until Forget.
+    bool Missed(std::uint64_t actor, std::uint64_t now_ms);
     void Forget() {
+        missed_.clear();
+        odd_said_.clear();
         actors_.clear();
         params_.clear();
     }
     static constexpr std::uint64_t kRetryMs = 500;
+    static constexpr std::uint64_t kMissMs = 5000;
 
 private:
     struct Entry {
@@ -113,13 +129,17 @@ private:
     };
     struct Actor {
         std::uint64_t looked_ms = 0;
-        bool said = false;
+        std::uint64_t first_ms = 0;
+        bool found = false;  // a value of its keys was there, changed or not
         std::vector<Entry> entries;
     };
     bool Ours(const Entry& e, const Read& read) const;
     bool PutBack(std::uint64_t actor, const Entry& e, const Read& read, const Write& write);
     std::map<std::uint64_t, Actor> actors_;
     std::map<std::uint64_t, Param> params_;
+    std::string wrote_, odd_;
+    std::set<std::uint64_t> missed_;                               // told so already
+    std::set<std::pair<std::uint64_t, std::string>> odd_said_;     // (actor, key)
 };
 
 }  // namespace CoopBossPieces

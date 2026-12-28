@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdio>
 #include <string>
 
 namespace CoopBossPieces {
@@ -73,7 +74,7 @@ std::optional<FloatPlace> FindFloat(const Read& read, std::uint64_t in, std::str
     if (*shared != 0) {
         const auto given = Get<std::uint64_t>(read, *shared + board::kSharedF32);
         if (!given || index >= 64 || ((*given >> index) & 1) != 0) {
-            return std::nullopt;  // (a file's, but not where: the board's own copy is not what the game reads)
+            return std::nullopt;  // (the game's own setter would not write it either)
         }
     }
     if (*values == 0 || index >= *held) {
@@ -86,6 +87,14 @@ std::optional<std::uint64_t> FloatAt(const Read& read, std::uint64_t in, std::st
     const auto place = FindFloat(read, in, name);
     return place ? std::optional<std::uint64_t>(place->at) : std::nullopt;
 }
+
+namespace {
+std::string Number(float v) {
+    char text[32];
+    std::snprintf(text, sizeof text, "%.4g", static_cast<double>(v));
+    return text;
+}
+}  // namespace
 
 bool Tuner::Ours(const Entry& e, const Read& read) const {
     if (e.param) {
@@ -121,21 +130,26 @@ bool Tuner::PutBack(std::uint64_t actor, const Entry& e, const Read& read, const
     return ours && write(e.at, was);
 }
 
-bool Tuner::Missed(std::uint64_t actor) {
+bool Tuner::Missed(std::uint64_t actor, std::uint64_t now_ms) {
     const auto a = actors_.find(actor);
-    if (a == actors_.end() || !a->second.entries.empty() || a->second.said) {
+    if (a == actors_.end() || a->second.found || now_ms - a->second.first_ms < kMissMs) {
         return false;
     }
-    return a->second.said = true;
+    return missed_.insert(actor).second;
 }
 
 std::size_t Tuner::Set(std::uint64_t actor, const std::string_view* keys, std::size_t count, Mode mode, float by,
-                       std::uint64_t now_ms, const Read& read, const Write& write) {
+                       Range range, std::uint64_t now_ms, const Read& read, const Write& write) {
+    wrote_.clear();
+    odd_.clear();
     if (actor == 0) {
         return 0;
     }
     const auto [found, fresh] = actors_.try_emplace(actor);
     Actor& a = found->second;
+    if (fresh) {
+        a.first_ms = now_ms;
+    }
     const std::size_t had = a.entries.size();
     std::erase_if(a.entries, [&](const Entry& e) {
         if (Ours(e, read)) {
@@ -169,6 +183,7 @@ std::size_t Tuner::Set(std::uint64_t actor, const std::string_view* keys, std::s
             if (const auto p = params_.find(at); place->param && p != params_.end()) {
                 const Entry e{g.board, file, at, p->second.was, p->second.wrote, true};
                 if (Ours(e, read)) {  // (another actor of the same file set it: never twice)
+                    a.found = true;
                     p->second.users.insert(actor);
                     a.entries.push_back(e);
                     continue;
@@ -179,6 +194,14 @@ std::size_t Tuner::Set(std::uint64_t actor, const std::string_view* keys, std::s
             if (!was || !std::isfinite(*was) || *was <= 0.0f) {
                 continue;
             }
+            a.found = true;
+            const std::string key(keys[k]);
+            if (*was < range.low || *was > range.high) {
+                if (odd_said_.emplace(actor, key).second) {
+                    odd_ += (odd_.empty() ? "" : ", ") + key + " " + Number(*was);
+                }
+                continue;
+            }
             const float to = mode == Mode::times ? *was * by : by;
             if (to == *was || !write(at, to)) {
                 continue;
@@ -187,6 +210,7 @@ std::size_t Tuner::Set(std::uint64_t actor, const std::string_view* keys, std::s
                 params_[at] = {*was, to, {actor}};
             }
             a.entries.push_back({g.board, file, at, *was, to, place->param});
+            wrote_ += (wrote_.empty() ? "" : ", ") + key + " " + Number(*was) + " to " + Number(to);
             ++wrote;
         }
     }

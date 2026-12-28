@@ -395,7 +395,7 @@ off: the game's own fight. Not proven in game yet.
   loads first is alone until the next is in, up to his first lost life), his own
   turn speeds are 15% higher in both stages: `Enemy_DungeonBoss_Ganon.action.root`'s floats `BasicAttackMaxRotSpeed`,
   `ClimaxBasicAttackMaxRotSpeed`, `WalkRotateSpeed` and `RunRotateSpeed`, in every game of the
-  fight. They stand in his parameter files (`DungeonBossGanon`, `MovementParam`), not on his AI board. Written once, put back when he is dead or gone or the session ends (`coop_boss_pieces.h`; test:
+  fight. They stand in his parameter files (`DungeonBossGanon`, `MovementParam`), not on his AI board. Written once (the log line gives each old and new value), put back when he is dead or gone or the session ends (`coop_boss_pieces.h`; test:
   `tests/lichii/boss_pieces_test.cpp`). His turn on the spot is an animation and keeps its speed.
 
 ### Wolfos: howl and flank (multiplayer fights)
