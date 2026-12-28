@@ -2333,12 +2333,25 @@ public:
     void ShareFight(std::uint64_t address, std::string name) {
         share_made_[address] = {std::move(name), false, false, CoopRogueProp::Kind::none, true};
     }
+    // The same for an extra egg of Queen Gohma's fight (coop_gohma_brood.h): its id says so to every game (kExtraBit),
+    // and the larva out of it takes that over (Hatch), so any game that runs one later still knows it from hers.
+    void ShareExtra(std::uint64_t address, std::string name) {
+        share_made_[address] = {std::move(name), false, false, CoopRogueProp::Kind::none, true, true};
+    }
+    // Each walk, before Tick: minions not to be shared yet (they may be an extra one the director is about to tell of).
+    void SetMinionsWaiting(std::set<std::uint64_t> addresses) { minions_waiting_ = std::move(addresses); }
     // A made id's value is its maker's counter (under 2^32); this bit above it marks a run's elite.
     static constexpr std::uint64_t kRogueEliteBit = std::uint64_t{1} << 40;
     // The next bit: a Malice raise.
     static constexpr std::uint64_t kRaisedBit = std::uint64_t{1} << 41;
     static bool IsRaised(const coop::protocol::ObjectId& id) {
         return id.kind == coop::protocol::ObjectKind::made && (id.value & kRaisedBit) != 0;
+    }
+    // (bits 42 and 43: CoopRogueProp::KindBits) An extra egg of a multiplayer boss fight, or the larva out of one.
+    static constexpr std::uint64_t kExtraBit = std::uint64_t{1} << 44;
+    static_assert((kExtraBit & CoopRogueProp::kKindMask) == 0);
+    static bool IsExtra(const coop::protocol::ObjectId& id) {
+        return id.kind == coop::protocol::ObjectKind::made && (id.value & kExtraBit) != 0;
     }
     // design-trial-six-merge-0153 section 3 (coop_rogue_prop.h): the chest or pot our game made for the run at `address`,
     // bound now: a made id of ours at its first walk, its kind in the id (CoopRogueProp::KindBits). It is no run enemy
@@ -3095,6 +3108,10 @@ private:
         // An egg we own that a hatchling came out of: when it leaves the
         // walk, OBJECT_REMOVE reason gone goes out for it.
         bool hatched = false;
+        // Set when a sibling's larva was matched to this egg first (HatchedSibling): that egg's mark, so that as many
+        // larvae as eggs are extra ones. Else its id says it.
+        std::optional<bool> extra;
+        bool Extra() const { return extra.value_or(IsExtra(id)); }
         // boss-sync-2 (issue 178): a hatchling our own game hatched out of a
         // copy of another game's egg (when our game saw it hatch, 0: none).
         // It stays: the owner's hatchling, when its OBJECT_SPAWN comes, takes
@@ -3224,9 +3241,9 @@ private:
     coop::protocol::ObjectState StateOf(Object& o, std::uint64_t now_us);
     // gohma-larva: a fresh hatchling next to an egg we own (eggs_, or one
     // still on the walk, then marked hatched). Sends the egg's OBJECT_REMOVE
-    // when it already left. True: the hatchling is ours to share.
+    // when it already left. True: the hatchling is ours to share. `extra`: out of an extra egg (kExtraBit).
     bool Hatch(std::uint8_t self, const Seen& s,
-               std::vector<coop::protocol::Message>& send);
+               std::vector<coop::protocol::Message>& send, bool& extra);
     // gohma-sync: an egg of ours still on the walk, marked hatched, near `at`.
     Object* HatchedSibling(std::uint8_t self, const coop::protocol::Vec3& at);
     // boss-larva-0116: an egg id whose hatch this game shares when it owns it
@@ -3334,6 +3351,7 @@ private:
         // boss-larva-0116: an egg our boss laid (made): its OBJECT_REMOVE went
         // as it left, so no second one and no listing.
         bool removed = false;
+        bool extra = false;  // ExtraEgg: its larva is an extra one too
     };
     std::vector<Egg> eggs_;
     // churn-b: placed objects off the walk without a delete request (SetDeleteEvents).
@@ -3501,7 +3519,9 @@ private:
         bool raised = false;
         CoopRogueProp::Kind prop = CoopRogueProp::Kind::none;  // ShareProp
         bool fight = false;
+        bool extra = false;  // ShareExtra
     };
+    std::set<std::uint64_t> minions_waiting_;              // SetMinionsWaiting
     std::map<std::uint64_t, MadeHere> share_made_;         // ShareMade, ShareRaised: actor to its name, until its first walk
     std::set<coop::protocol::ObjectId> rogue_ids_;         // IsRogue
     bool rogue_run_on_ = false;                            // SetRogueRun
