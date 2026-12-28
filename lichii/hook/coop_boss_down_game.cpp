@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "common/logging.h"
+#include "coop_boss.h"
 #include "coop_boss_aim.h"
 #include "coop_boss_down.h"
 #include "coop_dbno_game.h"
@@ -30,6 +31,11 @@ std::vector<Person> Others(std::uint8_t self) {
     return out;
 }
 
+const CoopBoss::Room* OurBossRoom() {
+    const auto scene = CoopPuppet::SentPlacesScene();
+    return scene ? CoopBoss::RoomOfScene(*scene) : nullptr;
+}
+
 // One line each time a player begins to count by their place alone: what the old rule left out.
 void SayByPlaceAlone(std::uint16_t near, std::uint8_t self) {
     static std::atomic<std::uint32_t> said{0}, lines{0};
@@ -50,7 +56,7 @@ void SayByPlaceAlone(std::uint16_t near, std::uint8_t self) {
 bool AnotherUpNear(const coop::protocol::Vec3& boss_at) {
     std::vector<Person> others = Others(CoopBossAim::TheBoard().Self());
     for (Person& p : others) p.villain = false;  // (as before: the limit does not ask for a side)
-    const std::uint16_t near = WhoIsNear(boss_at, others).players;
+    const std::uint16_t near = WhoIsNear(boss_at, others, OurBossRoom()).players;
     SayByPlaceAlone(near, CoopBossAim::TheBoard().Self());
     return near != 0;
 }
@@ -61,7 +67,7 @@ Near WhoIsUpNear(const coop::protocol::Vec3& boss_at, const std::optional<coop::
     people.insert(people.begin(),
                   {self, CoopDbno::OurState() == CoopDbno::State::up,
                    CoopHvMode::InForce().on && CoopHvSideGame::MySide() == coop::protocol::HvSide::villain, our_link});
-    Near near = WhoIsNear(boss_at, people);
+    Near near = WhoIsNear(boss_at, people, OurBossRoom());
     SayByPlaceAlone(near.players, self);
     return near;
 }

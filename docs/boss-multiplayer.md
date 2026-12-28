@@ -222,7 +222,8 @@ off: the game's own fight. Not proven in game yet.
   is the same opening again, the hits stay counted, and at the last opening the boss stays at 1 life at least.
   Ganondorf's and Ganon's last opening is all in one down: one miss and all go again; the first Ganon has no last
   opening. The banner says "King Dodongo: 1/2".
-- **Near him** (limit, group hits, the sisters) is by the place each player sends (`CoopPuppet::SentPlace`, within 40 m),
+- **Near him** (limit, group hits, the sisters) is by the place each player sends (`CoopPuppet::SentPlace`, within 40 m
+  and in the boss's room, `CoopBoss::StillInside`, where he has one: not Ganondorf and Ganon),
   not by a body a boss could aim at (`FightCandidatePlace`): that body is parked 500 m up while its player acts within
   3 m of our Link or in lift reach, and always in the fused Twinrova's fight, who is not steered. Until 2026-12-28 such a
   player was not counted. What a boss, a rally ball or a small enemy goes at still needs that body, on purpose.

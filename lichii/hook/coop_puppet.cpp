@@ -12761,6 +12761,7 @@ std::array<std::optional<Vec3>, coop::protocol::kMaxPlayers + 1> g_fight_publish
 std::array<bool, coop::protocol::kMaxPlayers + 1> g_fight_pending_boss{}, g_fight_published_boss{};
 std::array<std::atomic<const char*>, coop::protocol::kMaxPlayers + 1> g_fight_out{};  // FightOutWhy
 SentPlaces g_sent_places{};  // SentPlace
+std::optional<std::string> g_sent_places_scene;  // SentPlacesScene
 std::atomic<std::uint32_t> g_remote_players{0};  // RemotePlayers
 }  // namespace
 
@@ -12777,6 +12778,11 @@ SentPlaces SentPlacesIn(const std::optional<std::string>& scene, const std::vect
 std::optional<Vec3> SentPlace(std::uint8_t number) {
     std::lock_guard lock(g_fight_mutex);
     return number < g_sent_places.size() ? g_sent_places[number] : std::nullopt;
+}
+
+std::optional<std::string> SentPlacesScene() {
+    std::lock_guard lock(g_fight_mutex);
+    return g_sent_places_scene;
 }
 
 std::uint32_t RemotePlayers() { return g_remote_players.load(std::memory_order_relaxed); }
@@ -12942,6 +12948,7 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
         const SentPlaces places = SentPlacesIn(scene, remotes);
         std::lock_guard lock(g_fight_mutex);
         g_sent_places = places;
+        g_sent_places_scene = scene;
     }
     SetFightStances(remotes, session);  // fair-aggro
     TakeSounds(remotes);  // the one hand-out of the received sounds: every other Collect caller leaves them

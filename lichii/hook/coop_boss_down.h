@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "coop/protocol/messages.hpp"
+#include "coop_boss.h"
 
 namespace CoopBossDown {
 
@@ -35,7 +36,11 @@ struct Near {
     std::uint16_t players = 0;  // bit n - 1: player n counts
     std::string why;            // for the log: each player and the reason they do not count
 };
-Near WhoIsNear(const coop::protocol::Vec3& boss_at, const std::vector<Person>& people);
+// `room`: the boss's own (CoopBoss::RoomOfScene), asked too: a dungeon is one scene, so who stands before the boss door or
+// on another floor is within the 40 m but cannot hit. StillInside, not Inside: Twinrova's platform has a lower edge that
+// players fall to. None (Ganondorf, Ganon, a rematch stage): the 40 m alone.
+Near WhoIsNear(const coop::protocol::Vec3& boss_at, const std::vector<Person>& people,
+               const CoopBoss::Room* room = nullptr);
 
 struct Limit {
     std::string_view boss;
