@@ -56,7 +56,10 @@ const Info* Find(std::string_view actor);
 // The game's own arrow type (the arrow actor's parameter ShootableArrow_ArrowType, component 49). Others (11: a plain
 // arrow lit at a torch) count as plain.
 Element ElementOf(std::uint8_t arrow_type);
-coop::protocol::DamageCause CauseOf(Kind kind, Element element = Element::none);
+// The caller always says the element: left out, every ice, fire and light arrow counted as a plain one (issue 566).
+coop::protocol::DamageCause CauseOf(Kind kind, Element element);
+// The same from the arrow's own type as it was read or sent (ElementOf); none known: a plain arrow. Others: their kind.
+coop::protocol::DamageCause CauseOf(Kind kind, std::optional<std::uint8_t> arrow_type);
 const char* NameOf(Kind kind);
 const char* NameOf(Element element);
 

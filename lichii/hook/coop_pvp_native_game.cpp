@@ -437,16 +437,10 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         Queue(g.hurts, *hurt);  // design-owner5c-u10: a form's hit the victim judged (Frame, ReplayFormHurt)
     } else if (const auto* os = std::get_if<proto::ObjectSpawn>(&event.message)) {
         // Gap 8: another player's made object (its id says whose; MadePaths takes made objects only).
-        if (os->id.maker != client.player_number() && os->state.position) {
-            const auto* info = CoopProjectiles::Find(os->actor);
-            g.made.Spawn(os->id, *os->state.position, SteadyUs(),
-                         info != nullptr ? static_cast<std::uint8_t>(CoopProjectiles::CauseOf(info->kind)) : 0);
-        }
+        // With an arrow's own type (issue 566): it decides the strike's condition (fire, ice) here.
+        if (os->id.maker != client.player_number()) g.made.See(*os, SteadyUs());
     } else if (const auto* sample = std::get_if<proto::ObjectSample>(&event.message)) {
-        if (sample->id.maker != client.player_number()) {
-            g.made.Sample(sample->id, sample->state.position, sample->state.velocity, SteadyUs(),
-                          sample->state.time.server_time_us);
-        }
+        if (sample->id.maker != client.player_number()) g.made.See(*sample, SteadyUs());
     } else if (const auto* removed = std::get_if<proto::ObjectRemove>(&event.message)) {
         if (removed->id.maker != client.player_number()) {
             g.made.Remove(removed->id, removed->position, SteadyUs());
@@ -903,7 +897,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             g.ledger.Sent(strike->victim, strike->seq, *key);
         }
         LOG_INFO(Core, "coop: pvp native: strike {} on P{} (source {}, our game counted {}) seen at {}; U7: our main AS "
-                       "{}, weapon {}", strike->seq, strike->victim, static_cast<int>(strike->source), strike->amount,
+                       "{}, weapon {}", strike->seq, strike->victim, static_cast<int>(strike->source),
+                 hit.uncounted ? 0 : strike->amount,
                  strike->seen_us, reading && reading->animation ? reading->animation->name : std::string("?"),
                  weapon_of(self));
         send.emplace_back(*strike);
@@ -950,10 +945,11 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             const bool lock_on = anim && CoopPvpNative::LockOnStance(*anim);
             in.guarding = CoopPvpNative::GuardsStrike(
                 reading && CoopPvpNative::Guarding(guard_on, lock_on, reading->rotation, at_self, s.from), g.guard, s);
-            std::optional<std::uint8_t> object_cause;
+            std::optional<std::uint8_t> object_cause, arrow_type;
             if (s.source == proto::PvpSource::shot || s.source == proto::PvpSource::blast) {
                 std::lock_guard lock(g.mutex);
                 object_cause = g.made.Cause(s.object, a, SteadyUs());
+                arrow_type = g.made.ArrowType(s.object, a, SteadyUs());
             }
             // build-pvp-shield-block-p2b: our shield's own table (ShieldParam BadConditionAttackGuard) against the
             // strike's condition: a Deku Shield fails a fire or ice strike; the hit lands as guard_broken.
@@ -986,6 +982,14 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                                                                    object_cause.value_or(0)});
             if (!d) {
                 continue;  // not ours, a repeated seq, PvP off: no answer
+            }
+            if (s.source == proto::PvpSource::shot) {
+                // Issue 566: what the shot is to us, from the shooter's own word on it (-1: not told, or none).
+                const auto condition = CoopPvpNative::StrikeCondition(s.source, object_cause);
+                LOG_INFO(Core, "coop: pvp native: P{}'s strike {} is a shot: arrow type {}, cause {}, condition {}", a,
+                         s.seq, arrow_type ? static_cast<int>(*arrow_type) : -1,
+                         object_cause ? static_cast<int>(*object_cause) : -1,
+                         condition ? static_cast<int>(*condition) : -1);
             }
             g.struck_us.fetch_or(Bit(a), std::memory_order_relaxed);
             if (d->take > 0) {
