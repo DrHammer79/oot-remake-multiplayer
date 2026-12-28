@@ -11242,7 +11242,7 @@ private:
             life[s.address] = s.life ? s.life->life : 0;
         }
         SayBroodWalk(self, brood);
-        // She is dead: the extra ones go, each by the game that runs it, by its own death, without loot. Hers stay, as
+        // She is dead: the extra ones go, each by the game that runs it, by its own death, with the loot rolls tied to it stopped. Hers stay, as
         // in the original game. (Only her death: gone from the walk alive, she may come back.)
         if (scene != std::exchange(brood_scene_, scene) || gohma != nullptr) {
             brood_over_ = false;
