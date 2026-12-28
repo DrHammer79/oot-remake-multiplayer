@@ -33,6 +33,7 @@
 #include "coop_boss_aim.h"  // design-boss-target-steer-0142 phase 1
 #include "coop_weak_point.h"  // fix-king-dodongo-bomb-eaten-0152: his bomb slot
 #include "coop_boss_down.h"
+#include "coop_boss_tail.h"
 #include "coop_boss_down_game.h"
 #include "coop_ganon_helpers.h"
 #include "coop_boss_fights.h"
@@ -3055,6 +3056,7 @@ void ForgetFights(bool guest) {
         aim_forget.store(true, std::memory_order_release);  // the calc thread's own (Steer): policy, first pick, ...
         g_forget_refill.store(true);  // fix-crash-gohma-fight-update-0152: G1's ask of the old save's boss
         CoopBossRally::TheRally().Forget();  // design-boss-rally-0151 P-C
+        CoopBossTail::TheTail().Forget();
         CoopBossDown::TheBudget().Forget();   // the downs' starts are the old save's
         CoopBossFights::ForgetFights();
         CoopBossGroup::TheCounter().Forget();
