@@ -4,7 +4,7 @@
 // Counting and rules only: the owner's game tells it who landed a blast and asks it whether the fall is held.
 // Players are numbers from 1; a set of them is a mask, bit n - 1: player n. `eligible`: up in her room and owning the
 // Mirror Shield (CoopBossShield::Table::Owners). Who went down, left or has no shield is not waited for; a blast they
-// landed before stays counted towards the half.
+// landed before stays counted towards the half. Who stands still is waited for without end: no time lets them off.
 // A blast counts only for a player whose own shield shot just before (Fired): the other game's replay of a hit comes
 // back as that game's own (NEXT440), and its player shot nothing.
 #ifndef COOP_BOSS_BLAST_H
@@ -42,7 +42,6 @@ public:
         bool on = false;    // this fight has the multiplayer changes
         std::uint16_t eligible = 0;
         std::uint8_t self = 0;  // our player number
-        bool stopped = false;   // our game is paused or plays an event
         std::uint16_t paused = 0;  // owners who only have a menu up: whoever counted goes on counting
         std::string who{};         // for the log: why each player counts or not (CoopBossShield::Table::Why)
     };
@@ -62,8 +61,6 @@ public:
     bool Up() const;
     // The fall (verb 139) is held back: too few have landed a blast, and no shot in the air completes the count.
     bool Held(std::uint64_t now_ms) const;
-    // The game asked for her fall (the owner's game): Held, and then the 90 s clock starts.
-    bool HoldFall(std::uint64_t now_ms);
     // Her Life step with `hurt` > 0 (the owner's game, our own blast is counted here): what it may take from her `life`
     // while she stands: nothing while held, else never her last.
     std::int32_t Step(std::int32_t life, std::int32_t hurt, std::uint64_t now_ms);
@@ -95,8 +92,6 @@ private:
     bool down_ = false;
     bool ours_ = false;
     bool on_ = false;
-    bool tried_ = false;  // a blast has landed this round, counted or held
-    CoopBossGroup::IdleClock idle_;
     bool log_on_ = false;
     std::string who_;
     std::uint32_t who_lines_ = 0;

@@ -1974,9 +1974,8 @@ void Table::SpendBlast(CoopPuppet::Guest& guest, Entry& e) {
         return;
     }
     // twinrova-everyone: a blast that was held (no fall) stays stored and another's fall would pay it late: dropped.
-    e.blast_unpaid.limit_ms = kHeldDropMs;
     if (e.blast_unpaid.Tick(clock_() / 1000, asked == 0 && stored != 0 && CoopBossBlast::TheRound().Up(),
-                            CoopBossGroup::g_clock_stopped.load())) {
+                            CoopBossGroup::g_clock_stopped.load(), kHeldDropMs)) {
         const std::int32_t none = 0;
         if (guest.Write(s32s + type.index * sizeof none, &none, sizeof none)) {
             count(addr::kS32ChangeCount, addr::kS32Changes, type.index);

@@ -34,6 +34,7 @@ struct Person {
 };
 struct Near {
     std::uint16_t players = 0;  // bit n - 1: player n counts
+    std::uint16_t here = 0;     // near him and in his room, also when not up (who has a menu up goes on counting there)
     std::string why;            // for the log: each player and the reason they do not count
 };
 // `room`: the boss's own (CoopBoss::RoomOfScene), asked too: a dungeon is one scene, so who stands before the boss door or

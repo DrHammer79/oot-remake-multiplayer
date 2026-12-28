@@ -214,15 +214,14 @@ TEST_CASE("sisters: Mirror Shield owners among the players up") {
     CHECK(t.Owners(0x000F, 1) == 0x0001);
 }
 
-TEST_CASE("sisters: after one has sent a beam back, the other going down, leaving or losing the shield, or 90 s") {
+TEST_CASE("sisters: after one has sent a beam back, the other going down, leaving or losing the shield, or standing still") {
     CoopBossSistersHold::Hold hold;
     std::uint16_t who = 0x0003;
     std::uint64_t now = 1'000;
-    bool stopped = false;
     const auto see = [&](std::uint64_t ms) {
         now += ms;
-        hold.See("Enemy_DungeonBoss_Koume", {0x100, 0, 12, true, true, who, stopped}, now);
-        hold.See("Enemy_DungeonBoss_Kotake", {0x200, 1, 12, true, true, who, stopped}, now);
+        hold.See("Enemy_DungeonBoss_Koume", {0x100, 0, 12, true, true, who}, now);
+        hold.See("Enemy_DungeonBoss_Kotake", {0x200, 1, 12, true, true, who}, now);
     };
     see(100);
     CHECK(hold.Step(0x200, 1, 4, now) == 0);
@@ -234,12 +233,11 @@ TEST_CASE("sisters: after one has sent a beam back, the other going down, leavin
         who = 0x0001;
         see(100);
     }
-    SUBCASE("90 s of game time, standing still while paused") {
-        stopped = true;
-        for (int i = 0; i < 200; ++i) see(1'000);
+    SUBCASE("stands still: waited for without end, until the session ends") {
+        for (int i = 0; i < 3'600; ++i) see(1'000);  // an hour
         CHECK(hold.Guarded(1) == 0x200);
-        stopped = false;
-        for (int i = 0; i < 91; ++i) see(1'000);
+        CHECK(hold.Step(0x200, 1, 4, now) == 0);
+        hold.Forget();
     }
     CHECK(hold.Guarded(1) == 0);
     CHECK(hold.Step(0x200, 1, 4, now) == 4);
@@ -248,7 +246,7 @@ TEST_CASE("sisters: after one has sent a beam back, the other going down, leavin
 TEST_CASE("sisters: one who only has a menu up goes on counting") {
     CoopBossSistersHold::Hold hold;
     std::uint64_t now = 1'000;
-    CoopBossSistersHold::Hold::Look look{0x200, 1, 12, true, true, 0x0003, false, 0};
+    CoopBossSistersHold::Hold::Look look{0x200, 1, 12, true, true, 0x0003, 0};
     const auto see = [&] { hold.See("Enemy_DungeonBoss_Kotake", look, now += 100); };
     see();
     look.players = 0x0001;  // player 2 pauses

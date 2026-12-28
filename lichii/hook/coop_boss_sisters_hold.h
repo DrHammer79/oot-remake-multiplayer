@@ -46,7 +46,6 @@ public:
         bool ours = false;
         bool on = false;            // this fight has the multiplayer changes
         std::uint16_t players = 0;  // who is up in the room now and owns the Mirror Shield: bit n - 1, player n
-        bool stopped = false;       // our game is paused or plays an event
         std::uint16_t paused = 0;   // owners who only have a menu up: whoever counted goes on counting
         std::string who{};          // for the log: why each player counts or not
     };
@@ -85,7 +84,6 @@ private:
     std::uint16_t players_ = 0;
     std::uint16_t done_ = 0;
     int cuts_ = 0;  // beams cut since the last new player's
-    CoopBossGroup::IdleClock idle_;
     std::uint8_t step_ = 1;  // 1: both stand, 2: one has fallen (component 52 `opening`)
     std::uint16_t said_done_ = 0;
     std::string who_;

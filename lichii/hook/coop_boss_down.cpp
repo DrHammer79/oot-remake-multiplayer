@@ -14,16 +14,19 @@ Near WhoIsNear(const coop::protocol::Vec3& boss_at, const std::vector<Person>& p
     for (const Person& p : people) {
         if (p.number < 1 || p.number > coop::protocol::kMaxPlayers) continue;
         const float metres = p.place ? CoopBossAim::Distance(*p.place, boss_at) : 0.0f;
-        std::string why = !p.up       ? "down or away"
-                          : p.villain ? "a villain"
+        std::string why = p.villain ? "a villain"
                           : !p.place  ? "no place in our scene"
                           : !(metres <= CoopBossAim::kAreaM)
                               ? (std::isfinite(metres) ? std::to_string(std::lround(metres)) + " m away" : "place not read")
                           : room && !CoopBoss::StillInside(*room, {(*p.place)[0], (*p.place)[1], (*p.place)[2]})
                               ? "not in the boss room"
                               : "";
-        if (why.empty()) {
-            out.players |= static_cast<std::uint16_t>(1u << (p.number - 1));
+        const auto bit = static_cast<std::uint16_t>(1u << (p.number - 1));
+        if (why.empty()) out.here |= bit;
+        if (!p.up) {
+            why = "down or away";
+        } else if (why.empty()) {
+            out.players |= bit;
             why = "near";
         }
         out.why += (out.why.empty() ? "P" : ", P") + std::to_string(p.number) + " " + why;

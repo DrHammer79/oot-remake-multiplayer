@@ -965,7 +965,7 @@ private:
         std::vector<std::optional<bool>> state_last;  // ... as last read (LockOf), one per key
         std::vector<Slot> blast;         // twinrova-blast-twice: her stored blast (BlastKeysOf), found as `slots` are
         bool blast_asked = false;        // ... her AI asked for its damage at the last frame's start
-        CoopBossGroup::IdleClock blast_unpaid;  // twinrova-everyone: how long a stored one has waited, she up
+        CoopBossGroup::GameClock blast_unpaid;  // twinrova-everyone: how long a stored one has waited, she up
         bool blast_read = false;         // ... her store was read here before (else: one from before this session is old)
         std::optional<BrainState> read_mine;  // 6a: ours: their values as last read
         std::uint32_t put = 0;           // this hand-over's counts, for its note

@@ -51,27 +51,24 @@ inline constexpr std::uint64_t kFitKeepMs = 3000;  // who is up was not said thi
 // (his hits come as that guest's), a standing host, a hit no game could name. A boss must always be able to die.
 inline constexpr std::uint8_t kLetOffTries = 3;
 
-// twinrova-everyone: the fight must never stick. Once someone has tried, a player who has not done their part within
-// this much game time counts as done.
-inline constexpr std::uint64_t kIdleDoneMs = 90'000;  // 0: no limit, a standing player is waited for
-inline constexpr std::uint64_t kIdleTickMs = 1'000;  // (a hitch or a load counts as no more than this)
-
-struct IdleClock {
+// twinrova-everyone: how long something has lasted in game time. No player is ever let off by it (a player who stands
+// still is waited for without end; the host kicks): only a held blast's stored hit is dropped by it (coop_brain_state).
+struct GameClock {
+    static constexpr std::uint64_t kTickMs = 1'000;  // a hitch or a load counts as no more than this
     std::uint64_t last_ms = 0;
-    std::uint64_t waited_ms = 0;
-    std::uint64_t limit_ms = kIdleDoneMs;
-    void Restart() { waited_ms = 0; }
-    // Each walk. `waiting`: the fight waits for someone (else the clock starts over). `stopped`: paused or an event.
-    // True once the wait has lasted limit_ms.
-    bool Tick(std::uint64_t now_ms, bool waiting, bool stopped) {
+    std::uint64_t lasted_ms = 0;
+    void Restart() { lasted_ms = 0; }
+    // Each walk. `going`: it lasts (else the clock starts over). `stopped`: paused or an event. True once it has lasted
+    // `limit_ms`.
+    bool Tick(std::uint64_t now_ms, bool going, bool stopped, std::uint64_t limit_ms) {
         const std::uint64_t passed = last_ms != 0 && now_ms > last_ms ? now_ms - last_ms : 0;
         last_ms = now_ms;
-        if (!waiting) {
-            waited_ms = 0;
+        if (!going) {
+            lasted_ms = 0;
         } else if (!stopped) {
-            waited_ms += passed < kIdleTickMs ? passed : kIdleTickMs;
+            lasted_ms += passed < kTickMs ? passed : kTickMs;
         }
-        return limit_ms != 0 && waited_ms >= limit_ms;
+        return lasted_ms >= limit_ms;
     }
 };
 

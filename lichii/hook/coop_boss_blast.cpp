@@ -53,8 +53,7 @@ void Round::See(const Look& look, std::uint64_t now_ms) {
     if (actor_ != 0 && actor_ != look.actor && look.life >= look.max) {
         done_ = 0;
         round_ = 1;
-        last_ = down_ = on_ = tried_ = false;
-        idle_ = {};
+        last_ = down_ = on_ = false;
         said_ = 0;
         met_ms_ = 0;
     }
@@ -74,8 +73,6 @@ void Round::See(const Look& look, std::uint64_t now_ms) {
         done_ = 0;
         round_ = static_cast<std::uint8_t>(round_ == 255 ? 1 : round_ + 1);
         last_ = look.life <= kLastLife;
-        tried_ = false;
-        idle_.Restart();
     }
     if (on_ && !log_on_) {
         log_on_ = true;
@@ -84,17 +81,10 @@ void Round::See(const Look& look, std::uint64_t now_ms) {
     } else if (on_ && changed && ++who_lines_ <= 128) {
         log_.push_back("Twinrova: who counts changed (player mask " + std::to_string(eligible_) + ": " + who_ + ")");
     }
-    const bool waiting = look.ours && on_ && !down_ && look.life > 0 && !Met() && (tried_ || done_ != 0);
-    const bool expired = idle_.Tick(now_ms, waiting, look.stopped);
-    if (expired) {
-        done_ |= eligible_;
-        idle_.Restart();
-        log_.push_back("Twinrova: 90 s with no new blast: the rest count as done (mask " + std::to_string(done_) + ")");
-    }
     const bool full = look.ours && on_ && !down_ && look.life > 0 && done_ != 0 && eligible_ != 0 && Met();
     if (!full) {
         met_ms_ = 0;
-    } else if (expired || (shrank && !was_met)) {
+    } else if (shrank && !was_met) {
         met_ms_ = now_ms - kFallGraceMs;  // the last one waited for dropped out: her fall is asked now
     } else if (met_ms_ == 0) {
         met_ms_ = now_ms;
@@ -107,11 +97,9 @@ void Round::BlastLocked(std::uint8_t player, std::uint64_t now_ms) {
     const std::size_t index = player == self_ ? 0 : player;
     if (!FiredLately(index, now_ms)) return;
     fired_[index] = 0;
-    tried_ = true;
     const auto bit = static_cast<std::uint16_t>(1u << (player - 1));
     if ((done_ & bit) == 0) {
         done_ |= bit;
-        idle_.Restart();
         log_.push_back("Twinrova: P" + std::to_string(player) + "'s blast counts (landed mask " +
                        std::to_string(done_) + ", of " + std::to_string(eligible_) + ": " + who_ + ")");
     }
@@ -133,20 +121,10 @@ bool Round::Up() const {
     return on_ && !down_ && Count(eligible_) >= 2;
 }
 
-bool Round::HoldFall(std::uint64_t now_ms) {
-    std::lock_guard lock(mutex_);
-    const bool held = HeldLocked(now_ms);
-    tried_ = tried_ || held;
-    return held;
-}
-
 std::int32_t Round::Step(std::int32_t life, std::int32_t hurt, std::uint64_t now_ms) {
     std::lock_guard lock(mutex_);
     if (!on_ || down_ || hurt <= 0) return hurt;  // (down: the limit per down rules)
-    if (HeldLocked(now_ms)) {
-        tried_ = true;  // (a blast nobody is credited for starts the clock too)
-        return 0;
-    }
+    if (HeldLocked(now_ms)) return 0;
     return done_ != 0 ? std::min(hurt, std::max(0, life - 1)) : hurt;
 }
 
@@ -212,8 +190,7 @@ void Round::Forget() {
     fired_.fill(0);
     self_ = 0;
     round_ = 1;
-    last_ = down_ = ours_ = on_ = log_on_ = tried_ = false;
-    idle_ = {};
+    last_ = down_ = ours_ = on_ = log_on_ = false;
     met_ms_ = 0;
     said_ = 0;
     lines_.clear();

@@ -21,11 +21,10 @@ struct Fight {
     std::uint64_t now = 100'000;
     std::uint64_t actor = 0x100;
     std::uint8_t self = 0;
-    bool stopped = false;
 
     void See(std::uint64_t ms = 100) {
         now += ms;
-        round.See({actor, life, 48, down, ours, on, who, self, stopped}, now);
+        round.See({actor, life, 48, down, ours, on, who, self}, now);
     }
     void Blast(std::uint8_t player) {  // their shield shoots and the hit lands
         round.Fired(player == self ? 0 : player, now);
@@ -242,23 +241,36 @@ TEST_CASE("blast: after the others are done, the last one goes down, leaves or l
     CHECK(f.round.TakeFall(f.now));
 }
 
-TEST_CASE("blast: a player who never fires counts after 90 s of game time, not while the game stands") {
+TEST_CASE("blast: a player who stands still is waited for without end") {
     Fight f;
     f.who = 0x0003;
+    f.self = 1;
     f.See();
     f.DownAndUp(14);
-    for (int i = 0; i < 200; ++i) f.See(1'000);  // nobody has tried: no clock
-    CHECK(f.Held());
     f.Blast(1);
-    for (int i = 0; i < 89; ++i) f.See(1'000);
-    f.stopped = true;
-    for (int i = 0; i < 200; ++i) f.See(1'000);
-    f.stopped = false;
+    f.See();
+    for (int i = 0; i < 3'600; ++i) f.See(1'000);  // an hour
     CHECK(f.Held());
-    f.See(1'000);
-    f.See(1'000);
-    CHECK_FALSE(f.Held());
-    CHECK(f.round.TakeFall(f.now));
+    CHECK(f.Step(14, 3) == 0);
+    CHECK_FALSE(f.round.TakeFall(f.now));
+    SUBCASE("their blast ends it") {
+        f.Blast(2);
+        CHECK_FALSE(f.Held());
+    }
+    SUBCASE("the session ends") {  // (ForgetBosses)
+        f.round.Forget();
+        CHECK_FALSE(f.Held());
+        CHECK(f.Step(14, 3) == 3);
+        CHECK(f.round.Guarded() == 0);
+    }
+    SUBCASE("Try Again: another body at full life") {
+        f.actor = 0x300;
+        f.life = 48;
+        f.See();
+        REQUIRE(f.round.Out());
+        CHECK(f.round.Out()->done == 0);
+        CHECK(f.round.Out()->opening == 1);
+    }
 }
 
 TEST_CASE("blast: fewer than two who count is never a hold") {
@@ -274,38 +286,10 @@ TEST_CASE("blast: fewer than two who count is never a hold") {
     CHECK(f.Step(14, 20) == 20);
 }
 
-TEST_CASE("blast: a held hit nobody is credited for starts the 90 s clock, and 0 switches it off") {
-    SUBCASE("a hit of ours") {
-        Fight f;
-        f.who = 0x0003;
-        f.self = 1;
-        f.See();
-        CHECK(f.Step(48, 4) == 0);  // no shot was seen
-        for (int i = 0; i < 91; ++i) f.See(1'000);
-        CHECK_FALSE(f.Held());
-    }
-    SUBCASE("the game asks for her fall") {
-        Fight f;
-        f.who = 0x0003;
-        f.See();
-        CHECK(f.round.HoldFall(f.now));
-        for (int i = 0; i < 91; ++i) f.See(1'000);
-        CHECK_FALSE(f.Held());
-    }
-    SUBCASE("no limit") {
-        CoopBossGroup::IdleClock clock;
-        clock.limit_ms = 0;
-        std::uint64_t now = 1'000;
-        bool expired = false;
-        for (int i = 0; i < 200; ++i) expired = expired || clock.Tick(now += 1'000, true, false);
-        CHECK_FALSE(expired);
-    }
-}
-
 TEST_CASE("blast: one who only has a menu up goes on counting") {
     Round r;
     std::uint64_t now = 100'000;
-    Round::Look look{0x100, 48, 48, false, true, true, 0x0003, 1, false, 0};
+    Round::Look look{0x100, 48, 48, false, true, true, 0x0003, 1, 0};
     r.See(look, now);
     look.eligible = 0x0001;  // player 2 pauses
     look.paused = 0x0002;
@@ -347,10 +331,10 @@ TEST_CASE("blast: the completing blast is counted on her guard, before any fall,
     f.DownAndUp(14);
     f.round.Fired(0, f.now);
     f.round.Hit(1, 0x1000, f.now);  // the owner's, amount 0
-    CHECK(f.round.HoldFall(f.now));
+    CHECK(f.Held());
     f.round.Fired(2, f.now);
     f.round.Hit(2, 0x1000, f.now);  // the guest's amount-0 DAMAGE
-    CHECK_FALSE(f.round.HoldFall(f.now));
+    CHECK_FALSE(f.Held());
     CHECK(f.Step(14, 3) == 3);  // the stored hit that pays it
 }
 

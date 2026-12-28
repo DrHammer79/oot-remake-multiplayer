@@ -13539,7 +13539,7 @@ TEST_CASE("Phantom Ganon's painting ride is known by its move: 'Wait' in it is n
 TEST_CASE("native boss: twinrova-everyone: her held fall is swapped only in a live fight") {
     auto& round = CoopBossBlast::TheRound();
     round.Forget();
-    round.See({kActor, 48, 48, false, true, true, 0x0003, 1, false, 0}, CoopEvery::NowUs() / 1000);
+    round.See({kActor, 48, 48, false, true, true, 0x0003, 1, 0}, CoopEvery::NowUs() / 1000);
     for (const bool dying : {false, true}) {
         Boss b{kActor, kBsa, Role::owner, "Enemy_DungeonBoss_Twinrova", 2};
         b.animation = "Fly";

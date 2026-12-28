@@ -312,6 +312,7 @@ TEST_CASE("boss count: a player counts by the place they send, with a reason for
                                           {5, true, false, coop::protocol::Vec3{100.0f, 150.0f, -160.0f}},
                                           {16, true, false, places[2]}});
     CHECK(near.players == 0x8001);
+    CHECK(near.here == 0x8003);  // (player 2 has a menu up, or is down: in the room all the same)
     CHECK(near.why == "P1 near, P2 down or away, P3 a villain, P4 no place in our scene, P5 100 m away, P16 near");
     CHECK(CoopBossDown::WhoIsNear(boss, {}).players == 0);
 }
@@ -340,6 +341,8 @@ TEST_CASE("boss count: only who is in the boss's room counts, where he has one")
     // Ganondorf and Ganon have no room: the 40 m alone.
     CHECK(CoopBoss::RoomOfScene("InsideGanonCastle") == nullptr);
     CHECK(CoopBossDown::WhoIsNear(boss, people, nullptr).players == 0x000F);
+    // Out of the room with a menu up: not here either, so nobody waits for them (coop_objects.cpp, both holds).
+    CHECK(CoopBossDown::WhoIsNear(boss, {{3, false, false, beyond(5.0f)}}, room).here == 0);
 }
 
 TEST_CASE("boss count: no rule that counts players asks where a boss could aim") {

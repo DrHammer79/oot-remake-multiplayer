@@ -243,9 +243,10 @@ off: the game's own fight. Not proven in game yet.
   The fused Twinrova: she stays up until half of those players (all of them in the last round) have landed a Mirror
   Shield blast; a blast counts only for a game whose own shield shot, a split-screen seat's shot counting for its
   game. It counts at the beam's hit on her guard, which takes no life and names the player; the life comes from a hit
-  by nobody that only her fall makes. A held blast's stored hit is dropped after 5 s with her up. In both phases, once a beam or blast has been tried, whoever has still not done their part after 90 s of game
-  time counts as done (the clock stands while our game is paused or in an event; `kIdleDoneMs`, 0 = no limit). A
-  disconnect or the session's end drops both holds.
+  by nobody that only her fall makes. A held blast's stored hit is dropped after 5 s with her up.
+  In both phases a player who stands still is waited for without end: no time lets anyone off, the group manages its
+  players and the host kicks. Who leaves, disconnects, is kicked, goes down or goes out of the room (also with a menu
+  up) is no longer waited for at once; the session's end drops both holds.
 
 ### Phantom Ganon (Forest Temple, adult)
 - **Stage 1, paintings:** he rides out of a painting toward his target; the others can shoot him. With turns each

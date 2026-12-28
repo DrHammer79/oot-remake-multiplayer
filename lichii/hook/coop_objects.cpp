@@ -15983,8 +15983,8 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
                  CoopBossFights::TheFights().On(s.name),
                  // twinrova-everyone: only who owns the Mirror Shield can send a beam back.
                  CoopBossShield::TheTable().Owners(near.players, self),
-                 CoopBossGroup::g_clock_stopped.load(),
-                 CoopBossShield::TheTable().Owners(static_cast<std::uint16_t>(CoopPuppet::MenuOnlyPlayers() >> 1), self),
+                 CoopBossShield::TheTable().Owners(
+                     static_cast<std::uint16_t>((CoopPuppet::MenuOnlyPlayers() >> 1) & near.here), self),
                  CoopBossShield::TheTable().Why(near.why, near.players, self)},
                 CoopEvery::NowUs() / 1000);
         }
@@ -16002,9 +16002,8 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
             const CoopBossDown::Near near = CoopBossDown::WhoIsUpNear(s.position, link);
             look.eligible = CoopBossShield::TheTable().Owners(near.players, look.self);
             look.who = CoopBossShield::TheTable().Why(near.why, near.players, look.self);
-            look.stopped = CoopBossGroup::g_clock_stopped.load();
             look.paused = CoopBossShield::TheTable().Owners(
-                static_cast<std::uint16_t>(CoopPuppet::MenuOnlyPlayers() >> 1), look.self);
+                static_cast<std::uint16_t>((CoopPuppet::MenuOnlyPlayers() >> 1) & near.here), look.self);
             CoopBossBlast::TheRound().See(look, now_ms);
             if (CoopBossBlast::TheRound().TakeFall(now_ms)) {
                 LOG_INFO(Core, "coop: boss: Twinrova: the count is full and she stands: her fall {}",
