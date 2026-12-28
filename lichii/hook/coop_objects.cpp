@@ -7332,6 +7332,7 @@ private:
             hands_fight_ = hands_over_ = false;
             ganon_turn_.Forget();
             ganon_fights_.Forget();
+            CoopBossPieces::TheFastGanons().Set({});  // his attacks are the game's own again
             like_hold_.Forget();
             rogue_.Reset();  // Trial of Courage P0: the dev command's too
             CoopRoguePropGame::TheProps().Reset();
@@ -10971,6 +10972,8 @@ private:
         const P::Write write = PiecesWrite();
         const P::FightCalls fight = GanonCalls();
         std::set<u64> ganons, alive;
+        std::map<u64, u16> fast;     // his bodies whose attacks play faster (coop_boss_pieces.h kGanonSteps)
+        unsigned ganon_players = 0;  // the players of his fight
         for (const Seen& s : seen) {
             const bool dead = s.life && s.life->life <= 0;
             if (!P::IsGanon(s.name) || dead) {
@@ -10985,6 +10988,15 @@ private:
                 continue;
             }
             ganons.insert(s.address);
+            // How many are in the fight: the server's count at his first lost life (his room, as his life is scaled).
+            // Before that, and never fewer, the count the changes came on with (taken as the second player came in).
+            const unsigned players = std::max<unsigned>(
+                CoopEnhance::ForFight({CoopEnhance::Kind::enemy, id->value}, coop::protocol::kMaxPlayers, true).players,
+                CoopDifficulty::BossPlayers());
+            ganon_players = std::max(ganon_players, players);
+            if (const u16 speed = P::GanonStepFor(players).speed_pct; speed > 100) {
+                fast[s.address] = speed;
+            }
             if (const std::size_t n = ganon_turn_.Set(s.address, P::kGanonTurnKeys.data(), P::kGanonTurnKeys.size(),
                                                       P::Tuner::Mode::times, P::kGanonTurn, SteadyNowMs(), read,
                                                       write)) {
@@ -10995,6 +11007,14 @@ private:
         // (A load ends the answers by itself, Fights::Scene. Not here at once: a scene not read for a frame, as in a
         // cutscene, would have a running fight counted anew, off when a player has left or the option is off by then.)
         ganon_fights_.Keep(alive, fight);
+        if (P::TheFastGanons().Set(fast)) {
+            if (fast.empty()) {
+                LOG_INFO(Core, "coop: ganon: attacks at the game's own speed again (dead, gone or no group fight)");
+            } else {
+                LOG_INFO(Core, "coop: ganon: attacks play at {}% speed ({} players, {} bodies)", fast.begin()->second,
+                         ganon_players, fast.size());
+            }
+        }
         for (const u64 address : ganon_turn_.Actors()) {
             if (!ganons.contains(address)) {
                 ganon_turn_.Restore(address, read, write);
@@ -11061,6 +11081,10 @@ private:
         return out;
     }
     void PiecesRestore(Core::System& system) {
+        if (CoopBossPieces::TheFastGanons().Any()) {
+            CoopBossPieces::TheFastGanons().Set({});
+            LOG_INFO(Core, "coop: ganon: attacks at the game's own speed again (no session or scene)");
+        }
         if ((!ganon_turn_.Any() && !like_hold_.Any()) || !Ready(system)) {
             return;
         }

@@ -92,6 +92,7 @@
 #include "coop_boss_sisters_hold.h"
 #include "coop_boss_group.h"
 #include "coop_boss_native.h"
+#include "coop_boss_pieces.h"  // Ganon's attack speed: TheFastGanons
 #include "coop_boss_guard.h"
 #include "coop_boss_fields.h"
 #include "coop_boss_look.h"
@@ -627,6 +628,23 @@ void AimStickExtraSite(std::uint64_t component, CoopPlayerInput::Vregs v) {
     if (seat == 0 || CoopAimStick::Seats::Of(seat) == CoopAimStick::Mode::kOff) return;
     static std::atomic<bool> active[CoopAimStick::kSeats]{};
     AimStickSeat(seat, actor, active[seat], v);
+}
+// The game's AS play request at `request` (coop_boss_pieces.h): one of Ganon's attacks in a multiplayer fight plays at the
+// fight's speed. A copy's play of its owner's animation already has the owner's rate and is left alone (GanonRate).
+void GanonAttackSpeed(std::uint64_t request) {
+    std::uint64_t actor = 0;
+    std::uint64_t text = 0;
+    if (!CoopRuntime::Read(request, &actor, sizeof actor)) return;
+    const std::uint16_t speed = CoopBossPieces::TheFastGanons().Of(actor);
+    char name[48] = {};  // (his longest attack name has 36 letters)
+    float rate = 0.0f;
+    if (speed == 0 || !CoopRuntime::Read(request + 8, &text, sizeof text) || text == 0 ||
+        !CoopRuntime::Read(text, name, sizeof name - 1) || !CoopRuntime::Read(request + 0x14, &rate, sizeof rate)) {
+        return;
+    }
+    if (const auto faster = CoopBossPieces::GanonRate(name, rate, speed)) {
+        CoopRuntime::Write(request + 0x14, &*faster, sizeof *faster);
+    }
 }
 struct OwnCall {
     explicit OwnCall(bool copy_game) {
@@ -6877,6 +6895,9 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // lift-anim-0131 (coop_carried_pose.h): the same for a third game's carriers' real Players held in their carry
         // (TheCarriers, only while one is held). Our own carried Link is no longer held in a pose here
         // (design-carry-free-actions P3: it plays the game's own Wait and items in the hands).
+        // Ganon in a multiplayer fight: his attacks play faster (coop_boss_pieces.h GanonRate: only the request's rate,
+        // +0x14, is changed, so his hits, steps and shots come with the animation). One load while he is not here.
+        if (CoopBossPieces::TheFastGanons().Any()) GanonAttackSpeed(x[0]);
         const std::uint64_t held = CoopDbno::Body::TheCrawl().HeldActor();
         const bool carriers = CoopCarriedPose::TheCarriers().Any();
         std::uint64_t actor = 0;
