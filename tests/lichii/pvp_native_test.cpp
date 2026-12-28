@@ -2033,16 +2033,13 @@ TEST_CASE("pvp native: our arrow and seed hit naming our Link goes as a shot, a 
     }
     // A slash, a finisher and a spin are no shot.
     for (const std::uint32_t word : {0x03010102u, 0x03010302u, 0x03020302u}) CHECK_FALSE(ri::ShotCauseOfWord(word));
-    // Left a sword strike: no shot of ours known, one that is not ours, a 0 count (a shot's 0 would take nothing).
+    // Left a sword strike: no shot of ours known, one that is not ours.
     CopyHit none = hit_of(0x03010106, 2);
     CHECK_FALSE(NameOurShot(none, std::nullopt, 2));
     CHECK(StrikeSource(none.from, 1) == proto::PvpSource::sword);
     CopyHit foreign = hit_of(0x03010106, 2);
     foreign.from.made = theirs;
     CHECK(StrikeSource(foreign.from, 1) == proto::PvpSource::sword);
-    CopyHit zero = hit_of(0x03010106, 0);
-    CHECK_FALSE(NameOurShot(zero, ours, 2));
-    CHECK(StrikeSource(zero.from, 1) == proto::PvpSource::sword);
     // Never over the nut's or the hook's stun, nor a hit that is not our Link's.
     CopyHit stun = hit_of(0x03000001, 1);
     stun.from.stun = true;
@@ -2056,6 +2053,65 @@ TEST_CASE("pvp native: our arrow and seed hit naming our Link goes as a shot, a 
     REQUIRE(NameOurShot(arrow, ours, 2));
     CHECK_FALSE(once.Again(arrow));
     CHECK(once.Again(hit_of(0x03010106, 0)));
+}
+
+// Issue 566 (a two-game run of 12-27): three ice arrows on a Villain's Moblin form. Each record said arrow (its strength
+// word 03010006), our game counted 0, and each went as a sword strike: a quarter heart and no ice.
+TEST_CASE("pvp native: a shot our game counted 0 for still goes as that shot, with its own item's amount") {
+    namespace ri = CoopRogueItems;
+    using C = proto::DamageCause;
+    const proto::ObjectId ours{proto::ObjectKind::made, 1, 60};
+    const auto hit_of = [](std::uint32_t word, std::uint32_t attack) {
+        CopyHit h;
+        h.victim = 2;
+        h.from.our_link = true;
+        h.kind = StrikeKind(proto::PvpKind{0, 0, 0x0a, 0, 0x200}, word);
+        h.amount = 0;
+        h.attack = attack;
+        return h;
+    };
+    const Tables t = FirstTables();
+    Scene sc;
+    SeqGate seq;
+    Mercy mercy;
+    PathBInput in;
+    in.weapon = kWeaponKokiri;
+    std::uint32_t n = 0;
+    for (const C cause : {C::arrow, C::fire_arrow, C::ice_arrow, C::light_arrow, C::seed, C::boomerang}) {
+        CAPTURE(static_cast<int>(cause));
+        if (cause != C::seed && cause != C::boomerang) CHECK(ri::ShotCauseOfWord(0x03010006) == std::uint8_t{2});
+        SwingOnce once;
+        CopyHit hit = hit_of(0x03010006, 0x3cc);
+        REQUIRE(NameOurShot(hit, ours, static_cast<std::uint8_t>(cause)));
+        auto s = MakeStrike(hit, 1, ++n, kSeen, Vec3{0, 0, 0});
+        REQUIRE(s);
+        CHECK(s->source == proto::PvpSource::shot);
+        CHECK(s->object == ours);
+        CHECK(s->amount == CoopPvp::AmountOf(cause));
+        CHECK(KeyOfStrike(s->source, hit.cause) != LegacyKey::melee);
+        CHECK((StrikeCondition(s->source, hit.cause) == BadCondition::frozen) == (cause == C::ice_arrow));
+        // The victim takes that amount, no stun and no sword's count.
+        auto judged = Strike(n);
+        judged.source = s->source;
+        judged.object = s->object;
+        judged.kind = s->kind;
+        judged.amount = s->amount;
+        const auto d = DecidePathB(judged, true, sc.view, in, t, seq, mercy, kNow);
+        REQUIRE(d);
+        CHECK_FALSE(d->stun);
+        CHECK(d->take == std::min(CoopPvp::AmountOf(cause), *sc.view.local.life));
+        // One strike a shot: the same shot touching again is not a second one, the next shot is.
+        CHECK_FALSE(once.Again(hit));
+        CopyHit again = hit_of(0x03010006, 0x3cc);
+        REQUIRE(NameOurShot(again, ours, static_cast<std::uint8_t>(cause)));
+        CHECK(once.Again(again));
+        CHECK_FALSE(once.Again(hit_of(0x03010006, 0x3d0)));
+    }
+    // What takes no life of its own (a nut) is not named by a 0 count: its flash has its own rule.
+    CopyHit nut = hit_of(0x03000001, 0x3d4);
+    CHECK_FALSE(NameOurShot(nut, ours, static_cast<std::uint8_t>(C::nut)));
+    // A sword's 0 stays a sword strike.
+    CHECK_FALSE(ri::ShotCauseOfWord(0x03010002));
 }
 
 TEST_CASE("pvp native: an arrow taken as a shot: the same life, the shield by its element, never a sword's credit") {

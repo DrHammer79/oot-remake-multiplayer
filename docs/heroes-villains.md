@@ -560,6 +560,9 @@ type** (key `hv_rounds`) says which of two:
   stands still and flinches (the log's `form freeze:` line names which). The Villain has no move, attack or A meanwhile;
   camera, target and pause stay. The form's end, its death, a map change and the mode going off end it, and the hold
   runs on the clock, so it never lasts longer than its time. PvP outside the mode is as before.
+  The shooter's game can count 0 for a shot on a form's copy (seen for every arrow in a run of 12-27, issue 566): the
+  strike still names the arrow, the seed or the boomerang by the hit record's own word and carries that item's amount
+  (`CoopPvpNative::NameOurShot`, `CoopPvp::AmountOf`), so the ice and the one heart arrive.
 - The server enforces it (as it enforces PvP off today): `PVP_STRIKE` (540) and `PVP_HIT` (242) between players of
   the same side (Heroes with friendly fire on excepted), or from or to a spirit, are dropped and counted.
 - Heroes downed by a Villain use down but not out as today; a Villain revives nobody.
