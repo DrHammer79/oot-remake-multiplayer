@@ -591,3 +591,31 @@ TEST_CASE("boss rings: a Villain gets no ring and is not hurt by one") {
     REQUIRE(in.targets.size() == 1);
     CHECK(in.targets[0].player == 3);
 }
+
+TEST_CASE("boss rings: a touch waits for our own ring to burn, and costs once") {
+    for (const bool lead_late : {true, false}) {
+        CAPTURE(lead_late);
+        Party p;   // one stands in the ring, the other is away and its ring has not lit yet
+        (lead_late ? p.in_b : p.in_a).ours = Vec3{0, 70, 0};
+        (lead_late ? p.in_a : p.in_b).ours = Vec3{30, 70, 0};
+        (lead_late ? p.in_a : p.in_b).seen = false;
+        p.to_ring();
+        p.run(kWarnUs + 1'000'000);
+        CHECK((lead_late ? p.hurt_b : p.hurt_a) == 4);
+        CHECK((lead_late ? p.hurt_a : p.hurt_b) == 0);
+        (lead_late ? p.in_a : p.in_b).seen = true;
+        p.run(kBurnUs);
+        CHECK(p.hurt_a == 4);
+        CHECK(p.hurt_b == 4);
+    }
+    Party off;   // called off before ours was ever seen: nothing for us, also not later
+    off.in_b.seen = false;
+    off.to_ring();
+    off.run(kWarnUs + 1'000'000);
+    CHECK(off.hurt_a == 4);
+    off.in_a.cutscene = off.in_b.cutscene = true;
+    off.run(kOutUs + 200'000);
+    off.in_b.seen = true;
+    off.run(1'000'000);
+    CHECK(off.hurt_b == 0);
+}
