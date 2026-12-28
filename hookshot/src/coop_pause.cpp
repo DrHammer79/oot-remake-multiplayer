@@ -461,6 +461,7 @@ std::vector<std::string> ChooseLookParts(const CoopLook::Look& look) {
 
 
 std::string ShareCode(const HosCoopStatus& st, bool copied, bool steam);   // (below)
+bool HostThisPcOnly();   // (below)
 
 // What the module's host is doing, in plain words (CoopTitleMenu::PlainStatus). Only reads: what follows from
 // the state (codes on the clipboard, the host's save loaded) is Tick's.
@@ -480,6 +481,7 @@ std::vector<std::string> StatusLines(const HosCoopStatus& st, const CoopLobby::S
     v.answer = st.answer;
     v.copied = g_copied;
     v.local_seat = !v.host && ThisLocalSeat();
+    v.this_pc_only = HostThisPcOnly();
     if (v.host && v.state == HOS_COOP_HOSTING && !g_lan_lines.empty() && g_lan_password == st.password) {
         return g_lan_lines;
     }
@@ -649,6 +651,7 @@ CoopPauseMenu::Session SessionNow() {
     default: s.state = State::kOff; break;
     }
     s.hosting = g_doing == "hosting";
+    s.this_pc_only = HostThisPcOnly();
     s.public_game = s.hosting && g_hosted_public;
     s.friends_only = s.hosting && g_hosted_friends_only;
     s.by_launcher = launcher;
@@ -938,7 +941,11 @@ bool g_name_retry = false;   // (the Join now is that one: its suffix kept)
 // clipboard): the join password after a relay line, so a friend's paste joins (a line without it never did); shown on
 // the Host page: bare (the password only when the player asks for it).
 constexpr std::uint64_t kRelayWaitMs = 6000;
+// Hosting with a loopback server_bind: only this PC reaches the server, so no code or address is given out.
+bool HostThisPcOnly() { return g_doing == "hosting" && CoopTitleMenu::ThisPcAddress(g_host_bind); }
+
 std::string ShareCode(const HosCoopStatus& st, bool copied, bool steam) {
+    if (HostThisPcOnly()) return {};
     return CoopTitleMenu::HostShareText(std::string_view(st.relay_room, strnlen(st.relay_room, sizeof st.relay_room)),
                                         std::string_view(st.relay_code, strnlen(st.relay_code, sizeof st.relay_code)),
                                         std::string_view(st.invite, strnlen(st.invite, sizeof st.invite)),
@@ -1918,6 +1925,18 @@ void Save(bool restarting) {
     const bool kit = CoopTitle::KitOptionsFile() || CoopTitle::PlayerOptionsFile();
     std::string coop = ReadText(CoopIni());
     std::string options = kit ? CoopTitle::ReadKitOptions() : std::string();
+    // (before Saved() moves shown() on: a change the running host's server takes only at the next Host; the game's kind
+    // set back to the hosted one is none)
+    bool next_host = false;
+    if (g_doing == "hosting") {
+        CoopTitleMenu::Options hosted = g_menu.shown();
+        const CoopTitleMenu::Options& o = g_menu.options();
+        if ((o.friends_only ? g_hosted_friends_only : !g_hosted_friends_only && o.public_game == g_hosted_public)) {
+            hosted.public_game = o.public_game;
+            hosted.friends_only = o.friends_only;
+        }
+        next_host = CoopTitleMenu::NextHostChange(hosted, o);
+    }
     // (only what this menu changed: games 2 to 4 and the setup window share the kit's coop-options.ini, so a line one of
     // them wrote since this menu read it stays; audit-v4-21 finding 2)
     g_menu.options().WriteChanges(g_menu.shown(), coop, options);
@@ -2015,7 +2034,8 @@ void Save(bool restarting) {
         if (renamed) {
             note.push_back("Saved. Your new name counts now.");
         } else if (const int state = Status().state; !restarting && CoopTitleMenu::SessionRuns(state, LauncherLive())) {
-            note.push_back("Saved. Co-op is on: some settings count the next time you host or join.");
+            note.push_back(next_host ? "Applies at your next Host: stop hosting, then start again."
+                                     : "Saved. Co-op is on: some settings count the next time you host or join.");
         } else {
             LOG_INFO(Core, "coop: multiplayer tab: saved with no session running (state {}): no co-op note", state);
         }
@@ -2067,6 +2087,10 @@ void CopyLan(bool vpn) {
     const HosCoopStatus st = Status();
     if (st.state != HOS_COOP_HOSTING || st.port == 0) {
         g_menu.SetNote({"The server is not running yet."});
+        return;
+    }
+    if (CoopTitleMenu::ThisPcAddress(g_host_bind)) {
+        g_menu.SetNote({"Only this PC can join."});
         return;
     }
     const auto cards = CoopFiles::KeptLocalCards(NowMs());   // (fps-spike-0121: read off the frame)
@@ -4856,6 +4880,10 @@ void PageCopyNow(PageCopy what) {
         const auto cards = CoopFiles::KeptLocalCards(NowMs());   // (fps-spike-0121: read off the frame)
         if (!cards) {
             SetPageNote(kNetworksReading);
+            return;
+        }
+        if (CoopTitleMenu::ThisPcAddress(g_host_bind)) {
+            SetPageNote("Only this PC can join.");
             return;
         }
         const CoopTitleMenu::LanSplit split = CoopTitleMenu::SplitLan(*cards);
