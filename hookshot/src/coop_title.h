@@ -36,6 +36,8 @@ std::optional<std::filesystem::path> KitOptionsFile();
 std::optional<std::filesystem::path> PlayerOptionsFile();
 // The coop-options.ini text this game goes by: KitOptionsFile's, with coop-player.ini's lines over it.
 std::string ReadKitOptions();
+// KitOptionsFile's text for Host's server_allow and server_bind; nothing when the file is there and could not be read.
+std::optional<std::string> ReadHostOptions();
 // `text` (ReadKitOptions' after an edit) written back: the player's keys to coop-player.ini when there is one, the rest
 // to KitOptionsFile. False when a file could not be written (or there is neither file); the name of each file that could
 // not be is added to *failed (", " between) when given.
