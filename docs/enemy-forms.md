@@ -111,10 +111,10 @@ them on needs no new pack. Solo and in a session alike (nothing needs Host or Jo
 - **The forms button held in**: the forms menu (above). An armed press is kept from the game until let go. In a menu
   or an event the press is only the game's. The D-pad is never ours while the menu is closed, and in a form all four
   D-pad buttons do nothing (Navi, the ocarina, masks and boots would change or end what the hidden Link does).
-- **Beside a downed teammate** (down but not out): the revive button is **B**. Held in a form, the ring fills and the
+- **Beside a downed teammate** (down but not out): the revive button is **B**. Held in a form, the percent in the line of text goes up and the
   form stands still (no move, no attack; the camera, ZL and the pause buttons stay), as a nut's stun holds it; the log
   says `held still: reviving` once a hold. While the revive hold counts the forms button is not watched. With the
-  forms menu open there, B closes the menu and does not start the ring.
+  forms menu open there, B closes the menu and does not start the revive.
 - **The form** is made by the copy director (`SetForms`, key bit 59) as the game's own actor of the pack's
   `CoopForm_<Enemy>`, at Link's place; the director deletes it when the player is back to Link. From one form straight
   to another, Link stays hidden between the two.
@@ -148,7 +148,7 @@ them on needs no new pack. Solo and in a session alike (nothing needs Host or Jo
 
 - His body is hidden (the bit the game's own AI setter ExecuteModelSetVisible changes, actor+0x4ac 0x800000
   (main+0x2737e50), with his shown bit; his gear pieces as Equipment Hidden does), and on leave only the bits we
-  cleared are set again. His bodies take no hit (the game's own no-hit state, as its invincibility after a hit sets
+  cleared are set again. His bodies take no hit, the area sensor apart (below) (the game's own no-hit state, as its invincibility after a hit sets
   it, main+0x158d40), so hits land on the form. His bodies are off the form's collision layers and he is in the Free
   move state, so he and the form do not push each other. The form presses floor switches as Link does.
 - He is put on the form's whole transform each frame, so the camera, loading zones and his do action follow the form.
@@ -161,9 +161,13 @@ them on needs no new pack. Solo and in a session alike (nothing needs Host or Jo
   got ZL, Link's target list then, what the game locked (cursor, Navi, whose body) and the nearest enemy.
   An enemy closer than that distance in front of the form would be behind him, so on the press (until the game gets
   ZL) the nearest enemy ahead inside it is offered as a player is: he stands half-way to it (newer than 0.14.2; the
-  line says `enemy <name> ... Link half-way to it`). Doors, loading zones and areas see Link by his Player-layer sensor,
-  which takes no hit the whole time he is hidden, also while he stands out; the line's `area sensors no-hit <set>/<all>`
-  checks it on the frames he stood out.
+  line says `enemy <name> ... Link half-way to it`). Exits, caves, loading zones and areas see Link by his area sensor
+  (`Player_ForArea`, layer Player). It is found by its name in his sensor list (`[[[actor+0x270]+0x50]+0x20]`: items of
+  0x18 bytes, body +8, name hash +0x10; `ForArea` is 0xe644ddf0), not by its mask: body+0x120 only says which layers
+  are switched on, and reads 0x7ffffff (all) on every sensor. Under a live form its attack layers are switched off
+  first, and once that reads back our no-hit comes off it (`anchor: exits` lines in the log). While ZL holds him out it takes no hit, so an exit ahead of the form does not take him: walking
+  into an exit with ZL held waits for ZL up. A Heroes vs Villains possession keeps it no-hit, as before; a flying spirit opens it the same way as a form. The
+  line's `area sensors no-hit <set>/<all>` counts the sensors left no-hit on the frames he stood out.
   A swap with ZL held keeps a lock the game already holds (newer than 0.15.0 rc 3): turning from Link into a form, or
   from one form into another, while ZL stays down and something is locked no longer lets go of ZL for the lead-in, so
   the lock, Navi's mark and the camera stay on that target (`swap with ZL held: the game's lock-on kept` in the log).
@@ -178,6 +182,8 @@ them on needs no new pack. Solo and in a session alike (nothing needs Host or Jo
 
 ### Hearts
 
+- (A Heroes vs Villains possession carries none of this: its life is the enemy's,
+  [heroes-villains.md](heroes-villains.md).)
 - The form carries **the player's own hearts**: on its first frames it takes Link's life and max into its own Life
   (since 0.14.0). The game's hits, flinches and death run on the form. If Link's life cannot be read, the form keeps the
   enemy's own life.
@@ -203,6 +209,7 @@ Nothing waits for ground: from there the game's own judgment takes him, the same
 | A steep slope | He slides |
 
 - The forms menu (Link), or the hold itself where there is no menu to show.
+- Leaving the session does not end a form the player's own save has unlocked. One that was open only by the host's "All open" ends once the own save is read; a Heroes vs Villains form ends with the mode.
 - **A** at a door, a ladder or ivy, a crawlspace, a talk or an opening (a prompt alone never ends the form).
 - An event or a cutscene; a loading zone or any other scene change.
 - Link's life at 0, or Link downed; the form's own life running out.

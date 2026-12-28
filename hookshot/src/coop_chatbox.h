@@ -82,8 +82,18 @@ public:
     // The key that opens the box (kKeyOpen unless set; 0: none).
     void SetOpenKey(std::uint32_t vk) { open_key_ = vk; }
     std::uint32_t open_key() const { return open_key_; }
-    // ui-known-0130: the box's line cannot show now (the game's menu is in front of the game's windows that show it,
-    // or the title is up). Meanwhile the open key is the game's (not taken), and a box open when it comes closes as
+    // What hides the chat box's line when the game's own windows carry it. A load (`play_ui_down`, the title too): no
+    // screen of the game is live, so the box closes at its start and does not come back in the arrival's cutscene. A
+    // cutscene in the same place is not one: a line may be typed in it.
+    struct Covers {
+        bool native = false;         // the game's windows carry the line (else ImGui draws it over everything)
+        bool play_ui_down = false;   // CoopNativeUi::PlayUiDown: a scene load or the title
+        bool menu = false;           // a game menu (- or +)
+        bool talk = false;           // the game's own talk window or game over over the log's corner
+    };
+    static bool Hidden(const Covers& c) { return c.native && (c.play_ui_down || c.menu || c.talk); }
+    // ui-known-0130: the box's line cannot show now (Hidden: the game's menu is in front of the game's windows that
+    // show it, a load, or the title is up). Meanwhile the open key is the game's (not taken), and a box open when it comes closes as
     // Esc closes it: a box nobody sees would take every key behind the menu. True when this call closed the box.
     bool SetHidden(bool hidden);
     bool hidden() const { return hidden_; }

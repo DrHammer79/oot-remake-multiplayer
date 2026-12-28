@@ -8,9 +8,9 @@
 // - A hit that would take our Link's last life leaves a quarter heart and
 //   downs him instead (LifeGuard, asked by the game's own Life step): he
 //   crawls slowly, uses nothing, takes no more damage, and bleeds out.
-// - A teammate standing beside him holds A (Reviver sends DBNO_REVIVE); the
+// - A teammate standing beside him holds B (Reviver sends DBNO_REVIVE); the
 //   downed player's own game counts the hold (Machine) and tells everyone
-//   (DBNO_STATE), so both see the same ring. A full hold: up again with the
+//   (DBNO_STATE), so both see the same percent. A full hold: up again with the
 //   rules' hearts.
 // - Bled out: spectating. The camera watches a player still up (A: the next
 //   one); once no enemy is near the players still up (beaten, or left behind),
@@ -19,6 +19,8 @@
 //   game at once. The game's own death and Game Over run, as without co-op (a
 //   fairy in a bottle still saves Link there); Try Again follows the host's
 //   save (patch 0024, docs/flags.md).
+// - Heroes vs Villains in free play: not while a Hero has a respawn left. That
+//   Hero comes back at the entrance, the others wait for them.
 #pragma once
 
 #include <array>
@@ -220,7 +222,7 @@ inline constexpr float kReviveSlack = 1.3f;
 // reviver's own game keeps its target a little past the reach (Reviver::Frame):
 // both games judge the reach from the other one's late position, so at the
 // edge the downed game dropped the reviver for a frame now and then while the
-// reviver held on; each drop emptied the ring and the line flashed between
+// reviver held on; each drop put the percent at 0 and the line flashed between
 // "Saria is reviving you" and "You are down". The reviver's game lets go
 // itself (a DBNO_REVIVE not holding) once it is out of its own reach.
 inline constexpr float kReviveKeepSlack = 1.6f;
@@ -233,8 +235,11 @@ inline constexpr std::uint64_t kOutAgainUs = 500'000;   // out and still alive: 
 // Downed with no Link this long (not a load: back on the title screen): up
 // again without a word, as the save that is loaded next decides the life.
 inline constexpr std::uint64_t kGoneUs = 20'000'000;
+// Heroes vs Villains reads off for this long while connected: the mode is off. Shorter: a new connection that has not
+// been told yet (DBNO_MODE comes first, the mode's stage and settings last).
+inline constexpr std::uint64_t kModeOffUs = 5'000'000;
 inline constexpr std::uint64_t kStateSendUs = 500'000;  // DBNO_STATE while downed, with nobody reviving
-inline constexpr std::uint64_t kStateSendRevivingUs = 100'000;  // and while the ring fills
+inline constexpr std::uint64_t kStateSendRevivingUs = 100'000;  // and while a revive is held
 // Spectating: back up once no enemy has been near the players watched for
 // kQuietUs, and never before kSpectateMinUs (the camera shows where they are).
 inline constexpr std::uint64_t kQuietUs = 3'000'000;
@@ -262,6 +267,12 @@ inline constexpr std::uint64_t kGoneDeadUs = 12'000'000;
 // The respawn's move (the /teleport trip, then the entrance) that has not
 // answered in this long counts as failed.
 inline constexpr std::uint64_t kRespawnWaitUs = 20'000'000;
+// Heroes vs Villains, free play: nobody is up and we have no respawn left: this long at most we wait for another
+// Hero's respawn (theirs starts after kWipeGraceUs; a stuck or older game must not hold us down for good), then out.
+inline constexpr std::uint64_t kRespawnHoldUs = 60'000'000;
+// A respawn count that fell by one is that Hero's respawn starting; without their spectating state within this it was
+// something else (the host changed the setting).
+inline constexpr std::uint64_t kRespawnToldUs = 5'000'000;
 // Rows 318 + 334: a teammate who stops being nearby (Teammate::here) still
 // counts this long, and while their scene loads (a door, a loading zone), so
 // a door's load does not flap between nearby and not.
@@ -305,6 +316,9 @@ struct Teammate {
     // neither keep a fallen player in the arena waiting (nobody in the arena standing is the run's all down) nor are
     // watched or come up beside (a spectator is never moved out of the arena). Set only while a run is on.
     bool out_of_run = false;
+    // Heroes vs Villains (Input::hv_free_play, hv_round): the respawns they have left as the server counts them
+    // (ROUND_STATE), kRoundUnlimited without a limit.
+    std::uint8_t respawns_left = 0;
 };
 
 // Whether t counts as a teammate up for down but not out: a valid player, up, and not a Villain (issue 423). Every
@@ -360,6 +374,18 @@ struct Input {
     bool game_over = false;
     // Heroes vs Villains: we are a Villain. A Villain is never down: Infection turned us while down.
     bool villain = false;
+    // Heroes vs Villains is in force and no round runs: nobody up is the Game Over only once no Hero has a respawn left
+    // (docs/heroes-villains.md "Down but not out with Villains"). respawns_left: our own (Teammate::respawns_left).
+    bool hv_free_play = false;
+    std::uint8_t respawns_left = 0;
+    // Heroes vs Villains, a round runs: nobody up is never the Game Over there. A Hero with a respawn left comes back
+    // at the entrance, one with none waits: the server ends the round (at the latest when its time is out).
+    bool hv_round = false;
+    // The server told that no round runs (over, stopped, the mode off). Not the same as !hv_round: a new connection
+    // knows neither yet.
+    bool hv_no_round = false;
+    // The server told this frame that we left as a Hero who is out (its DBNO_STATE of our own number): we watch again.
+    bool hv_put_out = false;
     // design-dbno-boss-revive-grow-0142: our boss fight runs (CoopBoss::Fighting: its intro, fight or outro).
     bool boss_fight = false;
     // design-boss-owner-model-0144 P5 (rule 7): boss_fight with the boss_down_spectate key on (coop_dbno_game.cpp
@@ -413,11 +439,14 @@ enum class Event : std::uint8_t {
     // design-boss-owner-model-0144 P5: spectating in a boss fight (Input::boss_spectate): we watch until the boss
     // falls (once per spectating spell, when the hold first applies).
     boss_watch,
+    // Heroes vs Villains: back in the session as a Hero who was out when we left (Input::hv_put_out).
+    still_out,
 };
 
 // Why we watch, and what brings us back up: the held banner line says both once (coop_dbno_draw.h).
 enum class Why : std::uint8_t { none, gave_up, bled_out, boss };   // boss: the fight began to hold us after that
-enum class Back : std::uint8_t { quiet, boss, wave };   // no enemy near; the boss falls; the run's next wave
+// no enemy near; the boss falls; the run's next wave; Heroes vs Villains, no respawn left: a round's start or end
+enum class Back : std::uint8_t { quiet, boss, wave, spent };
 
 struct Output {
     State state = State::up;
@@ -461,6 +490,9 @@ public:
     // (only a state other than up is news to them).
     void TellAgain() { tell_again_ = true; }
     State Now() const { return state_; }
+    // Heroes vs Villains, as of the last Frame: that Hero has no respawn left and none under way (a paid one leaves the
+    // count at 0 while they are still on the way back).
+    bool MateSpent(std::uint8_t number) const;
     // Row 404: the revive's share as last told the others (DBNO_STATE: at once when the reviver changes, then at most
     // every kStateSendRevivingUs), the value the reviver's own line shows. The downed player's line shows this one,
     // not Output::progress: that changes every frame, and a banner text set every frame blinked for the player being
@@ -483,6 +515,13 @@ private:
     // Nobody nearby: our Link to the entrance at once, then up (row 318).
     void ToEntranceAlone(Output& out, std::uint64_t now_us);
     bool Quiet(const Input& in) const;
+    // Heroes vs Villains: follows the teammates' respawn counts (a count falls as its respawn starts, so
+    // the last one is at 0 while its Hero is on the way back up).
+    void NoticeRespawns(const Input& in);
+    bool OwnRespawn(const Input& in) const;                      // we have one left, or ours is under way
+    bool ModeOff(const Input& in) const;                         // off for kModeOffUs, not just not told yet
+    bool NoRespawn(const Input& in);                       // the mode is on and we have none: no way up by one
+    bool TeamRespawn(const Input& in) const;                     // another Hero has
     proto::DbnoStatus Status() const;
     void Enter(State state, std::uint64_t now_us);
     // Downed: the hold we count (Rules::HoldTenths of the downs before this one in the boss fight).
@@ -525,6 +564,26 @@ private:
     std::uint64_t boss_fight_us_ = 0;
     // design-boss-owner-model-0144 P5: Event::boss_watch told in this spectating spell.
     bool boss_told_ = false;
+    // Heroes vs Villains: a round ran, as last told; and it ended while we were down or watching: everyone comes back
+    // up, nobody is out, whatever respawns the next round or free play gives.
+    bool in_round_ = false;
+    bool round_over_ = false;
+    // Heroes vs Villains (NoticeRespawns).
+    bool own_paid_ = false;             // spectating with a respawn that was left when it began
+    bool put_out_ = false;              // told to watch (Input::hv_put_out), or left for the title screen as one who is out
+    bool none_left_ = false;            // the last count heard with the mode on was 0 (stands while the mode is not known)
+    bool mode_seen_ = false;            // the mode was on last frame, on this connection
+    std::uint64_t mode_off_since_us_ = 0;   // connected and the mode reads off since then (kModeOffUs)
+    bool spent_ = false;                // spectating with none left when it began: we watch, nothing brings us up
+    std::uint64_t hold_wait_us_ = 0;    // how long we have waited for another Hero's respawn (kRespawnHoldUs)
+    struct Paid {
+        std::uint8_t left = 0;          // the count last seen
+        std::uint64_t since_us = 0;     // it fell by one at this time; 0: no respawn under way
+        bool spectating = false;        // and they were spectating since
+        bool seen = false;              // the count was heard for them as a Hero
+    };
+    std::array<Paid, kMostNumber + 1> paid_{};
+    bool paid_on_ = false;              // Heroes vs Villains on this frame: the counts above are heard
     Why why_ = Why::none;   // spectating: what began this spell
 };
 
@@ -549,7 +608,7 @@ public:
     // view goes on from there after it (they send nothing while their clock stands still).
     void Held(std::uint64_t now_us);
     // design-dbno-boss-revive-grow-0142: the hold the downed game counts (its DBNO_STATE hold_tenths), the pace of
-    // our ring; before it has told one (no entry, or 0): the rules' hold.
+    // our percent; before it has told one (no entry, or 0): the rules' hold.
     static std::uint64_t HoldUs(const std::optional<Entry>& entry, const Rules& rules);
 
 private:
@@ -609,9 +668,9 @@ private:
     std::uint64_t sent_us_ = 0;
 };
 
-// design-interactions-smooth P4: the ring on the reviver's screen. The downed game counts the hold and tells it in
-// DBNO_STATE (kStateSendRevivingUs), so a ring drawn from those alone started ~RTT + 100 ms after the press. While we
-// hold, the ring counts here from the first held frame (the frame of our first DBNO_REVIVE) at the downed game's pace
+// design-interactions-smooth P4: the percent on the reviver's screen ("ring" in names: it was drawn as one before 0.11.12). The downed game counts the hold and tells it in
+// DBNO_STATE (kStateSendRevivingUs), so a percent shown from those alone started ~RTT + 100 ms after the press. While we
+// hold, it counts here from the first held frame (the frame of our first DBNO_REVIVE) at the downed game's pace
 // (Rules::ReviveUs); each new DBNO_STATE pulls it: a larger downed value is taken, a smaller one by more than
 // kRingLeadMax is eased to in kRingEaseUs (a revive the downed game does not count, e.g. it took another reviver: its
 // value for us is 0); the local count never runs past the downed value by more than kRingLeadMax (5 s hold: 0.75 s,
@@ -623,7 +682,7 @@ class ReviveRing {
 public:
     // Each frame on the reviver. `target`/`holding`: Reviver::Out. `told`: the downed game's share for us (its
     // DBNO_STATE progress when it names us the reviver, else 0); `told_at_us`: when that DBNO_STATE came
-    // (Roster::Entry::at_us; 0 none). Returns the ring, 0 to 1.
+    // (Roster::Entry::at_us; 0 none). Returns the share shown, 0 to 1.
     float Frame(std::uint64_t now_us, std::uint8_t target, bool holding, std::uint64_t revive_us, float told,
                 std::uint64_t told_at_us);
     void Reset();
@@ -788,7 +847,8 @@ std::string Clock(std::uint64_t left_us);
 // "3 hearts", "1/2 heart" for the rules line.
 std::string RulesLine(const Rules& rules, std::uint8_t self, std::string_view by_name);
 // A chat notice for our own event; nothing for one that needs none.
-std::optional<std::string> OwnLine(Event event, std::string_view by_name);
+// `spent`: Heroes vs Villains, watching with no respawn left (Back::spent): no word of coming back.
+std::optional<std::string> OwnLine(Event event, std::string_view by_name, bool spent = false);
 // What the game's banner does with one of our notices (its English, before the player's language): an ordinary page,
 // or nothing, as the held line says it (went_down, bled_out, gave_up, boss_watch). As a page such a line waited behind
 // the held line of the same moment and was never seen: we were up again first. The chat's history keeps every line.
@@ -796,8 +856,9 @@ enum class BannerUse : std::uint8_t { page, held };
 BannerUse BannerUseOf(std::string_view own_line);
 // A chat notice for another player's change of state: "Saria is down",
 // "Mido revived Saria", "Saria is out". Nothing when it is no news.
+// `spent`: they watch with no respawn left (Machine::MateSpent): no word of coming back.
 std::optional<std::string> TheirLine(const std::optional<proto::DbnoStatus>& before,
                                      const proto::DbnoStatus& now, std::string_view name,
-                                     std::string_view reviver_name);
+                                     std::string_view reviver_name, bool spent = false);
 
 }  // namespace CoopDbno

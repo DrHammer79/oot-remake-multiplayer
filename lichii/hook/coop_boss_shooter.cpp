@@ -339,4 +339,16 @@ void IndexMap::Slept(std::uint32_t key, std::int32_t owner_index) { map_.erase({
 
 void IndexMap::Clear() { map_.clear(); }
 
+void IndexMap::Add(const IndexMap& other) {
+    for (const auto& [record, local] : other.map_) {
+        Took(record.first, record.second, local);
+    }
+}
+
+void IndexMap::Forget(std::uint32_t key, std::int32_t owner_index, std::int32_t local_index) {
+    std::erase_if(map_, [&](const auto& kv) {
+        return kv.first.first == key && (kv.first.second == owner_index || kv.second == local_index);
+    });
+}
+
 }  // namespace CoopBossShooter

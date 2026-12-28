@@ -59,6 +59,7 @@ public:
     bool Page(HosCoopMenuPage* out);
     bool Input(int event, int arg, int arg2);
     bool on() const { return on_; }
+    const std::string& note() const { return note_; }   // a write that failed (the module logs it); "" = none
 
 private:
     void Flip();

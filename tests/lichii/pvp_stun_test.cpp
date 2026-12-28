@@ -478,3 +478,15 @@ TEST_CASE("fix-owner8-form-attacks: PvP off ends a frozen round with BreakFrozen
     CHECK_FALSE(f.Frame(3500));  // (Link is hidden: nothing to get up from)
     CHECK_FALSE(f.On());
 }
+
+TEST_CASE("pvp stun: Wake asks Wait once with no round on, and does nothing to a round") {
+    Round r;
+    CHECK_FALSE(r.Frame(1000));
+    r.Wake();
+    CHECK(r.Frame(1016) == kWait);
+    CHECK_FALSE(r.Frame(1032));
+    REQUIRE(r.Start(2000, 2, 7));
+    r.Wake();
+    CHECK(r.Frame(2016) == kParalyze);
+    CHECK(r.On());
+}

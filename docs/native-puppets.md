@@ -36,8 +36,8 @@ lines stay: `coop: pvp: our guard bit a -> b`, `strike N on P: flinch withheld`,
 The other players stop being picture-only puppets and become things the game itself handles:
 
 1. **Bodies.** You bump into another player, can stand on them, push them, and they block a doorway.
-2. **Lift and throw a young player**, the way Link lifts and carries Ruto in Jabu-Jabu (owner rule: only a
-   young Link can be lifted; any Link may lift him).
+2. **Lift and throw another player**, the way Link lifts and carries Ruto in Jabu-Jabu (owner rule since
+   2026-12-14: any Link lifts any Link, child or adult; section 4).
 3. **Take another player's bomb.** Pick up the bomb they put down (or catch it), and the bomb changes
    hands the way enemies and bosses do today: one fuse and one explosion in every game. An unlit bomb
    you hold can go back into your own bomb count, through the game's own count.
@@ -252,6 +252,59 @@ her param, own file in the puppet pack), and on the owner game a "lifted" state 
   Lifter lets go first, on its place, and the park comes after. In our own event no let-go may be called (row 448): the
   carrier stays on its place, hidden, until the event ends or the scene goes. The same for a carried player on a third
   game's screen and for a held thing (a pot, a Cucco, a bomb).
+- **A carry goes on through a door the carrier opens** (2026-12-25; only a door or passage of the same map by the game's
+  own event name, `coop::host::passage_event`). Two causes ended it at every door. On the carrier's game the verbs read
+  0/0 for the whole event, and `Lifter::Carry` took that as a let-go, though its Lifter still held the copy
+  (`Lifter::SetOurEvent`: in a door event only the Lifter's held id ends the carry, and for 1 s after it, `kEventTailUs`;
+  a copy not drawn goes with our Link). On the carried game a carrier in an event was held as in a cutscene, so their
+  real Player was to be parked and `ParkOf` let our Link go first; a carrier whose status says `passage` is now shown
+  carrying (`Planner::Plan`). Every other event (a boss's intro, a talk, a map change) sets the carried player down as
+  before, also an intro that starts right after its door.
+- **A held player's bodies touch nothing** (2026-12-25, `coop_held_bodies.h`). With the carry kept through the door the
+  carrier stopped in front of it. The game carries Ruto through doors: her `LiftableType` 3056776872 is one that
+  `QueryPlayerIsKeepLiftableDoorMove` keeps (asked by the events `Common_Dungeon_OpenDoorChainLockMove`,
+  `Common_Dungeon_OpenDungeonDoorSingleMove` and `Common_Dungeon_OpenShutterMove`), and her AI gives her a small
+  `Lifting` shape (0.85 m) while bound. A lifted player kept Link's whole body (1.17 m child, 1.68 m adult) over the
+  carrier's hands, against an opening of 2.5 m. So while a Lifter holds a player (our Link, a copy in our hands, a copy
+  in a third player's) its entity bodies leave every layer by the game's own setter (`kLayerMaskSetter`), and get their
+  own masks back on the frame the hold ends. The sensors stay (but at a door, below). In a game the carrier still stopped at the door with this
+  on, so the held body is not shown to be the cause.
+- **A at a door while a player is carried** (2026-12-27, `coop_carry_door.h`; this start was played the same day: Forest Temple, PvP on, a plain door and the boss door, both players through).
+  While Link carries, the game's do-action picker offers only the actions 24, 5 (`OpenShutter`) and 4 (`OpenDoor`),
+  only for a held thing of `LiftableType` 7 and after more checks, and never 20 (`OpenForEvent`); without an offer A
+  is the throw. When a door event did begin while carrying, the carrier did not get through; alone he does. The first
+  version waited for a door in the attention's list. Played with two players (Forest Temple, a plain door twice, the
+  boss door once) the list had no door at any press, though the same Link alone was offered both. Played again, the
+  door was found by its actor but its sender said no. The cause, read from the game (2026-12-27): each frame a door's AI
+  (`Obj_DungeonDoor.root.ainb`, `Obj_SwitchShutter.root.ainb`) turns its own `OpenShutter` client on only while
+  `DoSendAttention` is true (not locked, barred or shut in a fight) and `QueryShutterDoorPhysicsCheckObstacle`
+  (main+0xcb49b0) finds nothing in the way. Its checkers in front of the door have the mask `HitToObjectAndEnemy`
+  (sensor layers Object, Enemy, CustomReceiver). With PvP on (the default) a player's copy has its target on layer
+  Enemy, and the query leaves out a held thing only for contacts on Object and NPC. So the player in our hands, or set
+  down before the door, shut it. While a dungeon door is within 6 m of a carrier, and from the set-down until the door
+  is done, that one player's sensors on those layers are off (`Passenger`, `BlocksDoor`, `HeldBodiesCaller`), then
+  they get their own masks back. The door's own word is still asked, so a locked or barred door stays shut. PvP was on in the
+  played session that failed, which fits. Any other player's copy standing right before a door shuts it in the same way,
+  also for empty hands: not changed here. So
+  the door is also found by its own actor (`NearDoor`): one of the dungeon doors (Forest, Shadow, Fire Temple) or a
+  `*_SwitchShutter_*` (boss doors too), Link in front of it (within the game's own box, 1.5 m, and its 0.1 m margin, in the width of the way) and facing it
+  within about 45 degrees, and its attention sender has a valid `OpenShutter` client, which is the game's own word
+  that it may be opened now (the switch main+0x6b9890 keeps it). The log line names the read that said no, with its value
+  (`SenderOffer`), and where Link stood. A chain lock is not a door here, also with a key: set the player down and open it. The rule for the player:
+  facing such a door A is the door's; turned away, or anywhere else, A sets down or throws. The prompt on the screen
+  stays the game's own (put down or throw) until the hands are empty, then it is the door's. A at the door sets the
+  carried player down by the Lifter's own drop (`Lifter::EndOurDown`). A is held back until the hands are empty and
+  the game's own prompt is the door's, then given to the game. Until then the pick answers the door wherever it is in the list, not 'Pick Up' of
+  the player just set down, and until the door's event is over that copy's bodies are off the players' layers (the
+  ground stays: it stands), so it blocks nobody. After 3 s without a prompt A is the player's again; a menu ends it,
+  and A in a menu is never taken. A press while carrying that is not taken as the door's logs why (`coop: carry door:
+  A while carrying is not a door's`), and every step has a line with the door found and the attention list as it was.
+  On the carried player's game (`Follower`), a set-down followed within 5 s by the carrier's `passage` status moves
+  our Link to the carrier once that event is over and the carrier is 1.5 m to 15 m on. The door may have shut for
+  good, so a menu or event of ours, another event of the carrier's or a down of ours only delays it (20 s from the
+  set-down at most); the place is the one just past the door, also when the carrier walks on. No message is new. Not
+  covered: a town door (not looked for: it has no event, A sets down or throws there) or an older game on the carried
+  side: set down, and they walk.
 
 ### Phase 3 status (native-puppets-c, branch `native-puppets-lift`)
 
@@ -1053,7 +1106,7 @@ Sizes: S = under a day of one worker, M = 1 to 3 days, L = more. Every proof is 
 | 0 | Facts | S | One module-only research run: lift grades, the Free body test, stash path, throw velocity setter (the UNKNOWNs above) | Logs + screenshots of each probe; no product change |
 | 1 | Body | S-M | Pack switch `--puppet-body` (built, below): the copy gets Link's own shapes and character body in Free move state, plus his cloth; no sensors, no ragdoll | A walks into B's copy: A stops (screenshot both); A jumps on the copy: A stands on it (A's y = copy's top, screenshot); B walks away: the copy's place read back = samples (no jitter lines). Same with an adult copy. Solo and idle unchanged (pack built without the switch is byte for byte today's) |
 | 2 | Bomb hand-over | M | Bomb as a shared object (owner, epoch, fuse left, held by); lift of a copy asks for it; stash through the pouch path | A puts down a lit bomb, B lifts it: one explosion in both games at B's hands (screenshots both, the same frame window); A puts down an unlit bomb, B lifts and stashes: B's count +1, A's unchanged, the bomb gone in both |
-| 3 | Lift a young player (owner rule: young only, Ruto's carry) | M-L | Ruto's `LiftableRef` on the child copies only; `LIFT_ASK` / `LIFT_ANSWER` / `LIFT_PLACE` messages (the throw is `LIFT_PLACE flying`); young-only gates on the lifter, the server (`not_young`) and the lifted game; the lifted game places its real Link, its copies play the carried pose (built, not run: "Phase 3 status") | A lifts young B: both screens show B in A's hands with A in Ruto's carry (screenshot both), A walks, B follows; A throws: B lands where A's screen shows (within 1 m), both screenshots; A tries adult B: nothing happens, no message; B ages mid-carry: safe drop; B in a talk: the lift is refused |
+| 3 | Lift a young player (owner rule then: young only, Ruto's carry; every age since 2026-12-14, section 4) | M-L | Ruto's `LiftableRef` on the child copies only; `LIFT_ASK` / `LIFT_ANSWER` / `LIFT_PLACE` messages (the throw is `LIFT_PLACE flying`); young-only gates on the lifter, the server (`not_young`) and the lifted game; the lifted game places its real Link, its copies play the carried pose (built, not run: "Phase 3 status") | A lifts young B: both screens show B in A's hands with A in Ruto's carry (screenshot both), A walks, B follows; A throws: B lands where A's screen shows (within 1 m), both screenshots; A tries adult B: nothing happens, no message; B ages mid-carry: safe drop; B in a talk: the lift is refused |
 | 4 | PvP on real bodies | M-L | Section 5 (design native-puppets-e): copy gets `Tgt`/`Atk` receipt sensors, `SensorHitRef`, an invincible `LifeRef` + `ReactionRef`, `AttentionSenderRef` (LockOn, AutoAim); the copy's hit record is sent as `PVP_STRIKE`; the victim's game decides (sensor path A or life path B, rewind check), `PVP_RESULT` to the scene; enemy hits on copies dropped | Section 5.9 (eight scenarios: lock-on, sword hit, guard, invincible frames, every weapon and item, downed, enemy and PvP off, a third game) |
 | 5 | Option A track | L | native-player steps 2-5 (input wraps, correction) as a separate switch | As native-player.md |
 

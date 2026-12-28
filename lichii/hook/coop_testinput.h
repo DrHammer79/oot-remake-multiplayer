@@ -484,7 +484,7 @@ inline constexpr std::array<std::string_view, 8> kMenuWords{"customize", "close"
                                                             "leave",     "main",  "report", "window"};
 // `menu open PAGE` (B #138, port-g7): any page of the Multiplayer tab opened, nothing pressed, as the title's rows open
 // them (CoopPause::Open). The words are CoopPauseMenu::PageWord's, the same the bridge state's menu.coop.page shows.
-inline constexpr std::array<std::string_view, 31> kMenuPages{
+inline constexpr std::array<std::string_view, 32> kMenuPages{
     "main", "host", "join", "local", "settings", "commands", "customize", "find",
     // design-menu-ux 3.1 (G2b): the tree's new pages (CoopPauseMenu::Menu::Open walks each from the page above it).
     // Not the question page: only a row asks one (Menu::Open has no way to it on its own).
@@ -496,7 +496,9 @@ inline constexpr std::array<std::string_view, 31> kMenuPages{
     // design-rogue-core P1b: Game modes > Trial of Courage; design-trial-feats-0153: its Feats
     "trial", "trial-feats",
     // design-ingame-bug-report-0153: Report a problem
-    "report"};
+    "report",
+    // Settings > Controls > D-pad
+    "dpad"};
 // The menu step's doer: the Hookshot module sets it (coop_pause.cpp TestMenu): a kMenuWords word, or "open PAGE".
 // True when asked. Unset (the emulator): the step logs that it is not here.
 using MenuOpener = std::function<bool(const std::string& page)>;

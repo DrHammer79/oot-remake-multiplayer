@@ -39,6 +39,8 @@ struct Settings {
   // How far behind the receiver's estimate of the server clock the players
   // are drawn. Bigger hides more jitter and loss; smaller is less late.
   std::uint64_t show_delay_us = 100'000;
+  // design-sync-all-0152 S1: everything of a player is drawn with its one delay (ShowDelay::step `one`).
+  bool one_delay = false;
   // How far past the last sample the pose is carried on with its velocity.
   std::uint64_t extrapolate_us = 150'000;
   // After the extrapolation ends, how long the held pose takes to fade from
@@ -203,6 +205,8 @@ class Presence {
   // the same delay, so it must cover their age and interval too (ShowDelay::seen_pose).
   // Its gap is the longest time since one of the moving bones it carries was last sent (the bone budget's resend).
   void seen_pose(std::uint8_t number, const protocol::PlayerPose& pose, std::uint64_t server_now_us);
+  // design-sync-all-0152 S1: what the other things of `number` drawn now need of its delay (ShowDelay::need).
+  void need(std::uint8_t number, const DelayNeed& need);
   // How late `number` is drawn now (at least Settings::show_delay_us); the
   // floor for a player not known.
   std::uint64_t show_delay_us(std::uint8_t number) const;

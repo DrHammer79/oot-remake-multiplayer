@@ -6,6 +6,8 @@
 #include "coop_boss_watch.h"  // design-boss-event-flag-0142 P3: kAskScenes
 #include "coop_boss_beaten.h"  // fix-ganondorf-end-black-0144: DeathScene (Ganondorf's and Ganon's)
 #include "coop_end_stage.h"    // design-final-intro-late-0153: kEscape
+#include "coop_live_events.h"    // A402: TheSpiritStory
+#include "coop_shared_scenes.h"  // A402: StoryOfRequest
 
 #include <algorithm>
 #include <cmath>
@@ -29,6 +31,7 @@ namespace {
 // own ask of it is the fight's start in our game (never skipped, Skip). Barinade's stays empty: Jabu-Jabu's boss
 // shutter asks Get_StoneOfWater_BossAppear at every pass (NomralEvent and ShutterEvent), and after the fight's start
 // (Get_StoneOfWater_IsAfter_Step13_01_Exp) that flow only opens the door: no intro, so the name cannot say one.
+constexpr std::uint8_t kBarinadeRow = 2;
 constexpr std::array<Boss, kBossCount> kBosses{{
     {"Queen Gohma", "Dm_Deku_BossIn", "Dm_Deku_BossOut", 0, {}, {}},  // her appear and death: boss-asked (kBossActors)
     {"King Dodongo", "Dm_DodongoCave_BossIn", "Dm_DodongoCave_BossOut", 1, {"Get_StoneOfFire_AppearBoss"}, {}},
@@ -267,6 +270,9 @@ void Director::Reset() {
     stages_asked_.clear();
     event_ = false;
     max_life_.reset();
+    // fix-boss-end-black-0153: the next session's server clock starts at 0 again. With the old one's time kept, now
+    // stood still until the new clock passed it: no start, join or fallback came due.
+    last_now_ = 0;
     std::lock_guard lock(inbox_mutex_);
     inbox_.clear();
 }
@@ -417,6 +423,11 @@ void Director::CatchUpStage(std::uint8_t s, const Local& local, std::uint64_t no
             return;
         }
     }
+    if (f.join_at != 0 || (f.start_at != 0 && now_us < f.start_at + kCatchUpEveryUs)) {
+        // fix-stage-change-start-0152: its shared start is still to come, or was asked just now (ScheduleStep, Join):
+        // nobody is past it. Asked here on hearing, a copy's game ran the sisters' merge 0.6 s before the owner's.
+        return;
+    }
     if (f.catch_asks >= kCatchUpAsks || (f.catch_at != 0 && now_us - f.catch_at < kCatchUpEveryUs)) {
         return;
     }
@@ -441,7 +452,8 @@ void Director::MergeStep(const Local& local, std::uint64_t now_us, Actions& out)
     if (merged_here) {
         merge_.named_at = 0;
     } else if (merge_.named_at != 0 && now_us - merge_.named_at >= kMergeNamedUs && !merge_.named_body &&
-               !local.sister_body.empty() && !local.event) {
+               !local.sister_body.empty() && !local.event && f.join_at == 0) {
+        // (join_at: held until the shared start; asked in that wait, this one ask would be refused and lost)
         // P2: dropped (a save that has it played) or refused: once through our own sister's performer.
         merge_.named_body = true;
         merge_.named_at = 0;
@@ -464,6 +476,7 @@ void Director::MergeStep(const Local& local, std::uint64_t now_us, Actions& out)
     }
     if (merge_.dead_since == 0) merge_.dead_since = now_us;
     if (merged_here || local.event || local.sister_body.empty()) return;
+    if (f.join_at != 0) return;  // fix-stage-change-start-0152: the merge's start is set and to come: Join asks it
     const std::uint64_t dead_for = now_us - merge_.dead_since;
     const bool start_heard = f.phase != Phase::none && f.starter != 0 && f.starter != local.self;
     const std::uint64_t wait = local.sisters_ours || start_heard ? kMergeDeadUs : kMergeCopyUs;
@@ -704,6 +717,40 @@ void Director::WaitForCopy(std::uint8_t b, const Local& local, std::uint64_t now
     }
 }
 
+void Director::Lost(std::string_view name) {
+    const auto of = OfEvent(name);
+    if (!of || of->second != Kind::outro) {
+        return;
+    }
+    const Boss& boss = kBosses[of->first];
+    Fight& f = fights_[of->first];
+    if (boss.room >= 0 && name != boss.outro && f.asked_at != 0 && !f.death_played) {
+        f.ask_lost = true;
+    }
+}
+
+void Director::WaitForLost(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out) {
+    Fight& f = fights_[b];
+    if (!f.ask_lost) {
+        return;
+    }
+    if (f.phase != Phase::outro || f.death_played || !Here(b, local)) {
+        f.ask_lost = false;
+        return;
+    }
+    if (out.play || playing_ || local.event) {
+        return;  // asked by name, it would wait behind that event and could be dropped as well
+    }
+    f.ask_lost = false;
+    if (std::exchange(f.flow_fallback, true)) {
+        return;
+    }
+    f.asked_at = now_us;
+    out.play = std::string(kBosses[b].outro);
+    out.log.push_back(*out.play + ": our ask of the boss's own death was dropped: the death flow alone instead (no "
+                      "quest step, no warp here)");
+}
+
 void Director::WaitForOwnAsk(std::uint8_t b, const Local& local, std::uint64_t now_us, Actions& out) {
     Fight& f = fights_[b];
     if (f.own_wait_since == 0) {
@@ -789,7 +836,7 @@ void Director::OursIn(const Local& local, std::uint64_t now_us) {
         const CoopBoss::Room* room = FightRoom(b, f.scene);
         const std::string_view scene = room != nullptr ? room->scene : std::string_view(f.scene);
         if (*local.scene == scene && (local.event || playing_)) continue;  // (a cutscene may place our Link anywhere)
-        if (!InFight(b, f.scene, f.starter_at, *local.scene, *local.position)) {
+        if (local.lone_villain || !InFight(b, f.scene, f.starter_at, *local.scene, *local.position)) {
             in_[i] &= ~1u;
         } else if (!local.link_dead) {
             in_[i] |= 1u;
@@ -888,7 +935,7 @@ void Director::Settle(std::uint8_t b, const Local& local, Actions& out) {
     if (f.phase == Phase::outro && f.outro_left && StageParent(b) < 0 && !kBosses[b].own_intro) {
         // Whose death it was left during it, so their end never comes. Done (the death was real) once nobody is in the
         // fight and our game has none of it to play: the next start is a new fight's.
-        const bool ours = f.death_due || f.join_at != 0 || f.wait_copy_since != 0 || f.own_wait_since != 0 ||
+        const bool ours = f.death_due || f.join_at != 0 || f.wait_copy_since != 0 || f.own_wait_since != 0 || f.ask_lost ||
                           (!f.held.empty() && !f.held_done) ||
                           (f.asked_at != 0 && last_now_ - f.asked_at <= kJoinUs) ||
                           (playing_ && (playing_->boss == b || StageParent(playing_->boss) == b));
@@ -1382,13 +1429,36 @@ void Director::Ours(const Request& r, const Local& local, std::uint64_t now_us, 
             StartHeld(b, kind, r, local, now_us, out);  // build-boss-rally-pd: our held ask starts it for the area
             return;
         }
+        if (!r.taken && kind == Kind::intro && b >= kHeldRows && hf.join_at != 0 && (last_hold_ & bit) != 0) {
+            return;  // fix-stage-change-start-0152: held until the start another game set: Join asks it then
+        }
         if (!hf.held.empty() && !hf.held_done && hf.held_kind == kind) {
             if (!r.taken) {
-                return;  // our held ask (its own logic asks again each frame): asked at the shared start
+                // Our held ask (its own logic asks again each frame): asked at the shared start.
+                if (kind == Kind::intro && b >= kHeldRows && hf.reask_at == 0 && now_us - hf.start_at < kOutroAgainUs &&
+                    !out.play) {
+                    // fix-stage-change-start-0152: the start has come and our game refused its ask: asked again now,
+                    // as a joiner's is (below), not only 1 s after the start (ScheduleStep: then with no hold), when
+                    // every other game would be that far ahead.
+                    hf.asked_at = now_us;
+                    out.play = r.name;
+                    if (hf.stage_asks++ % 20 == 0) {
+                        out.log.push_back(std::string(kBosses[b].intro) + ": the shared start's ask was not taken " +
+                                          std::to_string((now_us - std::min(now_us, hf.start_at)) / 1000) +
+                                          " ms after the start: asking it again (" + std::to_string(hf.stage_asks) +
+                                          "x)");
+                    }
+                }
+                return;
             }
             hf.held_done = true;
+            if (out.play == std::optional<std::string>(r.name)) {
+                out.play.reset();  // (refused and then taken within this tick: not asked a second time)
+            }
             out.log.push_back(std::string(kind == Kind::intro ? kBosses[b].intro : kBosses[b].outro) + ": held " +
-                              std::to_string((now_us - hf.at) / 1000) + " ms, re-asked: taken (" + r.name + ")");
+                              std::to_string((now_us - hf.at) / 1000) + " ms, re-asked: taken (" + r.name + ")" +
+                              (hf.asked_at == 0 ? ", the game's own ask"
+                                                : ", ours if a \"live event\" line with result 1 is beside it"));
         }
     }
     if (r.searched) {
@@ -1587,7 +1657,9 @@ std::uint32_t Director::Holds(const Local& local) const {
             // E2: a mid-fight stage change (Twinrova's merge, Ganon's sword moment, Zelda's bind) not known here
             // yet: our game's ask of it starts it for the area at a shared time (its setting is only asked in its
             // fight, so no scene test). It has no death of its own.
-            if (f.phase == Phase::none) {
+            // fix-stage-change-start-0152: another game's start is known, its time still to come (Join asks it then):
+            // our copy's own ask waits for that time too. Only where Join will ask it (Here), so none is lost.
+            if (f.phase == Phase::none || (f.phase == Phase::intro && f.join_at != 0 && Here(b, local))) {
                 hold |= 1u << b;
             }
             continue;
@@ -1874,6 +1946,7 @@ Actions Director::Tick(const Local& local, const std::vector<Request>& ours, std
         const auto b = static_cast<std::uint8_t>(i);
         WaitForCopy(b, local, now_us, out);
         WaitForOwnAsk(b, local, now_us, out);
+        WaitForLost(b, local, now_us, out);
         LetAsk(b, local, out);
         CatchUpStage(b, local, now_us, out);
         DueStep(b, local, now_us, out);
@@ -2176,6 +2249,9 @@ const char* Director::DeathHold(std::uint8_t boss) const {
         (f.join_at != 0 && f.join_kind == Kind::outro)) {
         return "the wait for its death's shared start";
     }
+    if (f.ask_lost) {
+        return "its dropped death ask, the flow alone not asked yet";
+    }
     if (f.death_due) {
         return "its death kept until our game is at its last stage";
     }
@@ -2204,6 +2280,20 @@ std::string_view StarterBody(std::string_view setting) {
     }
     if (setting == "InsideGanonCastle_Dungeon_BossDie_2" || setting == "InsideGanonCastle_Dungeon_BossBind0") {
         return "Enemy_DungeonBoss_Ganon_SecondHalfBattle";
+    }
+    // guest-black-0153: the room bosses' own death settings (their flows warp Link to the starter's anchor and wait).
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 8> kRoomDeaths{{
+        {"InsideTheDekuTree_BossDie", "Enemy_DungeonBoss_Gohma"},
+        {"Get_StoneOfFire_DefeatBoss", "Enemy_DungeonBoss_Dodongo"},
+        {"Get_StoneOfWater_DestroyBoss", "Enemy_DungeonBoss_Barinade"},
+        {"ForestTemple_SageOfForest_PhantomGanonDefeat", "Enemy_DungeonBoss_PhantomGanon"},
+        {"SageOfFire_DefeatBoss", "Enemy_DungeonBoss_Volvagia"},
+        {"Demo_SageOfWater_BossDefeat", "Enemy_DungeonBoss_Morpha"},
+        {"ShadowTemple_BossWin", "Enemy_DungeonBoss_BongoBongo"},
+        {"SageOfSpirit_BossEnd", "Enemy_DungeonBoss_Twinrova"},
+    }};
+    for (const auto& [name, body] : kRoomDeaths) {
+        if (setting == name) return body;
     }
     return {};
 }
@@ -2253,7 +2343,88 @@ std::optional<std::string> AskLines::Line(std::string_view name, bool taken, boo
            (taken ? "(taken)" : by_us ? "(not taken): refused by co-op" : "(not taken)");
 }
 
+std::atomic<std::uint32_t>& LoneRooms() {
+    static std::atomic<std::uint32_t> mask{0};
+    return mask;
+}
+
+std::atomic<bool>& HallFight() {
+    static std::atomic<bool> on{false};
+    return on;
+}
+
+bool LoneAsk(std::string_view name, std::uint32_t rooms) {
+    if (rooms == 0) {
+        return false;
+    }
+    // (Gohma's shut-in, asked just past her door: it sets the room's flag and is the start of her fight.)
+    if (const CoopBoss::Room* room = CoopBoss::RoomByIndex(0);
+        room != nullptr && (rooms & 1u) != 0 && name == CoopBoss::ShutInFlag(*room)) {
+        return true;
+    }
+    // (Barinade's appear, asked by Jabu-Jabu's boss shutter at every pass: no intro_asks name, see kBosses.)
+    if ((rooms >> kBarinadeRow & 1u) != 0 && name == "Get_StoneOfWater_BossAppear") {
+        return true;
+    }
+    const auto of = OfEvent(name);
+    return of && of->second == Kind::intro && (rooms >> of->first & 1u) != 0;
+}
+
+void DropLoneAsks(std::vector<Request>& ours, std::uint32_t rooms) {
+    std::erase_if(ours, [&](const Request& r) { return !r.taken && LoneAsk(r.name, rooms); });
+}
+
+// The story scenes whose setting is no Dm_ name and is not in kStorySettings. By name, not by prefix: the same
+// prefixes hold arrival events (Get_StoneOfFire_ArriveFromKokiri: refused, the loading picture stays for good), the
+// ways out after a boss (Get_StoneOfFire_Complete) and Jabu-Jabu's boss shutter (Get_StoneOfWater_BossAppear). From
+// RSDB EventSetting; what is left out and why: docs/heroes-villains.md.
+constexpr std::string_view kStoryAsks[] = {
+    "ForestTemple_SageOfForest_MelodyGet",
+    "Get_StoneOfFire_DodongoCavernOpne",
+    "Get_StoneOfFire_GetBombBag",
+    "Get_StoneOfForest_GetSword",
+    "Get_StoneOfWater_ArriveJabuJabuBelly",
+    "Get_StoneOfWater_JabuJabuEat",
+    "Get_StoneOfWater_MeetRuto",
+    "Get_StoneOfWater_ShowLetter",
+    "Get_StoneOfWater_TalkWithImpa",
+    "Get_StoneOfWater_WaterfallSplit",
+    "Meet_Darunia_PlayOcarina",
+    "Meet_FourCarpenter_ClearEvent",
+    "SageOfFire_CityIn",
+    "SageOfFire_MelodyGetFire",
+    "SageOfSpirit_MeetNabooru",
+    "SageOfSpirit_NaboorIsTakenAway",
+    "SageOfWater_MelodyGet_Water",
+};
+
+bool StoryName(std::string_view name) {
+    for (const std::string_view system : {"Dm_SY_", "Dm_Title", "Dm_StaffCredit", "Dm_Ending"}) {
+        if (name.starts_with(system)) return false;
+    }
+    if (OfEvent(name)) return false;
+    return name.starts_with("Dm_") || std::ranges::find(kStoryAsks, name) != std::end(kStoryAsks) ||
+           CoopSharedScenes::StoryOfRequest(name).has_value();
+}
+
+bool ArrivalStory(std::string_view name) {
+    return name == "Get_StoneOfWater_ArriveJabuJabuBelly" || name == "Dm_DeathMtCrater_0000_FromTop";
+}
+
+bool RefuseStory(std::string_view name, bool manager_busy) {
+    auto& story = CoopLiveEvents::TheSpiritStory();
+    if (!story.On() || !StoryName(name)) return false;
+    if (manager_busy) {
+        story.Passed(name);
+        return false;
+    }
+    return story.Refuses(name);
+}
+
 bool RefuseAsk(std::string_view name) {
+    if (LoneAsk(name, LoneRooms().load(std::memory_order_acquire))) {
+        return true;
+    }
     const std::uint32_t mask = RefusedDeaths().load(std::memory_order_acquire);
     const std::uint32_t held = HeldAsks().load(std::memory_order_acquire);
     if (mask == 0 && held == 0) {

@@ -148,6 +148,6 @@ TEST_CASE("link loop: its line and its words") {
   e.tries = 4;
   e.loop_ms = 62'400;
   CHECK(link_loop_line(e) == "coop: link loop: stopped after 4 drops in 62 s (timeout)");
-  CHECK(link_loop_text(e) == "The connection to the host keeps dropping (timeout)");
+  CHECK(link_loop_text(e) == "The connection keeps dropping (timeout)");
   CHECK_FALSE(link_end_line(e).has_value());
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Co-op's chat log in the bottom left corner (coop_chat_log.h).
 #include "coop_chat_log.h"
+#include "coop_pane_alpha.h"
 
 #include <algorithm>
 #include <cmath>
@@ -44,6 +45,21 @@ constexpr std::uint64_t kLayoutOpenArg = 0x30;
 int PartState(CoopPartyHud::Game& game, std::uint64_t part) {
     std::uint8_t s = 0;
     return part != 0 && ReadValue(game, part + kLayoutState, s) ? s : -1;
+}
+
+// What the game's SetSize does to `pane`: the size kept at +0x58, then the game's own "size changed". Not a call of
+// SetSize itself: it takes the size in s0 and s1, and a call of ours gives s0 alone. False when it was not kept.
+bool SizePane(CoopPartyHud::Game& game, std::uint64_t pane, const std::array<float, 2>& size) {
+    if (pane == 0 || !game.Write(pane + ui::addr::kPaneSizeAt, size.data(), sizeof size)) return false;
+    std::array<float, 2> back{-1.0f, -1.0f};
+    return game.Call(game.At(hud::kPaneSizeDirty), {pane, 0, 0, 0, 0}) &&
+           game.Read(pane + ui::addr::kPaneSizeAt, back.data(), sizeof back) && back == size;
+}
+
+// The band's part made ready: its own text hidden, its picture at full alpha (stored at 0.5, too light on snow).
+bool ReadyBand(CoopPartyHud::Game& game, std::uint64_t picture, std::uint64_t text) {
+    return picture != 0 && text != 0 && game.Call(game.At(hud::kPaneShow), {text, 0, 0, 0, 0}) &&
+           game.CallFloat(game.At(hud::kPaneAlpha), picture, 1.0f);
 }
 
 std::string RowPart(std::size_t i) { return i < kRows ? "Pa_CoopChatText_" + std::to_string(i) : "Pa_CoopChatInput_0"; }
@@ -133,7 +149,7 @@ std::vector<Row> Plan(const std::deque<Line>& lines, std::uint64_t now_ms, const
 Route RouteOf(const ui::ChatIn& line, bool talk_mode, bool log_mode) {
     Route r;
     if (line.notice) {
-        r.banner = true;
+        r.banner = !line.quiet;
     } else if (!log_mode || (line.whisper && !line.mine)) {
         (talk_mode ? r.talk : r.banner) = true;
     } else {
@@ -226,11 +242,16 @@ std::vector<std::pair<std::string, std::uint32_t>> BoxRows(const std::vector<Lin
     return out;
 }
 
-std::optional<CoopPartyHud::Backing> BandOf(const std::vector<Row>& rows, const Row* typing, bool box) {
+Band BandFor(float left, float right, float bottom, float top) {
+    const float width = right - left, height = top - bottom + 2.0f * kBandPad;
+    return {{(left + right) / 2.0f, (bottom + top) / 2.0f}, {width / kBandInnerX, height / kBandInnerY}};
+}
+
+std::optional<Band> BandOf(const std::vector<Row>& rows, const Row* typing, bool box) {
     constexpr float half = CoopPartyHud::kLabelHeight / 2.0f;
     if (box) {
-        return CoopPartyHud::BackingFor(kLeft, kLeft + kRoom, kTypingY - half,
-                                        kLowestY + kRowGap * static_cast<float>(kRows - 1) + half);
+        return BandFor(kLeft, kLeft + kRoom, kTypingY - half,
+                       kLowestY + kRowGap * static_cast<float>(kRows - 1) + half);
     }
     if (rows.empty() && typing == nullptr) return std::nullopt;
     float right = kLeft, bottom = 0.0f, top = 0.0f;
@@ -243,7 +264,7 @@ std::optional<CoopPartyHud::Backing> BandOf(const std::vector<Row>& rows, const 
     };
     for (const Row& r : rows) add(r);
     if (typing != nullptr) add(*typing);
-    return CoopPartyHud::BackingFor(kLeft, right, bottom, top);
+    return BandFor(kLeft, right, bottom, top);
 }
 
 float ThumbAt(std::size_t back, std::size_t total) {
@@ -440,10 +461,10 @@ void Log::Bind(CoopPartyHud::Game& game, std::uint64_t screen, std::vector<std::
     back_ = Pane{};
     band_now_.reset();
     const std::string band = "Pa_CoopChatBack_0";
-    band_ = PathPane(game, layout_, band + CoopPartyHud::kBackPicture, nullptr);
+    band_ = PathPane(game, layout_, band + kBandPicture, nullptr);
     // (its own text hidden before it is ever lit; an older pack has no band: the rows as before)
-    if (const std::uint64_t text = PathPane(game, layout_, band + CoopPartyHud::kBackText, nullptr);
-        CoopPartyHud::ReadyBack(game, band_, text)) {
+    if (const std::uint64_t text = PathPane(game, layout_, band + kBandText, nullptr);
+        ReadyBand(game, band_, text)) {
         back_.pane = PathPane(game, layout_, "Pa_CoopChatBack_0", nullptr);
         if (back_.pane != 0) ReadValue(game, back_.pane + hud::kPartLayout, back_.part);
     }
@@ -577,6 +598,18 @@ void Log::Hide(CoopPartyHud::Game& game, Pane& p) {
     if (game.CallFloat(game.At(hud::kPaneAlpha), p.pane, 0.0f)) p.alpha = 0.0f;
 }
 
+// The rows and marks of a screen left open over a load, bound again: Bind forgot that they show, but the game kept them
+// lit. Each is set to alpha 0.
+void Log::Darken(CoopPartyHud::Game& game) {
+    const auto dark = [&game](Pane& p) {
+        if (p.pane != 0 && game.CallFloat(game.At(hud::kPaneAlpha), p.pane, 0.0f)) p.alpha = 0.0f;
+    };
+    dark(back_);
+    dark(bg_);
+    dark(scroll_);
+    EachPane(dark);
+}
+
 void Log::SetPane(CoopPartyHud::Game& game, Pane& p, std::size_t slot, const std::string& text, std::uint32_t colour,
                   float x, float y, float alpha) {
     if (p.pane == 0) return;
@@ -589,6 +622,7 @@ void Log::SetPane(CoopPartyHud::Game& game, Pane& p, std::size_t slot, const std
     // Shown the first time with its own alpha 0 (nothing drawn before it is placed and set), lit the step after.
     const float want = p.shown ? alpha : 0.0f;
     if (p.alpha != want && game.CallFloat(game.At(hud::kPaneAlpha), p.pane, want)) p.alpha = want;
+    if (p.shown && want > 0.0f) CoopPaneAlpha::Refresh(game, game.At(0), p.pane);   // (A277)
     if (!p.shown && game.Call(game.At(hud::kPaneShow), {p.pane, 1, 0, 0, 0})) p.shown = true;
 }
 
@@ -615,14 +649,15 @@ void Log::SetPart(CoopPartyHud::Game& game, Pane& p, bool want, const std::array
     }
     const float a = p.shown ? 1.0f : 0.0f;
     if (p.alpha != a && game.CallFloat(game.At(hud::kPaneAlpha), p.pane, a)) p.alpha = a;
+    if (p.shown) CoopPaneAlpha::Refresh(game, game.At(0), p.pane);   // (A277)
     if (!p.shown && game.Call(game.At(hud::kPaneShow), {p.pane, 1, 0, 0, 0})) p.shown = true;
 }
 
 // The dark band: sized and placed to `want`, shown dark the first time and lit the step after (as a row).
-void Log::SetBand(CoopPartyHud::Game& game, const std::optional<CoopPartyHud::Backing>& want, float alpha) {
+void Log::SetBand(CoopPartyHud::Game& game, const std::optional<Band>& want, float alpha) {
     if (back_.pane == 0) return;
     if (want && band_now_ != want) {
-        const bool set = CoopPartyHud::SizePane(game, band_, want->size) && MovePane(game, back_.pane, want->at);
+        const bool set = SizePane(game, band_, want->size) && MovePane(game, back_.pane, want->at);
         band_now_ = set ? want : std::nullopt;
     }
     if (!want || !band_now_) {   // (never at a size not ours)
@@ -631,6 +666,7 @@ void Log::SetBand(CoopPartyHud::Game& game, const std::optional<CoopPartyHud::Ba
     }
     const float a = back_.shown ? alpha : 0.0f;
     if (back_.alpha != a && game.CallFloat(game.At(hud::kPaneAlpha), back_.pane, a)) back_.alpha = a;
+    if (back_.shown && a > 0.0f) CoopPaneAlpha::Refresh(game, game.At(0), back_.pane);   // (A277: as its rows)
     if (!back_.shown && game.Call(game.At(hud::kPaneShow), {back_.pane, 1, 0, 0, 0})) back_.shown = true;
 }
 
@@ -645,17 +681,25 @@ void Log::Step(CoopPartyHud::Game& game, const std::vector<Row>& rows, const Box
                 for (auto& s : p.slots) s.Leave(steps_, 0);
             });
         }
+        left_open_ = left_open_ || open_;   // (the game keeps the screen and its panes over a load: still to be shut)
         screen_ = 0, open_ = false;
         return;
     }
+    bool darkened = false;
     if (screen != screen_ || ui::ScreenLayout(game, screen) != layout_) {
         if (!Block(game)) return;
         Bind(game, screen, log);
+        left_open_ = left_open_ || open_;
         open_ = false;
+        if (left_open_) Darken(game), darkened = true;
+        if (left_open_ && log && !std::exchange(said_left_open_, true)) {
+            log->push_back("chat log: the screen was open when a load took it: its old rows are dark now");
+        }
     }
     if (rows.empty() && typing == nullptr && !box.backing && !box.scroll) {
-        if (open_) {   // (every row at alpha 0 first; the screen closed the step after, so its last calc drew nothing)
-            bool dark = true;
+        // (every row at alpha 0 first; the screen closed the step after, so its last calc drew nothing)
+        if (open_ || left_open_) {
+            bool dark = !darkened;
             for (Pane* p : {&back_, &bg_, &scroll_}) {
                 dark = dark && (!p->shown || p->alpha == 0.0f);
                 Hide(game, *p);
@@ -665,8 +709,10 @@ void Log::Step(CoopPartyHud::Game& game, const std::vector<Row>& rows, const Box
                 Hide(game, p);
             });
             if (dark) {
-                ui::ShutScreen(game, screen);
-                open_ = false;
+                // (only one that is up or asked up: after play to the title the game has a new screen, shut)
+                const auto [state, request] = ui::ScreenLook(game, screen);
+                if (state != 0 || request >= 1) ui::ShutScreen(game, screen);
+                open_ = left_open_ = false;
             }
         }
         return;
@@ -674,7 +720,7 @@ void Log::Step(CoopPartyHud::Game& game, const std::vector<Row>& rows, const Box
     const auto [state, request] = ui::ScreenLook(game, screen);
     if (!open_) {
         if (!ui::OpenScreen(game, screen, ui::addr::kInfoOpenMode)) return;
-        open_ = true;
+        open_ = true, left_open_ = false;
         if (npos_ != 0) game.Call(game.At(hud::kPaneShow), {npos_, 0, 0, 0, 0});   // (the dialog stays hidden)
     } else if (state == 0 && request < 1) {   // (shut, not by us: design N2, the banner queue's idle close)
         if (ui::OpenScreen(game, screen, ui::addr::kInfoOpenDirect)) {
@@ -695,9 +741,10 @@ void Log::Step(CoopPartyHud::Game& game, const std::vector<Row>& rows, const Box
     }
     float lit = box.backing || typing != nullptr ? 1.0f : 0.0f;   // (as bright as the brightest row: it fades with the last)
     for (const Row& r : rows) lit = std::max(lit, r.alpha);
-    SetBand(game, BandOf(rows, typing, box.backing), lit);
-    // (the dialogue log's panel is a faint light tint: only where there is no band, an older pack)
-    SetPart(game, bg_, box.backing && back_.pane == 0, {kBackX, kBackY});
+    // (Settings > You > Chat background, off by default: off, the band is put out in this same step)
+    SetBand(game, band_on_ ? BandOf(rows, typing, box.backing) : std::nullopt, lit);
+    // (the dialogue log's panel is a faint light tint: only where the band does not show, off or an older pack)
+    SetPart(game, bg_, box.backing && !(band_on_ && back_.pane != 0), {kBackX, kBackY});
     SetPart(game, scroll_, box.scroll, {kScrollX, kScrollY});
     if (box.scroll && thumb_ != 0 && (!thumb_placed_ || thumb_at_[1] != box.thumb)) {
         const std::array<float, 2> at{thumb_at_[0], box.thumb};

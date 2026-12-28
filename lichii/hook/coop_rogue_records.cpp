@@ -28,7 +28,7 @@ bool Num(std::string_view s, T& v) {
 }
 
 bool SameGroup(const Record& a, const Record& b) {
-    return a.arena == b.arena && PlayersBucket(a.players) == PlayersBucket(b.players);
+    return a.week == b.week && a.arena == b.arena && PlayersBucket(a.players) == PlayersBucket(b.players);
 }
 
 }  // namespace
@@ -37,9 +37,14 @@ int PlayersBucket(int players) { return std::clamp(players, 1, 4); }
 
 std::optional<Record> ParseRecord(std::string_view line) {
     if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
-    const auto w = Words(line);
-    if (w.size() != 8 || w[0] != "v1") return std::nullopt;
+    auto w = Words(line);
     Record r;
+    if (w.size() == 9 && w[0] == "week1" && w[1].size() == 10) {
+        r.week = std::string(w[1]);
+        w.erase(w.begin() + 1);
+    } else if (w.size() != 8 || w[0] != "v1") {
+        return std::nullopt;
+    }
     r.arena = std::string(w[1]);
     if (!Num(w[2], r.players) || r.players < 1) return std::nullopt;
     if (!Num(w[3], r.wave) || !Num(w[4], r.time_ms) || !Num(w[5], r.kills) || !Num(w[6], r.level)) return std::nullopt;
@@ -49,7 +54,7 @@ std::optional<Record> ParseRecord(std::string_view line) {
 }
 
 std::string FormatRecord(const Record& r) {
-    return "v1 " + r.arena + " " + std::to_string(r.players) + " " + std::to_string(r.wave) + " " +
+    return (r.week.empty() ? std::string("v1 ") : "week1 " + r.week + " ") + r.arena + " " + std::to_string(r.players) + " " + std::to_string(r.wave) + " " +
            std::to_string(r.time_ms) + " " + std::to_string(r.kills) + " " + std::to_string(r.level) + " " +
            (r.date.empty() ? std::string("0000-00-00") : r.date);
 }
@@ -101,6 +106,22 @@ Recorded AddRecord(std::string_view file_text, const Record& r) {
     for (const auto& u : unknown) out.text += u + "\n";
     for (const auto& k : kept) out.text += FormatRecord(k) + "\n";
     return out;
+}
+
+std::optional<Record> BestOfWeek(std::string_view file_text, std::string_view week, std::string_view arena,
+                                 int players) {
+    std::optional<Record> best;
+    std::size_t at = 0;
+    while (at < file_text.size()) {
+        const std::size_t end = file_text.find('\n', at);
+        const auto rec = ParseRecord(
+            file_text.substr(at, end == std::string_view::npos ? std::string_view::npos : end - at));
+        at = end == std::string_view::npos ? file_text.size() : end + 1;
+        if (!rec || rec->week != week || rec->arena != arena) continue;
+        if (PlayersBucket(rec->players) != PlayersBucket(players)) continue;
+        if (!best || Better(*rec, *best)) best = rec;
+    }
+    return best;
 }
 
 }  // namespace CoopRogue

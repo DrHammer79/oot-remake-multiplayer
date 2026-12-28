@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "coop_boss_ask.h"
@@ -334,12 +335,6 @@ TEST_CASE("fix-boss-end-hold-0144: a dead copy's held end passes at 5 s, a live 
     CHECK(alive.Gate(kDie, 1 * kS) == Verdict::hold);
     CHECK(alive.Gate(kDie, 61 * kS) == Verdict::hold);
 
-    Book thief;  // a thief's Arrest: 10 s
-    thief.Publish(std::vector<Boss>{{0x5000, "Enemy_MiddleBoss_GerudoThief", true, false}});
-    CHECK(thief.Gate("GerudoFortress_MiddleBossLose", 1 * kS) == Verdict::hold);
-    CHECK(thief.Gate("GerudoFortress_MiddleBossLose", 1 * kS + CoopBossAsk::kHoldArrestUs - 1) == Verdict::hold);
-    CHECK(thief.Gate("GerudoFortress_MiddleBossLose", 1 * kS + CoopBossAsk::kHoldArrestUs) == Verdict::held_too_long);
-
     // Held every frame for 5 s: a few lines, not one per frame.
     Book lines;
     lines.Publish(bosses);
@@ -454,4 +449,32 @@ TEST_CASE("hold-reasons-a347: a copy that came while another waited does not tak
     CHECK(ends[0].find("the boss is gone from our game") != std::string::npos);
     HeldUntil(b, kDie, 61 * kS, 61 * kS + CoopBossAsk::kHoldMaxUs);
     CHECK(b.Gate(kDie, 61 * kS + CoopBossAsk::kHoldMaxUs) == Verdict::held_too_long);
+}
+
+TEST_CASE("A272: a Gerudo thief's catch is one Link's own: never held, and no word to her copies") {
+    for (const auto& [actor, lose, defeat] :
+         {std::tuple{"Enemy_MiddleBoss_GerudoThief", "GerudoFortress_MiddleBossLose", "GerudoFortress_MiddleBossDefeat_01"},
+          std::tuple{"Enemy_MiddleBoss_GerudoThief_02", "GerudoFortress_MiddleBossLose_02",
+                     "GerudoFortress_MiddleBossDefeat_02"},
+          std::tuple{"Enemy_MiddleBoss_GerudoThief_03", "GerudoFortress_MiddleBossLose_03",
+                     "GerudoFortress_MiddleBossDefeat_03"}}) {
+        CAPTURE(actor);
+        Book copy;  // her copy catches our Link: at once; her defeat still waits for her owner's
+        copy.Publish(std::vector<Boss>{{0x5000, actor, true}});
+        CHECK(copy.Gate(lose, 1 * kS) == Verdict::pass);
+        CHECK(copy.Gate(defeat, 1 * kS) == Verdict::hold);
+
+        Book owner;  // she catches her owner's Link: the flag's rise and the request give no mark
+        owner.Publish(std::vector<Boss>{{0x5000, actor, false}});
+        owner.OwnerRose(0x5000, 1 * kS);
+        CHECK(owner.Gate(lose, 1 * kS) == Verdict::pass);
+        CHECK_FALSE(owner.OutFor(0x5000, 1 * kS, nullptr));
+        // Beaten 2 s later: her death's request gives it.
+        owner.OwnerRose(0x5000, 3 * kS);
+        CHECK(owner.Gate(defeat, 3 * kS) == Verdict::pass);
+        const auto mark = owner.OutFor(0x5000, 3 * kS, nullptr);
+        REQUIRE(mark);
+        copy.MarkIn(0x5000, *mark, 3 * kS, 1);
+        CHECK(copy.Gate(defeat, 3 * kS) == Verdict::owner_asked);
+    }
 }

@@ -2,13 +2,19 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <cstring>
+#include <functional>
+#include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
 
 #include "coop_enemy_forms.h"
 #include "coop_form_copies.h"
+#include "coop_ground_ray.h"
 #include "coop_hv_life.h"
+#include "coop_hv_navi.h"
 #include "coop_hv_spirit.h"
 #include "coop_hv_spirit_game.h"
 
@@ -176,6 +182,235 @@ TEST_CASE("hv spirit: an act that never starts ends after a second, a void-out e
     CHECK_FALSE(y.InAct());
 }
 
+TEST_CASE("hv spirit: a load gives the spirit a new fairy (A314)") {
+    // Lane NEXT2-233: two map changes as one spirit, and the fairy was gone on both screens: its body's key is made once.
+    sp::Yield y;
+    sp::Spell s;
+    sp::YieldInput in;
+    in.free = true;
+    auto step = [&](const char* scene, bool spirit) {
+        in.now_ms += 16;
+        in.scene = scene;
+        in.spirit = spirit;
+        y.Step(in);
+        return s.Step(spirit, y.Arrivals());
+    };
+    CHECK(step("A", false) == 0);
+    CHECK(step("A", true) == 1);
+    CHECK(step("A", true) == 1);
+    CHECK(step("B", true) == 2);   // another scene
+    CHECK(step("B", true) == 2);
+    step("", true);
+    in.now_ms += sp::kArrivalBlankMs;
+    CHECK(step("B", true) == 3);   // the same one loaded again (Try Again)
+    CHECK(step("C", false) == 3);  // no spirit: none
+    CHECK(step("C", true) == 4);
+}
+
+TEST_CASE("hv spirit: in flight the game starts no climb by itself, one under way is the spirit's own act") {
+    using CoopLiftPlayer::HeldAsk;
+    for (const std::int32_t verb : {25, 29, 68, 70, 71}) {  // CliffHold, its jump, Clamber, Climb (vines), ClimbLadder
+        CAPTURE(verb);
+        CHECK(sp::ClimbAsk(true, verb, 1) == HeldAsk::to_wait);
+        CHECK(sp::ClimbAsk(true, verb, 40) == HeldAsk::taken);  // (in Wait already)
+        CHECK(sp::ClimbAsk(false, verb, 1) == HeldAsk::pass);   // (a Hero, an event, his own climb)
+    }
+    for (const std::int32_t verb : {1, 4, 33, 40, 84, 234}) CHECK(sp::ClimbAsk(true, verb, 1) == HeldAsk::pass);
+    // A refused grab of vines or a ladder offers the climb for a moment; a ledge's does not (NEXT343).
+    for (const std::int32_t verb : {70, 71}) CHECK(sp::OffersClimb(verb));
+    for (const std::int32_t verb : {0, 25, 29, 68}) CHECK_FALSE(sp::OffersClimb(verb));
+    CHECK_FALSE(sp::ClimbOffered(0, 100));
+    CHECK(sp::ClimbOffered(1000, 1000 + sp::kClimbOfferMs - 1));
+    CHECK_FALSE(sp::ClimbOffered(1000, 1000 + sp::kClimbOfferMs));
+    // Made a spirit on the vines: an act, so the pad is the game's and he is not in flight.
+    sp::Yield y;
+    sp::YieldInput in;
+    in.spirit = in.free = in.climbing = true;
+    in.movable = false;
+    CHECK(y.Step(in) == sp::YieldWhy::act);
+    CHECK(sp::PadIsGames(sp::YieldWhy::act));
+    for (int i = 0; i < 200; ++i, in.now_ms += 16) CHECK(y.Step(in) == sp::YieldWhy::act);
+    // Let go in the air: flight at once, no fall through the floor.
+    in.climbing = false;
+    in.in_air = true;
+    CHECK(y.Step(in) == sp::YieldWhy::none);
+    CHECK(y.Step(in) == sp::YieldWhy::none);
+    // A at a prompt with the air's verb still read: the act waits for the climb.
+    in.a_act = true;
+    CHECK(y.Step(in) == sp::YieldWhy::act);
+    in.a_act = false;
+    CHECK(y.Step(in) == sp::YieldWhy::act);
+}
+
+TEST_CASE("hv spirit: after a load the spirit yields until the arrival event is over") {
+    sp::Yield y;
+    sp::YieldInput in;
+    in.scene = "FirstMap";
+    in.free = true;
+    y.Step(in);
+    in.now_ms = sp::kArrivalMs;
+    y.Step(in);  // (no spirit yet: the first arrival is over all the same)
+    in.spirit = true;
+    in.now_ms += 100;
+    CHECK(y.Step(in) == sp::YieldWhy::none);
+    // The order in the log of the game that fell: the load, free, the event about 1.2 s later, free.
+    in.free = false;
+    in.scene = {};
+    CHECK(y.Step(in) == sp::YieldWhy::event_or_menu);
+    in.now_ms += 3000;
+    in.scene = "KokiriForest_Child";
+    CHECK(y.Step(in) == sp::YieldWhy::event_or_menu);
+    in.free = true;
+    for (int i = 0; i < 70; ++i, in.now_ms += 16) CHECK(y.Step(in) == sp::YieldWhy::arrival);  // no flight here
+    in.free = false;
+    CHECK(y.Step(in) == sp::YieldWhy::event_or_menu);
+    in.now_ms += 5000;
+    in.free = true;
+    CHECK(y.Step(in) == sp::YieldWhy::none);
+    // A short gap in the reading is no load; the same scene loaded again is.
+    in.scene = {};
+    y.Step(in);
+    in.now_ms += sp::kArrivalBlankMs - 1;
+    in.scene = "KokiriForest_Child";
+    CHECK(y.Step(in) == sp::YieldWhy::none);
+    in.scene = {};
+    y.Step(in);
+    in.now_ms += sp::kArrivalBlankMs;
+    in.scene = "KokiriForest_Child";
+    CHECK(y.Step(in) == sp::YieldWhy::arrival);
+    // No event on this arrival: flight after kArrivalMs.
+    in.now_ms += sp::kArrivalMs - 1;
+    CHECK(y.Step(in) == sp::YieldWhy::arrival);
+    in.now_ms += 1;
+    CHECK(y.Step(in) == sp::YieldWhy::none);
+    // A spirit from between the load and the event on: the same.
+    in.spirit = false;
+    in.scene = "SecondMap";
+    CHECK(y.Step(in) == sp::YieldWhy::none);
+    in.spirit = true;
+    CHECK(y.Step(in) == sp::YieldWhy::arrival);
+    CHECK(sp::YieldName(sp::YieldWhy::arrival) == "arrival");
+    CHECK_FALSE(sp::PadIsGames(sp::YieldWhy::arrival));  // (A opens and takes nothing meanwhile)
+    CHECK(sp::PadIsGames(sp::YieldWhy::event_or_menu));
+    CHECK(sp::PadIsGames(sp::YieldWhy::act));
+}
+
+TEST_CASE("hv spirit: an event or a menu changes nothing on our Link's body (A324)") {
+    using W = sp::BodyWant;
+    const W hero{}, flying{true, true}, grounded{true, false};
+    // The order in the log of the game that fell: the box open, then the side; it closes.
+    {
+        sp::BodyHold b;
+        CHECK(b.Step(false, false, 1, hero) == hero);
+        CHECK(b.Step(true, false, 1, hero) == hero);
+        for (int i = 0; i < 300; ++i) CHECK(b.Step(true, false, 1, grounded) == hero);  // (as the game has him)
+        CHECK_FALSE(b.Held());
+        CHECK(b.Step(false, false, 1, flying) == flying);
+        // A box over the spirit in flight: he hovers. A Hero again under it: given back once it is over.
+        CHECK(b.Step(true, false, 1, grounded) == flying);
+        CHECK(b.Step(true, false, 1, hero) == flying);
+        CHECK(b.Held());
+        CHECK(b.Step(false, false, 1, hero) == hero);
+        CHECK_FALSE(b.Held());
+    }
+    // On a ladder or in a crawlspace, then an event: he stays on it; once he is off it, he flies.
+    {
+        sp::BodyHold b;
+        b.Step(false, false, 1, grounded);
+        CHECK(b.Step(true, false, 1, grounded, false, true) == grounded);
+        CHECK(b.Step(true, false, 1, grounded, false, false) == flying);
+    }
+    // ... a load under the event: the new Link flies.
+    {
+        sp::BodyHold b;
+        b.Step(false, false, 1, grounded);
+        CHECK(b.Step(true, false, 1, grounded, false, true) == grounded);
+        CHECK(b.Step(true, false, 2, grounded, false, true) == flying);
+        CHECK(b.Step(true, false, 2, grounded, false, false) == flying);
+    }
+    // NEXT2-275: a load, some free frames (the arrival's yield), then the arrival's event. Hidden he always flies.
+    {
+        sp::BodyHold b;
+        CHECK(sp::WantsFlight(true, sp::YieldWhy::arrival));
+        CHECK_FALSE(sp::WantsFlight(true, sp::YieldWhy::act));
+        CHECK_FALSE(sp::WantsFlight(false, sp::YieldWhy::none));
+        const W arrival{true, sp::WantsFlight(true, sp::YieldWhy::arrival)};
+        CHECK(b.Step(true, false, 1, flying, true) == hero);    // (the map change's event: he stands)
+        CHECK(b.Step(false, false, 2, arrival) == flying);      // (loaded, free)
+        for (int i = 0; i < 300; ++i) CHECK(b.Step(true, false, 2, arrival) == flying);
+    }
+    // In an enemy as it opens: the form's anchor has him, and its end under the event is flight.
+    {
+        sp::BodyHold b;
+        b.Step(false, true, 1, grounded);
+        CHECK(b.Step(true, true, 1, grounded) == grounded);
+        CHECK(b.Step(true, false, 1, grounded) == flying);
+    }
+    // A Hero's own form (nothing hidden by the spirit) ending under one: never ours.
+    {
+        sp::BodyHold b;
+        b.Step(false, true, 1, hero);
+        CHECK(b.Step(true, false, 2, hero) == hero);
+    }
+}
+
+TEST_CASE("hv spirit: an event that waits for our Link to stand ends his flight, a text box does not (A324)") {
+    using W = sp::BodyWant;
+    const W flying{true, true}, games{};  // games: seen, hit and with his weight, as a Hero
+    CHECK(sp::GroundEventOf("Dm_SY_BancChangeGo") == sp::GroundEvent::map_change);
+    CHECK(sp::GroundEventOf("Dm_SY_BancChangeGo_RunningRace") == sp::GroundEvent::map_change);
+    CHECK(sp::GroundEventOf("HidingHole_Entry_01") == sp::GroundEvent::other);
+    CHECK(sp::GroundEventOf("SageOfSpirit_Navi_LeaveDungeon") == sp::GroundEvent::other);
+    for (const char* n : {"Dm_SY_BancChangeArrive", "DmF_SY_FallDown", "Npc_Hylia_051_Child_D_N", ""}) {
+        CHECK(sp::GroundEventOf(n) == sp::GroundEvent::no);
+    }
+    struct Rig {
+        sp::BodyHold body;
+        sp::GroundNeed need;
+        W Frame(bool event, std::uint32_t arrivals, const char* asked = nullptr) {
+            need.Step(event, arrivals);
+            if (asked != nullptr) need.Asked(asked);
+            return body.Step(event, false, arrivals, event ? W{true, false} : W{true, true}, need.On());
+        }
+    };
+    // In flight, a map change: the flight ends as its request is read, some frames into the event, and stays off.
+    {
+        Rig r;
+        CHECK(r.Frame(false, 1) == flying);
+        CHECK(r.Frame(true, 1) == flying);
+        CHECK(r.Frame(true, 1, "Dm_SY_BancChangeGo") == games);
+        for (int i = 0; i < 300; ++i) CHECK(r.Frame(true, 1) == games);
+        // The load: a new Link flies, and the arrival's own event changes nothing.
+        CHECK(r.Frame(true, 2) == flying);
+        CHECK(r.Frame(true, 2, "Dm_SY_BancChangeArrive") == flying);
+    }
+    // A Hero again under it: after the load nothing of ours is put on him.
+    {
+        Rig r;
+        r.Frame(false, 1);
+        CHECK(r.Frame(true, 1, "Dm_SY_BancChangeGo") == games);
+        r.need.Step(true, 2);
+        CHECK(r.body.Step(true, false, 2, W{}, r.need.On()) == games);
+        CHECK_FALSE(r.body.Held());
+    }
+    // The request read just before the event is seen to run.
+    {
+        Rig r;
+        CHECK(r.Frame(false, 1, "Dm_SY_BancChangeGo") == flying);
+        CHECK(r.Frame(false, 1) == flying);
+        CHECK(r.Frame(true, 1) == games);
+    }
+    // A text box: he hovers, also one opened after such an event is over.
+    {
+        Rig r;
+        r.Frame(false, 1);
+        for (int i = 0; i < 300; ++i) CHECK(r.Frame(true, 1, i == 0 ? "Npc_Hylia_051_Child_D_N" : nullptr) == flying);
+        CHECK(r.Frame(true, 1, "HidingHole_Entry_01") == games);
+        for (int i = 0; i < sp::GroundNeed::kFreeFrames; ++i) CHECK(r.Frame(false, 1) == flying);
+        CHECK(r.Frame(true, 1) == flying);
+    }
+}
+
 TEST_CASE("hv spirit: the side change line (L2) and the buttons line") {
     CHECK(sp::SideLine(true, std::nullopt, 2, 1, 7, 7) ==
           "hv side: now villain; moved no; difficulty count 2 -> 1; enemies live 7 / 7");
@@ -224,6 +459,33 @@ TEST_CASE("hv spirit: the button cycles the Heroes, with the host's wait") {
     const sp::Output hop = s.Step(zero);
     CHECK(hop.hop_to == 2);
     CHECK(sp::HopLine(hop).empty());
+}
+
+TEST_CASE("hv spirit: a hop the game never took is followed by a pause, for a press and for an owed move (A322)") {
+    std::vector<CoopDbno::Teammate> heroes{Hero(2, 40.0f)};
+    heroes[0].scene = "Dungeon";
+    for (const bool owed : {true, false}) {
+        sp::Spirit s;
+        CHECK(s.Step(At(0, heroes)).hop_to == 2);  // the owed one
+        auto in = At(100, heroes);
+        in.moved = true;                           // (the scene change asked)
+        s.Step(in);
+        if (!owed) {
+            in = At(5000, heroes);
+            in.button = true;
+            CHECK(s.Step(in).hop_to == 2);
+        }
+        in = At(70000, heroes);
+        in.gave_up = true;
+        CHECK(s.Step(in).hop_to == 0);
+        in = At(71000, heroes);
+        in.button = true;
+        const sp::Output early = s.Step(in);
+        CHECK(early.hop_to == 0);
+        CHECK(sp::HopLine(early) == "Hop: wait 4 s");
+        CHECK(s.Step(At(70000 + sp::kGaveUpMs - 1, heroes)).hop_to == 0);
+        CHECK((s.Step(At(70000 + sp::kGaveUpMs, heroes)).hop_to == 2) == owed);
+    }
 }
 
 // fix-hv-spirit-hop-silent-0152: a refused press said nothing.
@@ -333,6 +595,81 @@ TEST_CASE("hv spirit: a fall costs no life and goes back to a Hero") {
     CHECK(s.Step(in).hop_to == 0);
 }
 
+TEST_CASE("hv spirit: a Villain's hearts are held, in an enemy, over a loaded save, and given back as a Hero") {
+    const std::vector<CoopDbno::Teammate> heroes{Hero(2, 4.0f)};
+    sp::Spirit s;
+    auto in = At(0, heroes);
+    in.life = 0;  // (not up yet: no hearts to hold)
+    CHECK_FALSE(s.Step(in).set_life);
+    in.life = 12;
+    CHECK_FALSE(s.Step(in).set_life);
+    in = At(100, heroes);
+    in.formed = true;
+    in.life = 3;  // a hit, a fall or lava on the hidden Link
+    CHECK(s.Step(in).set_life == 12);
+    in.life = 20;  // hearts picked up are not his either
+    CHECK(s.Step(in).set_life == 12);
+    in.life = 12;
+    CHECK_FALSE(s.Step(in).set_life);
+    // A save made meanwhile and loaded again: no life while it loads, then the save's.
+    in = At(200, heroes);
+    in.life.reset();
+    CHECK_FALSE(s.Step(in).set_life);
+    in = At(5000, heroes);
+    in.life = 8;
+    CHECK(s.Step(in).set_life == 12);
+    // A Hero again before that was written: once more, then his hearts are the game's.
+    in = At(5100, heroes);
+    in.villain = false;
+    in.life = 8;
+    CHECK(s.Step(in).set_life == 12);
+    CHECK_FALSE(s.Step(in).set_life);
+}
+
+TEST_CASE("hv spirit: a loaded save with fewer heart containers never gets more hearts than it has") {
+    for (const bool villain : {true, false}) {
+        CAPTURE(villain);
+        sp::Spirit s;
+        sp::Input in;
+        in.villain = true;
+        in.life = 40;
+        in.life_max = 40;
+        CHECK_FALSE(s.Step(in).set_life);
+        in.villain = villain;  // (the save is loaded as a Villain, or as the mode goes off)
+        in.life = 8;
+        in.life_max = 12;
+        CHECK(s.Step(in).set_life == 12);
+        in.life = 12;
+        CHECK_FALSE(s.Step(in).set_life);
+        in.life = 8;
+        in.life_max = 0;  // (not read)
+        CHECK(s.Step(in).set_life.has_value() == villain);
+    }
+}
+
+TEST_CASE("hv spirit: a Hero turned Villain while down is held at the hearts he is raised to, not at the down's life") {
+    const std::vector<CoopDbno::Teammate> heroes{Hero(2, 4.0f)};
+    sp::Spirit s;
+    auto in = At(0, heroes);
+    in.life = 1;  // downed
+    in.life_owed = true;
+    CHECK_FALSE(s.Step(in).set_life);
+    in = At(16, heroes);  // up, the raise asked and not landed
+    in.life = 1;
+    in.life_owed = true;
+    CHECK_FALSE(s.Step(in).set_life);
+    in = At(32, heroes);
+    in.life = 12;  // landed: these are his
+    CHECK_FALSE(s.Step(in).set_life);
+    in = At(48, heroes);
+    in.life = 3;
+    CHECK(s.Step(in).set_life == 12);
+    in = At(64, heroes);  // the round's end, a Hero again
+    in.villain = false;
+    in.life = 3;
+    CHECK(s.Step(in).set_life == 12);
+}
+
 TEST_CASE("hv spirit: A reaches climbs and crawls only") {
     CHECK(sp::AReachesGame(action::kClimb));
     CHECK(sp::AReachesGame(action::kCrawl));
@@ -342,6 +679,200 @@ TEST_CASE("hv spirit: A reaches climbs and crawls only") {
     CHECK_FALSE(sp::AReachesGame(action::kOpen));      // a chest
     CHECK_FALSE(sp::AReachesGame(action::kOpenForEvent));
     CHECK_FALSE(sp::AReachesGame(action::kNone));      // a roll
+}
+
+TEST_CASE("hv spirit: the game's prompt shows only where a spirit's A reaches the game") {
+    CHECK(sp::HidesPrompt(true, false, false));        // 'Pick Up' beside a player, 'Open' at a door flown through
+    CHECK_FALSE(sp::HidesPrompt(true, false, true));   // a ladder, a crawlspace, a door the spirit opens
+    CHECK_FALSE(sp::HidesPrompt(true, true, false));   // an event, a menu, a climb: the game's
+    CHECK_FALSE(sp::HidesPrompt(false, false, false));  // no spirit: the game's
+}
+
+TEST_CASE("hv spirit: X and B move the height a step a frame from where he is") {
+    sp::Rise rise;
+    CHECK_FALSE(rise.Step(10.0f, 0.0f, 1000));          // no button: nothing written
+    CHECK_FALSE(rise.Step(10.0f, sp::kRiseMps, 1016));  // the press starts
+    CHECK(rise.Step(10.0f, sp::kRiseMps, 1036).value() == doctest::Approx(10.08f));
+    // a ceiling pushed him back: the next step is from there, never further on
+    CHECK(rise.Step(10.0f, sp::kRiseMps, 1056).value() == doctest::Approx(10.08f));
+    CHECK(rise.Step(10.0f, -sp::kRiseMps, 1076).value() == doctest::Approx(9.92f));
+    CHECK(rise.Step(10.0f, sp::kRiseMps, 9000).value() == doctest::Approx(10.2f));  // a load: one longest step
+    CHECK_FALSE(rise.Step(10.2f, 0.0f, 9016));          // let go: the height stays, nothing written
+    CHECK_FALSE(rise.Step(50.0f, sp::kRiseMps, 20000));  // a new press starts from nothing
+}
+
+TEST_CASE("hv spirit: a step up or down ends short of what the game's ray hits") {
+    // What the ray says for a floor or ceiling at height `wall`, then where the step ends.
+    const auto step = [](float y, float to, float wall) {
+        const sp::RiseRay r = sp::RayOf(y, to);
+        const float f = (wall - r.from) / (r.to - r.from);
+        const bool hit = f >= 0.0f && f <= 1.0f;
+        return sp::RiseTo(y, to, hit, hit ? f : -1.0f);
+    };
+    CHECK(step(10.0f, 10.2f, 50.0f).value() == doctest::Approx(10.2f));  // nothing near
+    CHECK(step(10.0f, 9.8f, 0.0f).value() == doctest::Approx(9.8f));
+    CHECK_FALSE(step(10.0f, 9.8f, 10.0f));  // on a floor, B: he stays
+    CHECK(step(10.0f, 10.2f, 10.0f).value() == doctest::Approx(10.2f));  // and X leaves it
+    CHECK_FALSE(step(10.0f, 10.2f, 11.8f));  // head at a ceiling, X: he stays
+    CHECK(step(10.0f, 9.8f, 11.8f).value() == doctest::Approx(9.8f));
+    CHECK_FALSE(sp::RiseTo(10.0f, 10.2f, true, -1.0f));  // a hit with no fraction: not trusted
+    // held for 10 s under a ceiling and over a floor: never past either, whatever the frame's length
+    for (const float ms : {8.0f, 16.7f, 50.0f}) {
+        for (const float way : {1.0f, -1.0f}) {
+            float y = 10.0f;
+            for (float t = 0.0f; t < 10'000.0f; t += ms) {
+                y = step(y, y + way * sp::kRiseMps * ms / 1000.0f, way > 0.0f ? 16.0f : 4.0f).value_or(y);
+            }
+            CHECK(y == doctest::Approx(way > 0.0f ? 16.0f - sp::kRayHeadM - sp::kRayGapM : 4.0f + sp::kRayGapM));
+        }
+    }
+}
+
+TEST_CASE("hv spirit: X and B go on beside a wall that leans into the ray, never through a floor or a roof (NEXT323)") {
+    using V = std::array<float, 3>;
+    struct Plane {
+        V n;          // out of the solid
+        float d;      // n . p == d on it
+    };
+    struct World {
+        std::vector<Plane> planes;
+        // The nearest plane from its open side, as the game's ray: its fraction and normal.
+        std::optional<std::pair<float, V>> Cast(const V& a, const V& b) const {
+            std::optional<std::pair<float, V>> best;
+            for (const Plane& p : planes) {
+                const float da = p.n[0] * a[0] + p.n[1] * a[1] + p.n[2] * a[2] - p.d;
+                const float db = p.n[0] * b[0] + p.n[1] * b[1] + p.n[2] * b[2] - p.d;
+                if (da < 0.0f || db >= 0.0f) continue;
+                const float f = da / (da - db);
+                if (!best || f < best->first) best = {f, p.n};
+            }
+            return best;
+        }
+        // One frame of X or B: the step the game runs, each ray answered at once.
+        struct Io {
+            sp::HeightEnd end;
+            void Cast(const World& w, const V& a, const V& b, const std::function<void(const World&, const sp::RayHit&)>& then) {
+                const auto h = w.Cast(a, b);
+                then(w, h ? sp::RayHit{true, h->first, h->second} : sp::RayHit{});
+            }
+            void End(const World&, const sp::HeightEnd& e) { end = e; }
+        };
+        sp::HeightEnd Step(const V& at, float way, const std::optional<V>& free = {}, float sx = 0, float sz = 0,
+                           float reach = sp::kWalkJumpM) const {
+            Io io;
+            sp::HeightStep<Io, const World>::Run(io, *this, {at, at[1] + way * sp::kRiseMps / 60.0f, free, sx, sz, reach});
+            return io.end;
+        }
+        void Frame(V& at, float way) const {
+            const auto end = Step(at, way);
+            if (end.put) at = end.at;
+        }
+        bool Inside(const V& at) const {  // the middle of his body in something solid
+            for (const Plane& p : planes) {
+                if (p.n[0] * at[0] + p.n[1] * (at[1] + sp::kRayMiddleM) + p.n[2] * at[2] < p.d) return true;
+            }
+            return false;
+        }
+    };
+    const auto lean = [](float x, float y, float z) {
+        const float l = std::sqrt(x * x + y * y + z * z);
+        return V{x / l, y / l, z / l};
+    };
+    const Plane floor{{0, 1, 0}, 0.0f}, roof{{0, -1, 0}, -10.0f};
+    const auto hold = [](const World& w, V at, float way) {
+        for (int i = 0; i < 600; ++i) {
+            w.Frame(at, way);
+            REQUIRE_FALSE(w.Inside(at));
+        }
+        return at[1];
+    };
+    const float top = 10.0f - sp::kRayHeadM - sp::kRayGapM;
+    const Plane over_x{lean(1, -0.25f, 0), 0.0f};  // leans over him as he goes up
+    // X, from the floor beside it, his head already in it
+    CHECK(hold({{floor, roof, over_x}}, {0.3f, 0.05f, 0}, 1) == doctest::Approx(top));
+    // a corner of two that lean, and one of a leaning and an upright wall
+    CHECK(hold({{floor, roof, over_x, {lean(0, -0.25f, 1), 0.0f}}}, {0.3f, 0.05f, 0.3f}, 1) == doctest::Approx(top));
+    CHECK(hold({{floor, roof, {lean(1, -0.25f, -0.6f), 0.0f}, {{0, 0, 1}, -0.4f}}}, {0.3f, 0.05f, 0}, 1) ==
+          doctest::Approx(top));
+    // B, over a wall that comes out under him, alone and in a corner
+    const Plane under_x{lean(1, 0.25f, 0), 0.0f};
+    CHECK(hold({{floor, roof, under_x}}, {-1.5f, 7.0f, 0}, -1) == doctest::Approx(sp::kRayGapM));
+    CHECK(hold({{floor, roof, under_x, {lean(0, 0.25f, 1), 0.0f}}}, {-1.5f, 7.0f, -1.5f}, -1) ==
+          doctest::Approx(sp::kRayGapM));
+    // a gap that closes over him is a roof: he stops in it
+    CHECK(hold({{floor, {lean(1, -0.25f, 0), 0.0f}, {lean(-1, -0.25f, 0), -2.0f}}}, {0.5f, 0.05f, 0}, 1) < 4.0f);
+    // NEXT343: with the stick into the wall. The walk is not stopped here (the game's controller lets him be pressed in),
+    // so only the step keeps him on his side.
+    const auto fly = [](const World& w, V at, float way, float sx, float sz) {
+        std::optional<V> free = at;
+        for (int i = 0; i < 600; ++i) {
+            at[0] += sx / 60.0f;
+            at[2] += sz / 60.0f;
+            const auto end = w.Step(at, way, free, sx, sz);
+            if (end.put) at = end.at;
+            free = end.at;
+            REQUIRE_FALSE(w.Inside(at));
+        }
+        return at;
+    };
+    const Plane wall_x{{1, 0, 0}, 0.0f}, wall_z{{0, 0, 1}, 0.0f};
+    for (const float way : {1.0f, -1.0f}) {
+        const V at{1.0f, 5.0f, 1.0f};
+        CHECK(fly({{floor, roof, wall_x}}, at, way, -7, 0)[0] == doctest::Approx(sp::kSlideBodyM));
+        const V slid = fly({{floor, roof, wall_x}}, at, way, -5, -5);  // along it, not held
+        CHECK(slid[0] == doctest::Approx(sp::kSlideBodyM));
+        CHECK(slid[2] < -40.0f);
+        const V corner = fly({{floor, roof, wall_x, wall_z}}, at, way, -5, -5);
+        CHECK(corner[1] == doctest::Approx(way > 0 ? top : sp::kRayGapM));
+        fly({{floor, roof, over_x}}, {3, 5, 1}, way, -7, 0);
+        fly({{floor, roof, over_x, {lean(0, -0.25f, 1), 0.0f}}}, {3, 5, 3}, way, -5, -5);
+    }
+    // moved by a door or a hop: no wall between there and here
+    CHECK(World{{wall_x}}.Step({-1.8f, 5, 0}, 1, V{0.4f, 5, 0}, -7, 0).at[0] == -1.8f);
+    // one long frame (a hitch) walks him further than that into the wall: held at it all the same, when the walk is seen
+    // in the long frame's own step or in the next one
+    for (const bool late : {false, true}) {
+        sp::WalkReach walk;
+        walk.Step(1000);
+        CHECK(walk.Step(1016) == sp::kWalkJumpM);
+        float reach = walk.Step(1316);  // 0.3 s: 2.1 m
+        if (late) reach = walk.Step(1332);
+        const auto end = World{{wall_x}}.Step({-1.7f, 5, 0}, 1, V{0.4f, 5, 0}, -7, 0, reach);
+        CHECK(end.at[0] == doctest::Approx(0.4f));  // (at the free place)
+        walk.Step(1348);
+        CHECK(walk.Step(1364) == sp::kWalkJumpM);  // and a door's move is one again
+        CHECK(walk.Step(60'000) == doctest::Approx(sp::kFlyMps + sp::kSlideBodyM));  // a load: no more than 1 s
+        walk.Reset();
+        CHECK(walk.Step(90'000) == sp::kWalkJumpM);
+    }
+    // hit from behind he is still kept on the side he came from, and his speed goes along it
+    const sp::Wall behind = sp::WallOf({{1, 0, 0}, {-1, 0, 0}}, {true, 0.5f, {-1, 0, 0}});
+    CHECK(sp::HeldOff(behind, {-0.1f, 0, 2})[0] == doctest::Approx(sp::kSlideBodyM));
+    CHECK(sp::AlongWall(behind, {-5, 0, 3}) == V{0, 0, 3});
+    CHECK(sp::AlongWall(behind, {5, 0, 3}) == V{5, 0, 3});
+    // a flat slope is a floor or a roof, not a wall: he stays at it, and does not drift
+    CHECK_FALSE(sp::SlideOf(10.0f, 9.9f, 0.5f, lean(0.3f, 1, 0)));
+    CHECK_FALSE(sp::SlideOf(10.0f, 10.1f, 0.5f, {0, -1, 0}));
+    CHECK_FALSE(sp::SlideOf(10.0f, 10.1f, -1.0f, lean(1, -0.25f, 0)));  // no answer
+    CHECK_FALSE(sp::SlideOf(10.0f, 10.1f, 0.5f, {0, 0, 0}));
+}
+
+TEST_CASE("ground ray: the bytes the game's own ground check builds, in the layer that hits the ground (A314)") {
+    const std::uint64_t main = 0x80000000, at = 0x12340000;
+    const auto b = CoopGroundRay::Image(main, at, {1.0f, 2.0f, 3.0f}, {4.0f, 5.0f, 6.0f}, 0xc0ffu);
+    const auto u64 = [&](std::size_t o) { std::uint64_t v; std::memcpy(&v, b.data() + o, 8); return v; };
+    const auto f32 = [&](std::size_t o) { float v; std::memcpy(&v, b.data() + o, 4); return v; };
+    CHECK(u64(0) == main + 0x497fba0);
+    CHECK(f32(0x08) == 1.0f);
+    CHECK(f32(0x10) == 3.0f);
+    CHECK(f32(0x14) == 4.0f);
+    CHECK(f32(0x1c) == 6.0f);
+    CHECK(b[CoopGroundRay::kHit] == 0);
+    CHECK(f32(CoopGroundRay::kFraction) == -1.0f);
+    CHECK(u64(0x60) == at + 0x128);
+    CHECK(u64(0x128) == main + 0x4c31470);
+    CHECK(b[0x130] == 4);        // the ray's own layer (NEXT309: with 0xe no ray hits, with 4 the floor is hit)
+    CHECK(u64(0x138) == 0xffu);  // the layer mask without 0xc000
 }
 
 TEST_CASE("hv spirit: flies along the camera, X up and B down") {
@@ -466,7 +997,15 @@ TEST_CASE("hv spirit glue: doors from the walk's names and the actor's facing") 
     CHECK(g::DoorCandidate("Obj_SwitchShutter_A"));
     CHECK_FALSE(g::DoorCandidate("Enemy_Stalchild"));
     CHECK_FALSE(g::DoorCandidate("Obj_Do"));
-    CHECK_FALSE(g::DoorCandidate("Obj_FireTemple_SwitchShutter_A_01"));  // (as before: only the boss doors' actors)
+    // hv-spirit-all-doors: every door, also those named after their dungeon or town; no piece of a door.
+    for (const char* name : {"Obj_FireTemple_SwitchShutter_A_01", "Obj_FireTemple_Door_A_01", "Obj_Kakariko_Door_A_01",
+                             "Obj_HrlCity_Shop_Door_A_01", "Obj_LakeHrl_Door_B_01", "Obj_WaterTemple_SwitchShutter_A_07"}) {
+        CAPTURE(name);
+        CHECK(g::DoorCandidate(name));
+    }
+    CHECK_FALSE(g::DoorCandidate("Obj_ForestTemple_Door_Hinge_A_01"));
+    CHECK_FALSE(g::DoorCandidate("Obj_ForestTemple_ShutterFrame_A_01"));
+    CHECK_FALSE(g::DoorCandidate("Obj_FireTemple_PrisonCage_A_01"));
     const std::array<float, 9> facing_x{0, 0, 2, 0, 1, 0, 0, 0, 0};
     const auto d = g::DoorOf({1, 2, 3}, facing_x);
     REQUIRE(d);
@@ -520,13 +1059,102 @@ TEST_CASE("hv spirit glue: every boss door is found by its place, with the room 
         CHECK_FALSE(g::InBossRoom(room, corner));
         CHECK(g::HeroInBossRoom(room, corner));
         using Hold = g::BossDoorHold;
-        CHECK(g::HoldAtBossDoor(room, at(-0.5f), false, true) == Hold::no_hero);
+        CHECK(g::HoldAtBossDoor(room, at(-0.5f), false, std::nullopt) == Hold::open);  // hv-spirit-all-doors: no Hero in
         CHECK(g::HoldAtBossDoor(room, at(-0.5f), true, true) == Hold::open);
         CHECK(g::HoldAtBossDoor(room, at(0.5f), false, std::nullopt) == Hold::open);
         // Only Jabu-Jabu's door makes its boss itself.
         CHECK(g::HoldAtBossDoor(room, at(-0.5f), true, std::nullopt) ==
               (room.index == 2 ? Hold::boss_not_made : Hold::open));
     }
+}
+
+TEST_CASE("hv spirit glue: A opens the one boss door that makes its boss, at no other door (hv-spirit-boss-door)") {
+    namespace g = CoopHvSpiritGame;
+    using Hold = g::BossDoorHold;
+    for (const CoopBoss::Room& room : CoopBoss::Rooms()) {
+        CAPTURE(room.scene);
+        const CoopLiveEvents::BossDoor* door = CoopLiveEvents::BossDoorOf(room.index);
+        REQUIRE(door != nullptr);
+        const float toward = (room.centre_x - door->x) * door->forward_x + (room.centre_z - door->z) * door->forward_z;
+        const float out = toward > 0.0f ? -1.5f : 1.5f;
+        const CoopDbno::Vec3 at{door->x + out * door->forward_x, door->y, door->z + out * door->forward_z};
+        // Every held spirit has a way in: through the door once a Hero is, or by its own A where only that makes the boss.
+        const Hold hold = g::HoldAtBossDoor(room, at, true, std::nullopt);
+        for (const std::uint32_t a : {action::kOpenDoor, action::kOpenShutter, action::kOpenForEvent}) {
+            CHECK((hold == Hold::open) != g::AOpensHeldDoor(hold, a));
+            CHECK_FALSE(g::AOpensHeldDoor(g::HoldAtBossDoor(room, at, false, std::nullopt), a));  // no Hero in yet
+            CHECK_FALSE(g::AOpensHeldDoor(g::HoldAtBossDoor(room, at, true, true), a));           // made: flown through
+        }
+        for (const std::uint32_t a : {action::kNone, action::kTalk, action::kOpen}) CHECK_FALSE(g::AOpensHeldDoor(hold, a));
+        sp::Door d;
+        d.foot = {door->x, door->y, door->z};
+        CHECK(g::NearDoor(d, at));
+        CHECK_FALSE(g::NearDoor(d, {door->x + 4.0f, door->y, door->z}));
+        CHECK_FALSE(g::NearDoor(d, {door->x, door->y + 6.0f, door->z}));
+    }
+}
+
+TEST_CASE("hv spirit glue: alone in a boss room until a Hero is past its door (hv-spirit-all-doors)") {
+    namespace g = CoopHvSpiritGame;
+    const CoopBoss::Room* forest = CoopBoss::RoomOfScene("ForestTemple");
+    const CoopBoss::Room* jabu = CoopBoss::RoomByIndex(2);
+    REQUIRE(forest != nullptr);
+    REQUIRE(jabu != nullptr);
+    g::LoneRoom l;
+    CHECK_FALSE(l.Step(false, forest, true, false));  // a Hero: as ever
+    CHECK_FALSE(l.Step(true, nullptr, false, false));
+    CHECK(l.Step(true, forest, false, false));  // from the scene on: the room asks just past the door
+    CHECK(l.Step(true, forest, true, false));
+    CHECK_FALSE(l.Step(true, forest, true, true));   // the Heroes come in
+    CHECK_FALSE(l.Step(true, forest, true, false));  // their win: still that fight's
+    CHECK(l.Step(true, forest, false, false));
+    CHECK(l.Step(true, jabu, true, false));
+
+    // A Hero whose fight began with no intro: past the door for longer than that takes.
+    g::HeroStays h;
+    CHECK_FALSE(h.Step(forest, true, 1000));
+    CHECK_FALSE(h.Step(forest, true, 11'000));  // (his intro may still come)
+    CHECK_FALSE(h.Step(forest, false, 12'000));  // out again
+    CHECK_FALSE(h.Step(forest, true, 13'000));
+    CHECK(h.Step(forest, true, 25'100));
+    CHECK_FALSE(h.Step(jabu, true, 25'200));
+    CHECK_FALSE(h.Step(nullptr, true, 60'000));
+
+    // Ganondorf's hall: until another game started his fight.
+    CHECK(g::LoneHall(true, "InsideGanonCastle", false) == 1u << 8);
+    CHECK(g::LoneHall(true, "InsideGanonCastle", true) == 0u);
+    CHECK(g::LoneHall(false, "InsideGanonCastle", false) == 0u);
+    CHECK(g::LoneHall(true, "ForestTemple", false) == 0u);
+
+    // Sent back to a Hero only from a boss of a fight broken off.
+    const CoopBoss::Room& gohma = *CoopBoss::RoomByIndex(0);
+    CHECK_FALSE(g::FightLeftOver(*forest, std::nullopt, false, std::nullopt, std::nullopt));
+    CHECK_FALSE(g::FightLeftOver(*forest, false, false, true, false));  // beaten
+    CHECK_FALSE(g::FightLeftOver(*forest, true, true, true, false));    // his body gone
+    CHECK(g::FightLeftOver(*forest, true, false, false, std::nullopt));
+    CHECK_FALSE(g::FightLeftOver(gohma, true, false, false, true));  // her ceiling wait
+    CHECK_FALSE(g::FightLeftOver(gohma, true, false, std::nullopt, std::nullopt));
+    CHECK(g::FightLeftOver(gohma, true, false, true, std::nullopt));
+
+    // Jabu-Jabu's: out in front of the door once the Heroes' fight is on and our game has no Barinade.
+    g::PutOut p;
+    CHECK_FALSE(p.Step(jabu, true, false, std::nullopt, true, 1000));
+    CHECK_FALSE(p.Step(jabu, true, true, std::nullopt, true, 2000));
+    CHECK_FALSE(p.Step(jabu, true, true, std::nullopt, false, 3000));  // an event: waits again
+    CHECK_FALSE(p.Step(jabu, true, true, std::nullopt, true, 4000));
+    CHECK(p.Step(jabu, true, true, std::nullopt, true, 4000 + g::kPutOutMs));
+    CHECK_FALSE(p.Step(jabu, true, true, true, true, 9000));
+    CHECK_FALSE(p.Step(jabu, true, true, false, true, 20000));  // dead is not "never made"
+    g::PutOut q;
+    CHECK_FALSE(q.Step(forest, true, true, std::nullopt, true, 0));
+    CHECK_FALSE(q.Step(forest, true, true, std::nullopt, true, 60000));  // his room makes him
+    const CoopDbno::Vec3 out = g::BeforeBossDoor(*jabu);
+    CHECK_FALSE(g::RoomSide(*jabu, out));
+    CHECK(g::HoldAtBossDoor(*jabu, out, true, std::nullopt) == g::BossDoorHold::boss_not_made);
+    const CoopLiveEvents::BossDoor* door = CoopLiveEvents::BossDoorOf(jabu->index);
+    sp::Door d;
+    d.foot = {door->x, door->y, door->z};
+    CHECK(g::NearDoor(d, out));  // his A works there
 }
 
 TEST_CASE("hv spirit glue: a Hero is past the boss door from his intro until he leaves, wins or goes quiet") {
@@ -694,4 +1322,97 @@ TEST_CASE("hv leave: one press of the forms button leaves a possession at once, 
     CHECK_FALSE(o.eat);
     l.Step(false, true);
     CHECK(l.Step(true, true).leave);
+}
+
+TEST_CASE("hv spirit: held up under an event, his speed is ours for the first frames only (review of A324)") {
+    // Flying: every frame ours, no count.
+    int hover = 0;
+    for (int i = 0; i < 30; ++i) {
+        hover = sp::HoverStep(hover, true, true, false);
+        CHECK(hover == 0);
+        CHECK(sp::WritesSpeed(hover, true));
+    }
+    // An event over the spirit, and one that made him a Hero again at once: still for kHoverFrames, then the game's.
+    for (const bool active : {true, false}) {
+        hover = 0;
+        int writes = 0;
+        for (int i = 0; i < 300; ++i) {
+            hover = sp::HoverStep(hover, true, active, active);
+            writes += sp::WritesSpeed(hover, true) ? 1 : 0;
+        }
+        CHECK(writes == sp::kHoverFrames);
+    }
+    // A Hero again in the middle of it: the count goes on. Given back: nothing written, and the next flight is whole.
+    hover = 0;
+    int writes = 0;
+    for (int i = 0; i < 100; ++i) {
+        hover = sp::HoverStep(hover, true, i < 5, i < 5);
+        writes += sp::WritesSpeed(hover, true) ? 1 : 0;
+    }
+    CHECK(writes == sp::kHoverFrames);
+    hover = sp::HoverStep(hover, false, false, false);
+    CHECK(hover == 0);
+    CHECK_FALSE(sp::WritesSpeed(hover, false));
+}
+
+namespace {
+// Actors' flag words by address; any other address does not read.
+struct FlagGuest final : CoopPuppet::Guest {
+    std::map<std::uint64_t, std::uint32_t> words;
+    bool Read(std::uint64_t at, void* out, std::size_t n) override {
+        const auto it = words.find(at);
+        if (it == words.end() || n != sizeof it->second) return false;
+        std::memcpy(out, &it->second, n);
+        return true;
+    }
+    bool Write(std::uint64_t at, const void* in, std::size_t n) override {
+        const auto it = words.find(at);
+        if (it == words.end() || n != sizeof it->second) return false;
+        std::memcpy(&it->second, in, n);
+        return true;
+    }
+};
+}  // namespace
+
+TEST_CASE("hv spirit: our own Navi is not drawn beside the fairy, and comes back") {
+    CHECK(sp::HidesOurNavi(true, false));
+    CHECK_FALSE(sp::HidesOurNavi(true, true));    // the Navi look: she is the spirit
+    CHECK_FALSE(sp::HidesOurNavi(false, false));  // a Hero, or in an enemy
+
+    using CoopHvNavi::Hide;
+    constexpr std::uint32_t bits = CoopEnemyForms::BodyHide::kBits;
+    constexpr std::uint64_t flags = CoopCharColours::kActorFlags;
+    constexpr std::uint64_t first = 0x1000, second = 0x9000;
+    FlagGuest g;
+    g.words[first + flags] = bits | 0x5u;
+    g.words[second + flags] = bits | 0x5u;
+    Hide h;
+    CHECK(h.Frame(g, first, false) == Hide::Did::nothing);
+    CHECK(g.words[first + flags] == (bits | 0x5u));
+    CHECK(h.Frame(g, first, true) == Hide::Did::hidden);
+    CHECK(g.words[first + flags] == 0x5u);  // (only the model bits)
+    g.words[first + flags] |= bits;         // the game shows her itself: hidden again
+    CHECK(h.Frame(g, first, true) == Hide::Did::nothing);
+    CHECK(g.words[first + flags] == 0x5u);
+    CHECK(h.Held());
+    // A load: she is gone, then a new one, hidden too; the old one's word is not written again.
+    CHECK(h.Frame(g, 0, true) == Hide::Did::nothing);
+    CHECK_FALSE(h.Held());
+    CHECK(h.Frame(g, second, true) == Hide::Did::hidden);
+    CHECK(g.words[first + flags] == 0x5u);
+    CHECK(h.Frame(g, second, false) == Hide::Did::shown);
+    CHECK(g.words[second + flags] == (bits | 0x5u));
+    CHECK_FALSE(h.Held());
+    // One the game itself had off stays off.
+    g.words[second + flags] = 0x5u;
+    h.Frame(g, second, true);
+    CHECK(h.Frame(g, second, false) == Hide::Did::shown);
+    CHECK(g.words[second + flags] == 0x5u);
+}
+
+TEST_CASE("A402: only a Villain's spirit in a session starts no story scene") {
+    CHECK(sp::Storyless(true, true, false));
+    CHECK_FALSE(sp::Storyless(false, true, false));  // a Hero
+    CHECK_FALSE(sp::Storyless(true, false, false));  // solo
+    CHECK_FALSE(sp::Storyless(true, true, true));    // in an enemy
 }

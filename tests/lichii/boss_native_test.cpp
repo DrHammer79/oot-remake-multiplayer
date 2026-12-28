@@ -13,8 +13,10 @@
 #include <string>
 #include <thread>
 
+#include "../../lichii/hook/coop_morpha_ride.h"
 #include "coop_boss_native.h"
 #include "coop_boss_watch.h"
+#include "coop_hit_window.h"
 
 using namespace CoopBossNative;
 
@@ -1562,6 +1564,224 @@ std::optional<CoopPuppet::Call> HoldMove(Table& t, FakeGuest& g, std::uint64_t s
 
 } // namespace
 
+TEST_CASE("native boss: ganondorf-hang-0153: with no way to change the request the reaction that never ends is left out") {
+    const auto boss = [](std::string name, Role role, std::string animation) {
+        Boss b{kActor, kBsa, role, std::move(name), 2};
+        b.animation = std::move(animation);
+        b.life = 14;
+        return b;
+    };
+    for (const char* name : {"Enemy_DungeonBoss_Ganondorf", "Enemy_DungeonBoss_Twinrova"}) {
+        CAPTURE(name);
+        Table t;
+        t.SetOn(true, true);
+        t.Publish({boss(name, Role::owner, "BasicAttack_Loop")});
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(9, kNode), true, false));  // its own move
+        std::uint64_t answer = 99;
+        CHECK(t.OnActionVerb(kBsa, GameRequest(134, kNode), true, false, std::nullopt, nullptr, &answer));
+        CHECK(answer == addr::kActionTaken);
+        CHECK(t.OnActionVerb(kBsa, GameRequest(135, kNode), true, false));
+        CHECK(t.Totals().endless_reactions == 2);
+        // No copy is told of it: its move is still the last one sent.
+        const auto s = t.OwnerState(kActor);
+        REQUIRE(s);
+        REQUIRE(s->action);
+        CHECK(s->action->verb == 9);
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(10, kNode), true, false));  // it fights on
+        // Down: the reaction runs as before.
+        t.Publish({boss(name, Role::owner, "DownTimeReaction_Loop")});
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(134, kNode), true, false));
+        CHECK(t.Totals().endless_reactions == 2);
+    }
+    // Animation not read, a boss that has the animation, and the switch off: the game's own.
+    Table t;
+    t.SetOn(true, true);
+    t.Publish({boss("Enemy_DungeonBoss_Ganondorf", Role::owner, "")});
+    CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(134, kNode), true, false));
+    Table phantom;
+    phantom.SetOn(true, true);
+    phantom.Publish({boss("Enemy_DungeonBoss_PhantomGanon", Role::owner, "Run")});
+    CHECK_FALSE(phantom.OnActionVerb(kBsa, GameRequest(134, kNode), true, false));
+    Table off;
+    off.Publish({boss("Enemy_DungeonBoss_Ganondorf", Role::owner, "BasicAttack_Loop")});
+    CHECK_FALSE(off.OnActionVerb(kBsa, GameRequest(134, kNode), true, false));
+    // A copy made ours (owner change) while he flies: ruled the same from its first frame as ours.
+    Table taken;
+    taken.SetOn(true, true);
+    taken.Publish({boss("Enemy_DungeonBoss_Ganondorf", Role::copy, "BasicAttack_Loop")});
+    taken.Publish({boss("Enemy_DungeonBoss_Ganondorf", Role::owner, "BasicAttack_Loop")});
+    CHECK(taken.OnActionVerb(kBsa, GameRequest(134, kNode), true, false));
+}
+
+TEST_CASE("native boss: ganondorf-hang-0153: a late hit does not cut the knock-down we asked, and is his Provoke after it") {
+    const auto ganondorf = [](std::string animation) {
+        Boss b{kActor, kBsa, Role::owner, "Enemy_DungeonBoss_Ganondorf", 2};
+        b.animation = std::move(animation);
+        b.life = 14;
+        return b;
+    };
+    FakeGuest g;
+    Table t;
+    t.SetOn(true, true);
+    t.Publish({ganondorf("Fly")});
+    std::optional<Request> renamed;
+    std::uint64_t answer = addr::kActionTaken;
+    const auto hit = [&](bool changed) {
+        renamed.reset();
+        return t.OnActionVerb(kBsa, GameRequest(134, kNode), changed, false, std::nullopt, &renamed, &answer);
+    };
+    CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(7, kNode), true, false));
+    CHECK_FALSE(hit(true));  // hit before it: his Provoke
+    REQUIRE(renamed);
+    // The knock-down waits: the hit's repeat is held as any ask of his AI.
+    REQUIRE(t.KnockDown(kActor));
+    CHECK(hit(false));
+    CHECK(answer == addr::kActionSlotBusy);
+    auto c = t.Step(g, false, 0, kMain);
+    REQUIRE(c);
+    if (c->function == kMain + addr::kMalloc) {
+        c = t.Step(g, true, kBlock, kMain);
+        REQUIRE(c);
+    }
+    CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == addr::kInterruptWeakPointHit);
+    (void)t.Step(g, true, addr::kActionTaken, kMain);
+    REQUIRE(t.Totals().knock_taken == 1);
+    // Taken, his fall not seen yet: no Provoke, and not dropped: the game gets the fall's own repeat every frame, also
+    // for the game's own reaction, which carries its interrupt flag.
+    for (int i = 0; i < 4; ++i) {
+        CAPTURE(i);
+        Request ask = GameRequest(134, kNode);
+        const std::uint16_t flags = i < 2 ? 0 : addr::kReqInterrupt;
+        std::memcpy(ask.data() + addr::kReqFlags, &flags, sizeof flags);
+        std::optional<Request> replaced;
+        renamed.reset();
+        CHECK_FALSE(t.OnActionVerb(kBsa, ask, i == 0, false, std::nullopt, &renamed, &answer, std::nullopt, &replaced));
+        CHECK_FALSE(renamed);
+        REQUIRE(replaced);
+        std::int32_t given = 0;
+        std::uint16_t given_flags = 1;
+        std::memcpy(&given, replaced->data() + addr::kReqVerb, sizeof given);
+        std::memcpy(&given_flags, replaced->data() + addr::kReqFlags, sizeof given_flags);
+        CHECK(given == addr::kInterruptWeakPointHit);
+        CHECK(given_flags == 0);
+        (void)t.Step(g, false, 0, kMain);
+    }
+    // With no wrap to give it by: left out.
+    CHECK(hit(false));
+    CHECK_FALSE(renamed);
+    // In his fall: never his Provoke.
+    t.Publish({ganondorf("LightBallDamage_Loop")});
+    std::optional<Request> fall;
+    renamed.reset();
+    CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(134, kNode), true, false, std::nullopt, &renamed, &answer,
+                               std::nullopt, &fall));
+    CHECK_FALSE(renamed);
+    CHECK(fall);  // (his fall's repeat, as for every other ask of his AI)
+    // Past it: his Provoke.
+    t.Publish({ganondorf("Fly")});
+    CHECK_FALSE(hit(true));
+    REQUIRE(renamed);
+    std::int32_t verb = 0;
+    std::memcpy(&verb, renamed->data() + addr::kReqVerb, sizeof verb);
+    CHECK(verb == addr::kVerbProvoke);
+}
+
+TEST_CASE("native boss: ganondorf-hang-0153: a hit past the down is his Provoke, a move that ends") {
+    const auto boss = [](std::string name, std::string animation) {
+        Boss b{kActor, kBsa, Role::owner, std::move(name), 2};
+        b.animation = std::move(animation);
+        b.life = 14;
+        return b;
+    };
+    const auto verb_of = [](const std::optional<Request>& r) {
+        std::int32_t v = 0;
+        std::memcpy(&v, r->data() + addr::kReqVerb, sizeof v);
+        return v;
+    };
+    // One ask of his AI: the verb the game is given (nothing: left out).
+    const auto ask = [&](Table& t, std::int32_t verb, bool changed) -> std::optional<std::int32_t> {
+        std::optional<Request> renamed;
+        if (t.OnActionVerb(kBsa, GameRequest(verb, kNode), changed, false, std::nullopt, &renamed)) {
+            return std::nullopt;
+        }
+        return renamed ? verb_of(renamed) : verb;
+    };
+    const auto notes = [](Table& t) {
+        int n = 0;
+        for (const auto& line : t.TakeNotes()) {
+            n += line.find("never ends") != std::string::npos ? 1 : 0;
+        }
+        return n;
+    };
+    for (const char* name : {"Enemy_DungeonBoss_Ganondorf", "Enemy_DungeonBoss_Twinrova"}) {
+        CAPTURE(name);
+        // Hit in the air, asked every frame: Provoke each time, one note, one change sent to the copies.
+        Table t;
+        FakeGuest g;
+        t.SetOn(true, true);
+        t.Publish({boss(name, "BasicAttack_Loop")});
+        CHECK(ask(t, 7, true) == 7);
+        const std::uint32_t seq = t.OwnerState(kActor)->seq;
+        (void)notes(t);
+        CHECK(ask(t, 134, true) == 80);
+        for (int i = 0; i < 60; ++i) {
+            CHECK(ask(t, 134, false) == 80);
+        }
+        CHECK(notes(t) == 1);
+        CHECK(t.Totals().endless_reactions == 61);
+        auto s = t.OwnerState(kActor);
+        REQUIRE(s);
+        REQUIRE(s->action);
+        CHECK(s->action->verb == 80);
+        CHECK(s->action->changed);
+        CHECK(ask(t, 7, true) == 7);  // it fights on
+        // Taken in the first frame after a down (the animation still names it), then he flies: the repeats are
+        // his Provoke, sent as a new move.
+        t.Publish({boss(name, "DownTimeReaction_End")});
+        CHECK(ask(t, 134, true) == 134);
+        t.Publish({boss(name, "Fly")});
+        CHECK(ask(t, 134, false) == 80);
+        CHECK(ask(t, 134, false) == 80);
+        s = t.OwnerState(kActor);
+        CHECK(s->action->verb == 80);
+        CHECK(s->action->changed);
+        CHECK(s->seq > seq);
+        CHECK(ask(t, 7, true) == 7);
+        // The down's name stays (the reaction plays nothing): swapped once it is clearly stuck.
+        t.Publish({boss(name, "DownTimeReaction_End")});
+        CHECK(ask(t, 134, true) == 134);
+        for (std::uint64_t i = 0; i + 1 < 180; ++i) {
+            t.Step(g, false, 0, kMain);
+            CHECK(ask(t, 134, false) == 134);
+        }
+        t.Step(g, false, 0, kMain);
+        CHECK(ask(t, 134, false) == 80);
+        CHECK(ask(t, 7, true) == 7);
+        // His down just asked, its animation not read yet: the reaction must not take its place.
+        t.Publish({boss(name, "BasicAttack_Loop")});
+        CHECK(ask(t, 137, true) == 137);
+        CHECK_FALSE(ask(t, 134, true));
+        CHECK(t.OwnerState(kActor)->action->verb == 137);
+    }
+    // Asked every frame past the stall time: counted as asks, so he chooses again.
+    Table t;
+    FakeGuest g;
+    t.SetOn(true, true);
+    const std::int32_t brain = 14;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    t.Publish({boss("Enemy_DungeonBoss_Ganondorf", "BasicAttack_Loop")});
+    CHECK_FALSE(t.OnBrainVerb(kBsa, brain, false, false));
+    std::optional<CoopPuppet::Call> c;
+    for (std::uint64_t i = 0; i < 1510 && !c; ++i) {
+        (void)t.OnActionVerb(kBsa, GameRequest(134, kNode), i == 0, false);
+        t.Publish({boss("Enemy_DungeonBoss_Ganondorf", "BasicAttack_Loop")});
+        c = t.Step(g, false, 0, kMain);
+    }
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kSetBrainVerb);
+    CHECK(c->x[1] == 14);
+}
+
 TEST_CASE("native boss: row 149: our boss stuck in one move with no hit chooses again, sent to every copy") {
     Table t;
     t.SetOn(true, true);
@@ -2162,6 +2382,103 @@ TEST_CASE("native boss: row 169, phase 6: a copy's own stun is no own time, a ha
         REQUIRE(c);
         CHECK(c->function == kMain + addr::kSetBrainVerb);
         CHECK(t.Totals().made_ours_late == 0);
+    }
+}
+
+TEST_CASE("fix-king-dodongo-roll-hits-0152: made ours by our own hit in his stun he stays open until it is over") {
+    // Row 169: our own interrupt runs its chance time on, the only time a hit takes life: closed at the hand-over, no
+    // player could hit him for the rest of it.
+    struct Case {
+        const char* at;    // the hand-over
+        bool hit;          // ... soon after our own hit
+        const char* next;  // what he plays after the stun
+        bool now;          // closed at the hand-over
+        bool later;        // closed once `next` plays
+    };
+    for (const Case& c : {Case{"Down", true, "Walk_Start", false, true}, Case{"BombEat", true, "Walk_Start", false, true},
+                          Case{"Down", true, "Inhale_Start", false, false},  // (his inhale's own Leave closes him)
+                          Case{"Down", false, "Walk_Start", true, false}}) {
+        CAPTURE(std::string(c.at));
+        CAPTURE(std::string(c.next));
+        CAPTURE(c.hit);
+        FakeGuest g;
+        const std::int32_t brain = 12;
+        g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+        Table t;
+        t.SetOn(true, true);
+        t.Publish({Dodongo(Role::copy, c.at, 1)});
+        t.Receive(kActor, BossBsa{3, 12, std::nullopt, {}});
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+        if (c.hit) {
+            t.NoteOwnHit(kActor, false, true);
+            CHECK(t.OnBrainVerb(kBsa, 13, false, false));
+        }
+        t.Publish({Dodongo(Role::owner, c.at, 1)});
+        CHECK(t.TakeBoardPuts().size() == (c.now ? 1u : 0u));
+        t.Publish({Dodongo(Role::owner, "Down", 1)});
+        CHECK(t.TakeBoardPuts().empty());
+        t.Publish({Dodongo(Role::owner, c.next, 1)});
+        const auto puts = t.TakeBoardPuts();
+        REQUIRE(puts.size() == (c.later ? 1u : 0u));
+        if (c.later) {
+            CHECK(puts[0].actor == kActor);
+            CHECK(puts[0].close);
+            CHECK_FALSE(puts[0].corner);
+        }
+        t.Publish({Dodongo(Role::owner, "Walk_Loop", 1)});
+        CHECK(t.TakeBoardPuts().empty());
+    }
+}
+
+TEST_CASE("fix-boss-guards-follow-owner-0152: every boss with a guard is put at rest when made ours, after our own stun if our hit made it") {
+    struct Case {
+        const char* name;
+        const char* at;    // the hand-over
+        bool hit;          // ... soon after our own hit
+        const char* mid;   // what it plays next, still in that stun
+        bool now;          // put at rest at the hand-over
+    };
+    for (const Case& c : {Case{"Enemy_DungeonBoss_BongoBongo", "Down", true, "Damage", false},
+                          Case{"Enemy_DungeonBoss_BongoBongo", "Down", false, "Damage", true},
+                          Case{"Enemy_DungeonBoss_BongoBongo", "WaitOpen", false, "WaitOpen", true},
+                          Case{"Enemy_DungeonBoss_BongoBongo_LeftHand", "Punch", false, "Punch", true},
+                          Case{"Enemy_DungeonBoss_BongoBongo_RightHand", "Punch", false, "Punch", true},
+                          Case{"Enemy_MiddleBoss_BigOcto", "Stun_R_Lp", true, "Stun_R_Damage", false},
+                          Case{"Enemy_MiddleBoss_BigOcto", "Stun_R_Lp", false, "Stun_R_Damage", true}}) {
+        CAPTURE(std::string(c.name));
+        CAPTURE(std::string(c.at));
+        CAPTURE(c.hit);
+        const auto boss = [&c](Role role, const char* animation) {
+            Boss b = Dodongo(role, animation, 9);
+            b.name = c.name;
+            return b;
+        };
+        FakeGuest g;
+        const std::int32_t brain = 12;
+        g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+        Table t;
+        t.SetOn(true, true);
+        t.Publish({boss(Role::copy, c.at)});
+        t.Receive(kActor, BossBsa{3, 12, std::nullopt, {}});
+        (void)t.Step(g, false, 0, kMain);
+        if (c.hit) {
+            t.NoteOwnHit(kActor, false, true);
+            CHECK(t.OnBrainVerb(kBsa, 13, false, false));
+        }
+        CHECK(t.TakeBoardPuts().empty());  // (a copy: never)
+        t.Publish({boss(Role::owner, c.at)});
+        CHECK(t.TakeBoardPuts().size() == (c.now ? 1u : 0u));
+        t.Publish({boss(Role::owner, c.mid)});
+        CHECK(t.TakeBoardPuts().empty());
+        t.Publish({boss(Role::owner, "Wait")});
+        const auto puts = t.TakeBoardPuts();
+        REQUIRE(puts.size() == (c.now ? 0u : 1u));
+        if (!c.now) {
+            CHECK(puts[0].close);
+            CHECK_FALSE(puts[0].corner);
+        }
+        t.Publish({boss(Role::owner, "Wait")});
+        CHECK(t.TakeBoardPuts().empty());
     }
 }
 
@@ -3032,7 +3349,8 @@ TEST_CASE("fix-pr-511-handover-r3-0152: made ours in the wait its old owner's br
         (void)t.TakeNotes();
     };
     for (const char* who : {"Enemy_DungeonBoss_Volvagia", "Enemy_DungeonBoss_Dodongo", "Enemy_DungeonBoss_Morpha",
-                            "Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_LeftHand"}) {
+                            "Enemy_DungeonBoss_BongoBongo", "Enemy_DungeonBoss_BongoBongo_LeftHand", "Enemy_DeadHand",
+                            "Enemy_MiddleBoss_GerudoThief_02"}) {
         for (const bool asked : {false, true}) {
             // Whether or not her own brain had asked its fight as a copy (skipped, answered as taken: never again).
             CAPTURE(who);
@@ -3125,6 +3443,158 @@ TEST_CASE("fix-pr-511-handover-r3-0152: made ours in the wait its old owner's br
     }
     static_assert(CoopBossNative::FightBrainOf("Enemy_DungeonBoss_Ganondorf") == 14);
     static_assert(!CoopBossNative::FightBrainOf("Enemy_DungeonBoss_Barinade"));
+}
+
+TEST_CASE("fix-flare-lizalfos-takeover-wait-0152: a mid-boss made ours in its wait: woken if it found a player, else left") {
+    namespace A = CoopBossWatch::aim_addr;
+    constexpr std::uint64_t kTable = 0x7100000, kTarget = 0x7200000, kRecord = 0x7300000, kLink = 0x7400000;
+    struct Run {
+        std::vector<std::int32_t> set = {};
+        std::uint64_t stuck = 0, wakes = 0, lost = 0;
+    };
+    // `owner_was`: the old owner's brain before its wait; `ask`: what the copy's own brain asked there (0: nothing).
+    const auto run = [&](const char* name, std::int32_t owner_was, std::int32_t wait, std::int32_t ask, bool in_slot,
+                         std::uint64_t steps) {
+        FakeGuest g;
+        const auto write = [&g](std::uint64_t at, const auto& v) { g.Write(at, &v, sizeof v); };
+        const std::uint32_t generation = 5;
+        write(kActor + A::kActorComponents, kTable);
+        write(kTable + A::kComponentTarget, kTarget);
+        write(kTarget + A::kSlots + A::kSlotKind, std::uint8_t{2});
+        write(kTarget + A::kSlots + A::kSlotAffiliation, std::uint8_t{3});
+        write(kTarget + A::kSlots + A::kSlotLinkRecord, in_slot ? kRecord : std::uint64_t{0});
+        write(kTarget + A::kSlots + A::kSlotLinkGeneration, generation);
+        write(kRecord + A::kRecordGeneration, generation);
+        write(kRecord + A::kRecordActor, kLink);
+        write(kBsa + addr::kBsaBrainVerb, wait);
+        Run r;
+        const auto step = [&](Table& t) {
+            auto c = t.Step(g, false, 0, kMain);
+            for (int i = 0; c && i < 4; ++i) {
+                std::uint64_t result = 0;
+                if (c->function == kMain + addr::kSetBrainVerb) {
+                    r.set.push_back(static_cast<std::int32_t>(c->x[1]));
+                    write(kBsa + addr::kBsaBrainVerb, r.set.back());
+                } else if (c->function == kMain + addr::kMalloc) {
+                    result = kBlock;
+                }
+                c = t.Step(g, true, result, kMain);
+            }
+        };
+        const auto boss = [&](Role role) {
+            Boss b = Phantom(role);
+            b.name = name;
+            b.attacking = false;
+            b.animation = "Wait";
+            b.position = coop::protocol::Vec3{1.0f, 2.0f, 3.0f};
+            b.life = 60;
+            return b;
+        };
+        const auto move = [] {
+            auto a = ActionFromRequest(GameRequest(40, 0));
+            REQUIRE(a);
+            a->flags = 0;
+            return a;
+        };
+        Table t;
+        t.SetOn(true, true);
+        t.SetTurns(true);
+        t.Publish({boss(Role::copy)});
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(40, kNode), true, false));
+        std::uint32_t seq = 3;
+        for (const std::int32_t brain : {owner_was, wait}) {
+            t.Receive(kActor, BossBsa{seq++, brain, move(), {}});
+            for (int i = 0; i < 4; ++i) {
+                step(t);
+            }
+        }
+        if (ask != 0) {
+            CHECK(t.OnBrainVerb(kBsa, ask, false, false, wait));  // (skipped)
+        }
+        r.set.clear();
+        for (std::uint64_t i = 0; i < steps; ++i) {
+            t.Publish({boss(Role::owner)});
+            step(t);
+        }
+        r.stuck = t.Totals().takeover_stuck;
+        r.wakes = t.Totals().old_target_wakes;
+        r.lost = t.Totals().made_ours_lost_fight;
+        return r;
+    };
+    using Set = std::vector<std::int32_t>;
+    struct Kind {
+        const char* name;
+        std::int32_t wait, fight;
+    };
+    for (const Kind& k : {Kind{"Enemy_MiddleBoss_FlareDancer", 1, 12}, Kind{"Enemy_MiddleBoss_Lizalfos", 1, 56},
+                          Kind{"Enemy_MiddleBoss_Lizalfos", 18, 56}, Kind{"Enemy_DeadHand", 18, 12},
+                          Kind{"Enemy_MiddleBoss_GerudoThief", 18, 12}, Kind{"Enemy_MiddleBoss_BigOcto", 1, 12}}) {
+        CAPTURE(k.name);
+        CAPTURE(k.wait);
+        // Its own search as a copy found our Link: that ask, skipped, is made at the hand-over.
+        const Run asked = run(k.name, k.wait, k.wait, k.fight, true, 10);
+        CHECK(asked.set == Set{k.fight});
+        CHECK(asked.lost == 1);
+        // Nobody came near yet (the reports' Flare Dancer: 'Wait', owner 1, brain ?): it waits on, nothing restarted.
+        const Run early = run(k.name, k.wait, k.wait, 0, false, Table::kTakeoverWatchSteps + 60);
+        CHECK(early.set.empty());
+        CHECK(early.stuck == 0);
+        CHECK(early.wakes == 0);
+        // It holds a player with no ask seen (found in our event): woken after 3 s, once.
+        const Run held = run(k.name, k.wait, k.wait, 0, true, kOldTargetSteps + 20);
+        CHECK(held.set == Set{k.fight});
+        CHECK(held.wakes == 1);
+        CHECK(held.stuck == 0);
+    }
+    // A Lizalfos whose fight was lost while it was the waiting half (20).
+    CHECK(run("Enemy_MiddleBoss_Lizalfos", kBrainStandby, 1, 0, true, 10).set == Set{56});
+    // Not theirs: Meg goes by her own rules, a dungeon boss rests nowhere in 18.
+    CHECK_FALSE(WaitsForTarget("Enemy_MiddleBoss_Poe_Meg", 1));
+    CHECK_FALSE(WaitsForTarget("Enemy_DungeonBoss_Volvagia", kBrainWander));
+}
+
+TEST_CASE("fix-flare-lizalfos-takeover-wait-0152: a Lizalfos standing by for its fighting partner is not stuck after 3 s") {
+    constexpr std::uint64_t kActor2 = 0x7500000, kBsa2 = 0x7600000;
+    const auto stuck_after = [&](std::int32_t brain, std::int32_t partner, std::int32_t partner_life, std::uint64_t steps) {
+        FakeGuest g;
+        g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+        g.Write(kBsa2 + addr::kBsaBrainVerb, &partner, 4);
+        const auto pair = [&](Role role) {
+            Boss b = Phantom(role);
+            b.name = "Enemy_MiddleBoss_Lizalfos";
+            b.attacking = false;
+            b.animation = "Provoke";
+            b.position = coop::protocol::Vec3{1.0f, 2.0f, 3.0f};
+            b.life = 60;
+            Boss p = b;
+            p.actor = kActor2;
+            p.bsa = kBsa2;
+            p.animation = "Run";
+            p.life = partner_life;
+            return std::vector<Boss>{b, p};
+        };
+        Table t;
+        t.SetOn(true, true);
+        t.Publish(pair(Role::copy));
+        (void)t.Step(g, false, 0, kMain);
+        for (std::uint64_t i = 0; i < steps; ++i) {
+            auto bosses = pair(Role::owner);
+            bosses[1].position = coop::protocol::Vec3{static_cast<float>(i), 2.0f, 3.0f};
+            t.Publish(bosses);
+            auto c = t.Step(g, false, 0, kMain);
+            for (int n = 0; c && n < 4; ++n) {
+                c = t.Step(g, true, 0, kMain);
+            }
+        }
+        return t.Totals().takeover_stuck;
+    };
+    const std::uint64_t soon = Table::kTakeoverStillSteps + 20, late = Table::kTakeoverEnteredSteps + 20;
+    CHECK(stuck_after(kBrainStandby, 12, 60, soon) == 0);
+    CHECK(stuck_after(kBrainStandby, 12, 60, late) == 1);  // a real hang is still freed
+    CHECK(stuck_after(kBrainInaccessible, 12, 60, soon) == 0);
+    CHECK(stuck_after(kBrainStandby, 12, 0, soon) == 1);  // its partner is dead: nobody calls it
+    CHECK(stuck_after(kBrainStandby, kBrainStandby, 60, soon) == 1);
+    CHECK(stuck_after(12, 12, 60, soon) == 1);
 }
 
 TEST_CASE("native boss: row 178: a boss on the brain path gets no issue-157 animation replay, a plain enemy does") {
@@ -3521,6 +3991,53 @@ TEST_CASE("native boss: row 287: Phantom Ganon's ride steps that must start in h
     CHECK_FALSE(RideStartsInOwnGame(kPg, "Wait"));
     CHECK_FALSE(RideStartsInOwnGame("Enemy_DungeonBoss_Ganondorf", "Run"));
     CHECK_FALSE(RideStartsInOwnGame("Enemy_PhantomGanonHorse", "Run"));
+}
+
+TEST_CASE("fix-boss-guards-follow-owner-0152: a hand of Bongo Bongo's that goes on in its move keeps its guards, a move started over puts them at rest first") {
+    struct Case {
+        const char* name;
+        bool attacking;  // (false: made ours between moves, its own AI goes on; true: its move starts over)
+        std::size_t puts;
+    };
+    for (const Case& c : {Case{"Enemy_DungeonBoss_BongoBongo_LeftHand", false, 0u},
+                          Case{"Enemy_DungeonBoss_BongoBongo_RightHand", false, 0u},
+                          Case{"Enemy_DungeonBoss_BongoBongo_RightHand", true, 1u},
+                          Case{"Enemy_DungeonBoss_BongoBongo", false, 1u},
+                          Case{"Enemy_MiddleBoss_BigOcto", false, 1u}}) {
+        for (const bool ends : {false, true}) {  // (by a hand-over; by the session's end)
+            CAPTURE(std::string(c.name));
+            CAPTURE(c.attacking);
+            CAPTURE(ends);
+            FakeGuest g;
+            const std::int32_t brain = 6;
+            g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+            auto move = ActionFromRequest(GameRequest(7, 0));
+            REQUIRE(move);
+            move->flags = 0;
+            const auto boss = [&c](Role role) {
+                Boss b = Phantom(role);
+                b.name = c.name;
+                b.animation = "Hide";
+                b.attacking = c.attacking;
+                return b;
+            };
+            Table t;
+            t.SetOn(true, true);
+            t.SetTurns(true);
+            t.Publish({boss(Role::copy)});
+            CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(7, kNode), true, false));  // (its own AI asks it too)
+            t.Receive(kActor, BossBsa{3, 6, move, {}});
+            REQUIRE(t.Step(g, false, 0, kMain));
+            REQUIRE(t.Step(g, true, kBlock, kMain));
+            CHECK_FALSE(t.Step(g, true, 0, kMain));
+            if (ends) {
+                (void)t.EndSession();
+            } else {
+                t.Publish({boss(Role::owner)});
+            }
+            CHECK(t.TakeBoardPuts().size() == c.puts);
+        }
+    }
 }
 
 TEST_CASE("native boss: boss turns: handed to us between moves, its own brain goes on (no brain verb, no start over)") {
@@ -4227,6 +4744,112 @@ TEST_CASE("native boss: row 361: King Dodongo made ours mid-roll rolls on: nothi
     }
 }
 
+TEST_CASE("native boss: fix-king-dodongo-roll-hits-0152: made ours in the turn after his roll, no second corner is chosen") {
+    // Owner rc-0152-4 (profileB log 9358-9820): player 1's game loaded in his 'Rolling_End_Turn' (corner 0 chosen, he
+    // stood at corner 1). Ours went on in its own roll module, still before 'Rolling_End': it chose corner 3, and his next
+    // roll went from there across the lava pit for good. Made ours in that turn, his AI chooses again instead.
+    using CoopBossNative::MadeOurs;
+    using CoopBossNative::RollIsDone;
+    constexpr char kKing[] = "Enemy_DungeonBoss_Dodongo";
+    CHECK(RollIsDone(kKing, "Rolling_End_Turn", ""));
+    CHECK(RollIsDone(kKing, "Rolling_End_Turn", "Rolling_End_Turn"));
+    CHECK(RollIsDone(kKing, "Rolling_End", "Rolling_End_Turn"));  // (our copy shows him late)
+    CHECK(RollIsDone(kKing, "Rolling_End", "Walk_Loop"));
+    CHECK_FALSE(RollIsDone(kKing, "Rolling_End", "Rolling_End"));  // (its corner is not chosen yet)
+    CHECK_FALSE(RollIsDone(kKing, "Rolling_Loop", "Rolling_Loop"));
+    CHECK_FALSE(RollIsDone(kKing, "Rolling_Loop", ""));
+    CHECK_FALSE(RollIsDone(kKing, "Walk_Loop", "Walk_Loop"));
+    CHECK_FALSE(RollIsDone("Enemy_DungeonBoss_Barinade", "Rolling_End_Turn", ""));
+    CHECK(CoopBossNative::GuardCloses(kKing, "Down"));
+    CHECK_FALSE(CoopBossNative::GuardCloses(kKing, "Inhale_Loop"));  // (its own Leave closes him)
+    CHECK_FALSE(CoopBossNative::GuardCloses("Enemy_DungeonBoss_Gohma", "Down"));
+    for (const bool attacking : {false, true}) {
+        for (const bool own_same : {false, true}) {
+            CHECK(PlanMadeOurs(true, attacking, true, own_same, true, false, false, true, false, true) ==
+                  MadeOurs::rechoose);
+        }
+    }
+
+    FakeGuest g;
+    const std::int32_t brain = 12;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    auto roll = ActionFromRequest(GameRequest(117, 0));
+    REQUIRE(roll);
+    roll->flags = 0;
+    struct Case {
+        const char* shown;
+        const char* owner_shown;
+        bool done;
+    };
+    for (const Case& c : {Case{"Rolling_End_Turn", "Rolling_End_Turn", true}, Case{"Rolling_End", "Rolling_End_Turn", true},
+                          Case{"Rolling_End", "Rolling_End", false}, Case{"Rolling_Loop", "Rolling_Loop", false}}) {
+        for (const bool session_ends : {false, true}) {
+            CAPTURE(std::string(c.shown));
+            CAPTURE(std::string(c.owner_shown));
+            CAPTURE(session_ends);
+            Table t;
+            t.SetOn(true, true);
+            t.SetTurns(true);
+            Boss copy{kActor, kBsa, Role::copy, kKing, 2};
+            copy.animation = c.shown;
+            copy.owner_animation = c.owner_shown;
+            copy.attacking = true;  // (as the log: the roll's verb 117 is an attack there)
+            t.Publish({copy});
+            CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(1, kNode), true, false));
+            t.Receive(kActor, BossBsa{3, 12, roll, {}});
+            (void)t.OnActionVerb(kBsa, GameRequest(117, kNode), true, false);  // its own AI is in the roll too
+            REQUIRE(t.Step(g, false, 0, kMain));
+            REQUIRE(t.Step(g, true, kBlock, kMain));
+            CHECK_FALSE(t.Step(g, true, 0, kMain));
+            t.Publish({copy});
+            (void)t.TakeNotes();
+            g.bytes.erase(kBlock + addr::kReqVerb);
+            if (session_ends) {
+                (void)t.EndSession();
+            } else {
+                Boss ours = copy;
+                ours.role = Role::owner;
+                ours.owner_animation.clear();
+                t.Publish({ours});
+                CHECK(t.Totals().made_ours_roll_done == (c.done ? 1u : 0u));
+                CHECK(t.Totals().made_ours_mid_roll == (c.done ? 0u : 1u));
+            }
+            const auto call = t.Step(g, false, 0, kMain);
+            CHECK_FALSE(g.bytes.contains(kBlock + addr::kReqVerb));  // the roll is never started over
+            if (c.done) {
+                REQUIRE(call);
+                CHECK(call->function == kMain + addr::kSetBrainVerb);
+                CHECK(call->x[0] == kBsa);
+            } else {
+                CHECK_FALSE(call);
+            }
+            // His guard is closed at the take-over; the corner goes in again once his next move plays, not before.
+            auto puts = t.TakeBoardPuts();
+            REQUIRE(puts.size() == 1);
+            CHECK(puts[0].actor == kActor);
+            CHECK(puts[0].close);
+            CHECK_FALSE(puts[0].corner);
+            if (!session_ends) {
+                Boss ours = copy;
+                ours.role = Role::owner;
+                ours.animation = "Rolling_End_Turn";
+                t.Publish({ours});
+                CHECK(t.TakeBoardPuts().empty());
+                ours.animation = "Rolling_Start";
+                t.Publish({ours});
+                puts = t.TakeBoardPuts();
+                CHECK(puts.size() == (c.done ? 1u : 0u));
+                if (c.done && !puts.empty()) {
+                    CHECK(puts[0].corner);
+                    CHECK_FALSE(puts[0].close);
+                }
+                t.Publish({ours});
+                CHECK(t.TakeBoardPuts().empty());
+            }
+        }
+    }
+}
+
 TEST_CASE("native boss: fix-kd-down-stall-0144: made ours in its old owner's stun, its AI chooses again") {
     // Rows 1114 1116 1138 1139: King Dodongo 'Down' (brain 12, action 117) 25 s at one life, until the stall check's
     // re-choice. His 'Down' is his owner's own interrupt (the bomb: interruptweakpointhit, its chance time counter);
@@ -4280,13 +4903,15 @@ TEST_CASE("native boss: fix-kd-down-stall-0144: made ours in its old owner's stu
             return n.find(std::string("made ours in its old owner's stun ('") + stun) != std::string::npos;
         }));
     }
-    // Not a stun: the old owner's attack starts over as before (row 178).
-    {
+    // Not a stun: the old owner's attack starts over as before (row 178). Nor Twinrova's 'Fall', a move of her own.
+    for (const auto& [name, plays] : {std::pair{"Enemy_DungeonBoss_Dodongo", "Attack"},
+                                      std::pair{"Enemy_DungeonBoss_Twinrova", "Fall"}}) {
+        CAPTURE(std::string(name));
         Table t;
         t.SetOn(true, true);
         t.SetTurns(true);
-        Boss copy{kActor, kBsa, Role::copy, "Enemy_DungeonBoss_Dodongo", 2};
-        copy.animation = "Attack";
+        Boss copy{kActor, kBsa, Role::copy, name, 2};
+        copy.animation = plays;
         copy.life = 19;
         t.Publish({copy});
         CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(117, kNode), true, false));
@@ -12366,5 +12991,545 @@ TEST_CASE("native boss: fix-brothers-guest-hit-lost-0152: a given hit's answer i
         is_answer(t.Step(g, false, 0, kMain));
         CHECK_FALSE(t.Step(g, true, 0, kMain));
         CHECK_FALSE(t.Step(g, false, 0, kMain));
+    }
+}
+
+// ---- design-boss-copies-0152 P7: our own hit on a copy (coop_hit_window.h)
+
+namespace {
+
+constexpr std::uint64_t kHitUs = 50'000'000;            // when our hit was seen, the server's clock
+constexpr std::uint64_t kAnswerUs = kHitUs + 180'000;   // its owner's reaction to it
+constexpr std::uint64_t kWindowSteps = CoopHitWindow::Steps(CoopHitWindow::kWindowUs);
+
+// A copy of another player's enemy in our game, its owner's moves and our game's frames.
+struct HitCopy {
+    Table t;
+    FakeGuest g;
+    std::uint32_t seq = 3;
+    std::vector<std::int32_t> put{};  // the owner's moves our game was asked, in order
+
+    explicit HitCopy(bool on = true, const char* name = "Enemy_DungeonBoss_Gohma") {
+        const std::int32_t brain = 4;
+        g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+        t.SetOn(true, true);
+        t.SetHitWindow(on);
+        Publish(Role::copy, 2, name);
+        t.OnActionVerb(kBsa, GameRequest(1, kNode), true, false);  // (its AI names its node)
+        Owner(11, kHitUs - 1'000'000);
+        Frames(3);
+        CHECK(put == std::vector<std::int32_t>{11});
+        put.clear();
+    }
+    ~HitCopy() { t.Reset(); }
+    void Publish(Role role, std::uint8_t owner = 2, const char* name = "Enemy_DungeonBoss_Gohma") {
+        t.Publish({Boss{kActor, kBsa, role, name, owner}});
+    }
+    // The owner's game starts a move, in a sample of that time.
+    void Owner(std::int32_t verb, std::uint64_t at_us) {
+        auto a = ActionFromRequest(GameRequest(verb, kNode));
+        REQUIRE(a);
+        a->changed = true;
+        ++seq;
+        t.Receive(kActor, BossBsa{seq, 4, *a, {BossChange{seq, *a}}}, std::nullopt, at_us);
+    }
+    void Frames(std::uint64_t n) {
+        for (std::uint64_t i = 0; i < n; ++i) {
+            auto c = t.Step(g, false, 0, kMain);
+            while (c) {
+                if (c->function == kMain + addr::kRequestActionVerb) {
+                    put.push_back(g.Get<std::int32_t>(kBlock + addr::kReqVerb));
+                }
+                c = t.Step(g, true, c->function == kMain + addr::kMalloc ? kBlock : 0, kMain);
+            }
+        }
+    }
+    // Its own AI asks a move: true when our game runs it.
+    bool Asks(std::int32_t verb, bool changed) {
+        return !t.OnActionVerb(kBsa, GameRequest(verb, kNode), changed, false);
+    }
+    // Frames in which its AI goes on with its reaction.
+    bool Reacts(std::uint64_t n, std::int32_t verb = addr::kVerbSmallHit) {
+        bool runs = true;
+        for (std::uint64_t i = 0; i < n; ++i) {
+            runs = Asks(verb, false) && runs;
+            Frames(1);
+        }
+        return runs;
+    }
+    void Hit(std::uint64_t at_us = kHitUs, std::optional<std::int32_t> life = 10) {
+        t.NoteOwnDamage(kActor);
+        t.NoteOurHit(kActor, life, at_us, CoopHitWindow::kWindowUs);
+    }
+    bool Shows() const { return CoopHitWindow::ThePlaying().Has(kActor); }
+};
+
+} // namespace
+
+TEST_CASE("hit window: our hit on a copy shows one reaction, at once, and its owner's is not played again") {
+    for (const char* name : {"Enemy_DungeonBoss_Gohma", "Enemy_Lizalfos"}) {
+        HitCopy c(true, name);
+        // The frame of the hit: its AI asks before the walk saw the hit. Skipped, answered as taken; its repeat runs.
+        CHECK_FALSE(c.Asks(addr::kVerbSmallHit, true));
+        c.Hit();
+        CHECK_FALSE(c.Shows());
+        CHECK(c.Asks(addr::kVerbSmallHit, false));
+        CHECK(c.Shows());
+        // Nothing else of its AI runs, and the place is no own time of its.
+        CHECK_FALSE(c.Asks(30, true));
+        CHECK(c.t.OnBrainVerb(kBsa, 9, false, false));
+        CHECK(c.t.CopiesRunningOwn().empty());
+        CHECK(c.t.CopiesLeavingPlace().empty());
+        CHECK(c.Reacts(12));
+        // Its owner's move and reaction come: neither is put in, the copy's goes on as the owner's.
+        c.Owner(12, kHitUs + 20'000);
+        CHECK(c.Reacts(3));
+        c.Owner(addr::kVerbMediumHit, kAnswerUs);
+        CHECK(c.Reacts(10));
+        CHECK(c.put.empty());
+        CHECK(c.Shows());
+        CHECK(c.t.Totals().hit_answers_left == 1);
+        // The owner's next move ends it at once.
+        c.Owner(13, kAnswerUs + 400'000);
+        c.Frames(2);
+        CHECK(c.put == std::vector<std::int32_t>{13});
+        CHECK_FALSE(c.Shows());
+        CHECK_FALSE(c.Asks(addr::kVerbSmallHit, false));
+        CHECK(c.t.Totals().hit_reactions == 1);
+    }
+}
+
+TEST_CASE("hit window: off, or with no hit of ours, the reaction is the owner's as before") {
+    {
+        HitCopy c(false);
+        c.Hit();
+        CHECK_FALSE(c.Asks(addr::kVerbSmallHit, true));
+        c.Owner(addr::kVerbSmallHit, kAnswerUs);
+        c.Frames(2);
+        CHECK(c.put == std::vector<std::int32_t>{addr::kVerbSmallHit});
+        CHECK_FALSE(c.Shows());
+    }
+    {
+        HitCopy c;
+        CHECK_FALSE(c.Asks(addr::kVerbSmallHit, true));
+        c.Owner(addr::kVerbSmallHit, kAnswerUs);
+        c.Frames(2);
+        CHECK(c.put == std::vector<std::int32_t>{addr::kVerbSmallHit});
+        CHECK(c.t.Totals().hit_windows == 0);
+    }
+}
+
+TEST_CASE("hit window: none when its life here is 0, its owner shows a reaction already, or it never ends") {
+    {
+        HitCopy c;
+        c.Hit(kHitUs, 0);
+        CHECK_FALSE(c.Asks(addr::kVerbSmallHit, true));
+    }
+    for (const std::int32_t verb : {addr::kVerbSmallHit, addr::kInterruptWeakPointHit, addr::kInterruptDie}) {
+        HitCopy c;
+        c.Owner(verb, kHitUs - 100'000);
+        c.Frames(2);
+        c.Hit();
+        CHECK(c.t.Totals().hit_windows == 0);
+    }
+    {
+        HitCopy c(true, "Enemy_DungeonBoss_Ganondorf");
+        c.Hit();
+        CHECK_FALSE(c.Asks(addr::kVerbSmallHit, true));
+    }
+    {
+        // Ours: no copy, no window (solo, the owner).
+        HitCopy c;
+        c.Publish(Role::owner, 1);
+        c.Hit();
+        CHECK(c.t.Totals().hit_windows == 0);
+        CHECK(c.Asks(addr::kVerbSmallHit, true));
+        CHECK_FALSE(c.Shows());
+    }
+}
+
+TEST_CASE("hit window: its owner does not react: the owner's move goes in again when the time is over") {
+    HitCopy c;
+    c.Hit();
+    CHECK(c.Asks(addr::kVerbSmallHit, true));
+    c.Owner(12, kHitUs + 20'000);
+    CHECK(c.Reacts(kWindowSteps - 2));
+    CHECK(c.put.empty());
+    c.Frames(4);
+    CHECK_FALSE(c.Shows());
+    CHECK(c.put == std::vector<std::int32_t>{12});
+    CHECK_FALSE(c.Asks(addr::kVerbSmallHit, false));
+}
+
+TEST_CASE("hit window: another player's hit meanwhile is shown, and the answer to ours after it is not a third") {
+    HitCopy c;
+    c.Hit();
+    CHECK(c.Asks(addr::kVerbSmallHit, true));
+    CHECK(c.Reacts(3));
+    // Stamped before our DAMAGE can have left: another player's.
+    c.Owner(addr::kVerbSmallHit, kHitUs + 30'000);
+    c.Frames(2);
+    CHECK_FALSE(c.Shows());
+    CHECK(c.put == std::vector<std::int32_t>{addr::kVerbSmallHit});
+    CHECK(c.t.Totals().hit_windows_yielded == 1);
+    c.Owner(addr::kVerbSmallHit, kAnswerUs);
+    c.Frames(2);
+    CHECK(c.put == std::vector<std::int32_t>{addr::kVerbSmallHit});
+    c.Owner(13, kAnswerUs + 300'000);
+    c.Frames(2);
+    CHECK(c.put == std::vector<std::int32_t>{addr::kVerbSmallHit, 13});
+}
+
+TEST_CASE("hit window: two hits of ours are two reactions here, and both answers are left out") {
+    HitCopy c;
+    c.Hit();
+    CHECK(c.Asks(addr::kVerbSmallHit, true));
+    CHECK(c.Reacts(15));
+    c.Hit(kHitUs + 250'000);
+    CHECK(c.Asks(addr::kVerbSmallHit, true));
+    CHECK(c.Reacts(2));
+    c.Owner(addr::kVerbSmallHit, kAnswerUs);
+    CHECK(c.Reacts(8));
+    c.Owner(addr::kVerbSmallHit, kAnswerUs + 250'000);
+    CHECK(c.Reacts(8));
+    CHECK(c.put.empty());
+    CHECK(c.Shows());
+    CHECK(c.t.Totals().hit_reactions == 2);
+    CHECK(c.t.Totals().hit_answers_left == 2);
+    // A third of the owner's, with no hit of ours left: another player's.
+    c.Owner(addr::kVerbSmallHit, kAnswerUs + 350'000);
+    c.Frames(2);
+    CHECK(c.put == std::vector<std::int32_t>{addr::kVerbSmallHit});
+    CHECK_FALSE(c.Shows());
+}
+
+TEST_CASE("hit window: a down or the death of its owner's cuts it at once") {
+    for (const std::int32_t verb : {addr::kVerbDownFirst, addr::kInterruptWeakPointHit, addr::kInterruptDie}) {
+        HitCopy c;
+        c.Hit();
+        CHECK(c.Asks(addr::kVerbSmallHit, true));
+        c.Owner(verb, kAnswerUs);
+        c.Frames(2);
+        CHECK(c.put == std::vector<std::int32_t>{verb});
+        CHECK_FALSE(c.Shows());
+    }
+}
+
+TEST_CASE("hit window: both still in the reaction when the time is over: it may end by itself, for a bound") {
+    HitCopy c;
+    c.Hit();
+    CHECK(c.Asks(addr::kVerbSmallHit, true));
+    c.Owner(addr::kVerbSmallHit, kAnswerUs);
+    CHECK(c.Reacts(kWindowSteps + 10));
+    CHECK(c.Shows());
+    CHECK(c.Reacts(CoopHitWindow::kFinishSteps));
+    CHECK_FALSE(c.Shows());
+    CHECK(c.put.empty());  // (the owner's motion again, nothing started over)
+
+    HitCopy d;
+    d.Hit();
+    CHECK(d.Asks(addr::kVerbSmallHit, true));
+    d.Owner(addr::kVerbSmallHit, kAnswerUs);
+    CHECK(d.Reacts(20));
+    d.Frames(kWindowSteps);  // (ours ended: its AI asks it no more)
+    CHECK_FALSE(d.Shows());
+    CHECK(d.put.empty());
+}
+
+TEST_CASE("hit window: handed to us in the middle of it, its reaction goes on and nothing is started over it") {
+    HitCopy c;
+    c.t.SetTurns(true);
+    CHECK_FALSE(c.Asks(30, true));  // (a move its AI wanted before the hit)
+    c.Hit();
+    CHECK(c.Asks(addr::kVerbSmallHit, true));
+    CHECK(c.Reacts(5));
+    c.Publish(Role::owner, 1);
+    CHECK_FALSE(c.Shows());
+    CHECK(c.Asks(addr::kVerbSmallHit, false));
+    c.Frames(5);
+    CHECK(c.put.empty());
+    CHECK(c.t.Totals().owner_rechosen == 0);
+}
+
+TEST_CASE("hit window: the session ends in the middle of it: its reaction goes on, nothing is started over it") {
+    HitCopy c;
+    c.t.SetTurns(true);
+    c.Hit();
+    CHECK(c.Asks(addr::kVerbSmallHit, true));
+    CHECK(c.Reacts(5));
+    (void)c.t.EndSession();
+    CHECK_FALSE(c.Shows());
+    CHECK(c.t.Totals().session_end_copies == 0);
+    CHECK(c.Asks(addr::kVerbSmallHit, false));
+    c.Frames(5);
+    CHECK(c.put.empty());
+}
+
+TEST_CASE("hit window: two hits of one DAMAGE have one answer: the owner's next move after it is not kept waiting") {
+    HitCopy c;
+    c.Hit();
+    CHECK(c.Asks(addr::kVerbSmallHit, true));
+    c.Hit(kHitUs + 50'000);
+    CHECK(c.Asks(addr::kVerbSmallHit, true));
+    CHECK(c.Reacts(5));
+    c.Owner(addr::kVerbSmallHit, kAnswerUs);
+    CHECK(c.Reacts(5));
+    CHECK(c.put.empty());
+    c.Owner(13, kAnswerUs + 200'000);
+    c.Frames(2);
+    CHECK(c.put == std::vector<std::int32_t>{13});
+    CHECK_FALSE(c.Shows());
+}
+
+TEST_CASE("hit window: another owner, our event, or a boss gone ends it") {
+    {
+        HitCopy c;
+        c.Hit();
+        CHECK(c.Asks(addr::kVerbSmallHit, true));
+        c.Publish(Role::copy, 3);
+        CHECK_FALSE(c.Shows());
+    }
+    {
+        HitCopy c;
+        c.Hit();
+        CHECK(c.Asks(addr::kVerbSmallHit, true));
+        c.t.SetEvent(true);
+        c.Frames(1);
+        CHECK_FALSE(c.Shows());
+    }
+    {
+        HitCopy c;
+        c.Hit();
+        CHECK(c.Asks(addr::kVerbSmallHit, true));
+        c.t.Publish({});
+        CHECK_FALSE(c.Shows());
+    }
+}
+
+// NEXT2-158 step 3: Morpha taken over between two attacks never attacked again (coop_morpha_ride.h).
+namespace {
+
+constexpr std::uint64_t kRideBlock = 0x5000000;
+
+std::uint64_t RideRecord(std::size_t i) {
+    return kRideBlock + CoopMorphaRide::addr::kRecords + CoopMorphaRide::addr::kRecordSize * i;
+}
+
+// Her actor's blackboard with two native blocks, hers the second.
+void WriteMorphaBoard(FakeGuest& g) {
+    const auto put = [&g](std::uint64_t at, auto v) { g.Write(at, &v, sizeof v); };
+    const auto text = [&g](std::uint64_t at, std::string_view t) { g.Write(at, t.data(), t.size()); };
+    put(kActor + CoopMorphaRide::addr::kActorComponents, std::uint64_t{0x5100000});
+    put(0x5100000, std::uint64_t{0x5200000});
+    put(0x5200000 + CoopMorphaRide::addr::kHolderBlackboard, std::uint64_t{0x5300000});
+    put(0x5300000 + CoopMorphaRide::addr::kBlockNameCount, std::int32_t{2});
+    put(0x5300000 + CoopMorphaRide::addr::kBlockNames, std::uint64_t{0x5400000});
+    put(0x5300000 + CoopMorphaRide::addr::kBlockCount, std::int32_t{2});
+    put(0x5300000 + CoopMorphaRide::addr::kBlocks, std::uint64_t{0x5500000});
+    put(0x5400000, std::uint64_t{0x5600000});
+    put(0x5400008, std::uint64_t{0x5600100});
+    text(0x5600000, "SomeOtherBlock");
+    text(0x5600100, CoopMorphaRide::kBlockName);
+    put(0x5500000, std::uint64_t{0x5700000});
+    put(0x5500008, kRideBlock);
+}
+
+void SetRide(FakeGuest& g, std::size_t i, std::int32_t state, bool ridden) {
+    const std::uint8_t flag = ridden ? 1 : 0;
+    g.Write(RideRecord(i) + CoopMorphaRide::addr::kLastState, &state, 4);
+    g.Write(RideRecord(i) + CoopMorphaRide::addr::kState, &state, 4);
+    g.Write(RideRecord(i) + CoopMorphaRide::addr::kRidden, &flag, 1);
+}
+
+Boss Morpha(Role role) {
+    Boss b = Phantom(role);
+    b.name = "Enemy_DungeonBoss_Morpha";
+    b.animation = "Swim";
+    b.attacking = false;
+    return b;
+}
+
+void SetVerb(FakeGuest& g, std::int32_t verb) { g.Write(addr::ActionVerbAt(kBsa, 0), &verb, 4); }
+
+// A copy of her whose owner's last move was `verb`; its own AI last asked `own`.
+void MorphaCopyIn(Table& t, FakeGuest& g, std::int32_t verb, std::int32_t own) {
+    const std::int32_t brain = 6;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    WriteMorphaBoard(g);
+    auto move = ActionFromRequest(GameRequest(verb, 0));
+    REQUIRE(move);
+    move->flags = 0;
+    t.SetOn(true, true);
+    t.SetTurns(true);
+    t.Publish({Morpha(Role::copy)});
+    CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(own, kNode), true, false));
+    t.Receive(kActor, BossBsa{3, 6, move, {}});
+    REQUIRE(t.Step(g, false, 0, kMain));
+    REQUIRE(t.Step(g, true, kBlock, kMain));
+    CHECK_FALSE(t.Step(g, true, 0, kMain));
+}
+
+std::string RideText(FakeGuest& g) { return CoopMorphaRide::Text(*CoopMorphaRide::Read(g, kRideBlock)); }
+
+} // namespace
+
+TEST_CASE("Morpha hand-over: made ours between attacks, her stale ride is cleared before her AI chooses") {
+    // The run's moves after her last attack, and the ride itself. {owner's move, own ask}: another ask is the
+    // re-choice (row 325), the same ask is 'its own AI goes on'.
+    for (const std::int32_t verb : {4, 96, 188, 24}) {
+        for (const std::int32_t own : {verb, 1}) {
+            CAPTURE(verb);
+            CAPTURE(own);
+            FakeGuest g;
+            Table t;
+            MorphaCopyIn(t, g, verb, own);
+            SetRide(g, 3, 1, true);   // flagged by her copied attack, its tentacle gone since
+            SetRide(g, 5, 2, false);  // another one's last message
+            t.Publish({Morpha(Role::owner)});
+            CHECK(RideText(g) == "3:1r 5:2");
+            const auto c = t.Step(g, false, 0, kMain);
+            CHECK(RideText(g) == "none");  // before the brain's call runs
+            CHECK(c.has_value() == (own != verb));
+            if (c) {
+                CHECK(c->function == kMain + addr::kSetBrainVerb);
+            }
+            CHECK(t.Totals().rides_cleared == 1);
+            // Once: what her own attack flags from now on is hers.
+            SetRide(g, 2, 1, true);
+            t.Step(g, true, 0, kMain);
+            CHECK(RideText(g) == "2:1r");
+        }
+    }
+}
+
+TEST_CASE("Morpha hand-over: a ride that can go on is kept, a flag left behind another move is not") {
+    for (const std::int32_t verb : {24, 4}) {
+        CAPTURE(verb);
+        FakeGuest g;
+        Table t;
+        MorphaCopyIn(t, g, verb, 1);
+        SetRide(g, 3, 2, true);
+        t.Publish({Morpha(Role::owner)});
+        t.Step(g, false, 0, kMain);
+        CHECK(RideText(g) == (verb == 24 ? "3:2r" : "none"));
+        CHECK(t.Totals().rides_kept == (verb == 24 ? 1u : 0u));
+    }
+}
+
+TEST_CASE("Morpha hand-over: the session's end clears the stale ride too, also when her own AI goes on") {
+    for (const std::int32_t own : {4, 1}) {
+        CAPTURE(own);
+        FakeGuest g;
+        Table t;
+        MorphaCopyIn(t, g, 4, own);
+        SetRide(g, 3, 2, true);
+        t.EndSession();
+        t.Publish({});
+        const auto c = t.Step(g, false, 0, kMain);
+        CHECK(RideText(g) == "none");
+        CHECK(c.has_value() == (own == 1));
+    }
+}
+
+TEST_CASE("Morpha hand-over: a copy's records and another boss's memory are left alone") {
+    FakeGuest g;
+    Table t;
+    MorphaCopyIn(t, g, 4, 1);
+    SetRide(g, 3, 2, true);
+    t.Step(g, false, 0, kMain);
+    CHECK(RideText(g) == "3:2r");  // still a copy
+    Table other;
+    other.SetOn(true, true);
+    other.SetTurns(true);
+    other.Publish({Phantom(Role::copy)});
+    other.Publish({Phantom(Role::owner)});
+    other.Step(g, false, 0, kMain);
+    CHECK(RideText(g) == "3:2r");
+}
+
+TEST_CASE("our Morpha waiting for a ride that cannot start: her AI chooses again after kRideWaitMs of asking, no other wait") {
+    // fast: a frame cap of 120 or more; no_ask: the host's menu stands the world still.
+    enum class Case { stuck, fast, no_ask, ready, no_flag, other_move, event };
+    for (const Case k : {Case::stuck, Case::fast, Case::no_ask, Case::ready, Case::no_flag, Case::other_move,
+                         Case::event}) {
+        CAPTURE(static_cast<int>(k));
+        FakeGuest g;
+        const std::int32_t brain = 6;
+        g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+        WriteMorphaBoard(g);
+        Table t;
+        t.SetOn(true, true);
+        t.SetTurns(true);
+        t.Publish({Morpha(Role::owner)});
+        if (k == Case::event) {
+            t.SetEvent(true);
+        }
+        SetVerb(g, k == Case::other_move ? 4 : 24);
+        SetRide(g, 3, k == Case::ready ? 2 : 1, k != Case::no_flag);
+        SetRide(g, 5, 2, false);
+        int calls = 0;
+        std::uint64_t at = 0;
+        std::uint64_t now = 1000;
+        t.SetClock([&now] { return now; });
+        const std::uint64_t frame = k == Case::fast ? 5 : 16;
+        while (now <= 1000 + Table::kRideWaitMs + 10 * frame) {
+            now += frame;
+            if (k != Case::no_ask) {
+                CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(k == Case::other_move ? 4 : 24, kNode), false, false));
+            }
+            if (const auto c = t.Step(g, false, 0, kMain); c && c->function == kMain + addr::kSetBrainVerb) {
+                ++calls;
+                at = now;
+                t.Step(g, true, 0, kMain);
+            }
+        }
+        const bool frees = k == Case::stuck || k == Case::fast;
+        CHECK(calls == (frees ? 1 : 0));
+        CHECK(t.Totals().rides_stuck == (frees ? 1u : 0u));
+        if (frees) {
+            CHECK(at - 1000 >= Table::kRideWaitMs);
+            CHECK(RideText(g) == "none");
+        }
+    }
+}
+
+TEST_CASE("Phantom Ganon's painting ride is known by its move: 'Wait' in it is not stuck after 3 s, other waits are (PR 497)") {
+    CHECK_FALSE(RidesByMove("Enemy_DungeonBoss_Morpha", 12, 40));
+    CHECK_FALSE(RidesByMove("Enemy_DungeonBoss_PhantomGanon", 14, 40));  // his ball half: no ride
+    CHECK_FALSE(RidesByMove("Enemy_DungeonBoss_PhantomGanon", 12, std::nullopt));
+    struct Case {
+        const char* held;
+        std::int32_t verb;
+        std::int32_t brain;
+        bool freed;
+    };
+    for (const Case& k : {Case{"Wait", 40, 12, false}, Case{"RideJumpAttack_End", 96, 12, false}, Case{"Wait", 103, 12, true},
+                          Case{"Wait", 40, 14, true}}) {
+        CAPTURE(k.held);
+        CAPTURE(k.verb);
+        CAPTURE(k.brain);
+        FakeGuest g;
+        g.Write(kBsa + addr::kBsaBrainVerb, &k.brain, 4);
+        SetVerb(g, k.verb);
+        Table t;
+        t.SetOn(true, true);
+        Boss b = Phantom(Role::copy, 5.0f);
+        b.animation = k.held;
+        b.attacking = false;
+        t.Publish({b});
+        t.Receive(kActor, BossBsa{3, k.brain, std::nullopt, {}});
+        while (t.Step(g, false, 0, kMain)) {
+            CHECK_FALSE(t.Step(g, true, 0, kMain));
+        }
+        b.role = Role::owner;
+        b.owner = 1;
+        for (std::uint64_t i = 0; i < Table::kTakeoverStillSteps + 60; ++i) {
+            t.Publish({b});
+            if (t.Step(g, false, 0, kMain)) {
+                t.OnBrainVerb(kBsa, k.brain, true, true);
+                t.Step(g, true, 0, kMain);
+            }
+        }
+        CHECK((t.Totals().takeover_stuck != 0) == k.freed);
     }
 }

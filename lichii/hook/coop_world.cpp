@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_world.h"
+#include "coop_deeds.h"
 #include "coop_dungeon.h"
 #include "coop_gold_mode.h"
 #include "coop_gs_item.h"
 #include "coop_pickups.h"
+#include "coop_room_objects.h"
 #include "coop_seen.h"
 #include "coop_shop_sale.h"
+#include "coop_frame_clock.h"
 #include "coop_show_delay.h"
+#include "coop_shown_queue.h"
 
 #include <algorithm>
 #include <array>
@@ -815,6 +819,7 @@ void WorldSync::Drain(std::uint64_t now_us) {
                 k.got_us = now_us;
                 k.kept = (b->flags & proto::world_break::kept) != 0;
                 k.player = b->player_number;
+                k.time_us = b->time_us;
                 broken_.emplace(b->hash, k);
                 // Our own take of the same small key that has not gone out
                 // yet: the key is already off our walk next to our Link (or
@@ -866,6 +871,9 @@ void WorldSync::Drain(std::uint64_t now_us) {
                 r.seed = true;  // fix-box-sync-0144: a new run of moves starts from where our copy stands (Move)
             }
             if (r.samples.empty() || v->time_us > r.samples.back().time_us) {
+                if (!r.samples.empty()) {  // design-sync-all-0152 S1: its player's one delay covers this step
+                    CoopShowDelay::Stream(r.player, v->time_us - r.samples.back().time_us, now_us);
+                }
                 r.samples.push_back({v->time_us, v->position, v->rotation});
                 if (r.samples.size() > kKeepSamples) {
                     r.samples.pop_front();
@@ -891,7 +899,7 @@ void WorldSync::Drain(std::uint64_t now_us) {
         } else if (const auto* h = std::get_if<proto::WorldHit>(&m)) {
             auto& waiting = hits_[h->hash];
             if (waiting.size() < proto::kMaxWorldHitsPerObject) {
-                waiting.emplace_back(h->at, h->from);
+                waiting.push_back({h->at, h->from, h->player_number, h->time_us, now_us});
             }
         } else if (const auto* c = std::get_if<proto::SignCut>(&m)) {
             if (cuts_.contains(c->hash) || cuts_.size() < proto::kMaxWorldHitObjects) {
@@ -965,6 +973,9 @@ void WorldSync::LocalBreak(Object& o, std::uint64_t now_us, const char* how, Out
         }
     }
     out.send.emplace_back(std::move(b));
+    if (o.name.starts_with("Obj_Pot_")) {
+        ++CoopDeeds::Tally().pots;  // the dungeon report card
+    }
     out.notes.push_back(Line("world: %016llx %s broken here (%s): sent", o.hash, o.name, how));
     if (IsGoldToken(o.name)) {
         // A token we made carries no placement for the game's own pickup to set: we set its keys.
@@ -1299,6 +1310,36 @@ bool WorldSync::NearTakenPlace(const proto::Vec3& at) const {
     return false;
 }
 
+bool WorldSync::BreakWaits(const Object& o, const Break& b, std::uint64_t now_us) const {
+    if (b.local || b.kept || o.kept || o.key || CoopPickups::IsOneTimeHolder(o.hash)) {
+        return false;  // it decides the game (a taken key, a lock, a seed's item): on arrival
+    }
+    if (o.ours || (o.life && *o.life <= 0)) {
+        return false;  // our own Link has it, or it breaks here already: never two states of one thing
+    }
+    return !CoopShownQueue::Due(b.player, b.time_us, b.got_us, now_us, CoopShownQueue::kWalkLeadUs);
+}
+
+bool WorldSync::HoldsBreak(std::uint64_t address, std::uint8_t player, std::uint64_t now_us) {
+    const auto it = objects_.find(address);
+    if (!CoopShownQueue::On() || player == 0 || player == self_ || it == objects_.end() || !it->second.breakable) {
+        return false;
+    }
+    Object& o = it->second;
+    if (const auto b = broken_.find(o.hash); b != broken_.end()) {
+        return BreakWaits(o, b->second, now_us);
+    }
+    // The owner's sample can pass its WORLD_BREAK on the way: held as long as that player is drawn late, by when the
+    // break is here and says its time; else the life is written, as without this.
+    if (o.life_told_us == 0) {
+        o.life_told_us = now_us;
+    }
+    Break told;
+    told.player = player;
+    told.time_us = told.got_us = o.life_told_us;
+    return BreakWaits(o, told, now_us);
+}
+
 void WorldSync::MakeBreak(Object& o, Break& b, std::uint64_t now_us, Out& out) {
     if (ending_.contains(o.address)) {
         return;  // it burns, breaks or melts by its own end (a web or red ice has no life: deleted 0.4 s in before)
@@ -1480,7 +1521,7 @@ std::optional<WorldSync::Sample> WorldSync::PoseAt(const Remote& r, std::uint64_
         *velocity = {};  // held at a sample or its rest place: still
     }
     // #239: as late as the mover's puppet (its player's show delay; 100 ms on a LAN, as before).
-    const std::uint64_t behind = std::max(kBehindUs, CoopShowDelay::Us(r.player));
+    const std::uint64_t behind = CoopShowDelay::BehindUs(r.player, kBehindUs);
     const std::uint64_t t = now_us > behind ? now_us - behind : 0;
     if (r.samples.empty() || (r.place && t >= r.samples.back().time_us)) {
         return r.place ? r.place : std::nullopt;
@@ -1533,7 +1574,7 @@ std::optional<WorldSync::Sample> WorldSync::PoseAt(const Remote& r, std::uint64_
 namespace {
 bool IsSharedAnchor(std::string_view scene, const coop::protocol::Vec3& at) {
     for (const SharedAnchor& s : kSharedAnchors) {
-        if (s.scene == scene && Distance(at, {s.at[0], s.at[1], s.at[2]}) <= kSharedAnchorM) {
+        if (CoopRoomObjects::InScene(s.scene, scene) && Distance(at, {s.at[0], s.at[1], s.at[2]}) <= kSharedAnchorM) {
             return true;
         }
     }
@@ -2342,14 +2383,22 @@ void WorldSync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t 
         // Another player's swings at this sign, once our copy has settled in.
         if (const auto waiting = hits_.find(o.hash);
             waiting != hits_.end() && o.sign && now_us - o.first_us >= kHitWaitUs) {
-            for (const auto& [at, from] : waiting->second) {
-                out.hits.push_back({address, at, from});
+            const auto given = std::erase_if(waiting->second, [&](const SignHit& h) {
+                if (!CoopShownQueue::Due(h.player, h.time_us, h.got_us, now_us, CoopShownQueue::kWalkLeadUs)) {
+                    return false;  // S6: with the swing that made it
+                }
+                out.hits.push_back({address, h.at, h.from});
+                return true;
+            });
+            if (given != 0) {
+                out.notes.push_back(Line("world: %016llx %s hit by another player's sword%s", o.hash,
+                                         o.name, ""));
+                probe_.Hit({address, o.hash, o.name, o.position}, false, now_us);
+                o.hit_given_us = now_us;
             }
-            out.notes.push_back(Line("world: %016llx %s hit by another player's sword%s", o.hash,
-                                     o.name, ""));
-            probe_.Hit({address, o.hash, o.name, o.position}, false, now_us);
-            hits_.erase(waiting);
-            o.hit_given_us = now_us;
+            if (waiting->second.empty()) {
+                hits_.erase(waiting);
+            }
         }
         // Another player's cut of this sign: its words, once the hits are in.
         // Written only into components the probe has read whole (it copies
@@ -2377,11 +2426,21 @@ void WorldSync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t 
             if (!b->second.local && KeepsForTrigger(o, "break", out)) {
                 continue;  // made once our game has played the event
             }
+            o.break_waits = BreakWaits(o, b->second, now_us);
+            if (o.break_waits) {
+                Move(o, self, now_us, player, out);  // S6: until then it is where its mover has it
+                if (!o.ours) {
+                    continue;
+                }
+                o.break_waits = false;  // our own Link took hold of it just now: it breaks at once
+            }
+            b->second.time_us = 0;  // shown from here on, whatever the delay does
             MakeBreak(o, b->second, now_us, out);
             o.ours = false;
             o.following = false;
             continue;
         }
+        o.break_waits = false;  // (a break taken back while it waited)
         Move(o, self, now_us, player, out);
     }
     // A mover that stopped without a rest place (it left, or the place was
@@ -2556,6 +2615,28 @@ std::optional<std::uint64_t> SceneOf(const GrassSync::ReadWord& read, std::uint6
 
 } // namespace
 
+bool ServerTakes(const proto::Message& m, const std::optional<proto::Vec3>& link) {
+    const proto::Vec3* at = nullptr;
+    float reach = proto::spawn_guard::kWorldReachM;
+    if (const auto* g = std::get_if<proto::GrassCut>(&m)) {
+        if (!link) {
+            return false;
+        }
+        at = &g->position;
+        reach = kStreamReachM;
+    } else if (const auto* v = std::get_if<proto::WorldMove>(&m)) {
+        at = &v->position;
+        reach = kStreamReachM;
+    } else if (const auto* b = std::get_if<proto::WorldBreak>(&m)) {
+        at = &b->position;
+    } else if (const auto* p = std::get_if<proto::WorldPlace>(&m)) {
+        at = &p->position;
+    } else if (const auto* h = std::get_if<proto::WorldHit>(&m)) {
+        at = &h->from;
+    }
+    return at == nullptr || !link || Distance(*link, *at) <= reach;
+}
+
 coop::protocol::GrassCut GrassSync::ToMessage(const Slot& slot, const std::string& scene) {
     coop::protocol::GrassCut c;
     c.scene = scene;
@@ -2601,7 +2682,7 @@ std::vector<coop::protocol::GrassCut> GrassSync::Look(const ReadWord& read, std:
             // before we knew we were here (the server's replay) stay.
             std::erase_if(waiting_, [&scene](const Waiting& w) { return w.scene != scene; });
         }
-        while (!made_.empty() && now_ms - made_.front().first > kEchoMs) {
+        while (!made_.empty() && (made_.size() > kMaxMade || now_ms - made_.front().first > kEchoMs)) {
             made_.pop_front();
         }
     }
@@ -2636,7 +2717,7 @@ std::vector<coop::protocol::GrassCut> GrassSync::Look(const ReadWord& read, std:
         from = *written - cap;
     }
     last_index_ = *written;
-    std::optional<Slot> previous;
+    std::vector<Slot> looked;  // this walk's cuts: a reused slot shows its newest one in every entry that names it
     for (std::uint64_t i = from; i < *written; ++i) {
         const std::uint64_t entry = *entries + 16 * (i & (cap - 1));
         const auto pointer = read(entry);
@@ -2655,21 +2736,17 @@ std::vector<coop::protocol::GrassCut> GrassSync::Look(const ReadWord& read, std:
                 std::memcpy(slot.data() + k, &*w, std::min<std::size_t>(8, kCutSlotSize - k));
             }
         }
-        if (!ok || (previous && SameCut(*previous, slot))) {
+        if (!ok || std::any_of(looked.begin(), looked.end(),
+                               [&slot](const Slot& s) { return SameCut(s, slot); })) {
             continue;
         }
-        previous = slot;
+        looked.push_back(slot);
         coop::protocol::GrassCut cut = ToMessage(slot, scene);
         bool echo = false;
         {
             std::lock_guard lock(mutex_);
-            for (auto it = made_.begin(); it != made_.end(); ++it) {
-                if (SameCut(it->second, slot)) {
-                    made_.erase(it);
-                    echo = true;
-                    break;
-                }
-            }
+            echo = std::any_of(made_.begin(), made_.end(),
+                               [&slot](const auto& m) { return SameCut(m.second, slot); });
         }
         const coop::protocol::Message check = cut;
         std::vector<std::uint8_t> bytes;
@@ -2695,7 +2772,8 @@ void GrassSync::Receive(const coop::protocol::GrassCut& cut) {
     if (waiting_.size() >= kMaxWaiting || (cut.scene != scene_ && ready_)) {
         return;
     }
-    waiting_.push_back({cut.scene, ToSlot(cut)});
+    waiting_.push_back({cut.scene, ToSlot(cut), cut.player_number, cut.time_us,
+                        CoopShownQueue::NowUs(CoopFrameClock::SteadyUs())});
 }
 
 std::optional<CoopPuppet::Call> GrassSync::Next(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
@@ -2708,7 +2786,12 @@ std::optional<CoopPuppet::Call> GrassSync::Next(CoopPuppet::Guest& guest, std::u
     while (!waiting_.empty() && waiting_.front().scene != scene_) {
         waiting_.pop_front();
     }
-    if (waiting_.empty()) {
+    // S6: the first one whose player is drawn at its moment (one of another scene is dropped once it is in front).
+    const std::uint64_t shown_us = CoopShownQueue::NowUs(now_ms * 1000);
+    const auto next = std::find_if(waiting_.begin(), waiting_.end(), [&](const Waiting& w) {
+        return w.scene == scene_ && CoopShownQueue::Due(w.player, w.time_us, w.got_us, shown_us);
+    });
+    if (next == waiting_.end()) {
         return std::nullopt;
     }
     if (block_ == 0) {
@@ -2726,8 +2809,8 @@ std::optional<CoopPuppet::Call> GrassSync::Next(CoopPuppet::Guest& guest, std::u
         waiting_.clear();
         return std::nullopt;
     }
-    const Slot slot = waiting_.front().slot;
-    waiting_.pop_front();
+    const Slot slot = next->slot;
+    waiting_.erase(next);
     if (!guest.Write(block_, slot.data(), slot.size())) {
         return std::nullopt;
     }

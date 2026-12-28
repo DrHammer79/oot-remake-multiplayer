@@ -52,6 +52,16 @@ TEST_CASE("lift prompt: two writers, carried and form hides") {
     CHECK(CoopLiftPrompt::Get() == Mode::none);
 }
 
+TEST_CASE("lift prompt: a spirit's hide is its own writer") {
+    CoopLiftPrompt::SetSpiritHides(true);
+    CHECK(CoopLiftPrompt::Get() == Mode::carried);
+    CoopLiftPrompt::SetCarried(false);  // the other writers' clears do not take it
+    CoopLiftPrompt::SetFormHides(false);
+    CHECK(CoopLiftPrompt::Get() == Mode::carried);
+    CoopLiftPrompt::SetSpiritHides(false);
+    CHECK(CoopLiftPrompt::Get() == Mode::none);
+}
+
 TEST_CASE("lift prompt: a carried Link goes to the clear, anything else is the game's") {
     // the same frames as test_lift_prompt.py's harness
     CHECK(CoopLiftPrompt::Guard(Mode::none, 0x18).action == 0x18);

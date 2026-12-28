@@ -137,6 +137,13 @@ bool HostSaveReady();
 // written and switched to. (A title waiting for it counts no wait time then.)
 bool HostSaveComing();
 
+// A303: a guest's host's save was asked for (whichever way) and is not in yet: until it is, the title offers this
+// player's own saves (save::host_save_awaited).
+bool HostSaveAwaited();
+
+// The save folder the title lists now is the co-op one with the host's save, and no switch waits: Continue loads it.
+bool TitleListsHostSave();
+
 // The host said it has no save yet (a new game): nothing to wait for.
 bool HostHasNoSave();
 
@@ -153,6 +160,9 @@ bool PlaysCoopSave();
 // Hookshot: a session has chosen its save folder and is still connected (false before that, and once it ended:
 // the host dropped, the link went, Leave). A title waiting for the host's save stops when it goes off.
 bool SessionLive();
+
+// That session is on and this game is its host (also one that took over when the host left).
+bool HostsSession();
 // Emulator thread, each frame with no session (solo, after the menu's Leave; also with a code mod): the session that
 // chose the save folder is over. A guest on the co-op folder (the host's save) goes back to its own saves on the
 // title's menu, never under a file being played (remount-leave; OnFrame does the same for a session that ended with

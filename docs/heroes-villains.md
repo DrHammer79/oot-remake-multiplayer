@@ -7,21 +7,23 @@ covered by unit tests only and has not been proven in a game. It is off unless t
 **Turning it on (0.15.0):** the title's Host a game > Heroes vs Villains, or Game rules > Game modes > Heroes vs Villains
 in a session. One page, three parts turned by its Page row:
 
-- **The setup:** the mode (Off / Ready to start / Running), Place (the whole world, or a dungeon this save has entered:
+- **The setup:** the mode (Off / On before hosting / Not ready / Ready to start, only when Start would go / Running), Place (the whole world, or a dungeon this save has entered:
   on Start everyone goes to its entrance), the level, Rules (Casual, Hunt, Match or Custom; More rules holds every value)
   and **Start**. Turning the mode on only gets it ready: nothing changes in the game until the host presses Start. Start
   stays grey, with the first reason as its help, until every check passes; then it puts the mode in force for everyone at
-  once and every log and chat gets one `hv setup:` line with every value. Running, the row is Stop. Alone, Test alone
+  once: every log gets one `hv setup:` line with every value, the players read "Heroes vs Villains has started." Running, the row is Stop. Alone, Test alone
   starts it anyway.
 - **The players:** Sides (Players pick or Host assigns) and each player's Hero or Villain.
 - **The checklist:** what the server checks for each player: the puppet pack (the spirit and every kind it can take),
   the mods (the same as the host's), the randomizer seed and the co-op release, and for the game Race mode off and at
   least one Hero and one Villain. Your own lines come first and say what to change ("Your mods differ: open the Mods
-  tab", "Your puppet pack is older: run Update"); the chat says each once too. A red line never removes anyone.
+  tab", "Your puppet pack is older: run Update"); the chat says each once too, only
+  while this page is open or after your Start. A red line never removes anyone.
   **Copy setup** (last row) puts the `hv setup:` line on the clipboard: paste it with a report, so the setup can be
   played again the same way.
 
-It cannot be on together with Race mode. A guest sees the same page with the host's values, fixed. Solo play never
+It cannot be on together with Race mode. A guest sees the same page with the host's values, fixed. A guest can
+read "Ready" while the host's place still holds Start: guests are not told about the place. Solo play never
 needs the page. The host can also type `/hv start`, `/hv start alone` or `/hv stop`; a start the
 check refuses says the first reason, and a guest who types one reads that only the host can.
 
@@ -206,18 +208,60 @@ loads dungeon rooms around him, takes loading zones and holds the camera; the fa
 - **Look** (host option "Spirit look", human 2026-12-08): **Fairy** (default), the above, or **Navi**: no fairy actor
   is made; the others see the Villain's puppet with its body hidden and its Navi shown in a Villain colour (the dark
   preset), and the Villain sees their own Navi with Link hidden. The games' only **[game, U21]**.
+  In the Fairy look the Villain's own Navi is not drawn while they are a spirit (`CoopHvSpirit::HidesOurNavi`): her
+  model by the bits Link is hidden by (`coop_hv_navi.h`), her halo tinted black (additive, so nothing shows). Her actor
+  goes on, so the lock-on is unchanged. She is back as a Hero, in an enemy and when the mode or the session ends
+  **[game]**.
 - **The pad**: the stick flies, **X rises, B sinks**, the camera stick, Z-target, the pause buttons and the forms button
   (hop, below). Y, R items and the shield are kept from the game. A is let through only at a ladder, climb or crawl
-  prompt, so a spirit never talks, opens, lifts or picks up: a Villain changes no story flag and no item.
+  prompt (and at a boss door that only opens by hand, "Boss rooms" below), so a spirit never talks, opens, lifts or picks up: a Villain changes no story flag and no item.
+  A flying spirit is seen by areas (their exits), so its game's own asks for a story scene are refused (`CoopBossScenes::StoryName`:
+  `Dm_` cutscenes, the Great Deku Tree's and the spiritual stones' scenes, `CoopLiveEvents::TheSpiritStory`): none starts,
+  none is marked played, no Hero is pulled in or held. Exits (`Dm_SY_`), boss scenes (their own rules below) and what
+  the module asks itself, a Hero's scene among them, pass. In an enemy's body areas do not see the hidden Link.
+  An ask of the module's own that the game does not take is forgotten at once, so it lets no later ask of that scene pass.
+  Every ask passes while the event manager runs an event or waits for one (`CoopLiveEvents::ManagerBusy`): a scene goes on
+  to its next part by an ask, and the arrival event it waits for ends the loading picture. No arrival event, way out
+  after a boss (`*_Complete`, `*_SageRoom`) or Jabu-Jabu's boss shutter (`Get_StoneOfWater_BossAppear`) counts as a story
+  scene; the shutter's ask is refused only to a Villain alone there (`LoneAsk`). Story settings with other names
+  (`SageOfFire_CityIn`, `SageOfSpirit_MeetNabooru`, the songs' scenes) are listed by name (`kStoryAsks`). Left out: the
+  Gerudo guards' prison and carpenter fights and the Spirit Temple's mini-boss (fights, not story), chest and talk
+  scenes (they need A), and `KokiriForest_ArriveLostWood` and the Spirit Temple's `*BackTimeTemple` (names read only;
+  they may be map changes).
+  The game's action prompt is hidden wherever A does nothing (`CoopHvSpirit::HidesPrompt`, patch 0062's word).
 - **The spirit yields** (design-hv-villain-world-0143 V1, rows 941 942; `CoopHvSpirit::Yield`): while the game owns
   our Link the spirit takes its hands off. In an event or a menu (a text box, a pickup's text, a shop, the pause menu)
   the whole pad but the forms button goes to the game, so the text closes with A or B. A at a ladder, vine or
   crawlspace prompt starts Link's own climb or crawl: his controller leaves the Free move state, his gravity is 1 and no
   speed of ours is written, and the fairy rides along with hidden Link until he has stood on the ground again for 10
   frames (or 1 s when the climb never started; a void-out ends it at once). Link stays hidden and no-hit throughout.
-  The log says "hv spirit: yield on (event_or_menu | act)" and "yield off".
-- **Buttons line**: becoming a spirit puts "Spirit: stick flies, X up, B down, A at a ladder or crawlspace, left stick
-  press hops to a Hero" in the chat (not again within 30 s). Stairs and ledges do not lift a spirit by themselves: X
+  The game also starts a climb by itself when Link moves into vines, a ladder or a ledge: a spirit was caught there and
+  X and B did not free him **[game]**. In flight those asks become the game's Wait (`CoopHvSpirit::ClimbAsk`, the
+  action-verb wrap; "a climb refused in flight"). Vines name no action of their own (Link climbs them by walking in), so
+  there the refused grab is the offer: for half a second after it the game's Climb prompt is up (its own setter,
+  main+0x340bdf0, in the events' mode 1, which the Player step leaves alone) and A, with the stick still at the vines,
+  lets the next grab through. Ladders the same, a ledge not. The game does not see that A **[tests; not yet seen in a
+  game]**. A Hero made a Villain on a ladder keeps climbing with the game's own
+  buttons, and a spirit that lets go in the air hovers at once.
+  An event or a menu changes nothing on our Link's body (`CoopHvSpirit::BodyHold`): a spirit in flight hovers where he
+  is, and a Hero made a Villain (or a Villain made a Hero) while one is open changes once it is closed. Changed under a
+  text box, he fell through the floor until it closed **[game]**.
+  An event that waits for our Link to stand is the exception (`CoopHvSpirit::GroundNeed`): a map change's
+  (`Dm_SY_BancChangeGo`) asks for his state with no time-out, so a spirit about 4 m up hung in it **[game]**. For it he
+  is the game's whole: seen, hit, gravity 1, the ground move state (no-hit with gravity on he falls through the floor).
+  Hidden and in flight again after the load. The same for a grotto's
+  way in, the Shadow Temple's boss room after its boss, Navi's words on leaving a dungeon and a switch in Jabu-Jabu
+  (read in the game's event flows, not played). The log says "this event waits for our Link to stand".
+  An exit sees Link by his area sensor (`Player_ForArea`), so a flying spirit's area sensor, found by its name, keeps its
+  hit: its attack layers are switched off first, and only when that reads back does it go on, as under an enemy form
+  (`CoopFormAnchor::kAreaSensorName`). Its mask reads all layers on, so it cannot be told by the mask. Before, he went through the Deku Tree's way out and nothing
+  loaded **[game]**; with it **[tests; not yet seen in a game]**. Other areas that look for the player see him too.
+  After a load he yields as well until the event the game plays on arrival is over (4 s when there is none). He hovers
+  there, hidden and in flight: with gravity on he fell through the floor for as long as that event ran **[game]**. Only a
+  climb or crawl of his own gives a hidden Link his weight. The pad stays the spirit's then.
+  The log says "hv spirit: yield on (event_or_menu | act | arrival)" and "yield off".
+- **Buttons line**: becoming a spirit puts "Spirit: stick flies, X up, B down, left stick press hops to a Hero" and
+  "Spirit: A goes up a ladder or through a crawlspace" in the chat (not again within 30 s). Stairs and ledges do not lift a spirit by themselves: X
   rises.
 
 ### The spirit's movement (human decisions 2026-12-08)
@@ -236,27 +280,62 @@ feeds them is MVP step 3.
    is. Leaving an enemy on purpose does not move it.
 2. **Hop**: the forms button (the left stick pressed in, or the right one: Mods > Enemy forms > Forms button) moves the spirit to the next Hero by player number, the order the
    down-but-not-out spectator uses. Downed Heroes and Heroes of the other age are passed over. The host sets the wait
-   between hops (3 s; 0 is none).
+   between hops (3 s; 0 is none). No hop from the moment Link's life is out until the Game Over is over, and none for
+   5 s after one whose scene change the game never took ("Hop: wait N s").
 3. **Flight**: free in all directions, 7 m/s along the camera's ground and 4 m/s up or down. Walls, floors and
    ceilings stay solid, because it is Link's own controller that flies: its gravity scale is 0 (the game's
    `SetGravityScale`, as for a carried player), its controller is in the game's Free move state as under a form (issue
-   415: in the ground state the game kept him on the floor and X and B did nothing) and its speed is set each frame,
-   X and B as its y **[game, U14]**. Let go, the speed's y is 0 and the height stays. Asking to move (stick, X or B)
+   415: in the ground state the game kept him on the floor) and its speed along the ground is set each frame. X and B
+   move his height by place, a step a frame from where he is, through the game's own setter (`CoopHvSpirit::Rise`): his
+   controller gave no height for a speed up, nor for its own up input at a full speed (lanes NEXT250, NEXT283: 0 m). The
+   setter goes through floors and ceilings (lane NEXT281), so the game's own ray against the scene's ground is cast
+   first (main+0xe66730, `coop_ground_ray.h`) and the step ends short of what it hits (`RiseTo`).
+   The ray is in layer 4, as the game's own casts for the ground: in 0xe it hit nothing (lanes NEXT292, NEXT309), and he
+   went through floors and ceilings. One ray, up or down the
+   middle of his body: a ledge's edge beside the middle is left to his controller. A wall that leans over him (or
+   comes out under him) is in the way of the same ray and was taken for a ceiling: no X or B beside it (lane NEXT323,
+   the Deku Tree). The hit's normal tells them apart: at one steeper than 45 degrees he goes aside, away from the wall
+   and at most 0.2 m a frame, after a second ray that way (`SlideOf`, `SlideAlong`); at a floor, a roof or a gap that
+   closes he stays **[X in a corner and B to the floor: game, lane NEXT343; the rest: tests]**. With the stick into a wall as well, X carried him through it, a little each
+   frame: the setter put him where he was pressed to. So each step first casts a ray along the ground from the place the
+   last step found free to where the walk brought him and 0.3 m on (`HeightStep`): a wall there holds him 0.3 m off, on
+   the side he came from, and the stick's speed loses its part into it **[tests; not yet seen in a game]**. After a long frame
+   (a hitch) the walk may be longer than the usual 1 m, so the wall holds then too (`WalkReach`) **[tests]**. Let go, nothing is written and the
+   height stays **[game, U14: the steps rise; the stop is not yet seen in a game]**.
+   Asking to move (stick, X or B)
    while making less than a quarter of that way for 1.5 s logs one "hv spirit: stuck at" line, sliding along a wall
    included. A load is no end of the spirit: our fairy stays put for the others until it really ends.
    Gravity is the game's again in an enemy, on a ladder or crawl, and as a Hero.
-4. **Falls cost nothing**: flying into a void, lava or deep water never takes life from a spirit (its life is put
-   back) or a Villain life (the server counts only beaten enemies), and it goes back to a Hero **[game, U11]**.
+4. **Falls cost nothing**: a spirit has no life to lose (next point), a fall into a void, lava or deep water is no
+   Villain life either (the server counts only beaten enemies), and it goes back to a Hero **[game, U11]**.
+   **A Villain has no hearts** (human, 2026-12-22): his life is the enemy's he is in, and nothing else. In an enemy the
+   form has that enemy's life plus Bonus life (never Link's hearts), and no hit, fall or lava on the hidden Link counts; at 0 the
+   enemy dies and the Villain is thrown out as a spirit. A spirit has no life at all: nothing hurts or downs it. The
+   hearts Link had when he became a Villain are held (`CoopHvSpirit::Spirit`, `held_life_`): any change is put back, so a
+   save made meanwhile has them too, and he has them as a Hero again, when the match is over or on leaving. Shown: no
+   hearts for a spirit, neither on his own HUD nor in his row on the others' (`PLAYER_LIFE` 0 of 0); in an enemy both
+   show that enemy's life. Enemy forms outside this mode keep their rule ([enemy-forms.md](enemy-forms.md), "Hearts").
 5. **Through doors, not walls**: a fairy that flies into any door (plain, locked, barred, a shutter, a cleared-room
-   door) comes out on its other side. The door does not open, no key is used and no flag or door state changes on any
+   door, also one named after its dungeon or town: `CoopHvSpiritGame::DoorCandidate`) comes out on its other side. The door does not open, no key is used and no flag or door state changes on any
    game: nothing is asked of the door, our Link is only put 1.8 m past its middle (`CoopBoss::MoveLink`). The room
    beyond loads as for Link, because the game loads rooms around him and that move is the one `/teleport` already
    uses into another dungeon room **[game, U15]**. Crawlspaces and ladders are used as Link uses them.
-6. **Boss rooms** (the coordinator's default, for the human to change): a boss door lets a fairy in only while a Hero is
-   past it (`BOSS_ROOM`: their intro started or their fight is on, not only near the room), so a Villain never gets
-   there first; out of the room it always lets it through. A fairy in a boss room, past its door, with no Hero in it (a
-   way in with no door, or the Heroes left) is moved to a Hero. Jabu-Jabu's door makes Barinade by its own event: until
-   our game has made it, that door holds, as for the other co-op moves (`CoopBoss::MayMoveIn`). The door is told by
+6. **Boss rooms** (human decision 2026-12-23: a spirit enters every door): a boss door lets a fairy in and out, also
+   with no Hero past it. While no Hero is past the door (`BOSS_ROOM`: their intro started or their fight is on; or, for
+   a fight that began with no intro, a Hero's place past the door for 12 s: `HeroStays`) the fairy is alone (`CoopHvSpiritGame::LoneRoom`): its game's own asks for that boss's
+   intro, and for Gohma's shut-in, are refused (`CoopBossScenes::LoneRooms`, `RefuseAsk`), so no boss appears and the
+   intro is not used up, and its game says nothing of the room (`lone_villain`). Once a Hero is past the door the asks
+   go through and the fairy shares the fight until it leaves the room **[game]**. With a living boss and no Hero in
+   there (a fight broken off, or a save that makes the boss at once; `FightLeftOver`) the fairy is moved to a Hero.
+   Ganondorf has no room in the table: in `InsideGanonCastle` a Villain's game asks no intro of his until another game
+   has started his fight (`LoneHall`, `CoopBossScenes::HallFight`); no send-back there **[game]**. A Villain who joins or reloads
+   during that fight does not hear that it is on, so his game asks no intro for the rest of it.
+   Jabu-Jabu's door makes Barinade by its own event: with a Hero past it and until our game has made him, that door
+   holds, as for the other co-op moves (`CoopBoss::MayMoveIn`), and a fairy that was already inside is put out in front
+   of it (`PutOut`) **[game]**. It is the one door a
+   fairy opens by hand (hv-spirit-boss-door): once a Hero is past it, a chat line asks the player to sink to the floor
+   and press A, that A goes to the game (`AOpensHeldDoor`) as Link's own act, and the door's event leads him in and makes
+   Barinade **[game]**. The door is told by
    its place (`CoopHvSpiritGame::BossRoomBehind`).
 
 ### Names and the Lens (human decisions 2026-12-08)
@@ -370,14 +449,34 @@ Hard or not possible now, and why:
 
 ### Winning and losing (human answers 3, part 2)
 
-The point: Heroes play the game against smarter enemies; Villains win by taking the Heroes out. Two modes, a host
-setting:
+The point: Heroes play the game against smarter enemies; Villains win by taking the Heroes out. The host's **Match
+type** (key `hv_rounds`) says which of two:
 
-- **Free play** (default): no rounds, no score. A Hero taken out respawns by down but not out as today (spectate,
+- **Open world** (default): the Heroes play through the game, the Villains try to stop them. No score, no clock.
+  - **The Heroes win** by beating the last boss: every player, Villains too, gets one banner, "The Heroes beat the
+    game!", once per match. The sign is the one New Game+ uses (`coop_ngplus.cpp`): the last boss's death seen live, or
+    the save's played flag going up while the file is played. The server also takes it from the boss's death itself
+    (`BOSS_SCENE` outro_start from a game in `FinalBattleField`), so a guest's kill counts at once with the host far
+    away. A save that is already finished shows nothing, nor does
+    beating the boss again after a reload, nor joining later.
+  - **The Villains stop the Heroes** only when the host set a number of Hero respawns: no Hero is up and none has a
+    respawn left. Everyone gets the banner "The Villains stopped the Heroes!"; a Hero in the Game Over (or anyone in an
+    event, a load or a menu) gets it once back in play, where it can be read. The match stays on:
+    the Heroes go on from their save, and the respawns are full again once one of them is up.
+
+  Lines that tell who won (these two and a round's end, `CoopHvSide::EndLine`) wait their turn on the banner for up to
+  5 minutes; other lines are dropped after 20 s. Each line of the mode is one banner page. A change of your own side
+  drops your old side's lines still waiting, and takes one off the banner (`CoopHvSide::OwnSideLine`).
+
+  A Hero taken out respawns by down but not out as today (spectate,
   then up beside a teammate); a Villain whose enemy dies is ejected and takes another after the cooldown. Hero
   respawns and Villain lives are unlimited unless the host sets a number; a player past their number spectates
   (Hero: DBNO state 3 with no respawn; Villain: a spirit that cannot take an enemy) until the host turns the mode
   off and on, or a round starts.
+  Such a Hero stays the one who watches also while another Hero is up: neither the quiet around the one watched nor
+  their leaving brings them back, and the banner says "no respawns left". Downed with nobody near they lie there
+  until the clock runs out (a Hero with a respawn left goes to the entrance at once); a revive before that counts as
+  ever (`Machine::NoRespawn` in `coop_dbno.cpp`).
 - **Rounds** (optional, good for dungeons): the host starts a round (`/round` or the Start round row). Every Hero
   has the Hero respawns, every Villain the Villain lives. A round ends:
   - **Villains win** when no Hero is up and none has a respawn left (all downed or spectating with 0 left);
@@ -386,7 +485,7 @@ setting:
   - the length runs out with no Hero up, or under *Banish*: Villains win;
   - the host stops it (`/round stop`) or turns Rounds off, or the last Villain leaves the game: no winner.
   A player whose connection drops keeps their side, lives and respawns for 30 s (their enemy is let go at once) and
-  still counts for the round's end; back in that time they play on, else it is a leave. While they are gone they earn
+  still counts for the round's end; back in that time they play on, else it is a leave ("Leaving and coming back"). While they are gone they earn
   no Malice, their time outside the round's area stands still, and they are no Hero up when the length runs out.
   A round starts only with a Villain in. While it runs nobody changes sides: a pick, or a lowered number of Villains,
   takes effect when it ends.
@@ -404,19 +503,42 @@ setting:
     game's own heart sound, each in their own game **[game, U22]**.
   - **Round score**: the server counts who beat a Villain's enemy and how often each Hero was taken out, and sends
     `HV_SCORE` after the round's end; the chat shows it under the winner.
-  - **Banners and fanfares**: the game's own banner and a sound of its own for a banish and for a round's end
-    **[game, U23]**. Off: the chat lines only.
+  - **Banners and fanfares**: one of the match's settings, set by the host for everyone. In Open world the win
+    and the loss go by it: off, they are in the chat's history and not on the banner (`CoopHvSideGame::BannerOff`).
+    Not built: a sound of its own, and a banner for a banish and for a round's end **[game, U23]**.
 - **Infection** (rounds only, host setting, off by default; human 2026-12-08): a Hero who is taken out joins the
   Villains and starts as a spirit beside the Heroes. Taken out: spectating with no respawn left (a downed Hero with
   none left may still be revived before that); with Hero respawns 0, the downing itself. Villains win when no Hero is
   left; the Heroes win by the round goal as above. The infected take no place from the Villains number, spend the
   Villain lives like any Villain, and are Heroes again when the round ends (one who had asked to be a Villain next
-  round stays one). A player who joins mid-round is a Hero. A round does not start with every player a Villain. The
+  round stays one). A player who joins mid-round is a Hero;
+  a Villain who left comes back a Villain ("Leaving and coming back"). A round does not start with every player a Villain. The
   taken out player's own game gets them up at once (`coop_dbno.h`: a Villain is never down).
+- **The title screen** is no way around the limit for a Hero who is out: their game keeps telling `spectating`, and they
+  watch again once a save is loaded. Known gap: going there while downed with a respawn left costs none.
+- **Leaving and coming back**: a Villain who leaves while the mode runs (quits, or is not back within the 30 s of a drop) and
+  joins again is a Villain again, with the lives, cooldown and Malice they left with. The server knows them by their
+  player key or their rejoin token, never by name; a new player is a Hero. They come back a Hero if the host kicked
+  them, stopped or restarted the mode, or if their place went to someone else in free play (also when a round started
+  since); so do the infected and a
+  Villain who had asked out, once that round has ended. The last Villain leaving still ends the round, no winner. An
+  extra local player comes back a Hero.
+  A Hero is known the same way: the respawns used stay used, so quitting is no way around the limit, and the counts of
+  the other side stay too (Hero respawns and Villain lives both). Left while downed counts as not revived: a respawn, or
+  out with none left (the game that left still in that down when it is back says so at once: not yet; after 5 s of
+  silence the next down is a new one). A Hero who was out watches again:
+  the server says so with a `DBNO_STATE` of their own number, state spectating (in a round with Infection they come back
+  a Villain). All of it is forgotten when everyone's counts are full again: a round starts or ends, the host changes the
+  number, stops or restarts the mode. A kicked player and an extra local player start with full counts.
 - **Down but not out with Villains**: Villains are never counted as "up" (a spirit revives nobody and is no one to
-  come up beside). When every Hero is down at once, DBNO's out (state 2, every game's Game Over) is kept in free play
-  only if no Hero has a respawn left; in a round, the round ends with Villains winning instead of the Game Over, and
-  everyone comes back up (rule in `coop_dbno.h`, a pure change with its test).
+  come up beside). When every Hero is down at once, DBNO's out (state 2, every game's Game Over) is kept in Open world
+  only if no Hero has a respawn left: a Hero with one comes back at the entrance after three seconds with nobody up
+  (the last Hero up is downed too, not killed), and a Hero with none waits for them, a minute at most. With Hero
+  respawns unlimited there is no such Game Over in Open world. In a round there is no Game Over: a
+  Hero with a respawn left comes back at the entrance in the same way, one with none stays down until the round ends
+  (Villains win once no Hero is up and none has a respawn), and at every end of a round everyone comes back up:
+  a watching Hero beside one who is up, the others where they are (rule in `coop_dbno.h`, test
+  `tests/lichii/dbno_test.cpp`).
 - Counting is the server's: it sees each `DBNO_STATE` (a Hero's move to spectating spends a respawn) and each
   `POSSESS_STATE` died (spends a Villain life), and sends `ROUND_STATE` (584).
 
@@ -429,6 +551,15 @@ setting:
   With the mode on the sides alone decide, PvP switch on or off (`CoopHvSide::PvpFor`, as the server).
 - Hero to Hero: off unless the host's friendly fire setting is on (human answer 6). Villain to Villain: never.
 - A spirit gives and takes no hit.
+- **An ice arrow freezes a Villain's enemy form** for 2 seconds (`CoopFormFreeze::kFreezeMs`); the arrow keeps its
+  one heart of damage. Any hit ends the freeze early, and after its end the form cannot be frozen again for 5 seconds
+  (`kNoFreezeMs`): an ice arrow then only hurts. The Villain's own game decides, as it does for the damage
+  (`lichii/hook/coop_form_freeze.h`). It starts the game's own Frozen condition on the form's actor, which stops the
+  body and brings the enemy's own ice look and sound; the others see it through the status every player sample carries
+  already (no new message). An enemy whose own settings do not take Frozen gets the game's stun; one that takes neither
+  stands still and flinches (the log's `form freeze:` line names which). The Villain has no move, attack or A meanwhile;
+  camera, target and pause stay. The form's end, its death, a map change and the mode going off end it, and the hold
+  runs on the clock, so it never lasts longer than its time. PvP outside the mode is as before.
 - The server enforces it (as it enforces PvP off today): `PVP_STRIKE` (540) and `PVP_HIT` (242) between players of
   the same side (Heroes with friendly fire on excepted), or from or to a spirit, are dropped and counted.
 - Heroes downed by a Villain use down but not out as today; a Villain revives nobody.
@@ -440,13 +571,14 @@ setting:
 | Heroes vs Villains | off | on / off |
 | Villains (how many) | Automatic: 1 per 2 Heroes | Automatic, 1 to 15 |
 | Villain lives (enemies a Villain may lose) | unlimited | 1 to 20, unlimited |
-| Hero respawns | unlimited (free play), 3 (rounds) | 0 to 20, unlimited |
+| Hero respawns | unlimited (Open world), 3 (Rounds) | 0 to 20, unlimited |
 | Bonus life of a possessed enemy (on top of the difficulty's life) | 100 % | 0 to 400 % of the enemy's own max life |
 | Hero friendly fire | off | on / off |
-| Rounds | off (free play) | on / off |
+| Match type | Open world | Open world / Rounds |
 | Round goal | Survive | Survive / Banish |
 | Round length | 10 min | 2 to 60 min |
 | Infection (in a round, a Hero taken out joins the Villains) | off | on / off |
+| Hide and seek (rounds; "Hide and seek" below) | off | on / off |
 | Respawn time (the wait after a loss) | 10 s | 0 to 60 s |
 | Wait after leaving an enemy | 3 s | 0 to 30 s |
 | Wait between hops | 3 s | 0 to 30 s |
@@ -475,7 +607,8 @@ setting:
 
 A **Preset** row sets all of them but the mode and Sides at once (the menus only, no key of its own; it reads
 "Custom" when the values are none of these). **Casual**: the defaults. **Hunt**: bonus life 150 %, respawn time 5 s,
-Hero respawns 5, 2 starting raises, a raise every 60 s. **Match**: rounds on (survive, 10 minutes), Villain lives 5.
+Hero respawns 5, 2 starting raises, a raise every 60 s. **Match**: Match type Rounds (survive, 10 minutes). Villain
+lives stay unlimited in all three.
 
 They go as `MOD_SETTINGS` keys under `coop` (`heroes_villains`, `hv_villains`, `hv_villain_lives`,
 `hv_hero_respawns`, `hv_bonus_pct`, `hv_friendly_fire`, `hv_rounds`, `hv_round_goal`, `hv_round_min`, `hv_eject_s`,
@@ -483,7 +616,7 @@ They go as `MOD_SETTINGS` keys under `coop` (`heroes_villains`, `hv_villains`, `
 `hv_engaged` (`noticed` / `chasing`), `hv_protect`, `hv_grace_s`, `hv_warn` (`off` / `sound` / `glow`),
 `hv_windup_s`, `hv_malice` (`off`, or `start,seconds,loss%,hit%` in one key: other mods share the list), `hv_more` (comma-separated
 words for the newer switches: `navi`, `area`, `swap`, `norefill`, `noscore`,
-`nofanfare`); the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
+`nofanfare`, `seek`); the two counts take the text `unlimited` or a number, so 0 Hero respawns stays "none"; a value out of
 range is clamped, one that is not a number keeps the default; parsing in `coop/protocol/heroes_villains.hpp`), the
 same path race mode uses, so no message of their own. The
 server holds the session's values and resets them when the session empties. A change while a round runs takes effect
@@ -493,11 +626,12 @@ other is on, and the server keeps the mode off in a race.
 
 In the menus (built, `coop_pause_menu.cpp` HvLines, shared by the - menu and Hookshot's overlay): Game rules has a
 "Game modes" row (value Off, Race or Heroes vs Villains) that opens one page, Game modes: Race mode and the Heroes vs
-Villains toggle. While Heroes vs Villains is on the page has eight pages of rows, turned by a "Page 1/8" row first
-(Find a game's): page 1 Preset, Your side (in a game; every player's own pick, as `/side switch`), Villains, Villain
-lives; page 2 Hero respawns, Friendly fire, Bonus life, Respawn time, Wait after leaving, Wait between hops (each in seconds); page 3 Rounds, and with rounds
-on Round goal, Round length and the host's Start round / Stop round (as `/round start` and `/round stop`); page 4
-with rounds on Infection, Bound to one area and Swap sides, then Hearts for a banish, Round score, Banners and fanfares; page 5 Spirit look, the name rows, Takeover warning and Takeover wind-up; page 6 Ambush protection, Fight lock time, Counts as engaged (the two
+Villains toggle. While Heroes vs Villains is on the page has pages of rows, turned by a "Page" row first
+(Find a game's; Match type is the first row under it, on page 1; in Open world page 3 and the other Rounds rows are
+left out): page 1 Preset, Your side (in a game; every player's own pick, as `/side switch`), Villains, Villain
+lives; page 2 Hero respawns, Friendly fire, Bonus life, Respawn time, Wait after leaving, Wait between hops (each in seconds); page 3, with Match type
+Rounds only, Hide and seek, Round goal (not with Hide and seek), Round length and the host's Start round / Stop round (as `/round start` and `/round stop`); page 4
+with rounds on Infection (not with Hide and seek), Bound to one area and Swap sides, then Hearts for a banish, Round score (Rounds only), Banners and fanfares; page 5 Spirit look, the name rows, Takeover warning and Takeover wind-up; page 6 Ambush protection, Fight lock time, Counts as engaged (the two
 hidden while it is off), No takes near a Hero, Protect weak Heroes and Respawn grace; page 7 the Malice rows (only "Malice spawns" while it is
 off); page 8 Sides, and for a host who assigns them one Hero / Villain row per player,
 five a page (more players add pages). So no page passes 7 rows. Race mode moved from Game rules into Game modes (an existing
@@ -529,6 +663,28 @@ not take part yet.
   game. The only save change of the mode is `KILL_CREDIT` (already the forms' one), and only on a Hero's game. The
   kill gate of forms is skipped for possession and writes nothing.
 
+## Hide and seek
+
+Not yet played in a game. A host switch on the Rounds page (Match type Rounds), off by default; turning it on sets
+the round to 3 minutes (off again: the usual length). A change while a round runs counts from the next one. It is the `seek` word of `hv_more`, so no new message.
+
+- The Villains are the hiders: they take an enemy and act like it. The Heroes seek.
+- A Hero sees no Villain name, map mark or spirit fairy (`CoopHvSeek::Hides`). The Lens of Truth shows the disguised
+  hiders' names for 2 s, once a round.
+- A Hero sees no hearts of a Villain in the list on the screen, in an enemy or not (no Lens either), and they come back
+  when the Villain is found or the round ends. With Enemy hearts on, a Hero gets no heart gauge for any enemy of a kind
+  a Villain can take, real or not (`CoopHvSeek::HidesGauge`): a disguise has no gauge, so a real one must have none.
+- A new round does not change the take rule: the enemy a Villain was last in is not taken again until the spirit has
+  left its reach once (the log says `not asked, we were just in it`).
+- A Hero's first hit on a disguised Villain finds them (`PVP_HIT` or a taken or guard-breaking `PVP_RESULT`, or a death
+  of the form by a Hero): the enemy is let go, the player seeks as a Hero (`SIDE_STATE` reason 7), and is a Villain again
+  when the round ends, their Villain place kept (also over a leave and rejoin), unless they asked for Hero.
+- A Hero's own hit on a real enemy a Villain could be in costs that Hero half a heart, by the game's own hit on Link:
+  no kind a Villain cannot take, none of a pack or a boss, none in a boss room, and none for 2 s after a find (the enemy
+  just let go stands under the same swing).
+- The Heroes win when every hider is found. At time the Villains win when at least one is still in an enemy (a spirit
+  does not count). Round goal and Infection do nothing and are hidden or ignored.
+
 ## Protocol
 
 Types **580 to 585 and 588 used, 586, 587 and 589 kept** for this mode (free on integrate-0140-v4: 575-579 horse hits, 615 emotes; claimed in this
@@ -537,7 +693,7 @@ design, renumber if another branch takes them first). 588 is the round score.
 | Type | Name | Channel | Sent by | Body |
 |---|---|---|---|---|
 | 580 | `SIDE_PICK` | 0 | client | `u8` side (0 Hero, 1 Villain, 2 the other side; others refused). A player's ask (the Side row or `/side`) |
-| 581 | `SIDE_STATE` | 0 | server | `u8` count (0 to 16), then per player `u8` player (1 to 16), `u8` side, `u8` reason (0 taken, 1 all Villain places taken, 2 mode off, 3 downed, 4 the host lowered the number, 5 a round runs: at its end, 6 the host assigns the sides, 7 Infection: taken out in a round). Sent to all on each change, and to a player at join. The session's truth |
+| 581 | `SIDE_STATE` | 0 | server | `u8` count (0 to 16), then per player `u8` player (1 to 16), `u8` side, `u8` reason (0 taken, 1 all Villain places taken, 2 mode off, 3 downed, 4 the host lowered the number, 5 a round runs: at its end, 6 the host assigns the sides, 7 Infection: taken out in a round; with side Hero: found in hide and seek). Sent to all on each change, and to a player at join. The session's truth |
 | 582 | `POSSESS_ASK` | 0 | client | `u8` player field, object id (10 bytes), kind (string 1 to 64, the enemy's actor name), 3 x `f32` the enemy's place (finite), `u16` the enemy's life at the take |
 | 583 | `POSSESS_STATE` | 0 | both | `u8` player field (the Villain), object id, `u16` epoch (the object's owner epoch after the take), `u8` state (0 released, 1 possessed, 2 died, 3 refused; others refused), `u8` reason (refused: 1 not a Villain, 2 mode off, 3 cooldown, 4 kind, 5 boss or group, 6 taken, 7 dead or gone, 8 range, 9 event or boss room, 10 too far from the take place (release), 11 no Villain life left; else 0), `u8` killer (died: the Hero, 1 to 16; else 0), `u16` cooldown left in tenths. From the server to all on take and refusal (refusal to the asker only); from the owner's game on release and death, relayed to all |
 | 584 | `ROUND_STATE` | 0 | both | `u8` state (0 none, 1 running, 2 ended; from a client: 1 start, 0 stop, the host only, others refused), `u8` winner (0 none, 1 Heroes, 2 Villains), `u8` goal (0 Survive, 1 Banish), `u16` seconds left (0 to 3600), `u8` count (0 to 16), then per player `u8` player (1 to 16), `u8` left (Hero respawns or Villain lives; 255 unlimited). From the server to all on start, on each count change, at the end and every 10 s while running; to a player at join |
@@ -566,13 +722,14 @@ other at `HELLO`. (Released since
 | Mob take | Nothing on screen: the spirit flies into the enemy; a refusal is one line on the banner `SimpleInfo_00` (`W_Bg_00`, `T_Text_00`) |
 | Possessed / ejected / released, side changes | One banner line each (`SimpleInfo_00`) |
 | HUD marker: who is a Villain | Later: the player block of the co-op HUD (protocol 251's HUD) shows the side as text in its name line; no new texture. MVP: the banner at each side change |
-| The form's life | The game's heart gauge as forms show it (`coop_life_gauge.h` FormGauge) |
+| The enemy's life, in an enemy | The game's heart gauge as forms show it (`coop_life_gauge.h` FormGauge) |
+| No hearts, as a spirit | The same gauge (`Pa_HeartGauge_00`) at alpha 0 and with its visible flag off, both set again each frame as the game can set it back (`CoopPartyHud::Hud::HideOwnHearts`) |
 
 ## MVP (phase 2 of this work)
 
 The smallest playable slice (human answers 2026-12-08): host setting on/off, the host's number of Villains, Stalchild
 and Moblin plus the dungeon kinds that already have a form and a Foe (Stalfos, Wolfos, Dinolfos), overworld and
-dungeons, touch to possess, the Villain variant (one team with the real enemies), free play and the optional rounds,
+dungeons, touch to possess, the Villain variant (one team with the real enemies), Open world and the optional rounds,
 every host option above (Villain lives, Hero respawns, bonus life, friendly fire, round goal and length).
 
 0. **Probe run** (one module-only kit, one game, solo, behind `LICHII_COOP_HV_PROBE=1`; the human runs it): settles
@@ -647,8 +804,8 @@ every host option above (Villain lives, Hero respawns, bonus life, friendly fire
     moves nobody and prints `Hop: wait N s`; with no Hero to go to, `Hop: no Hero to go to right now`.
 19. U12 doors: B flies into a closed `Obj_Door*` or a shutter: B is on the other side (log `coop: hv spirit:`).
 20. Spirit code: `lichii/hook/coop_hv_spirit_game.{h,cpp}` (pad filter, flight, hop, doors, the fairy copy 1 m up;
-    test `tests/lichii/hv_spirit_test.cpp`). A boss door that holds says
-    `coop: hv spirit: boss door: held (no Hero past it)`, at most once in 5 s.
+    test `tests/lichii/hv_spirit_test.cpp`). Alone in a boss room it says
+    `coop: hv spirit: in the boss room of <scene> before any Hero: our game asks no intro there`.
 
 ### The Malice raise
 
@@ -756,7 +913,7 @@ The list is the dungeon's own enemies that have a form and a Foe, plus one or tw
 - **U10**: the carried enemy is not culled or despawned far from its home (a Stalchild far from Link or at daybreak, an
   enemy that walks back home), moving it hidden does not upset its AI when it is handed back, and it stays where the
   form left it (the default; if it runs home or breaks, it goes home instead).
-- **U11**: a spirit's fall or void-out: the life written back holds, the game puts Link on solid ground before the move
+- **U11**: a spirit's fall or void-out, and lava in an enemy: the hearts written back hold, the game puts Link on solid ground before the move
   to a Hero, and a spirit with little life left never gets a Game Over.
 - **U12**: which actors are the doors (candidates `Obj_Door_*`, `Obj_SwitchShutter_*`): the fairy's door pass finds
   a plain, a locked, a barred and a boss door by name and takes its middle and facing from the actor; a boss door is
@@ -802,7 +959,7 @@ The list is the dungeon's own enemies that have a form and a Foe, plus one or tw
 8. The enemy's own life plus a host-set bonus life.
 9. Yes: the kill counts for the Hero who landed it.
 10. Purpose: Heroes fight smarter enemies while they play; Villains win by taking the Heroes out.
-11. An optional round mode (good for dungeons) next to free play; host options for Villain lives, Hero respawns,
+11. An optional round mode (good for dungeons) next to Open world (first called free play); host options for Villain lives, Hero respawns,
     the number of Villains, friendly fire, bonus life, rounds on/off with goal and length.
 12. The spirit is a fairy and flies (it replaces the unseen spirit of answer 1).
 13. The fairy passes through doors, not walls, without opening or unlocking them.

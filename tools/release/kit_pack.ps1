@@ -76,6 +76,20 @@ function Copy-KitPack([string]$Repo, [string]$Kit, [int]$Port) {
     return @($packSeen.Keys | Sort-Object)
 }
 
+# Our own programs in the kit (top-relative) -> <Out>, one "<sha256>  <path>" line each: a release asset, so a player whose
+# antivirus names one of these files can compare it with what we published (docs/setup.md#check-our-programs). One a kit
+# does not have (a test kit without the Steam link) has no line; the first three are in every kit.
+$KitOwnPrograms = @('Squadala.exe', 'Squadala files\server\coop_server.exe', 'Squadala files\hookshot\hookshot_coop.dll',
+    'Squadala files\hookshot\squadala-steam-link.exe')
+function Write-KitProgramSums([string]$Top, [string]$Out) {
+    $lines = @(foreach ($p in $KitOwnPrograms) {
+        $f = Join-Path $Top $p
+        if (Test-Path -LiteralPath $f -PathType Leaf) { "$((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLowerInvariant())  $p" }
+        elseif ($p -notlike '*squadala-steam-link.exe') { throw "no $p in $Top" }
+    })
+    [System.IO.File]::WriteAllText($Out, ($lines -join "`n") + "`n", [System.Text.Encoding]::ASCII)
+}
+
 # The kit's self-check: every file of every pack data folder in the repo (tools\puppet_pack\<name>\data) is in the kit
 # byte for byte, every strings\*.txt is there, and every top-level *.json (voice_table.json) byte for byte. Returns the ones missing or differing ('' none).
 function Test-KitPackData([string]$Repo, [string]$Kit) {

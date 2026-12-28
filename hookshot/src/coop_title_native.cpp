@@ -43,6 +43,10 @@ std::string RowText(const CoopPauseMenu::Row& r) {
         if (r.kind == RowKind::kAction && r.right) tail += " >";
         break;
     }
+    // (the words after a player's or a room's name stay with the value: the name is cut before them)
+    if (r.own_name && !r.name_tail.empty() && name.size() > r.name_tail.size() && name.ends_with(r.name_tail)) {
+        return FitRow(name.substr(0, name.size() - r.name_tail.size()), r.name_tail + tail, kTextBytes);
+    }
     return FitRow(name, tail, kTextBytes);
 }
 
@@ -74,6 +78,32 @@ int RowStep(const CoopPauseMenu::View& v, int from, int dir, bool repeat) {
         const CoopPauseMenu::RowKind k = v.rows[static_cast<std::size_t>(i)].kind;
         return k != CoopPauseMenu::RowKind::kHeading && k != CoopPauseMenu::RowKind::kNote;
     });
+}
+
+Move CursorMove(const CoopPauseMenu::View& v, const Look& l, int focused, int dir, bool repeat) {
+    if (dir == 0) return {};
+    const auto pick = [&v](int row) {
+        if (row < 0 || row >= static_cast<int>(v.rows.size())) return false;
+        const CoopPauseMenu::RowKind k = v.rows[static_cast<std::size_t>(row)].kind;
+        return k != CoopPauseMenu::RowKind::kHeading && k != CoopPauseMenu::RowKind::kNote;
+    };
+    if (focused == l.back) {
+        if (dir < 0) {
+            for (int b = l.back - 1; b >= 0; --b) {
+                if (const int row = l.rows[static_cast<std::size_t>(b)]; pick(row)) return {row, false};
+            }
+        } else if (!repeat) {
+            for (int row = 0; row < static_cast<int>(v.rows.size()); ++row) {
+                if (pick(row)) return {row, false};
+            }
+        }
+        return {};
+    }
+    const bool on_row = focused >= 0 && focused < l.back && l.rows[static_cast<std::size_t>(focused)] >= 0;
+    const int from = on_row ? l.rows[static_cast<std::size_t>(focused)] : v.selected;
+    const int to = RowStep(v, from, dir, true);   // (never round by itself: Back is between the last row and the first)
+    if (to != from) return {to, false};
+    return {-1, dir > 0 || !repeat};
 }
 
 int KeyStep(int key, int dy, bool repeat) {

@@ -53,7 +53,8 @@ inline constexpr std::uint64_t kHitterUs = 4'000'000;
 // all (design-boss-owner-model-0144 phase 1b, switch CoopCoreSwitches::BossSteerAll, key boss_steer_all) those in
 // kSteeredAllBosses too. The one-argument form reads the switch. The server's no-turn row
 // (server/boss_turns.hpp TurnRule::steered; every boss with boss_one_owner, phase 1a) is the server's own.
-bool Steered(std::string_view actor, bool all);
+// sisters: the switch of kSisters (CoopCoreSwitches::BossSistersAim), which also needs all.
+bool Steered(std::string_view actor, bool all, bool sisters = true);
 bool Steered(std::string_view actor);
 // The bosses steered so far (one added per phase 3 commit, each a clean N4 row).
 inline constexpr std::string_view kSteeredBosses[] = {
@@ -106,6 +107,20 @@ inline constexpr std::string_view kSteeredAllBosses[] = {
     // swing still goes at its place).
     "Enemy_MiddleBoss_IronKnuckle_Nabooru",
 };
+// fix-twinrova-sisters-aim-guest-0152: Koume, Kotake and the manager that gives them their attacks. Their two reads of
+// a Player-only state of the target are met:
+// - QueryKotakeKoumeGetBattleTargetMirrorShieldState (the manager, the beam's own module) answers with the shield in use,
+//   whoever the target is (coop_boss_shield.h Fight, 0.14.1). A player who sends no shield state is no candidate
+//   (FilterShieldUnknown).
+// - QueryIsTargetHaveActionVerbAttribute 22 of slot 0 (rangedattack [49]: the target was hit) ends the beam 30 frames
+//   later (KotakeParam BeamHitEndFrame). Not seen on a copy, the beam runs to its own limit (BeamBaseFrame 110,
+//   IsBeamFrameLimit true), as a beam that hits nobody does: it always ends.
+// All three go at one player (the manager places the attack round ITS target, the sister shoots at her own).
+inline constexpr std::string_view kKotake = "Enemy_DungeonBoss_Kotake";
+inline constexpr std::string_view kKoume = "Enemy_DungeonBoss_Koume";
+inline constexpr std::string_view kSistersManager = "Enemy_KotakeKoumeBattleManager";
+inline constexpr std::string_view kSisters[] = {kKotake, kKoume, kSistersManager};
+bool SistersFight(std::string_view actor);
 // The bosses whose N4 check FAILED (phase 1b): they keep one owner unsteered (they go at the owner's Link). Said once
 // per fight in the owner's game ('boss aim: <boss> not steered').
 struct NotSteered {
@@ -114,9 +129,6 @@ struct NotSteered {
 };
 inline constexpr NotSteered kNotSteered[] = {
     {"Enemy_DungeonBoss_Twinrova", "QueryTargetGetTargetEquipedMirrorShieldAbsorbElement picks her element"},
-    {"Enemy_DungeonBoss_Kotake", "QueryKotakeKoumeGetBattleTargetMirrorShieldState picks her shot"},
-    {"Enemy_DungeonBoss_Koume", "QueryKotakeKoumeGetBattleTargetMirrorShieldState picks her shot"},
-    {"Enemy_KotakeKoumeBattleManager", "the sisters read the target's Mirror Shield state"},
     {"Enemy_DeadHand", "his hands' grab acts on the Player (PredationEatDamageToPlayer, QueryIsPlayerChild)"},
     {"Enemy_MiddleBoss_GerudoThief", "QueryPlayerGetCurrentActionVerb / TargetIsInAttackMotionLastFrame pick her counter"},
     {"Enemy_MiddleBoss_GerudoThief_02", "QueryPlayerGetCurrentActionVerb / TargetIsInAttackMotionLastFrame pick her counter"},
@@ -124,7 +136,7 @@ inline constexpr NotSteered kNotSteered[] = {
     {"Enemy_MiddleBoss_GerudoThief_04", "QueryPlayerGetCurrentActionVerb / TargetIsInAttackMotionLastFrame pick her counter"},
     {"Enemy_MiddleBoss_DarkLink", "his mirror copy runs its own AI by design (outside the owner model)"},
 };
-// Why a boss is not steered (a kNotSteered row), none for a steered or unknown name.
+// Why a boss is not steered (a kNotSteered row, or kSisters switched off), none for a steered or unknown name.
 std::optional<std::string_view> NotSteeredWhy(std::string_view actor);
 
 // One player who may be gone at. player 0 = our own Link (the owner's), else the other player's number.
@@ -142,6 +154,26 @@ inline std::optional<Candidate> FromPlace(std::uint8_t player, bool unfightable,
     if (unfightable || !place) return std::nullopt;
     return Candidate{player, *place, true};
 }
+// feat/twinrova-phase2-shots: may a boss's shots in this game go at our own Link, one for each player? Only when we are
+// up and another player on the heroes' side is up within kAreaM of her. By the place they send, not by a body a boss
+// could aim at (FightCandidatePlace): in the fight of a boss that is not steered (kNotSteered) nothing keeps a player's
+// real Player in place through an action (the Mirror Shield held up), and nothing here is aimed at that body.
+struct ShotPlayer {
+    std::uint8_t number = 0;
+    bool downed = false;
+    bool away = false;  // an event, a menu, a load
+    bool villain = false;
+    std::optional<coop::protocol::Vec3> place;  // in our scene, as last sent; none: elsewhere or not heard from
+    std::string body;  // for the log only: why no boss could aim at their body now; empty: one could
+};
+struct ShotsEach {
+    bool on = false;
+    std::string key;  // the answer and each player's reason: a new log line only when this changes
+    std::string why;  // the log's words
+};
+// `ours`: why we are out ourselves, empty when we are up. `boss`: her place, none when it was not read.
+ShotsEach ShotsForEach(std::string_view ours, const std::optional<coop::protocol::Vec3>& boss,
+                       const std::vector<ShotPlayer>& others);
 // Phase 2: what the owner's game knows of the boss this frame besides places (Board::MoodOf).
 struct Mood {
     std::optional<std::uint8_t> hitter;  // who hit it within kHitterUs (0 = our Link)
@@ -152,8 +184,11 @@ struct Mood {
     // The final volley (bit n: player n, bit 0 our Link): not one of those it still waits for, so being close does not
     // take the pick from `volley`. 0 in every other volley.
     std::uint32_t not_close = 0;
+    // fair-aggro: a scored boss (Scored) with another player to choose from: each player's points now (index 0: our
+    // Link). None: today's rules (the hitter, the close rule, the nearest).
+    std::optional<std::array<float, coop::protocol::kMaxPlayers + 1>> points;
 };
-enum class Why : std::uint8_t { nearest, hitter, stunned, volley };
+enum class Why : std::uint8_t { nearest, hitter, stunned, volley, points };
 struct Pick {
     std::uint8_t player = 0;
     float metres = 0.0f;
@@ -183,6 +218,9 @@ public:
     // A close kept player and a hitter or volley pick farther off do not trade the pick every frame: the later event
     // has it. A hit takes it from the close player until kHitterUs after the last hit; a player who comes close after
     // the hit takes it until the next hit. A random volley pick never takes it from a close player.
+    // fair-aggro: with mood.points (and no stun or volley) the points replace the close rule, the hitter and the
+    // nearest: the kept player stays through an attack and until another has kPointsMargin more; nobody kept: the most
+    // points, then the nearest.
     std::optional<Pick> Choose(std::uint64_t boss, const coop::protocol::Vec3& boss_at,
                                std::span<const Candidate> candidates, const Mood& mood = {}, bool hold = false,
                                float margin = kHysteresisM);
@@ -241,6 +279,52 @@ public:
 private:
     std::map<std::uint64_t, std::uint8_t> last_;
     std::map<std::uint64_t, std::uint8_t> hit_;  // helper -> the hitter it goes at (Pick::hit_new)
+};
+
+// fair-aggro (Ganon, both halves): the boss goes at the player who stands up to it, not at the one hitting it from
+// behind. The owner's game keeps points per player: shield up towards the boss, in front of it and within kFrontM:
+// kBlockPoints; only in front and that near: kFrontPoints; a hit from the front kHitPoints on top (no stacking);
+// a hit from behind or merely close: none. What was earned fades to 0 over kPointsFadeUs once the action stops.
+// Nothing is sent: the copies show the owner's pick as before, and a new owner starts at 0.
+bool Scored(std::string_view actor);
+inline constexpr float kFrontM = 6.0f;
+inline constexpr float kFrontHalfDeg = 60.0f;  // to either side of the boss's facing
+inline constexpr float kGuardFaceDeg = 90.0f;  // the boss is less than this off the player's facing
+inline constexpr float kBlockPoints = 3.0f;
+inline constexpr float kFrontPoints = 2.0f;
+inline constexpr float kHitPoints = 1.0f;
+inline constexpr float kPointsMargin = 2.0f;
+inline constexpr std::uint64_t kPointsFadeUs = 6'000'000;
+using Facing = std::array<float, 2>;  // x and z, any length
+// `to` is less than half_deg off the facing at `from` (seen from above). False for no facing or the same place.
+bool Ahead(const std::optional<Facing>& facing, const coop::protocol::Vec3& from, const coop::protocol::Vec3& to,
+           float half_deg);
+class Aggro {
+public:
+    struct Player {
+        std::uint8_t player = 0;
+        coop::protocol::Vec3 at{};
+        std::optional<Facing> facing;
+        bool guarding = false;
+    };
+    using Points = std::array<float, coop::protocol::kMaxPlayers + 1>;
+    // One frame: who stands where, and the last hit (Mood::hitter, hit_at). A player not listed only fades.
+    Points See(std::uint64_t boss, std::uint64_t now_us, const coop::protocol::Vec3& boss_at,
+               const std::optional<Facing>& boss_facing, std::span<const Player> players, const Mood& mood);
+    void Keep(std::span<const std::uint64_t> bosses);  // bosses not listed are forgotten
+    void Forget() { state_.clear(); }
+
+private:
+    struct Earned {
+        float points = 0.0f;
+        std::uint64_t at = 0;
+        float Now(std::uint64_t now_us) const;
+    };
+    struct State {
+        std::array<Earned, coop::protocol::kMaxPlayers + 1> stand{}, hit{};
+        std::uint64_t hit_at = 0;  // the last hit counted
+    };
+    std::map<std::uint64_t, State> state_;
 };
 
 // bongo-poison-idle (NEXT2-160 flaws 1 and 2): a boss with a stage (Bongo Bongo) gets one pick per attack, made right
@@ -634,8 +718,8 @@ constexpr bool WaitsForFight(std::optional<bool> pre_battle, std::optional<bool>
 }
 
 // design-boss-darklink-morpha-0144 phase C1: Morpha and her tentacles go at every player on land.
-// - LandOnly: her QueryTargetIsSwim (LandBattle actionseq.root [4]) picks her attack from her target's swimming, which a
-//   friend's real-Player copy may not show. So another player is a candidate only while their own game says they are
+// - LandOnly: her QueryTargetIsSwim (LandBattle actionseq.root [4]) picks her attack from her target's swimming, read from
+//   the target's own action verbs, a copy's too (coop_boss_game.cpp SwimsForTheGame). So another player is a candidate only while their own game says they are
 //   not in the water: the InWater bit of their sample's as_move (kAsVarMoveBools; not sent by an older build: on land).
 //   Our own Link is always a candidate (the game reads it itself); nobody else on land: our Link, as before.
 // - KeepsOwnTarget (fix-morpha-stuck-0153): slot 0 of a tentacle is never set from outside. It asks for its own
@@ -659,8 +743,27 @@ inline constexpr std::uint64_t kAttackWindowUs = 500'000;
 inline constexpr std::uint64_t kAttackHoldMaxUs = 10'000'000;
 // The bosses whose other candidates must be on land (Morpha).
 bool LandOnly(std::string_view actor);
-// The root whose pick a part takes (Bongo Bongo's hands: his body), none for every other actor.
-std::optional<std::string_view> FollowsRoot(std::string_view actor);
+// The root whose pick a part takes (Bongo Bongo's hands: his body; Koume: Kotake while she is in `actors`; the sisters'
+// manager: the sister who picks), none for every other actor.
+std::optional<std::string_view> FollowsRoot(std::string_view actor, std::span<const std::string_view> actors = {});
+// What the aim gate takes for "it attacks": the attack sequence (Read::attacking), which stays on after a reaction until
+// the next attack is over. A sister hit by her own beam would keep her player through one more, so for her: this frame's.
+std::optional<bool> AttackNow(std::string_view actor, std::optional<bool> sequence, std::optional<bool> own);
+// The sisters' fight (kSisters), this frame:
+// - SistersAttack: one of the two attacks (a beam, or a reaction). Nothing: neither was read.
+// - SistersShown: whom they go at: the player slot 0 of the sister who picks holds, while they may be the target, or
+//   (beam_stays) a beam is out and slot 0 is not taken off them before its end; else the new pick. A copy has no gate for
+//   attacks of its own, so a new pick told in a beam would turn it in the other games at once.
+//   This is what the others follow and what the other games are told, so all agree before a pick is in.
+// - SistersKeep: nobody of the three changes player now: a beam is out, and its player may still be the target.
+std::optional<bool> SistersAttack(std::span<const std::pair<std::string_view, std::optional<bool>>> read);
+std::uint8_t SistersShown(std::uint8_t pick, std::optional<std::uint8_t> held, bool held_fits, bool beam_stays);
+bool SistersKeep(std::optional<bool> attack, std::optional<std::uint8_t> held, bool held_fits);
+// Every other player whose bit is not set in `known` (CoopBossShield::Table::Knows) is not ok. Our Link (0) stays.
+void FilterShieldUnknown(std::span<Candidate> candidates, std::uint32_t known);
+// All it attacks with are split shots (every game makes the beam and it hits that game's own Link), so a hit of it on
+// another player's copy here is never sent to that player: they would be hit twice.
+bool OnlySplitShots(std::string_view actor);
 // The order to pick in, as indexes into `actors`: every part that follows a root comes after all other actors, so its
 // root's pick of this frame is known (the walk lists actors by address: a hand can come before its body).
 std::vector<std::size_t> RootsFirst(std::span<const std::string_view> actors);

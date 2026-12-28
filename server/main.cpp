@@ -49,6 +49,7 @@
 #include "relay.hpp"
 #include "punch.hpp"
 #include "relay_link.hpp"
+#include "room_list_json.hpp"
 #include "upnp.hpp"
 
 namespace {
@@ -389,6 +390,14 @@ int main(int argc, char** argv) {
     std::printf("coop_server %s\n", coop::version_text());
     return 0;
   }
+  // The relay's public room list as JSON, for the kit's launcher: asks, prints and ends; never a server.
+  if (!args.empty() && args[0] == "--list-rooms") {
+    if (args.size() != 2) {
+      std::fprintf(stderr, "coop_server: --list-rooms needs the relay's address alone, for example relay.example.net:27530\n");
+      return relay::kListRoomsBadRelay;
+    }
+    return relay::list_rooms_main(args[1]);
+  }
   std::string error;
   auto line = parse_command_line(args, error);
   if (!line) {
@@ -484,12 +493,15 @@ int main(int argc, char** argv) {
     config.session.join_password = line->password;
     config.session.pvp = line->pvp;
     config.session.party_wait = line->party_wait;
+    config.session.enhance = line->enhance;
     config.session.difficulty = line->difficulty;
     config.session.dbno.on = line->dbno;
     config.session.boss_one_owner = line->boss_one_owner;
     config.session.boss_parts_follow_root = line->boss_parts_follow_root;
     // design-boss-sync-plus-0151 E1 fallback: the stun hand-over of a steered boss back on.
     if (environment("LICHII_COOP_BOSS_STUN_HANDOVER") == "1") config.session.boss_steered_stun_stays = false;
+    // design-sync-all-0152 S5 fallback: the entry state in a sample of its own again.
+    if (environment("LICHII_COOP_ENTRY_STATE") == "0") config.session.entry_state = false;
     config.session.approve_joins = line->approve_joins;
     config.session.dedicated = line->dedicated;
     config.session.same_network_open = line->same_network_open;

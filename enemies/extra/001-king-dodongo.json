@@ -1,0 +1,13 @@
+{
+  "format": 2,
+  "enemy": "Enemy_DungeonBoss_Dodongo",
+  "base": "Enemy_DungeonBoss_Dodongo",
+  "changes": [],
+  "multiplayer": [
+    { "op": "behavior", "id": "king_dodongo_second_breath", "card": "attack_chain",
+      "values": { "trigger": "Run", "steps": ["BasicAttack", "BasicAttack"], "gap": 6, "recovery": 60 } },
+    { "op": "behavior", "id": "king_dodongo_second_breath_gate", "card": "gamedata_int_gte",
+      "values": { "flag": "Squadala_FightPlayerCount", "value": 2, "command": "BasicAttack",
+                  "when_true": "Run", "when_false": "" } }
+  ]
+}

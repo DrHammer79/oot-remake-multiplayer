@@ -207,6 +207,7 @@ struct Glue {
     std::mutex mutex;
     Store store;
     std::map<std::uint8_t, std::string> names;  // everyone in the session, this game's own too
+    std::uint8_t host = 0;                      // the host's number, as of the last event
 };
 
 Glue& TheGlue() {
@@ -220,6 +221,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     using coop::net::EventKind;
     Glue& g = TheGlue();
     std::lock_guard lock(g.mutex);
+    g.host = client.host_number();
     switch (event.kind) {
     case EventKind::welcomed:
     case EventKind::reconnected:
@@ -314,6 +316,12 @@ std::uint8_t MyNumber() {
     Glue& g = TheGlue();
     std::lock_guard lock(g.mutex);
     return g.store.number();
+}
+
+std::uint8_t HostNumber() {
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    return g.host;
 }
 
 std::vector<Change> TakeChanges() {

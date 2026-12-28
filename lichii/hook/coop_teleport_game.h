@@ -79,6 +79,10 @@ bool WantsSoloFrame();
 // scene change asked), false not (refused, no answer, not moved, no start
 // point). Nothing while not known, or asked by another (`asker`). Taken once.
 std::optional<bool> TakeRespawnMove(Asker asker = Asker::dbno);
+// A322: the scene change of the last Beside, said asked above, was given up: the game never took it. Taken once.
+bool TakeGaveUp(Asker asker);
+// A322: our Link's life is out and the Game Over is still to come, or runs (Dying). Any thread.
+bool DyingNow();
 
 // cutscene-bleed (#197): a trip of ours is past its answer (travelling to its scene, settling there, or asking
 // again): no other player's event may be asked of our game now (coop_hook.cpp drops them). Any thread.

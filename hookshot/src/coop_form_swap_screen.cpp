@@ -52,15 +52,18 @@ std::string SlotPanePath(std::size_t slot, const char* pane) { return SlotPath(s
 Shown ShownFor(const ui::SwapView& v) {
     Shown s;
     const std::size_t n = v.names.size();
+    const auto locked = [&](std::size_t entry) { return entry < v.locked.size() && v.locked[entry]; };
     for (std::size_t i = 0; i < ui::kSwapSlots; ++i) {
         s.slots[i] = v.slots[i] != ui::kNoEntry && static_cast<std::size_t>(v.slots[i]) < n;
         // (an older glue's actors shorter than names, or an empty name: no picture)
         if (s.slots[i] && static_cast<std::size_t>(v.slots[i]) < v.actors.size()) s.pictures[i] = v.actors[v.slots[i]];
+        s.locked[i] = s.slots[i] && locked(static_cast<std::size_t>(v.slots[i]));
     }
     if (v.cursor < n) {
         s.name = v.names[v.cursor];
         s.left = v.cursor > 0;
         s.right = v.cursor + 1 < n;
+        s.select = !locked(v.cursor);
     }
     return s;
 }
@@ -179,11 +182,16 @@ bool Screen::Fill(nui::Game& game, std::uint64_t screen, const Shown& s, bool al
     if (layout == 0) return false;
     if (layout != layout_) {   // (the panes of this layout, found once)
         layout_ = layout;
+        const auto own = [&](const std::string& p) -> std::optional<std::uint64_t> {   // (a pane of the layout itself)
+            if (p.size() + 1 > kPathBytes || !game.Write(block_, p.c_str(), p.size() + 1)) return std::nullopt;
+            return game.Call(game.At(addr::kFindPane), {layout, block_, 0, 0, 0}).value_or(0);
+        };
         for (std::size_t i = 0; i < ui::kSwapSlots; ++i) {
             const std::string p = SlotPath(i);
-            if (p.size() + 1 > kPathBytes || !game.Write(block_, p.c_str(), p.size() + 1)) return false;
-            const auto slot = game.Call(game.At(addr::kFindPane), {layout, block_, 0, 0, 0});
-            slot_[i] = slot ? *slot : 0;
+            const auto slot = own(p);
+            if (!slot) return false;
+            slot_[i] = *slot;
+            shadow_[i] = Path(game, layout, SlotPanePath(i, kSlotPictureShadow));
             picture_[i] = Path(game, layout, SlotPanePath(i, kSlotPicture));
             count_[i] = Path(game, layout, SlotPanePath(i, kSlotCount));
             if (slot_[i] == 0) Say("no " + p + " (an older pack?)");
@@ -191,6 +199,7 @@ bool Screen::Fill(nui::Game& game, std::uint64_t screen, const Shown& s, bool al
         name_ = Path(game, layout, kNamePath);
         left_ = Path(game, layout, kArrowLeftPath);
         right_ = Path(game, layout, kArrowRightPath);
+        select_ = own(kSelectGuide).value_or(0);
         // The picture objects, once per layout (an older layout's stay: the layout owns their component list entry).
         if (++icon_layouts_ > 1) Say("picture objects made on layout " + std::to_string(icon_layouts_));
         const CoopNativeIcon::PictureHeap heap = CoopNativeIcon::UiHeap(game);   // (fault 9: never heap 0)
@@ -233,7 +242,13 @@ bool Screen::Fill(nui::Game& game, std::uint64_t screen, const Shown& s, bool al
                 pictures_slot_ = i;
             }
         }
-        if (all) show(count_[i], false);
+        if (picture_[i] != 0 && (all || !shown_ || shown_->locked[i] != s.locked[i])) {
+            game.CallFloat(game.At(addr::kPaneAlpha), picture_[i], s.locked[i] ? kLockedAlpha : 1.0f);
+        }
+        if (all) {
+            show(count_[i], false);
+            show(shadow_[i], false);
+        }
     }
     if (first_set) {   // (once a game: the first Set, and again ~1 s later: the load is async)
         pictures_said_ = true;
@@ -243,6 +258,7 @@ bool Screen::Fill(nui::Game& game, std::uint64_t screen, const Shown& s, bool al
     }
     if (all || !shown_ || shown_->left != s.left) show(left_, s.left);
     if (all || !shown_ || shown_->right != s.right) show(right_, s.right);
+    if (all || !shown_ || shown_->select != s.select) show(select_, s.select);
     if (all || !shown_ || shown_->name != s.name) SetName(game, name_, s.name);
     shown_ = s;
     return true;
@@ -250,12 +266,16 @@ bool Screen::Fill(nui::Game& game, std::uint64_t screen, const Shown& s, bool al
 
 void Screen::Step(nui::Game& game, const std::optional<ui::SwapView>& view, std::uint64_t now_ms) {
     if (!view) {
-        if (open_) {
-            open_ = false;
-            shown_.reset();
-            for (auto& n : set_) n.clear();   // (the next open sets every picture)
+        if (open_ || left_open_) {
             const std::uint64_t screen = Find(game);
-            if (screen != 0 && UpOrAsked(game, screen)) CallSlot(game, screen, nui::addr::kSlotClose, ~0ull);
+            left_open_ = screen == 0;   // (a load: the game keeps the screen open over it, so it is shut after it)
+            const bool was_open = std::exchange(open_, false);
+            if (was_open) {
+                shown_.reset();
+                for (auto& n : set_) n.clear();   // (the next open sets every picture)
+            }
+            if (left_open_) return;
+            if (UpOrAsked(game, screen)) CallSlot(game, screen, nui::addr::kSlotClose, ~0ull);
             Say("closed");
             said_.erase(std::remove(said_.begin(), said_.end(), "closed"), said_.end());
             said_.erase(std::remove(said_.begin(), said_.end(), "opened"), said_.end());
@@ -265,6 +285,7 @@ void Screen::Step(nui::Game& game, const std::optional<ui::SwapView>& view, std:
     const std::uint64_t screen = Find(game);
     if (screen == 0) {
         Say("not found (no CoopFormSwap_00 in the pack)");
+        left_open_ = left_open_ || open_;
         open_ = false;
         shown_.reset();
         for (auto& n : set_) n.clear();
@@ -289,6 +310,7 @@ void Screen::Step(nui::Game& game, const std::optional<ui::SwapView>& view, std:
             return;
         }
         open_ = true;
+        left_open_ = false;
         failed_ = false;
         Say("opened");
     }

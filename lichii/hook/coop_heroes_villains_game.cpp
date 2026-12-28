@@ -84,6 +84,7 @@ struct Shared {
     std::deque<std::variant<proto::PossessAsk, proto::PossessState, proto::RaiseAsk>> out;  // for the frame to send
     hp::LastHit last_hit;
     std::vector<std::string> lines;  // -> our chat
+    std::vector<std::uint64_t> hidden;  // HiddenActors, for HiddenHere
     CoopHvMalice::Meter malice;      // our Malice, as the server last said
     CoopHvRaise::List raise;                 // our raises: the open ask, the enemies made
     std::vector<std::uint64_t> risen;        // newly made ones, for the caller (CoopHvRaise::Risen)
@@ -120,6 +121,16 @@ public:
         const bool holding = state_ == State::hiding || state_ == State::possessing || state_ == State::carrying ||
                              state_ == State::placing;
         return taken_ && holding && !taken_->died && !release_sent_ ? taken_->actor : 0;
+    }
+
+    // Every actor a possession hides here: our held enemy and our copies of the others' (for HiddenHere).
+    std::vector<std::uint64_t> HiddenActors() const {
+        std::vector<std::uint64_t> out;
+        if (const std::uint64_t held = HeldActor(); held != 0) out.push_back(held);
+        for (const auto& [id, copy] : copies_) {
+            if (!copy.show && copy.actor != 0) out.push_back(copy.actor);
+        }
+        return out;
     }
 
     std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
@@ -384,6 +395,10 @@ private:
             [](const Seen& e) { return e.actor; }, &spared_touched);
         const auto fired = touch_.Step(touching ? std::optional<std::uint64_t>(touching->actor) : std::nullopt, now,
                                        spared_touched);
+        if (touch_.SpareNote() && touching) {
+            Say("touched " + touching->name + " at " + At(touching->at) +
+                ": not asked, we were just in it (the spirit leaves its reach first)");
+        }
         if (!fired) {
             return std::nullopt;
         }
@@ -732,6 +747,12 @@ void NoteEnemies(std::uint64_t main, std::vector<Seen> enemies, const std::array
             if (main == 0) return std::optional<CoopPuppet::Call>{};
             auto call = ThePossession().Next(guest, after_call, result, main);
             HeldStore().store(ThePossession().HeldActor(), std::memory_order_relaxed);
+            {
+                auto hidden = ThePossession().HiddenActors();
+                Shared& s = TheShared();
+                std::lock_guard lock(s.mutex);
+                s.hidden = std::move(hidden);
+            }
             return call;
         });
         return true;
@@ -896,6 +917,12 @@ std::vector<std::string> TakeLines() {
 
 std::uint64_t HeldActor() noexcept {
     return HeldStore().load(std::memory_order_relaxed);
+}
+
+bool HiddenHere(std::uint64_t actor) {
+    Shared& s = TheShared();
+    std::lock_guard lock(s.mutex);
+    return std::find(s.hidden.begin(), s.hidden.end(), actor) != s.hidden.end();
 }
 
 void NoteFormHit(std::uint8_t player) noexcept {

@@ -473,7 +473,7 @@ std::vector<Page::Line> Page::Lines() const {
         out.push_back({{info.name, ValueText(info.part, look_[info.part]), 1, true, true}, What::kPart, info.part,
                        RowHelp(info.part)});
     }
-    out.push_back({{"All parts to the game's own", "", 0}, What::kAllGame, Part::tunic,
+    out.push_back({{"All parts as in the game", "", 0}, What::kAllGame, Part::tunic,
                    "Every part back to the game's own colours."});
     return out;
 }

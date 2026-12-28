@@ -67,6 +67,8 @@ struct Read {
     // fix-boss-owner-fight-0151: a boss of ours: its own attack sequence as our walk read it (the one its samples send;
     // nothing: not read, or a copy). The aim steer writes no new target while it is true (CoopBossAim::TargetGate).
     std::optional<bool> attacking;
+    // The same boss: this frame's attack or reaction only, without that memory (CoopBossAim::AttackNow).
+    std::optional<bool> own_attack = std::nullopt;
     // bsc-scenes-ledger: the fight it belongs to, as BOSS_SCENE's boss index (nothing: not known; no scene fields).
     std::optional<std::uint8_t> fight;
 };
@@ -161,6 +163,10 @@ inline constexpr std::uint64_t kSlotAffiliation = 0xdf;     // u8 (3 Player, 1 E
 inline constexpr std::uint64_t kSlotFlags = 0x120;          // u32 (bit 1: a place, CoopBrainState)
 inline constexpr std::uint64_t kSlotSinceSet = 0x124;       // f32 FrameTimeSinceTargetSet
 inline constexpr std::uint64_t kSlotKind = 0x12a;           // u8: 2 an actor target
+// lane-220 step 4 (read in the image): the BSA update calls the Target component's own update (main+0xd4680), which
+// runs every slot's time and place on, only with bit 0 of the component's byte +0x20 set (main+0xcc7dc).
+inline constexpr std::uint64_t kTargetOn = 0x20;            // u8, bit 0
+inline constexpr std::uint64_t kSlotSeenWord = 0x12c;       // u8, bit 0 clear: the update's short path (main+0x4a2e70)
 inline constexpr std::uint8_t kKindActor = 2;
 inline constexpr std::uint8_t kAffiliationPlayer = 3;
 inline constexpr std::uint64_t kRecordActor = 0x40;
@@ -241,6 +247,12 @@ struct AimRead {
     AimWho who = AimWho::none;
     std::uint8_t player = 0;  // who copy/puppet: their number
     std::uint32_t reasserts = 0;  // fix-boss-target-t1b-0151: our re-sets over the game's own write this fight
+    // UpdateWatch's words; nothing: not read.
+    std::optional<std::uint32_t> request_mask;  // actor +0x464
+    std::optional<std::uint32_t> update_kind;   // BSA +0x44 (1 full, 2 gated)
+    std::optional<std::uint8_t> target_on;      // Target component +0x20
+    std::uint8_t seen_word = 0;                 // slot 0 +0x12c
+    std::string requests;                       // the actor's requests ("key:mask" each), read only with a gate bit set
 };
 inline constexpr std::size_t kAimKindWords = 11;  // coop::protocol::kStrikeKindWords
 // A hit of an owned boss (or own-owner part) on another player's body in our game (the Life step's record).
@@ -280,6 +292,28 @@ private:
     };
     static std::string EndLine(const Tally& t, std::uint64_t now_us);
     std::map<std::uint64_t, Tally> tallies_;
+};
+
+// lane-220 step 4 (Morpha made ours after a copy life never attacked: her slot 0's time stood at 0.0 for minutes, and no
+// line said whether her update, her Target component or the slot itself stood still): one "boss update:" line when any of
+// these changes for a boss, ours or a copy: its update gate bits and who asks them, its update kind, the Target
+// component's switch, and whether slot 0's time runs. Read only; nothing in solo (no boss is read then).
+inline constexpr std::uint32_t kUpdateStillFrames = 60;  // slot 0 names an actor and its time stood this long: "stands"
+inline constexpr std::uint32_t kUpdateLines = 40;        // said per boss in one stretch of reads
+class UpdateWatch {
+public:
+    std::vector<std::string> Step(std::span<const AimRead> ours, std::span<const AimRead> copies);
+    void Forget() { bosses_.clear(); }
+
+private:
+    struct Seen {
+        std::string said;
+        float since_set = 0.0f;
+        bool read = false;
+        std::uint32_t still = 0;
+        std::uint32_t lines = 0;
+    };
+    std::map<std::uint64_t, Seen> bosses_;
 };
 
 // The Life step's side (N2): the bodies of other players and the owned bosses, published by the calc thread each
@@ -353,6 +387,11 @@ inline constexpr std::array kAskScenes{
     AskScene{"Enemy_MiddleBoss_GerudoThief", "Death", "GerudoFortress_MiddleBossDefeat_Dream"},
     AskScene{"Enemy_MiddleBoss_IronKnuckle_Nabooru", "Die", "SageOfSpirit_MiddleBossEnd"},
 };
+// A scene of one Link alone: the Gerudo thief's catch ("Arrest": the caught player is thrown into the prison). It is the
+// ask of the game her blow landed in, copy or not, and says nothing about the other games.
+constexpr bool OneLinksOwn(const AskScene& s) { return s.key == "Arrest"; }
+// Whether this boss (its full name) asks such a scene: its IsRequestEvent flag then does not say which scene it asks.
+bool AsksOneLinksOwn(std::string_view actor);
 // A request name's setting: the part after its last '/' up to its first '.' ("Work/Event/EventSetting/X.engine__..." and
 // "X" both give "X").
 std::string_view SettingOf(std::string_view request);

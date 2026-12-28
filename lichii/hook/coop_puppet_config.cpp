@@ -39,6 +39,10 @@ CoopPuppet::PlannerSettings Settings(const EnvFn& env, const std::function<bool(
     settings.native_body = !(body == "0" || body == "off" || body == "OFF" || body == "Off");
     const auto keep = env("LICHII_COOP_FIGHT_KEEP");  // design-boss-target-all-0151 T1
     settings.fight_keep = !(keep == "0" || keep == "off" || keep == "OFF" || keep == "Off");
+    const auto newest = env("LICHII_COOP_KEEP_NEWEST");  // design-sync-all2-0152 S9
+    settings.keep_newest = !(newest == "0" || newest == "off" || newest == "OFF" || newest == "Off");
+    const auto blend = env("LICHII_COOP_BODY_BLEND");  // design-sync-all2-0152 S8
+    settings.body_blend = !(blend == "0" || blend == "off" || blend == "OFF" || blend == "Off");
     // design-native-copies-uses-0144 U1 (Planner::LiveUse): on unless 0/off (CoopNativeInput::LiveUsesSwitch reads it
     // the same way for the words sent and given); =0: every use their look donor's, as before.
     const auto uses = env("LICHII_COOP_LIVE_USES");

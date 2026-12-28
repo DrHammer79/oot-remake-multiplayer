@@ -20,6 +20,7 @@ Lane lane_of(MessageType type) {
     case MessageType::test_payload:
       return Lane::player;
     case MessageType::player_pose:
+    case MessageType::object_pose:
       return Lane::pose;
     case MessageType::player_input:
       return Lane::input;
@@ -37,6 +38,7 @@ Lane lane_of(MessageType type) {
     case MessageType::link_sound:
     case MessageType::link_effect:
     case MessageType::enemy_sound:
+    case MessageType::rogue_wave:  // (no ring: a lost one is a band not seen)
     case MessageType::emote:
     case MessageType::ocarina_note:
     case MessageType::ocarina_sound:

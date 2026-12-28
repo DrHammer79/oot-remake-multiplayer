@@ -412,6 +412,7 @@ int Menu::HostStart(const HosCoopHostOptions* o) {
     job.invite = COOP_HAS(o, HosCoopHostOptions, invite) && o->invite != 0;
     job.pvp = COOP_HAS(o, HosCoopHostOptions, pvp) && o->pvp != 0;
     job.party_wait = COOP_HAS(o, HosCoopHostOptions, party_wait) && o->party_wait != 0;
+    job.enhance = COOP_HAS(o, HosCoopHostOptions, enhance) && o->enhance != 0;
     if (COOP_HAS(o, HosCoopHostOptions, difficulty_enemies)) {   // (an older caller: automatic)
         job.difficulty = o->difficulty;
         job.difficulty_life = o->difficulty_life;
@@ -550,6 +551,7 @@ void Menu::RunHost(HostJob job, const std::atomic<bool>& stop) {
         config.session.join_password = job.password;
         config.session.pvp = job.pvp;
         config.session.party_wait = job.party_wait;
+        config.session.enhance = job.enhance;
         config.session.difficulty = HostDifficulty(job.difficulty, job.difficulty_life, job.difficulty_damage,
                                                    job.difficulty_enemies, job.difficulty_no_scale,
                                                    job.difficulty_boss_life, job.difficulty_boss_damage);
@@ -557,6 +559,10 @@ void Menu::RunHost(HostJob job, const std::atomic<bool>& stop) {
         // design-boss-sync-plus-0151 E1 fallback (as coop_server's): the stun hand-over of a steered boss back on.
         if (const char* v = std::getenv("LICHII_COOP_BOSS_STUN_HANDOVER"); v != nullptr && std::strcmp(v, "1") == 0) {
             config.session.boss_steered_stun_stays = false;
+        }
+        // design-sync-all-0152 S5 fallback (as coop_server's): the entry state in a sample of its own again.
+        if (const char* v = std::getenv("LICHII_COOP_ENTRY_STATE"); v != nullptr && std::strcmp(v, "0") == 0) {
+            config.session.entry_state = false;
         }
         config.session.seed_gate = hooks_.seed_gate;
         config.session.same_network_open = job.same_network_open;

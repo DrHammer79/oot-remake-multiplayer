@@ -9,6 +9,7 @@
 
 #include "coop_dungeon.h"
 #include "coop_event_result.h"
+#include "coop_hallway.h"
 #include "coop/host/flag_watcher.hpp"
 #include "coop/protocol/codec.hpp"
 
@@ -982,6 +983,45 @@ TEST_CASE("dungeon: loading (no Link) writes what was held, the corridor waits i
     CHECK(b.values[twist].value == 1);
 }
 
+TEST_CASE("dungeon: a hallway another player turns, and turns back, is turned here without a load (A368)") {
+    namespace proto = coop::protocol;
+    std::optional<host::SharedFlags> list;
+    CoopDungeon::Merge(list, true);
+    const auto west = host::FlagKey(CoopHallway::kTurnFlags[0], 0);
+    REQUIRE(list->contains(west));
+    Game b;
+    b.set(west, 0);
+    CoopHallway::Here here{"ForestTemple", CoopHallway::Vec{-56.5f, 124.5f, -6.0f}, false};  // beside the shooter
+    host::HoldFlagStore store(b, [&here](host::FlagKey key) {
+        if (const auto h = CoopHallway::HallwayOfFlag(key.hash)) return CoopHallway::TurnWaits(*h, here);
+        return CoopDungeon::HoldsHere(key.hash, here.scene, std::nullopt, nullptr);
+    });
+    host::FlagWatcher wb(*list, host::FlagRole::player);
+    wb.frame(store);
+    const auto theirs = [&](std::uint8_t player, std::uint32_t value) {
+        wb.receive(proto::Message{proto::FlagState{player, {{west, proto::FlagKind::boolean, value}}}});
+        CHECK(wb.frame(store).empty());  // taken over, never answered with a change of ours
+    };
+    theirs(1, 1);
+    CHECK(b.values[west].value == 1);
+    // Turned back while B stands inside: it waits, and lands once B is out.
+    here.at = CoopHallway::Vec{-56.4f, 124.5f, -30.0f};
+    theirs(2, 0);
+    CHECK(b.values[west].value == 1);
+    here.at = CoopHallway::Vec{-56.5f, 124.5f, -6.0f};
+    wb.frame(store);
+    CHECK(b.values[west].value == 0);
+    // Both shot it at once: theirs waits for our own event, whose flow writes the same value: one turn.
+    here.in_event = true;
+    theirs(3, 1);
+    CHECK(b.values[west].value == 0);
+    b.set(west, 1);
+    wb.frame(store);
+    here.in_event = false;
+    wb.frame(store);
+    CHECK(b.values[west].value == 1);
+}
+
 TEST_CASE("dungeon: the host answers a held write with the asked value") {
     namespace proto = coop::protocol;
     std::optional<host::SharedFlags> list;
@@ -1525,8 +1565,8 @@ TEST_CASE("dungeon: every Song of Time sign's saved state bool is shared (sot-bl
         CHECK(list->contains(host::FlagKey(f.hash, std::uint16_t{0})));
         CHECK_FALSE(CoopDungeon::HeldIn(f.hash).has_value());  // written at once, as the lock doors' bools
     }
-    CHECK(seen.size() == 12);  // 13 signs; Spirit Temple room 22's keeps no saved state
-    CHECK_FALSE(seen.contains(host::flag_hash("IsSongOfTimeSymbolChangeState.11723591217473557144")));
+    CHECK(seen.size() == 13);  // every sign, Spirit Temple room 22's too (its table saves unless a placement says no)
+    CHECK(seen.contains(host::flag_hash("IsSongOfTimeSymbolChangeState.11723591217473557144")));
 }
 
 TEST_CASE("dungeon: a Spirit Temple mirror's saved direction is shared, the last turn wins (sync-holes sweep p3)") {

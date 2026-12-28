@@ -48,17 +48,17 @@ const Info* Find(std::string_view actor) {
     return nullptr;
 }
 
-Element ElementOf(std::string_view equip_arrow) {
-    if (equip_arrow.ends_with("_Fire")) {
+Element ElementOf(std::uint8_t arrow_type) {
+    switch (arrow_type) {
+    case 1:
         return Element::fire;
-    }
-    if (equip_arrow.ends_with("_Ice")) {
+    case 2:
         return Element::ice;
-    }
-    if (equip_arrow.ends_with("_Light")) {
+    case 6:
         return Element::light;
+    default:
+        return Element::none;
     }
-    return Element::none;
 }
 
 proto::DamageCause CauseOf(Kind kind, Element element) {
@@ -384,10 +384,22 @@ std::vector<std::string_view> ImpactActors(Kind kind) {
     }
 }
 
-std::string_view HitEffect(Kind kind) {
+std::string_view HitEffect(Kind kind, Element element) {
     switch (kind) {
-    case Kind::seed:
     case Kind::arrow:
+        // Issue 85: the game's own key picks the burst by a property only the real arrow has set.
+        switch (element) {
+        case Element::fire:
+            return "Coop_ArrowHit_Fire";
+        case Element::ice:
+            return "Coop_ArrowHit_Ice";
+        case Element::light:
+            return "Coop_ArrowHit_Light";
+        case Element::none:
+            break;
+        }
+        return "Hit_AdditionalAttacker";
+    case Kind::seed:
         // (read from the romfs's ELink2 table: both users have it; docs/spawns.md)
         return "Hit_AdditionalAttacker";
     case Kind::nut:

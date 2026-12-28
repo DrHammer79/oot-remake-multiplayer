@@ -39,6 +39,10 @@ inline constexpr std::uint32_t kCountdownMs = 5000;
 inline constexpr std::uint32_t kOverMs = 3000;
 inline constexpr std::uint32_t kNoHostMs = 10000;      // P1d: a guest with no host trial_run this long: its run ends
 inline constexpr std::uint32_t kSendEveryMs = 1000;    // trial_run again every 1 s in waves
+// A mirror's clock (waves) runs on from the host's last value: at most this far, a host that stalls holds the run.
+inline constexpr std::uint32_t kMirrorAheadMs = 3000;
+// A value this little behind the mirror's clock only came late: the clock goes on and does not step back.
+inline constexpr std::uint32_t kMirrorLateMs = 500;
 inline constexpr std::uint32_t kSendGapMs = 250;       // MOD_DATA: one send per 250 ms (docs/protocol.md)
 inline constexpr std::uint32_t kOtherHostMs = 3000;    // an owner the session names a guest: its run ends after this
 inline constexpr std::uint32_t kOrphanResultMs = 20000;   // a guest whose owner is gone: its result shows this long
@@ -53,6 +57,7 @@ std::string_view ArenaName(std::uint8_t id);   // (an unknown id: the first aren
 inline constexpr std::uint8_t kFlagSoloPause = 1;   // trial_run flags bit0: the game's own pause stops the run (solo)
 inline constexpr std::uint8_t kFlagBosses = 2;      // bit1 (design-rogue-bosses B1): the host's run has boss waves
 inline constexpr std::uint8_t kFlagArenaBoss = 4;   // bit2 (B3): its boss waves bring the arena's own dungeon boss
+inline constexpr std::uint8_t kFlagWeekly = 8;     // bit3: This week's Trial (coop_rogue_week.h); shrines are on in it
 
 struct RunInfo {
     RunState state = RunState::idle;
@@ -239,7 +244,9 @@ public:
     // began with. The levels gained (sent at once).
     int AddXp(std::uint32_t points);
     // result -> gather with a new run id and seed (each game rewrites its run file).
-    bool Again(std::uint64_t now, std::uint32_t run_id, std::uint64_t seed);
+    // `arena` given: instead of the run's own (This week's Trial after a Monday).
+    bool Again(std::uint64_t now, std::uint32_t run_id, std::uint64_t seed,
+               std::optional<std::uint8_t> arena = std::nullopt);
     // result -> leaving.
     bool Back(std::uint64_t now);
     // gather/countdown/waves/over/result -> leaving.
@@ -291,6 +298,7 @@ private:
     bool dirty_ = false;
     bool ever_sent_ = false;
     std::uint64_t sent_at_ = 0;
+    std::uint32_t heard_elapsed_ = 0;   // a mirror: elapsed_ms as the host sent it last (info_'s may be ours, run on)
     std::uint64_t heard_at_ = 0;   // a mirror: the last host value (Mirror's wall stamp)
     bool orphaned_ = false;        // a mirror whose owner is gone, at its own result (Orphan)
     std::uint64_t orphan_at_ = 0;  // (its wall)

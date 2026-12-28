@@ -476,6 +476,23 @@ std::string_view refuse_reason_text(protocol::RefuseReason reason);
 // it is the same for all (the menus' rows, the problem report's filters).
 std::string refuse_text(const Event& event, bool on_linux = kOnLinux);
 
+// The chat's line for a `refused` event: refuse_text, after "refused: " unless it is a plain sentence about what the
+// host did (kicked, banned, did not let in, ended the session), which is no error of this game's.
+std::string refuse_line(const Event& event, bool on_linux = kOnLinux);
+
+// The server's own chat line that only says why this game is taken out ("you were kicked by a vote"), sent right before
+// REFUSED: the refusal's line says it, so the chat does not show it as "server: ...".
+bool taken_out_words(std::string_view text);
+
+// A kick or ban by somebody else than the host (a vote, an admin, the server itself): Event::text says by whom, and the
+// reason's own words ("the host took you out") would be wrong.
+bool removed_by_other(const Event& event);
+
+// The chat's and the banner's line for a `refused` event: refuse_line, but a kick or ban as a sentence of its own ("The
+// host took you out of the game: you can join again"), by the server's words when somebody else than the host did it
+// ("You were kicked by a vote"). Every line that is not a "refused: ..." one begins with a capital.
+std::string refuse_notice(const Event& event, bool on_linux = kOnLinux);
+
 // What the player does next after a `refused` event, one sentence for the menus' row under the reason; "" for none of
 // its own (the caller's plain "join again" words). From the menu nearly every reason has one; from the launcher only
 // those that joining again cannot help.
@@ -559,7 +576,9 @@ class Client {
   // keeps its last value. False when not connected, for none, or for a value
   // the protocol refuses (a bool not 0 or 1, a non-finite float, a bad kind);
   // then nothing is sent.
-  bool set_flags(std::span<const protocol::FlagEntry> flags);
+  // `as_host`: whether our game made them as host (not given: whether we host now). A count_back it made as a player
+  // is not in our game: as host by the time it is settled, our game gets it as a FLAG_DELTA of player 0.
+  bool set_flags(std::span<const protocol::FlagEntry> flags, std::optional<bool> as_host = std::nullopt);
   bool set_flag(const protocol::FlagEntry& flag) { return set_flags({&flag, 1}); }
   // The host's whole table to the server, as FLAG_SNAPSHOT parts, when it
   // starts a session or takes over. flags() is not changed. False when not
@@ -874,13 +893,18 @@ class Client {
     std::uint32_t seq = 0;
     std::uint32_t load = 0;
     std::uint32_t change = 0;  // as FlagEntry::value
+    bool back = false;         // a count_back
+    bool in_game = true;       // our game has it already: not a count_back made as a player (the host's total brings it;
+                               // as host by then, on_count_ack)
     bool sent = false;         // on this connection
     std::uint64_t sent_us = 0;
     struct Later {
       std::uint32_t load = 0;
       std::uint32_t change = 0;
+      bool back = false;
+      bool in_game = true;
     };
-    std::deque<Later> later{};  // made since; one for each save load of the host they were made after
+    std::deque<Later> later{};  // made since; one for each save load of the host they were made after, a count_back apart
   };
   std::map<FlagKey, OwedCount> owed_;
   std::set<FlagKey> max_counts_{};  // set_max_count
@@ -889,8 +913,8 @@ class Client {
   std::uint32_t count_room_ = 0;  // the room (FLAG_LOAD) what is owed belongs to
   bool room_in_ = false;          // this connection's FLAG_LOAD is in: it is that room
   std::uint32_t made_load_ = 0;   // the last host save load our game has (its own FLAG_LOAD)
-  void owe_count(const protocol::FlagEntry& delta);
-  void next_count(OwedCount& owed, std::uint32_t load, std::uint32_t change);
+  void owe_count(const protocol::FlagEntry& delta, bool as_host);
+  void next_count(OwedCount& owed, const OwedCount::Later& next);
   void send_counts(bool again);  // the ones not sent yet, and the ones due (again: all)
   // As host: a count total our game states, without what we owe that has not been sent on this connection.
   void take_unsent(protocol::FlagEntry& flag) const;

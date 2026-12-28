@@ -14,8 +14,11 @@
 #include <vector>
 
 #include "coop/protocol/codec.hpp"
+#include "coop_boss_group.h"
+#include "coop_every.h"
 #include "coop_link_sound.h"  // row 343: NoteOurCastField
 #include "coop_frame_clock.h"
+#include "coop_every.h"
 #include "coop_spawn.h"
 #include "coop_weapon_look.h"
 #include "coop_ride.h"
@@ -619,6 +622,60 @@ TEST_CASE("spawn: another player's bomb becomes a copy that is never sent back")
     copies.clear();
     sync.Tick("Spot_Other", 2, now + 33 * kMs, {}, {}, send, copies);
     CHECK(copies.empty());
+}
+
+// boss-group-hits: a bomb King Dodongo eats counts for the player who threw it, in the owner's game too.
+TEST_CASE("spawn: boss-group-hits: a bomb's end is its thrower's, ours or another player's, and is given once") {
+    auto& bombs = CoopBossGroup::TheBombs();
+    const auto near = [&](float x) { return bombs.Take({x, 0.0f, 0.0f}, CoopEvery::NowUs() / 1000); };
+    std::vector<proto::Message> send;
+    std::vector<Copy> copies;
+    bombs.Forget();
+    {   // ours, eaten half a second after it was made: no 'exploded' goes out, its end still counts
+        CoopSpawn::Sync sync;
+        std::uint64_t now = 1'000'000;
+        sync.Tick(kScene, 1, now, {}, {}, send, copies);
+        sync.Tick(kScene, 1, now += 33 * kMs, {Made(0x6000, 3.0f)}, {}, send, copies);
+        now += 500 * kMs;
+        for (int i = 0; i < 5; ++i) sync.Tick(kScene, 1, now += 33 * kMs, {}, {}, send, copies);
+        const auto ends = near(5.0f);
+        REQUIRE(ends.size() == 1);
+        CHECK(ends[0].player == 1);
+        CHECK(near(5.0f).empty());
+    }
+    for (const bool eaten_here_first : {true, false}) {
+        CAPTURE(eaten_here_first);
+        CoopSpawn::Sync sync;
+        std::uint64_t now = 1'000'000;
+        sync.Tick(kScene, 2, now, {}, {}, send, copies);
+        proto::ObjectSpawn spawn;
+        spawn.id = {proto::ObjectKind::made, 1, 7};
+        spawn.actor = "Item_Bomb";
+        spawn.flags = proto::object_spawn::projectile;
+        spawn.state.position = proto::Vec3{10.0f, 0.0f, 0.0f};
+        spawn.state.time.server_time_us = now;
+        sync.Receive(Wire(spawn, 1));
+        copies.clear();
+        sync.Tick(kScene, 2, now += 33 * kMs, {}, {}, send, copies);
+        REQUIRE(copies.size() == 1);
+        std::map<std::uint64_t, std::uint64_t> live{{copies[0].key, 0x9000}};
+        sync.Tick(kScene, 2, now += 33 * kMs, {Made(0x9000, 10.0f)}, live, send, copies);
+        if (eaten_here_first) {
+            sync.Tick(kScene, 2, now += 33 * kMs, {}, {}, send, copies);
+            const auto ends = near(10.0f);
+            REQUIRE(ends.size() == 1);
+            CHECK(ends[0].player == 1);
+        }
+        proto::ObjectRemove remove;
+        remove.id = spawn.id;
+        remove.reason = proto::RemoveReason::exploded;
+        remove.position = {10.0f, 0.0f, 0.0f};
+        sync.Receive(Wire(remove, 1));
+        sync.Tick(kScene, 2, now += 33 * kMs, {}, live, send, copies);
+        CHECK(near(40.0f).empty());  // far from him
+        CHECK(near(10.0f).size() == (eaten_here_first ? 0u : 1u));
+    }
+    bombs.Forget();
 }
 
 TEST_CASE("spawn: the director creates a copy, moves it and explodes it") {
@@ -1426,6 +1483,8 @@ TEST_CASE("spawn: a failed stand-in is tried again, then the game's own actor is
             REQUIRE(c->function == R::base + addr::kDropCreate);
             d.Step(rig.guest, true, 0, now);
             now += 16;
+            CHECK_FALSE(d.Step(rig.guest, false, 0, now));  // (the scene's create gate: fix-create-oom-guard-v4-0152)
+            now += CoopCreateGate::kFirstWaitMs;
             c = d.Step(rig.guest, false, 0, now);
         } else {
             rig.guest.Set(handle, R::request);
@@ -1599,6 +1658,161 @@ TEST_CASE("spawn: a landed seed copy plays its hit effect through the game's own
     CHECK(std::any_of(said.begin(), said.end(), [](const std::string& s) {
         return s.find("played its hit effect through the game's own emit") != std::string::npos;
     }));
+}
+
+TEST_CASE("spawn: a field whose emit made no effect is asked for again until it runs, and only then counts as seen") {
+    using R = FxRig;
+    constexpr std::uint64_t event = 0x41006000, asset = 0x41007000, name = 0x41007080, matrix = 0x41008000;
+    FxRig rig;
+    for (const std::uint64_t page : {event, asset, matrix}) {
+        rig.guest.Map(page, 0x100);
+    }
+    rig.guest.Set(R::user + 0x3c, std::int32_t{0x10});
+    rig.guest.Set(event + 0x30, asset);
+    rig.guest.Set(asset, name);
+    const char key[] = "DinFire";
+    REQUIRE(rig.guest.Write(name, key, sizeof key));
+    rig.guest.Set(R::user + 0x60, matrix);
+    const std::array<float, 12> root{1, 0, 0, 4, 0, 1, 0, 5, 0, 0, 1, 6};
+    REQUIRE(rig.guest.Write(matrix, root.data(), sizeof root));
+    std::vector<std::string> said;
+    const auto has = [&said](const std::string& text) {
+        return std::any_of(said.begin(), said.end(), [&](const std::string& s) { return s.find(text) != s.npos; });
+    };
+    CoopSpawn::Director d([&](const std::string& s) { said.push_back(s); });
+    d.SetStandIns({"CoopShot_Seed", "CoopShotFx_Seed"});
+    Copy copy;
+    copy.key = 7;
+    copy.actor = "Shootable_DekuSeed";
+    rig.MakeLive(d, copy);
+    copy.effect = key;
+    copy.field = true;
+    int emits = 0;
+    const auto run = [&](std::uint64_t from, std::uint64_t to, bool makes) {
+        for (std::uint64_t ms = from; ms < to; ms += 16) {
+            d.SetInput(R::base, {copy});
+            auto c = d.Step(rig.guest, false, 0, ms);
+            while (c) {
+                if (c->function == R::base + R::kSearch) rig.guest.Set(c->x[1], R::found);
+                if (c->function == R::base + R::kEmit) {
+                    ++emits;
+                    if (makes) rig.guest.Set(R::user + 0x30, event + 0x10);  // (in the user's list)
+                }
+                c = d.Step(rig.guest, true, 1, ms);
+            }
+        }
+    };
+    SUBCASE("it never runs: ten emits, said once, then no more") {
+        run(50, 5000, false);
+        CHECK(emits == CoopSpawn::kFieldEmits);
+        CHECK(std::count_if(said.begin(), said.end(), [](const std::string& s) {
+                  return s.find("does not run after 10 emits") != s.npos;
+              }) == 1);
+        CHECK_FALSE(CoopSpawn::FieldSeen(key, CoopEvery::NowUs()));
+        return;
+    }
+    run(50, 400, false);
+    CHECK(emits >= 2);
+    CHECK(has("'DinFire' found, emit 1 made NO effect"));
+    CHECK_FALSE(CoopSpawn::FieldSeen(key, CoopEvery::NowUs()));
+    run(400, 600, true);
+    const int then = emits;
+    CHECK(has("made its effect"));
+    CHECK(has("matrix at user+0x60: 4.0 5.0 6.0"));
+    CHECK(CoopSpawn::FieldSeen(key, CoopEvery::NowUs()));
+    CoopSpawn::NoteFieldSeen(std::string(CoopSpawn::kFireRingWarning), CoopEvery::NowUs());
+    CHECK_FALSE(CoopSpawn::RingBurnSeen(false, CoopEvery::NowUs()));  // (the warning is not the burn)
+    CHECK_FALSE(CoopSpawn::FieldSeen(key, CoopEvery::NowUs() + CoopSpawn::kFieldSeenUs + 1'000'000));
+    run(600, 3000, true);
+    CHECK(emits == then);  // (it runs: not again)
+    rig.guest.Set(R::user + 0x30, std::uint64_t{0});
+    run(3000, 3500, true);
+    CHECK(emits == then);  // (it ended by itself: not again)
+    CHECK(has("'DinFire' ended after"));
+}
+
+// NEXT312/NEXT319: one bare emit of a ring's key runs and shows nothing. The game's own field is 19 emits, each with its
+// size, its matrix and the flags for them written on the event.
+TEST_CASE("spawn: a boss ring is 19 emits, each piece given its own size and place as the game's own field does") {
+    using R = FxRig;
+    constexpr std::uint64_t event = 0x41006000, asset = 0x41007000, name = 0x41007080, cells = 0x41008000;
+    constexpr std::uint64_t pool = 0x41010000, stride = 0x400;
+    FxRig rig;
+    for (const std::uint64_t page : {event, asset, cells}) {
+        rig.guest.Map(page, 0x100);
+    }
+    rig.guest.Map(pool, stride * 32);
+    rig.guest.Map(R::base + 0x4c7e260, 0x10);
+    rig.guest.Set(R::base + 0x4c7e260, cells);
+    rig.guest.Set(R::base + 0x4c7e268, cells + 0x40);
+    rig.guest.Set(cells + 8, pool);  // (pool 1)
+    rig.guest.Set(cells + 0x48, stride);
+    rig.guest.Set(R::user + 0x3c, std::int32_t{0x10});
+    rig.guest.Set(event + 0x30, asset);
+    rig.guest.Set(asset, name);
+    bool stale = false;  // the handle's id is not the event's: the event went to another effect
+    SUBCASE("every piece") {}
+    SUBCASE("events gone at once: left alone, and the burn is not called seen") { stale = true; }
+    const std::string key{stale ? CoopSpawn::kIceRingBurning : CoopSpawn::kFireRingBurning};
+    REQUIRE(rig.guest.Write(name, key.c_str(), key.size() + 1));
+    std::vector<std::string> said;
+    CoopSpawn::Director d([&](const std::string& s) { said.push_back(s); });
+    d.SetStandIns({"CoopShot_Seed", "CoopShotFx_Seed"});
+    Copy copy;
+    copy.key = 7;
+    copy.actor = "Shootable_DekuSeed";
+    rig.MakeLive(d, copy);
+    copy.effect = key;
+    copy.field = true;
+    const std::array<float, 3> at{10.0f, 20.0f, 30.0f};
+    REQUIRE(rig.guest.Write(R::actor + CoopPuppet::addr::kActorPosition, at.data(), sizeof at));
+    int emits = 0, searches = 0;
+    for (std::uint64_t ms = 50; ms < 400; ms += 16) {
+        d.SetInput(R::base, {copy});
+        auto c = d.Step(rig.guest, false, 0, ms);
+        REQUIRE(rig.guest.Write(R::actor + CoopPuppet::addr::kActorPosition, at.data(), sizeof at));
+        while (c) {
+            if (c->function == R::base + R::kSearch) {
+                ++searches;
+                rig.guest.Set(c->x[1], R::found);
+            }
+            if (c->function == R::base + R::kEmit) {
+                CHECK(rig.guest.Get<std::uint32_t>(c->x[2]) == 0xffff00ffu);  // an empty handle each time
+                CHECK(rig.guest.Get<std::uint64_t>(c->x[1]) == R::found);
+                const std::uint64_t made = pool + stride * static_cast<std::uint64_t>(emits);
+                rig.guest.Set(made + 0x20, static_cast<std::uint32_t>(100 + emits + (stale ? 1 : 0)));
+                rig.guest.Set(made + 0x1ac, std::uint32_t{0x1});
+                rig.guest.Set(c->x[2], std::uint8_t{1});
+                rig.guest.Set(c->x[2] + 2, static_cast<std::int16_t>(emits));
+                rig.guest.Set(c->x[2] + 4, static_cast<std::uint32_t>(100 + emits));
+                rig.guest.Set(R::user + 0x30, event + 0x10);
+                ++emits;
+            }
+            c = d.Step(rig.guest, true, 1, ms);
+        }
+    }
+    CHECK(searches == 1);
+    REQUIRE(emits == CoopSpawn::kRingPieces);
+    CHECK(CoopSpawn::RingBurnSeen(stale, CoopEvery::NowUs()) == !stale);
+    CHECK(std::any_of(said.begin(), said.end(), [&](const std::string& s) {
+        return s.find(stale ? "0 of 19 pieces placed" : "19 of 19 pieces placed") != s.npos;
+    }));
+    for (int i = 0; i < emits; ++i) {
+        CAPTURE(i);
+        const std::uint64_t made = pool + stride * static_cast<std::uint64_t>(i);
+        CHECK(rig.guest.Get<std::uint32_t>(made + 0x1ac) == (stale ? 0x1u : 0x29u));
+        if (stale) continue;
+        CHECK(rig.guest.Get<float>(made + 0xd4) == 1.0f);
+        CHECK(rig.guest.Get<float>(made + 0xdc) == 1.0f);
+        const float x = rig.guest.Get<float>(made + 0xe0 + 12) - at[0];
+        const float z = rig.guest.Get<float>(made + 0xe0 + 44) - at[2];
+        CHECK(rig.guest.Get<float>(made + 0xe0 + 28) == at[1]);
+        CHECK(std::hypot(x, z) == doctest::Approx(i == 0 ? 0.0 : i <= 6 ? 2.0 : 4.0).epsilon(0.001));
+    }
+    // The places read from the game's own field in a run: the first at +x, the next 60 degrees on.
+    CHECK(CoopSpawn::RingPieceAt(1)[0] == doctest::Approx(2.0f));
+    CHECK(CoopSpawn::RingPieceAt(2)[0] == doctest::Approx(1.0f));
+    CHECK(CoopSpawn::RingPieceAt(2)[1] == doctest::Approx(1.732f).epsilon(0.001));
 }
 
 TEST_CASE("spawn: a landed seed copy plays its landing sound on its sound user after its hit effect") {
@@ -1910,6 +2124,158 @@ TEST_CASE("spawn: the game's own seed made where a copy landed plays its hit eff
     CHECK(c->x[0] == R::actor);
 }
 
+TEST_CASE("spawn: a story elite's tell is asked once per body, whatever the walk names in between") {
+    using R = EffectRig;
+    using D = CoopSpawn::Director;
+    EffectRig rig;
+    rig.guest.Map(R::block + D::kSlots * D::kSlotSize + D::kNameCells * D::kNameCell, D::kSlotSize);
+    D d;
+    std::uint64_t vtable = rig.guest.Get<std::uint64_t>(R::actor);
+    const auto named = [&] { return std::vector<D::Tell>{{0x1234, R::actor, vtable, "EyeLight_Omen"}}; };
+    std::uint64_t ms = 0;
+    // One frame: whether the tell was searched and played in it.
+    const auto lit = [&] {
+        auto c = d.Step(rig.guest, false, 0, ms += 16);
+        if (!c) {
+            return false;
+        }
+        REQUIRE(c->function == R::base + R::kSearch);
+        rig.guest.Set(c->x[1], R::found);
+        c = d.Step(rig.guest, true, 1, ms);
+        REQUIRE(c);
+        REQUIRE(c->function == R::base + R::kEmit);
+        CHECK(c->x[0] == R::user);
+        CHECK_FALSE(d.Step(rig.guest, true, 0, ms));
+        return true;
+    };
+    d.SetScene("Market_Adult");
+    d.SetInput(R::base, {});  // (a session's walk: the base stays with no tell named)
+    d.SetTells(R::base, named());
+    REQUIRE(d.Step(rig.guest, false, 0, ms));  // malloc; then the search in the same frame, not made by the cave
+    REQUIRE(d.Step(rig.guest, true, R::block, ms));
+    CHECK(lit());  // so it is asked again
+    CHECK_FALSE(lit());
+    // Not named for a while (the other player left and came back): the same body has its light still.
+    d.SetTells(R::base, {});
+    CHECK_FALSE(lit());
+    d.SetTells(R::base, named());
+    CHECK_FALSE(lit());
+    // Its body gone, another one at the same address: again.
+    rig.guest.Set(R::actor, std::uint64_t{0});
+    CHECK_FALSE(lit());
+    rig.guest.Set(R::actor, vtable);
+    CHECK(lit());
+    CHECK_FALSE(lit());
+    // A load into the same scene, a body at the same address: again.
+    d.SetScene("");
+    d.SetTells(R::base, {});
+    CHECK_FALSE(lit());
+    d.SetScene("Market_Adult");
+    d.SetTells(R::base, named());
+    CHECK(lit());
+    CHECK_FALSE(lit());
+}
+
+TEST_CASE("spawn: a story elite's tell is put out when it is not named for a while, and asked again when it is") {
+    using R = EffectRig;
+    using D = CoopSpawn::Director;
+    constexpr std::uint64_t kKill = 0x7cc120, cells = 0x41008000, pool = 0x41010000, stride = 0x100;
+    EffectRig rig;
+    rig.guest.Map(R::block + D::kSlots * D::kSlotSize + D::kNameCells * D::kNameCell, D::kSlotSize);
+    rig.guest.Map(cells, 0x100);
+    rig.guest.Map(pool, stride * 4);
+    rig.guest.Map(R::base + 0x4c7e260, 0x10);
+    rig.guest.Set(R::base + 0x4c7e260, cells);
+    rig.guest.Set(R::base + 0x4c7e268, cells + 0x40);
+    rig.guest.Set(cells, pool);
+    rig.guest.Set(cells + 0x40, stride);
+    rig.guest.Set(pool + 2 * stride + 0x20, std::uint32_t{77});  // the event the emit made: pool 0, index 2, id 77
+    D d;
+    const std::uint64_t vtable = rig.guest.Get<std::uint64_t>(R::actor);
+    const std::vector<D::Tell> named{{0x1234, R::actor, vtable, "EyeLight_Omen"}};
+    std::uint64_t ms = 1000;
+    const auto lit = [&] {
+        auto c = d.Step(rig.guest, false, 0, ms += 16);
+        if (!c || c->function != R::base + R::kSearch) return false;
+        rig.guest.Set(c->x[1], R::found);
+        c = d.Step(rig.guest, true, 1, ms);
+        REQUIRE(c);
+        REQUIRE(c->function == R::base + R::kEmit);
+        rig.guest.Set(c->x[2], std::int8_t{0});
+        rig.guest.Set(c->x[2] + 2, std::int16_t{2});
+        rig.guest.Set(c->x[2] + 4, std::uint32_t{77});
+        CHECK_FALSE(d.Step(rig.guest, true, 0, ms));
+        return true;
+    };
+    d.SetScene("Market_Adult");
+    d.SetInput(R::base, {});
+    d.SetTells(R::base, named);
+    REQUIRE(d.Step(rig.guest, false, 0, ms));
+    REQUIRE(d.Step(rig.guest, true, R::block, ms));
+    REQUIRE(lit());
+    d.SetTells(R::base, {});
+    CHECK_FALSE(d.Step(rig.guest, false, 0, ms += 16));
+    CHECK_FALSE(d.Step(rig.guest, false, 0, ms += D::kTellEndMs - 1));  // (not yet)
+    SUBCASE("its own event is ended, once") {
+        const auto c = d.Step(rig.guest, false, 0, ms += 1);
+        REQUIRE(c);
+        CHECK(c->function == R::base + kKill);
+        CHECK(rig.guest.Get<std::int16_t>(c->x[0] + 2) == 2);
+        CHECK(rig.guest.Get<std::uint32_t>(c->x[0] + 4) == 77);
+        CHECK_FALSE(d.Step(rig.guest, true, 0, ms));
+        CHECK_FALSE(d.Step(rig.guest, false, 0, ms += 5000));
+    }
+    SUBCASE("the event is another effect's by now: left alone") {
+        rig.guest.Set(pool + 2 * stride + 0x20, std::uint32_t{78});
+        CHECK_FALSE(d.Step(rig.guest, false, 0, ms += 1));
+    }
+    d.SetTells(R::base, named);
+    CHECK(lit());
+    CHECK_FALSE(lit());
+}
+
+TEST_CASE("spawn: a story elite's tell that was never started is dropped, no effect is killed for it") {
+    using R = EffectRig;
+    using D = CoopSpawn::Director;
+    constexpr std::uint64_t cells = 0x41008000, pool = 0x41010000, stride = 0x100;
+    EffectRig rig;
+    rig.guest.Map(R::block + D::kSlots * D::kSlotSize + D::kNameCells * D::kNameCell, D::kSlotSize);
+    rig.guest.Map(cells, 0x100);
+    rig.guest.Map(pool, stride * 4);
+    rig.guest.Map(R::base + 0x4c7e260, 0x10);
+    rig.guest.Set(R::base + 0x4c7e260, cells);
+    rig.guest.Set(R::base + 0x4c7e268, cells + 0x40);
+    rig.guest.Set(cells, pool);
+    rig.guest.Set(cells + 0x40, stride);
+    rig.guest.Set(pool + 0x20, std::uint32_t{0});  // pool 0's event 0 has the id 0: what a handle of zeros names
+    D d;
+    const std::uint64_t vtable = rig.guest.Get<std::uint64_t>(R::actor);
+    const std::vector<D::Tell> named{{0x1234, R::actor, vtable, "EyeLight_Omen"}};
+    std::uint64_t ms = 1000;
+    d.SetScene("Market_Adult");
+    d.SetInput(R::base, {});
+    d.SetTells(R::base, named);
+    REQUIRE(d.Step(rig.guest, false, 0, ms));
+    REQUIRE(d.Step(rig.guest, true, R::block, ms));
+    const auto searched = [&] {
+        const auto c = d.Step(rig.guest, false, 0, ms += 16);
+        return c && c->function == R::base + R::kSearch ? c : std::nullopt;
+    };
+    auto c = searched();
+    REQUIRE(c);
+    SUBCASE("the search finds nothing") { CHECK_FALSE(d.Step(rig.guest, true, 0, ms)); }
+    SUBCASE("the search names nothing: no emit") {
+        rig.guest.Set(c->x[1], std::uint64_t{0});
+        CHECK_FALSE(d.Step(rig.guest, true, 1, ms));
+    }
+    d.SetTells(R::base, {});
+    CHECK_FALSE(d.Step(rig.guest, false, 0, ms += 16));
+    CHECK_FALSE(d.Step(rig.guest, false, 0, ms += D::kTellEndMs));  // (no kill)
+    CHECK_FALSE(d.Step(rig.guest, false, 0, ms += 5000));
+    d.SetTells(R::base, named);
+    CHECK(searched());  // (named again: asked again)
+}
+
 TEST_CASE("spawn: no emit when the game's search does not know the key, or the actor has no effect user") {
     using R = EffectRig;
     {
@@ -2039,12 +2405,72 @@ TEST_CASE("spawn: an impact actor the game keeps dropping is not asked for again
         d.Step(rig.guest, true, 0, now);
         now += 16;
         d.Step(rig.guest, false, 0, now);  // the slot is let go and counted
-        now += 16;
+        now += CoopCreateGate::kMaxWaitMs;  // (the scene's create gate: fix-create-oom-guard-v4-0152)
     }
     CHECK(created == 3);
     CHECK(std::any_of(said.begin(), said.end(), [](const std::string& s) {
         return s.find("CoopHit_SeedSpark: could not be made 3 times in a row; no more of it") != std::string::npos;
     }));
+}
+
+// Row 2571 (fix-create-oom-guard-v4-0152): shot copies the game dropped (no actor memory) were asked again at once, each
+// another try at the game's unchecked effect-user path. A drop now starts the scene's one wait, shared with the bodies.
+TEST_CASE("spawn: a dropped create holds every copy for the scene's wait, whoever's drop it was") {
+    using R = StandInRig;
+    namespace addr = CoopPuppet::addr;
+    StandInRig rig;
+    const auto gate = std::make_shared<CoopCreateGate::Gate>();
+    CoopSpawn::Director d([](const std::string&) {});
+    d.SetCreateGate(gate);
+    d.SetScene("Market");
+    d.SetStandIns({"CoopShot_Seed", "CoopForm_Stalfos"});
+    Copy copy;
+    copy.key = 1;
+    copy.actor = "Shootable_DekuSeed";
+    Copy other = copy;
+    other.key = 2;
+    d.SetInput(R::base, {copy});  // (one create at a time: the rig has one request)
+    REQUIRE(d.Step(rig.guest, false, 0, 0));  // malloc
+    auto c = d.Step(rig.guest, true, R::block, 0);
+    const auto created = [&] { return c && c->function == R::base + addr::kCreate; };
+    std::uint64_t now = 100;
+    const auto drop = [&] {
+        rig.guest.Set(c->x[3], R::request);
+        rig.guest.Set(R::request, std::uint32_t{addr::kRequestDrop});
+        auto e = d.Step(rig.guest, true, 0, now);
+        if (!e) e = d.Step(rig.guest, false, 0, now);
+        REQUIRE(e);
+        REQUIRE(e->function == R::base + addr::kDropCreate);
+        c = d.Step(rig.guest, true, 0, now);
+    };
+    REQUIRE(created());
+    drop();
+    CHECK(gate->DropsHere() == 1);
+    d.SetInput(R::base, {copy, other});
+    for (const std::uint64_t at : {now, now + 16, now + CoopCreateGate::kFirstWaitMs - 1}) {
+        CHECK_FALSE(created());
+        c = d.Step(rig.guest, false, 0, at);
+    }
+    CHECK_FALSE(created());
+    now += CoopCreateGate::kFirstWaitMs;
+    d.SetInput(R::base, {copy});
+    c = d.Step(rig.guest, false, 0, now);
+    REQUIRE(created());
+    drop();
+    CHECK(gate->WaitLeft("Market", now) == CoopCreateGate::kMaxWaitMs);  // (twice in a row: the longer wait)
+    now += CoopCreateGate::kMaxWaitMs;
+    gate->Dropped("Market", now);  // another player's body, its own Director
+    d.SetInput(R::base, {copy, other});
+    c = d.Step(rig.guest, false, 0, now + 16);
+    CHECK_FALSE(created());
+    // Our own form is asked once a press: it does not wait.
+    Copy form;
+    form.key = CoopSpawn::Director::kFormKeyBit | 1;
+    form.actor = "CoopForm_Stalfos";
+    d.SetInput(R::base, {copy, form});
+    c = d.Step(rig.guest, false, 0, now + 32);
+    REQUIRE(created());
+    CHECK(rig.Name(*c) == "CoopForm_Stalfos");
 }
 
 TEST_CASE("spawn: our cast lure's place is known for the fish rules") {
@@ -2422,6 +2848,30 @@ TEST_CASE("spawn: a held copy is the bomb stand-in, and the owner's animation is
     // On the owner's frame: nothing to do.
     rig.guest.Set(slot0 + addr::kSlotFrame, 11.0f);
     CHECK_FALSE(d.Step(rig.guest, false, 0, 100));
+
+    // Issue 85: another slot of its owner's (a hookshot's chain): played in that slot, then held to its frame.
+    constexpr std::uint64_t slot3 = 0x67000000;
+    rig.guest.Map(slot3, 0x200);
+    rig.guest.Set(controller + addr::kSlotCount, std::int32_t{4});
+    rig.guest.Set(array + 3 * 0x48, slot3);
+    REQUIRE(rig.guest.Write(names + 0x40, "Chain", 6));
+    rig.guest.Set(slot3 + addr::kSlotName, names);
+    copy.slots = {{3, proto::Animation{"Chain", 40.0f, 1.0f}}};
+    d.SetInput(R::base, {copy});
+    c = d.Step(rig.guest, false, 0, 133);
+    REQUIRE(c);
+    CHECK(c->function == R::base + addr::kPlayAs);
+    CHECK(rig.guest.Get<std::uint32_t>(c->x[0] + 0x10) == 3);
+    CHECK_FALSE(d.Step(rig.guest, true, 0, 133));
+    rig.guest.Set(slot3 + addr::kSlotName, names + 0x40);
+    rig.guest.Set(slot3 + 0x10c, 10.0f);
+    c = d.Step(rig.guest, false, 0, 166);
+    REQUIRE(c);
+    CHECK(c->function == R::base + addr::kSetAsFrame);
+    CHECK(c->x[1] == 3);
+    CHECK(c->s0 == doctest::Approx(40.0f));
+    CHECK_FALSE(d.Step(rig.guest, true, 0, 166));
+    copy.slots.clear();
 
     // Not held: the game's own bomb.
     CoopSpawn::Director plain;
@@ -3858,6 +4308,35 @@ TEST_CASE("spawn: another player's DinFire is shown as the stand-in at their pup
     CHECK(fields().empty());  // a lost end: gone after kFieldLifeUs
     CHECK(CoopSpawn::StandInsIn("{\"shots\": [{\"actor\": \"CoopFx_DinFire\"}]}") ==
           std::set<std::string>{"CoopFx_DinFire"});
+    // A boss fight's fire ring takes the same path on its own stand-in, the fire and the end with their sound.
+    CoopSpawn::PushFieldCast({CoopSpawn::kBossRingPlayer, std::string(CoopSpawn::kFireRingWarning), false, {1.0f, 2.0f, 3.0f}});
+    CoopSpawn::PushFieldCast({CoopSpawn::kBossRingPlayer, std::string(CoopSpawn::kFireRingBurning), false, {1.0f, 2.0f, 3.0f}});
+    copies.clear();
+    sync.Tick(kScene, 2, 9'000'000, {}, none, send, copies);
+    std::vector<CoopSpawn::Copy> rings;
+    for (const auto& c : copies) {
+        if (c.actor == CoopSpawn::kFireRingActor) rings.push_back(c);
+    }
+    REQUIRE(rings.size() == 2);
+    CHECK(rings[0].effect == "FireField_Omen");
+    CHECK(rings[0].sound.empty());
+    CHECK(rings[1].effect == "FireField_Start");
+    CHECK(rings[1].sound == "FireField_Start");
+    CHECK(CoopSpawn::StandInsIn("{\"actor\": \"CoopFx_FireRing\"}") == std::set<std::string>{"CoopFx_FireRing"});
+    // The ice ring on its own.
+    CoopSpawn::PushFieldCast({CoopSpawn::kBossRingPlayer, std::string(CoopSpawn::kIceRingWarning), false, {1.0f, 2.0f, 3.0f}});
+    CoopSpawn::PushFieldCast({CoopSpawn::kBossRingPlayer, std::string(CoopSpawn::kIceRingEnd), false, {1.0f, 2.0f, 3.0f}});
+    copies.clear();
+    sync.Tick(kScene, 2, 9'100'000, {}, none, send, copies);
+    std::vector<CoopSpawn::Copy> ice;
+    for (const auto& c : copies) {
+        if (c.actor == CoopSpawn::kIceRingActor) ice.push_back(c);
+    }
+    REQUIRE(ice.size() == 2);
+    CHECK(ice[0].effect == "IceField_Omen");
+    CHECK(ice[0].sound.empty());
+    CHECK(ice[1].sound == "IceField_End");
+    CHECK(CoopSpawn::StandInsIn("{\"actor\": \"CoopFx_IceRing\"}") == std::set<std::string>{"CoopFx_IceRing"});
 }
 
 TEST_CASE("spawn: row 390: only a bomb's copy is blown on the owner's fuse, a bombchu's never (it has none)") {
@@ -5086,6 +5565,268 @@ TEST_CASE("spawn: weapon looks P5: our things carry their look, another player's
         CAPTURE(c.actor);
         CHECK(c.look_keys == (c.actor == "NormalArrow" ? (kKeyFrost | kKeyEdge | kKeyPowder) : 0));
     }
+}
+
+// Issue 85: another player's fire arrow flew and landed here as a plain one.
+TEST_CASE("spawn: another player's elemental arrow flies and bursts in its element, a nocked or plain one does not") {
+    using CoopProjectiles::Element;
+    CoopSpawn::Sync sync;
+    std::vector<proto::Message> send;
+    std::vector<Copy> copies;
+    const std::map<std::uint64_t, std::uint64_t> live;
+    std::uint64_t now = 10'000'000;
+    sync.Tick(kScene, 2, now, {}, live, send, copies);
+    proto::ObjectSpawn spawn;
+    spawn.state.arrow_type = std::uint8_t{1};  // fire, by its owner's word
+    spawn.id = {proto::ObjectKind::made, 1, 91u};
+    spawn.actor = "NormalArrow";
+    spawn.flags = proto::object_spawn::projectile;
+    spawn.state.time = {now, 0};
+    spawn.state.position = proto::Vec3{0.0f, 1.0f, 0.0f};
+    spawn.state.velocity = proto::Vec3{};
+    sync.Receive(Wire(spawn, 1));
+    const auto keys = [&](std::uint64_t at) {
+        copies.clear();
+        sync.Tick(kScene, 2, at, {}, live, send, copies);
+        std::erase_if(copies, [](const Copy& c) { return CoopProjectiles::IsImpact(c.actor); });
+        REQUIRE(copies.size() == 1);
+        return copies[0].look_keys;
+    };
+    CHECK(keys(now + 50 * kMs) == 0);  // nocked: not yet
+    for (std::uint32_t i = 1; i <= 10; ++i) {  // let go: 56 m/s
+        proto::ObjectSample sample;
+        sample.id = spawn.id;
+        sample.state.time = {now + i * 33 * kMs, i};
+        sample.state.position = proto::Vec3{0.0f, 1.0f, 56.0f * 0.033f * float(i)};
+        sample.state.velocity = proto::Vec3{0.0f, 0.0f, 56.0f};
+        sync.Receive(Wire(sample, 1));
+    }
+    CHECK(keys(now + 250 * kMs) == CoopWeaponLook::kKeyArrowFire);
+    CHECK(CoopWeaponLook::KeyName(copies[0].look_keys) == "Coop_Arrow_Fire");
+    proto::ObjectSample other;  // its type changes as it stops: it burned in flight, so it still burns
+    other.id = spawn.id;
+    other.state.time = {now + 11 * 33 * kMs, 11};
+    other.state.position = proto::Vec3{0.0f, 1.0f, 19.0f};
+    other.state.arrow_type = std::uint8_t{2};
+    sync.Receive(Wire(other, 1));
+    CHECK(keys(now + 283 * kMs) == CoopWeaponLook::kKeyArrowFire);
+    proto::ObjectRemove remove;
+    remove.id = spawn.id;
+    remove.reason = proto::RemoveReason::hit;
+    remove.position = {0.0f, 1.0f, 19.0f};
+    sync.Receive(Wire(remove, 1));
+    const std::uint64_t got = now + 340 * kMs;
+    keys(got);
+    keys(got + CoopProjectiles::Track::kBehindUs + kMs);
+    CHECK(copies[0].effect == "Coop_ArrowHit_Fire");
+
+    using CoopProjectiles::Kind;
+    CHECK(CoopWeaponLook::ArrowKey(Kind::arrow, Element::none) == 0);
+    CHECK(CoopWeaponLook::ArrowKey(Kind::seed, Element::fire) == 0);
+    CHECK(CoopProjectiles::HitEffect(Kind::arrow) == "Hit_AdditionalAttacker");
+    CHECK(CoopProjectiles::HitEffect(Kind::seed, Element::ice) == "Hit_AdditionalAttacker");
+}
+
+TEST_CASE("spawn: our arrow goes with its own type, a new one at once, and a type that comes late still counts") {
+    const std::map<std::uint64_t, std::uint64_t> live;
+    std::vector<proto::Message> send;
+    std::vector<Copy> copies;
+    std::uint64_t now = 10'000'000;
+    CoopSpawn::Sync ours;
+    ours.Tick(kScene, 1, now, {}, live, send, copies);
+    auto arrow = Made(0x5000, 3.0f, "NormalArrow");
+    arrow.arrow_type = std::uint8_t{0};
+    ours.Tick(kScene, 1, now += 33 * kMs, {arrow, Made(0x6000, 5.0f)}, live, send, copies);
+    const auto spawns = Of<proto::ObjectSpawn>(send);
+    REQUIRE(spawns.size() == 2);
+    for (const auto& s : spawns) {
+        CHECK(s.state.arrow_type == (s.actor == "NormalArrow" ? std::optional<std::uint8_t>(0) : std::nullopt));
+        CHECK_FALSE(s.state.slots);
+    }
+    send.clear();
+    arrow.arrow_type = std::uint8_t{6};  // light picked with the arrow nocked: not held back for the next sample
+    ours.Tick(kScene, 1, now += kMs, {arrow, Made(0x6000, 5.0f)}, live, send, copies);
+    const auto samples = Of<proto::ObjectSample>(send);
+    REQUIRE(samples.size() == 1);
+    CHECK(samples[0].state.arrow_type == std::optional<std::uint8_t>(6));
+
+    CoopSpawn::Sync theirs;  // the type comes only with the last sample, the arrow already flying
+    theirs.Tick(kScene, 2, now, {}, live, send, copies);
+    proto::ObjectSpawn spawn;
+    spawn.id = {proto::ObjectKind::made, 1, 93u};
+    spawn.actor = "NormalArrow";
+    spawn.flags = proto::object_spawn::projectile;
+    spawn.state.time = {now, 0};
+    spawn.state.position = proto::Vec3{0.0f, 1.0f, 0.0f};
+    spawn.state.velocity = proto::Vec3{0.0f, 0.0f, 56.0f};
+    theirs.Receive(Wire(spawn, 1));
+    const auto keys = [&](std::uint64_t at) {
+        copies.clear();
+        theirs.Tick(kScene, 2, at, {}, live, send, copies);
+        REQUIRE(copies.size() == 1);
+        return copies[0].look_keys;
+    };
+    for (std::uint32_t i = 1; i <= 10; ++i) {
+        proto::ObjectSample sample;
+        sample.id = spawn.id;
+        sample.state.time = {now + i * 33 * kMs, i};
+        sample.state.position = proto::Vec3{0.0f, 1.0f, 56.0f * 0.033f * float(i)};
+        sample.state.velocity = proto::Vec3{0.0f, 0.0f, 56.0f};
+        if (i == 10) {
+            CHECK(keys(now + 250 * kMs) == 0);  // flying, type unknown (an older game): plain
+            sample.state.arrow_type = std::uint8_t{6};
+        }
+        theirs.Receive(Wire(sample, 1));
+    }
+    CHECK(keys(now + 283 * kMs) == CoopWeaponLook::kKeyArrowLight);
+}
+
+// Issue 85: the watcher saw the tip without its chain. The chain's cut-out material is uncovered by an AS command of
+// its own (HookshotChainExtend) in another slot, which was neither sent nor played.
+TEST_CASE("spawn: a hookshot tip goes and is shown with its other AS slots, between two samples by their frame") {
+    const std::map<std::uint64_t, std::uint64_t> live;
+    std::vector<proto::Message> send;
+    std::vector<Copy> copies;
+    std::uint64_t now = 10'000'000;
+    CoopSpawn::Sync ours, theirs;
+    ours.Tick(kScene, 1, now, {}, live, send, copies);
+    theirs.Tick(kScene, 2, now, {}, live, send, copies);
+    send.clear();
+    auto tip = Made(0x7000, 0.0f, "Shootable_Hook");
+    tip.animation = proto::Animation{"HookshotShootHook", 0.0f, 1.0f};
+    const std::uint64_t start = now;
+    for (int i = 0; i <= 10; ++i) {
+        now = start + std::uint64_t(i) * 40 * kMs;
+        tip.position = {float(i) * 0.5f, 0.0f, 0.0f};
+        tip.slots = {{3, proto::Animation{"HookshotChainExtend", float(i) * 10.0f, 1.0f}}};
+        ours.Tick(kScene, 1, now, {tip}, live, send, copies);
+    }
+    const auto spawns = Of<proto::ObjectSpawn>(send);
+    REQUIRE(spawns.size() == 1);
+    REQUIRE(spawns[0].state.slots);
+    CHECK(spawns[0].state.slots->at(0).slot == 3);
+    for (const auto& m : send) theirs.Receive(m);
+    copies.clear();
+    std::vector<proto::Message> none;
+    theirs.Tick(kScene, 2, now, {}, live, none, copies);
+    REQUIRE(copies.size() == 1);
+    REQUIRE(copies[0].slots.size() == 1);
+    CHECK(copies[0].slots[0].slot == 3);
+    CHECK(copies[0].slots[0].animation.name == "HookshotChainExtend");
+    CHECK(copies[0].slots[0].animation.frame > 0.0f);  // shown late, as the tip
+    CHECK(copies[0].slots[0].animation.frame < 100.0f);
+
+    CoopSpawn::SlotPath path;
+    path.Add(1000, {{3, proto::Animation{"HookshotChainExtend", 10.0f, 1.0f}}});
+    path.Add(2000, {{3, proto::Animation{"HookshotChainExtend", 20.0f, 1.0f}}});
+    path.Add(3000, {});
+    CHECK(path.At(1500).at(0).animation.frame == doctest::Approx(15.0f));
+    CHECK(path.At(2500).at(0).animation.frame == doctest::Approx(20.0f));
+    CHECK(path.At(3000).empty());
+}
+
+TEST_CASE("spawn: poses on a hookshot copy do not stop its AS commands, on a horse's copy they do") {
+    using CoopSpawn::AsPlay;
+    Copy c;
+    c.act = Act::show;
+    c.actor = "Shootable_HookLong";
+    c.animation = proto::Animation{"HookshotShootHook", 0.0f, 1.0f};
+    c.slots = {{3, proto::Animation{"HookshotChainExtend", 40.0f, 1.0f}}, {4, proto::Animation{}}};
+    CHECK(CoopSpawn::PlaysOf(c, true) == std::vector<AsPlay>{{0, false}, {3, true}});
+    CHECK(CoopSpawn::PlaysOf(c, false) == std::vector<AsPlay>{{0, true}, {3, true}});
+    c.actor = "Epona";
+    CHECK(CoopSpawn::PlaysOf(c, true).empty());
+    c.act = Act::explode;
+    CHECK(CoopSpawn::PlaysOf(c, false).empty());
+}
+
+TEST_CASE("spawn: an arrow put away without a shot has no element and no burst, on either side") {
+    using CoopProjectiles::Element;
+    const std::map<std::uint64_t, std::uint64_t> live;
+    std::vector<proto::Message> send;
+    std::vector<Copy> copies;
+    std::uint64_t now = 10'000'000;
+    {  // The watcher: `gone` while nocked.
+        CoopSpawn::Sync sync;
+        sync.Tick(kScene, 2, now, {}, live, send, copies);
+        proto::ObjectSpawn spawn;
+        spawn.state.arrow_type = std::uint8_t{1};
+        spawn.id = {proto::ObjectKind::made, 1, 92u};
+        spawn.actor = "NormalArrow";
+        spawn.flags = proto::object_spawn::projectile;
+        spawn.state.time = {now, 0};
+        spawn.state.position = proto::Vec3{0.0f, 1.0f, 0.0f};
+        spawn.state.velocity = proto::Vec3{};
+        sync.Receive(Wire(spawn, 1));
+        copies.clear();
+        sync.Tick(kScene, 2, now + 50 * kMs, {}, live, send, copies);
+        proto::ObjectRemove remove;
+        remove.id = spawn.id;
+        remove.reason = proto::RemoveReason::gone;
+        remove.position = {0.0f, 1.0f, 0.0f};
+        sync.Receive(Wire(remove, 1));
+        for (std::uint64_t t = 60; t < 400; t += 16) {
+            copies.clear();
+            sync.Tick(kScene, 2, now + t * kMs, {}, live, send, copies);
+            for (const Copy& c : copies) {
+                CHECK(c.look_keys == 0);
+                CHECK(c.effect.empty());
+            }
+        }
+    }
+    // The archer runs at 9 m/s with it nocked and puts it away: gone; the same after a shot: hit.
+    for (const bool shot : {false, true}) {
+        CAPTURE(shot);
+        CoopSpawn::Sync sync;
+        send.clear();
+        sync.Tick(kScene, 1, now, {}, live, send, copies);
+        for (int i = 1; i <= 5; ++i) {
+            Seen s;
+            s.address = 0x6000;
+            s.name = "NormalArrow";
+            s.position = {0.0f, 1.0f, 0.3f * float(i)};
+            sync.Tick(kScene, 1, now + std::uint64_t(i) * 33 * kMs, {s}, live, send, copies);
+            if (shot && i == 4) {
+                REQUIRE(sync.Shot("NormalArrow", now + 4 * 33 * kMs));
+            }
+        }
+        sync.Tick(kScene, 1, now + 6 * 33 * kMs, {}, live, send, copies);
+        sync.Tick(kScene, 1, now + 7 * 33 * kMs, {}, live, send, copies);
+        std::vector<proto::RemoveReason> reasons;
+        for (const auto& m : send) {
+            if (const auto* r = std::get_if<proto::ObjectRemove>(&m)) reasons.push_back(r->reason);
+        }
+        REQUIRE(reasons.size() == 1);
+        CHECK(reasons[0] == (shot ? proto::RemoveReason::hit : proto::RemoveReason::gone));
+    }
+}
+
+TEST_CASE("spawn: an elemental arrow's burst falls back to the plain one with a pack that lacks its key") {
+    using R = FxRig;
+    FxRig rig;
+    CoopSpawn::Director d([](const std::string&) {});
+    d.SetStandIns({"CoopShot_Seed", "CoopShotFx_Seed"});
+    Copy copy;
+    copy.key = 9;
+    copy.actor = "Shootable_DekuSeed";  // (the rig's copy; the key is what counts)
+    copy.position = {1.0f, 2.0f, 3.0f};
+    rig.MakeLive(d, copy);
+    copy.effect = "Coop_ArrowHit_Fire";
+    d.SetInput(R::base, {copy});
+    auto c = d.Step(rig.guest, false, 0, 50);
+    std::vector<std::string> keys;
+    for (int i = 0; i < 2; ++i) {
+        REQUIRE(c);
+        REQUIRE(c->function == R::base + R::kSearch);
+        char key[32]{};
+        REQUIRE(rig.guest.Read(c->x[2], key, 31));
+        keys.emplace_back(key);
+        if (i == 1) rig.guest.Set(c->x[1], R::found);
+        c = d.Step(rig.guest, true, std::uint64_t(i), 50);  // (not found, then found)
+    }
+    REQUIRE(c);
+    CHECK(c->function == R::base + R::kEmit);
+    CHECK(keys == std::vector<std::string>{"Coop_ArrowHit_Fire", "Hit_AdditionalAttacker"});
 }
 
 TEST_CASE("spawn: weapon looks P5: a copy wears each of its look keys once, before its hit effect") {

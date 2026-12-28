@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Elites in the story (docs/play-online.md "Story elites"): in a session of two or more players, at most one placed
+// ReDead or Gibdo of an area is an elite. It is the Trial of Courage's elite (coop_rogue_elite.h: its kind's own
+// lasting effect key is the tell), with less life than the arena's: x1.5 on top of what Difficulty gives it.
+// The pick is made from the placement data only, so every game names the same enemy with no message, whatever it has
+// loaded and whenever it joined. Pure: no game; tested in tests/lichii/story_elite_test.cpp.
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "coop_difficulty.h"
+
+namespace CoopStoryElite {
+
+inline constexpr unsigned kNormalChancePct = 5;  // of each eligible placement (Normal and Custom)
+inline constexpr unsigned kHardChancePct = 10;   // (Easy: 0)
+
+unsigned ChancePct(CoopDifficulty::Preset preset);
+// A placed ReDead or Gibdo that no puzzle, key, shutter or event uses, and that the game does not make again.
+bool Eligible(std::string_view name, std::uint64_t hash);
+// The elite of the area that holds `hash`: of its eligible placements whose roll is under the chance, the one with the
+// lowest roll. Nothing: the area has none (or `hash` is in no area: a made actor, a mod's placement).
+std::optional<std::uint64_t> EliteOfArea(std::uint64_t hash, CoopDifficulty::Preset preset);
+// Whether the enemy `name` placed with `hash` is an elite for `players` in the session.
+bool IsElite(std::string_view name, std::uint64_t hash, CoopDifficulty::Preset preset, unsigned players);
+// What the elite is scaled by (CoopDifficulty::RoguePercents): the percents it would have had, its life x1.5 (also
+// above the sliders' most, as a folded enemy's own are).
+std::uint64_t Percents(std::string_view name, std::uint64_t hash, const CoopDifficulty::Values& values, bool no_spot);
+
+// ---- The name on the enemy hearts' line ----
+
+// "ReDead" or "Gibdo" (the game's own names of them), "" for another actor.
+std::string_view ShortName(std::string_view actor);
+
+// The elites here now (actor -> short name): the walk writes, the game's thread reads (the hearts' name).
+class Board {
+public:
+    void Set(std::map<std::uint64_t, std::string> elites);
+    std::optional<std::string> NameOf(std::uint64_t actor) const;
+
+private:
+    mutable std::mutex mutex_;
+    std::map<std::uint64_t, std::string> elites_;
+};
+Board& TheBoard();
+
+}  // namespace CoopStoryElite

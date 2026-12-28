@@ -216,6 +216,9 @@ inline constexpr std::uint64_t kPlaceWaitUs = 1'000'000;   // lifted, no place t
 inline constexpr std::uint64_t kLongHoldUs = 60'000'000;   // tests only: a hold this long is still held
 // Row 402: the carried copy (or our reading of it) missing this long running ends a carry; one missed frame does not.
 inline constexpr std::uint64_t kLostUs = 500'000;
+// carry-through-doors: after our own door event the verbs may take a moment to say the lift again; that long our Lifter's own
+// word (it holds the copy) keeps the carry.
+inline constexpr std::uint64_t kEventTailUs = 1'000'000;
 inline constexpr std::uint64_t kThrownNoFallUs = 700'000;  // carry-fable S2: thrown, off the seat, never in Fall
 inline constexpr std::uint64_t kThrownMaxUs = 4'000'000;  // row 419: a guard only: a throw ends on the game's own landing (Victim)
 // Row 460 (owner owner-0140b: "Throwing sometimes just sends straight up"; P2 log 11504-11547 / 13574-13615): in the first
@@ -581,6 +584,8 @@ inline bool CarrierReady(bool native, bool parked, std::uint32_t live_frames) {
 // carry variables written, 'CommonUpper' asked) before the bind, which waits (no try spent) until the arms show and
 // the variables read back, or object_hold::kArmsFirstFrames passed. Every screen calls this one path: the held
 // player's (our Link, kSelf) and a third game's (a donor). A Link carrier is unchanged (its player's poses come).
+// fix-playable-npc-carry-0152: a character whose player's poses fit its body (CoopPose::Fits) takes them now and does
+// not wait here either; this stays the way for one whose poses do not fit.
 inline bool CarrierArmsFirst(bool character) { return character; }
 // Whether this frame's bind waits for the arms: wanted, not held yet, the carrier ready (else 'busy' waits anyway),
 // arms first for it, and not yet ready ('arms_ready': object_hold::ArmsReady's answer), and no link cell bound.
@@ -968,7 +973,7 @@ inline std::uint64_t KeepCandidate(std::uint64_t current, bool current_still_hel
 // F3a: a holder with a held bomb copy in its hands (`in_hands`: the game's bomb or its stand-in, with bomb_holders'
 // gates: review-0140-o R3) is their real Player for the whole hold, also standing still, when its donor takes no
 // bones: a Character Select character, or a player whose poses do not come. A Link player whose poses come keeps its
-// donor (Way A: its bones show the hold).
+// donor (Way A: its bones show the hold); so does a character whose poses fit (CoopPose::Fits: `character` false).
 inline bool BombHolderReal(bool in_hands, bool character, bool poses_come) {
     return in_hands && (character || !poses_come);
 }
@@ -1115,6 +1120,15 @@ public:
     }
     // interactions-smooth P1: our Link's flat facing this frame (FlatFacing of its rotation; nothing: not read).
     void SetOurFacing(std::optional<Vec3> facing) { our_facing_ = facing; }
+    // carry-through-doors: our own event runs, and it is a door or passage of this map (coop::host::passage_event). Its
+    // verbs read 'no lift' for the whole event though its Lifter goes on holding the copy, and the copy, hidden, may not
+    // be drawn. Any other event of ours (`other`: a boss's intro, a talk, a map change) ends the lift as before.
+    void SetOurEvent(bool passage, bool other = false) {
+        our_event_ = passage && !other;
+        if (other) event_us_ = 0;  // (an intro right after the door: no kEventTailUs into it)
+    }
+    // The event (or the moment after it) kept the carry on the last frame, against the verbs or with no copy drawn.
+    bool EventKept() const { return event_kept_; }
     bool OurLinkLiftsNow() const { return our_lift_ ? Lifts(*our_lift_) : anim_lifts_; }
     // Our Link's own lift is still going on by its verbs (not known: no).
     bool LiftGoesOn() const { return our_lift_ && *our_lift_ != OurLift::none; }
@@ -1135,6 +1149,8 @@ public:
         for (const auto& c : copies) {
             if (c.number == who_ && who_ != 0) mine = &c;
         }
+        if (our_event_) event_us_ = now_us == 0 ? 1 : now_us;
+        event_kept_ = false;
         switch (state_) {
         case State::idle:
             Watch(our_link, copies, now_us, out);
@@ -1146,6 +1162,16 @@ public:
             break;
         case State::holding:
         case State::flying:
+            if (state_ == State::holding && our_event_ && in_hands_ && (mine == nullptr || !mine->game)) {
+                // carry-through-doors: hidden in our own door event and not drawn: still in our Link's hands, so its place
+                // is our Link's with the last offset. Judged by the copy again once the event is over.
+                event_kept_ = true;
+                lost_us_ = 0;
+                last_ = Vec3{our_link[0] + (*in_hands_)[0], our_link[1] + (*in_hands_)[1],
+                             our_link[2] + (*in_hands_)[2]};
+                out.place = Place(proto::LiftPhase::held, *last_);
+                break;
+            }
             if (mine == nullptr || !mine->game || !mine->aged) {
                 // Its age not known any more (the lifted game frees itself too): let go there.
                 // The copy is gone (they left, a load): the last place we had ends the lift.
@@ -1195,6 +1221,7 @@ public:
             state_ = State::holding;
             since_us_ = now_us;
             carried_.reset();
+            in_hands_.reset();
             picked_ = false;
             return true;
         }
@@ -1351,9 +1378,15 @@ private:
             // Row 402: while our Link's verbs are read, the game's own words (the verbs, its Lifter's held id) end the
             // carry; the place (our reading and the copy's place come from two threads) decides only when the verbs
             // are not read.
-            const bool let_go = our_lift_ == OurLift::none || (held == false && our_lift_ != OurLift::picking);
+            // carry-through-doors: in our own door event 'no lift' is the event's verb, not a let-go. There only the Lifter's
+            // held id ends the carry (not read: kept), and for kEventTailUs after it the Lifter must say it holds.
+            const bool tail = event_us_ != 0 && now_us - event_us_ < kEventTailUs;
+            event_kept_ = (!our_lift_ || our_lift_ == OurLift::none) &&
+                          (our_event_ ? held.value_or(true) : tail && held.value_or(false));
+            const bool let_go = !event_kept_ && (our_lift_ == OurLift::none ||
+                                                 (held == false && our_lift_ != OurLift::picking));
             const bool moved_off =
-                !our_lift_ && (now.flat > carried_->flat + kReleaseM || now.height < carried_->height - kReleaseM);
+                !event_kept_ && !our_lift_ && (now.flat > carried_->flat + kReleaseM || now.height < carried_->height - kReleaseM);
             if (let_go || moved_off) {
                 state_ = State::flying;  // out of our Link's hands: thrown, or set down
                 since_us_ = now_us;
@@ -1363,6 +1396,7 @@ private:
             } else {
                 out.place = Place(proto::LiftPhase::held, at);
                 last_ = at;
+                in_hands_ = Vec3{at[0] - our_link[0], at[1] - our_link[1], at[2] - our_link[2]};
                 return;
             }
         }
@@ -1449,6 +1483,10 @@ private:
     std::uint16_t count_ = 0;  // the last number given
     std::uint64_t since_us_ = 0;
     std::optional<Carried> carried_;
+    std::optional<Vec3> in_hands_;  // carry-through-doors: the copy's place from our Link, last held frame
+    bool our_event_ = false;        // SetOurEvent
+    bool event_kept_ = false;       // EventKept
+    std::uint64_t event_us_ = 0;    // the last frame of our own event (0: none)
     bool picked_ = false;  // the carried place was last taken during the pick-up
     std::optional<Vec3> last_;
     int still_ = 0;
@@ -2033,6 +2071,7 @@ public:
         bool struggled = false;                    // freed by the player's own struggle
         bool not_held = false;                     // carry-edge-0121: freed, the carrier copy's Lifter did not hold us
         bool let_go = false;                       // warp-held-softlock: freed for our own map change (LetGo)
+        std::uint8_t set_down_by = 0;              // carry-doors-2: the carrier set us down this frame (not a throw)
         bool hooked = false;                       // fix-carry-hookshot-pull: freed, our hookshot bit (HookPulls)
         // Thrown, `flying` every frame of the flight (the game's own throw flies our Link); `released` the frame the
         // game's own fall ended (our Link's main verb went Fall, then something else: it landed), or kThrownMaxUs.
@@ -2147,6 +2186,7 @@ public:
         Step s;
         if (by_ == 0) return s;
         if (landed_) {
+            s.set_down_by = by_;
             End();  // set down: the carrier copy's Lifter let go (the game's drop); our Link is its own
             return s;
         }

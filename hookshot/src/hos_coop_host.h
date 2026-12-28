@@ -69,6 +69,8 @@ typedef struct HosCoopHostOptions {
     uint8_t new_players_open; /* design-perma-ban-0144 Phase 2: 1, after a ban players the host has not played with join
                                  without asking (the host turned "Ask about new players" off); 0, every
                                  older caller: they wait for the host's answer */
+    uint8_t enhance;        /* 1: the fights' multiplayer changes (docs/play-online.md, "Multiplayer fights"); 0, every
+                               older caller: off */
     const char *server_allow; /* coop-options.ini server_allow as written: only these IPv4 addresses or ranges (comma
                                  list) and this PC may join; NULL or "": anyone. Not such a list: nothing is hosted.
                                  With it or server_bind the host opens no relay and no Steam link */

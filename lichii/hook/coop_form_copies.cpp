@@ -427,7 +427,7 @@ void Copies::Clear() {
 
 std::vector<Copies::Want> Copies::Plan(const std::optional<std::string>& scene, const std::set<std::string>& pack,
                                        std::uint64_t now_ms, std::vector<Want>* gave_up,
-                                       const std::set<std::uint8_t>& pvp) {
+                                       const std::set<std::uint8_t>& pvp, const std::set<std::uint8_t>& unseen) {
     std::vector<Want> out;
     for (auto& [number, p] : players_) {
         if (p.bridge && p.bridge_until != UINT64_MAX && now_ms >= p.bridge_until) {
@@ -443,6 +443,9 @@ std::vector<Copies::Want> Copies::Plan(const std::optional<std::string>& scene, 
             p.given_up != p.form->epoch) {
             // (none: an old pack, or a kind this pack has no copy of: their Link copy stays)
             actor = CopyActorFor(p.form->kind, pvp.contains(number), pack);
+        }
+        if (actor == kSpiritActor && unseen.contains(number)) {
+            actor.reset();  // hide and seek: a seeker sees no fairy (their Link copy is hidden by side)
         }
         if (actor && p.died_gone && p.died_epoch == p.form->epoch) {
             actor.reset();  // fix-form-copy-reactions-0143: its copy died and went: their Link copy shows from now on

@@ -243,7 +243,7 @@ class Masking(unittest.TestCase):
                      "[hos host] coop: boss: Dm_Deku_BossOut: our game asked it again, not taken (its death cutscene is not over)",
                      "[hos host] coop: native player: our held Link's own PreAbyss (x) not taken: lift",
                      "[hos host] coop: host: refused a connection, reason 7: wrong thing",
-                     "boss end: InsideTheDekuTree (boss 0): missing outro from player 3",
+                     "boss end: InsideTheDekuTree (boss 0): missing outro from player 3 (no cutscene there since the death)",
                      "boss watch: BossGoma end win: drifts anim=2 verb=0 life=0 parts=0 worst=anim 40 ms"]:
             self.assertTrue(pr.is_problem(line), line)
         self.assertFalse(pr.is_problem("boss end: InsideTheDekuTree (boss 0): players 2 intro 2 outro 2 beaten 2"))
@@ -308,6 +308,8 @@ class Masking(unittest.TestCase):
                 ("[gst guest] warning: coop: server refused: the host plays another randomizer seed than this game (or none, or this game plays one the host does not): only games on the host's seed join", True),
                 ("[gst guest] coop: multiplayer tab: the join was turned away (the host plays another randomizer seed than this game (or none, or this game plays one the host does not)): co-op stopped, the Join rows again", True),
                 ("[gst guest] coop: multiplayer tab: the pause menu's Multiplayer page says: Turned away: the host plays another randomizer seed than this game (or none, or this game plays one the host does not)", True),
+                ("[gst guest] warning: coop: server refused: the host plays another randomizer seed than this game (or none): only games on the host's seed join", True),
+                ("[gst guest] coop: multiplayer tab: the pause menu's Multiplayer page says: Turned away: the host plays another randomizer seed than this game (or none) Only games on the host's seed can join.", True),
                 ("[gst guest] warning: coop: rando: the host plays another randomizer seed than this game could not be applied", False),]:
             self.assertEqual(pr.is_problem(line), not routine, line)
 
@@ -906,6 +908,10 @@ class Kit(unittest.TestCase):
         self.assertEqual((self.kit.logs / "crash-hint.txt").read_text().strip(), "crash-20261212T100000Z.txt")
         rec("crash-20261212T110000Z.txt", "reason: device lost\nmodule_offset: nvoglv64.dll+0x99\n")
         self.assertEqual(said(), table["overlay"])
+        rec("crash-20261212T113000Z.txt", "reason: fatal signal\nhost_backtrace: longshot-game+0x10 libc.so.6+0x3e270 steamoverlayvulkanlayer.so+0x2d63d\n")
+        self.assertEqual(said(), table["steam-overlay"])
+        rec("crash-20261212T114000Z.txt", "reason: fatal signal\nhost_backtrace: my-steamoverlayvulkanlayer.so+0x1\n")
+        self.assertEqual(said(), table["other"])
         rec("crash-20261212T120000Z.txt", "reason: device lost\nmodule_offset: longshot+0x10\n")
         self.assertEqual(said(), table["device-lost"])
         rec("unclean-20261212T130000Z.txt", "reason: ended without a clean exit\nlog_tail_device_lost: yes\n")
@@ -1554,7 +1560,7 @@ class Kit(unittest.TestCase):
             "[hos host] coop: host: refused a connection, reason 3",
             "[hos host] coop: host: refused a connection, reason 3: 4 players wait for the host's answer already",
             "[hos sead::MainThread] warning: coop: voice: microphone USB Audio Device is not connected; silence until it is back",
-            "[hos host] coop: save: our game's gate refused the autosave ask (step 4, a player state it does not save in (a talk or a cutscene), +0x158 = 0x0, Bool 0x1a2b clear, no cooldown): asked again every 500 ms for 25 s",
+            "[hos host] coop: save: our game's gate refused the autosave ask (step 4, a player state it does not save in (a talk or a cutscene), +0x158 = 0x0, Bool 0x1a2b clear, no cooldown, player state 0x2ce8): asked again every 500 ms for 25 s",
             "[hos host] coop: save: our game's gate refuses the autosave ask for its player state alone (step 4, a player state it does not save in (a talk or a cutscene), +0x158 = 0x1, Bool 0x7c138e1f clear, no cooldown): asked again every 250 ms, the guests wait at most 25 s",
             "[hos host] warning: coop: save: our game did not save within 25 s of the ask (it took the ask or was in a talk or a cutscene the whole wait): sending our last save on disk, not the game as it is now",
             "[hos host] warning: coop: save: our game did not save within 60 s of the ask (it refused: a boss room, just saved at a door, or its own off bits): sending our last save on disk, not the game as it is now",
@@ -1752,6 +1758,18 @@ class Kit(unittest.TestCase):
         self.assertFalse(pr.is_problem("[hos host] coop: bosses: Enemy_DungeonBoss_Dodongo: aim slot 1: owner (9.2, 73.4, -77.6), ours before (0.0, 0.0, 0.0): ours: no place: not written (it aims as its own)"))
         self.assertTrue(pr.is_problem("[hos host] coop: bosses: Enemy_DungeonBoss_Dodongo: aim slot 1: owner (9.2, 73.4, -77.6), ours before (0.0, 0.0, 0.0): ours: write failed: not written (it aims as its own)"))
 
+    def test_scrub_copy_stun_and_boss_door_guess_0152(self):
+        for line in (
+            "[hos Presentation Thread] coop: scrubs: brother Two 9b04ae25f50c7fca stunned in its owner P2's game: shown here, not sent",
+            "[hos host] coop: boss door guess: DodongoCavern: the door's forward (-X) points out of the room; confirmed by 'DodongoCavern asked ... -> taken' and no 'no boss made after the event', overturned by '-> refused' or 'taken, but no boss made'",
+        ):
+            self.assertFalse(pr.is_problem(line), line)
+        for line in (
+            "[hos host] coop: scrubs: brother Two 9b04ae25f50c7fca stunned in its owner P2's game: not sent",
+            "[hos host] coop: boss door: DodongoCavern asked for the door event -> refused",
+        ):
+            self.assertTrue(pr.is_problem(line), line)
+
     def test_filter43_routine_lines_0152(self):
         for line in (
             "[hos host] coop: hv preflight: Saria no ready fail",
@@ -1770,6 +1788,8 @@ class Kit(unittest.TestCase):
             "[hos host] coop: objects: boss copy anim Enemy_X 0x12: plays 3 (owner replays 0), frame sets 1, gave up 0, own asks refused 0; sample spacing avg 50 max 60 ms; draws 144: extrapolated 0%, starved 0%; x",
             "[hos host] coop: objects: boss copy anim Enemy_X 0x12: plays 3 (owner replays 0), frame sets 1, gave up 0, own asks refused 16; sample spacing avg 50 max 60 ms; draws 144: extrapolated 0%, starved 0%; x",
             "[hos host] coop: objects: boss copy anim Enemy_X 0x12: plays 3 (owner replays 0), frame sets 1, gave up 0, own asks refused 0; sample spacing avg 50 max 60 ms; draws 144: extrapolated 10%, starved 0%; x",
+            "[hos host] coop: objects: boss copy anim Enemy_X 0x12: plays 3 (owner replays 0), frame sets 1, gave up 0, own asks refused 0; moved by itself between our puts (3) avg 0.010 max 0.020 m, left to its own event 0%; sample spacing avg 50 max 60 ms; draws 144: choppy 0%, starved 0%; moving 100, resting 44, jumps 0 (worst 0.0 x the even step), stands 0; frame sets a play 0.33; animation ahead of its place avg 12 max 20 ms (3 starts, 0 told over 100 ms old); off its put at the draw avg 0.010 max 0.020 m; 150 samples, 3.1 KB/s",
+            "[hos host] coop: objects: boss copy anim Enemy_X 0x12: plays 3 (owner replays 0), frame sets 1, gave up 0, own asks refused 16; moved by itself between our puts (3) avg 0.010 max 0.020 m, left to its own event 0%; sample spacing avg 50 max 60 ms; draws 144: choppy 0%, starved 0%; moving 100, resting 44, jumps 0 (worst 0.0 x the even step), stands 0; frame sets a play 0.33; animation ahead of its place avg 12 max 20 ms (3 starts, 0 told over 100 ms old); off its put at the draw avg 0.010 max 0.020 m; 150 samples, 3.1 KB/s",
             "[hos host] coop: boss aim: Enemy_X not steered (N4 failed: no target): one owner, it goes at the owner's Link",
         ):
             self.assertFalse(pr.is_problem(line), line)
@@ -1780,6 +1800,7 @@ class Kit(unittest.TestCase):
             "[hos host] coop: objects: boss copy anim Enemy_X 0x12: plays 3 (owner replays 0), frame sets 1, gave up 0, own asks refused 16; sample spacing avg 50 max 60 ms; draws 144: extrapolated 5%, starved 0%; x",
             "[hos host] coop: objects: boss copy anim Enemy_X 0x12: plays 3 (owner replays 0), frame sets 1, gave up 0, own asks refused 16; sample spacing avg 50 max 60 ms; draws 144: extrapolated 0%, starved 3%; x",
             "[hos host] coop: objects: boss copy anim Enemy_X 0x12: plays 3 (owner replays 0), frame sets 1, gave up 2, own asks refused 10; sample spacing avg 50 max 60 ms; draws 144: extrapolated 0%, starved 0%; x",
+            "[hos host] coop: objects: boss copy anim Enemy_X 0x12: plays 3 (owner replays 0), frame sets 1, gave up 0, own asks refused 16; moved by itself between our puts (3) avg 0.010 max 0.020 m, left to its own event 0%; sample spacing avg 50 max 60 ms; draws 144: choppy 5%, starved 0%; moving 100, resting 44, jumps 0 (worst 0.0 x the even step), stands 0; frame sets a play 0.33; animation ahead of its place avg 12 max 20 ms (3 starts, 0 told over 100 ms old); off its put at the draw avg 0.010 max 0.020 m; 150 samples, 3.1 KB/s",
             "[hos host] coop: objects: share remove 0x1a reason 2 (not sent)",
             "[hos host] coop: drops: sent take P1#0x2 reason 1 (not sent)",
             "[hos host] coop: ocarina heard: our game started 'Song' on user 0x12 (cmd 'Wait'): id 4 not sent (limiter)",
@@ -2878,6 +2899,28 @@ class FaultMap(unittest.TestCase):
         tail, gpu = pr.devlost_lines(rec, [str(log)])
         self.assertIn("vk: fault map: on (", "\n".join(gpu))
 
+    def test_dlss_lines_among_gpu_lines(self):
+        """fix-devlost-dlss-evaluate-0152 (row 2553): the last line of each DLSS kind, however early in the log it stands and
+        however many other GPU lines there are; the GPU's own name line still has room beside every named line."""
+        self.assertLessEqual(len(pr.DEVLOST_GPU_FIRST) + len(pr.DEVLOST_GPU_LAST) + 3, pr.DEVLOST_GPU_MAX)
+        log = self.game / "longshot_log.txt"
+        log.write_text("\r\n".join([f"[hos host] run_id: {'a' * 32}",
+                                    "[hos host] vk: device 0: NVIDIA Test 9000, driver 0x1",
+                                    "[hos host] vk: async DLSS: on, a compute queue for it (RX_VK_ASYNC_DLSS=0: off)",
+                                    "[hos host] vk: NVIDIA DLSS: feature 1 made (first; frame 90, 8.0 ms of CPU): 1280x720",
+                                    "[hos host] vk: NVIDIA DLSS: feature 2 made (size; frame 99, 8.0 ms of CPU): 1707x960",
+                                    "[hos host] vk: DLSS Frame Gen (NGX): inputs 1707x960",
+                                    "[hos host] vk: async DLSS: DLSS on the graphics queue now: frame generation"]
+                                   + [f"[hos host] vk: GPU line {i}" for i in range(1, 80)]
+                                   + ["[hos host] vk: device lost: 2 checkpoints (9000 markers set)"]), encoding="utf-8")
+        _, gpu = pr.devlost_lines(self.rec("crash-20261226T001057Z.txt", "device lost"), [str(log)])
+        text = "\n".join(gpu)
+        for want in ("graphics queue now: frame generation", "feature 2 made", "DLSS Frame Gen (NGX): inputs", "NVIDIA Test 9000"):
+            self.assertIn(want, text)
+        for old in ("a compute queue for it", "feature 1 made"):   # (only the last of each)
+            self.assertNotIn(old, text)
+        self.assertLessEqual(len(gpu), pr.DEVLOST_GPU_MAX)
+
 
 class CctWriterLine(unittest.TestCase):
     def test_gate_on_is_routine(self):
@@ -3020,12 +3063,33 @@ class RescueAndTrialWaitLines(unittest.TestCase):  # filter-45 (0152, rows 2511-
             self.assertEqual(pr.line_kind("[hos host] " + line), kind, line)
 
 
+class HeldAutosaveLine(unittest.TestCase):  # PR 543 (0152)
+    def test_held_autosave_is_context(self):
+        self.assertEqual(pr.line_kind("[hos host] warning: coop: save: our game has held an autosave ask for 10 s: an event counts as running (the save step's look) (phase 0, flags 0x3, mgr 0x0/0x0, event 0x1000/0x0 'Demo', bits 0x0)"), "context")
+        self.assertEqual(pr.line_kind("[hos host] coop: save: the held autosave ask is used up (phase 2)"), "")
+        self.assertEqual(pr.line_kind("[hos host] warning: coop: save: our game's save failed"), "problem")
+
+
 class SteamLobbyRefusedLine(unittest.TestCase):
     def test_refused_lobby_is_context_other_steam_failures_count(self):
         why = "Steam did not let this game into that lobby (a wrong code, the host left, or not friends)"
         for said in ("[hos host] coop: host: Steam: ", "[hos sead::MainThread] coop: multiplayer tab: Steam: "):
             self.assertEqual(pr.line_kind(said + why), "context")
             self.assertEqual(pr.line_kind(said + "Steam could not make a lobby"), "problem")
+
+
+class StuckLoadNoLinkLine(unittest.TestCase):
+    def test_logged_only_note_is_quiet_stuck_load_counts(self):
+        self.assertEqual(pr.line_kind("[hos Presentation Thread] coop: stuck load: no Link for 120 s, with no scene load and no title (a cutscene, a movie or the staff roll; a black screen here is not a load): logged only"), "")
+        self.assertEqual(pr.line_kind("[hos host] coop: stuck load: a scene load Kokiri Forest has run 120 s and not ended"), "problem")
+
+
+class MegDummyNoBsaLine(unittest.TestCase):  # tooling-problem-filter-meg-bsa-0152 (rows 2181, 2705)
+    def test_only_the_meg_double_is_context(self):
+        line = ("[hos host] warning: coop: bosses: brain verb 12 set on no BSA, skipped (the game's set writes at 0x28); "
+                "caller main+0x673380, the asking node's actor '{}', its component table set (once a run)")
+        self.assertEqual(pr.line_kind(line.format("Enemy_MiddleBoss_Poe_Meg_Dummy")), "context")
+        self.assertEqual(pr.line_kind(line.format("Enemy_MiddleBoss_Poe_Meg")), "problem")
 
 
 if __name__ == "__main__":

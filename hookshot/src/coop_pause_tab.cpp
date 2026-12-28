@@ -11,6 +11,7 @@
 #include "coop_list_pages.h"
 #include "coop_mods_tab.h"
 #include "coop_native_ui.h"
+#include "coop_title_menu.h"
 #include "coop_text_fit.h"
 
 #include "hos_coop_host.h"
@@ -238,7 +239,9 @@ void Page::MinusShowTab(int tab) {
 }
 
 void Page::MinusEnterList() {
-    if (minus_lines_ == 0 || minus_tab_ < 0) return;
+    // (a button that opens no page (Title screen, Restart to wear it) has nothing to pick either, but its press must
+    // reach TreeFollow, which presses the menu's row: only the decide sound came. A page of notes alone stays out)
+    if ((minus_lines_ == 0 && !minus_no_page_) || minus_tab_ < 0) return;
     minus_list_ = true;
     if (!minus_raw_) SetMinusLines(minus_lines_, false);
 }
@@ -260,6 +263,7 @@ void Page::MinusTabMoved() {
     minus_row_tab_ = minus_tab_;
     minus_rows_ = 0;
     minus_list_ = false, minus_line_ = -1, minus_lines_ = 0, minus_raw_ = false, minus_raw_back_ = false;
+    minus_no_page_ = false;
     minus_raw_back_keeps_ = false;
     minus_list_back_ = false, minus_moves_ = 0, minus_line_decide_ = -1;
     minus_decide_ = -1;
@@ -952,7 +956,9 @@ std::vector<std::string> RowTexts(const SessionView& v) {
         rows[kRowHost] = "Host a game";
     }
     if (!v.turned_away.empty()) {
-        rows[kRowJoin] = v.link_loop ? kLinkLostHeader : "Turned away";   // (co-op is still on: the Join view leaves it)
+        rows[kRowJoin] = v.link_loop                                          ? kLinkLostHeader
+                         : CoopTitleMenu::HostSentence(v.turned_away).empty() ? "Turned away"
+                                                                              : kHostEndedHeader;   // (co-op is still on: the Join view leaves it)
     } else if (v.s.wait_host) {
         rows[kRowJoin] = !v.note.empty() ? v.note : "Copy answer code";   // (what the copy on this row did)
     } else if (v.connecting && !v.s.hosting) {
@@ -1056,6 +1062,14 @@ HelpLetter Letter(const std::string& t, std::size_t i) {
     const std::string_view letter = std::string_view(t).substr(i, n);
     return {n, CoopNativeUi::Width(letter), CoopNativeUi::Columns(letter) == 2};
 }
+// The full-width marks that close what stands before them: 。，、；：！？）」
+bool ClosingMark(std::string_view letter) {
+    for (const std::string_view m : {"\xE3\x80\x82", "\xEF\xBC\x8C", "\xE3\x80\x81", "\xEF\xBC\x9B", "\xEF\xBC\x9A",
+                                     "\xEF\xBC\x81", "\xEF\xBC\x9F", "\xEF\xBC\x89", "\xE3\x80\x8D"}) {
+        if (letter == m) return true;
+    }
+    return false;
+}
 }  // namespace
 
 std::string HelpText(const std::string& utf8, std::size_t width_max, std::size_t lines) {
@@ -1076,6 +1090,12 @@ std::string HelpText(const std::string& utf8, std::size_t width_max, std::size_t
                 if (const std::size_t sp = line.rfind(' '); sp != std::string::npos && !wide) {
                     rest = line.substr(sp + 1);
                     line.resize(sp);
+                }
+                // (a Chinese stop or comma never starts a line, "\xE3\x80\x82" alone on the last one: the letter before it goes along)
+                if (rest.empty() && wide && ClosingMark(letter)) {
+                    std::size_t k = line.size();
+                    while (k > 0 && (static_cast<unsigned char>(line[k - 1]) & 0xc0) == 0x80) --k;
+                    if (k > 1) rest = line.substr(k - 1), line.resize(k - 1);
                 }
                 rest += letter;
             }
@@ -1107,6 +1127,17 @@ std::string HelpText(const std::string& utf8, std::size_t width_max, std::size_t
     return text;
 }
 
+namespace {
+// Does a sentence end right before byte `i`: ". ", "! ", "? ", or one of the Chinese stops?
+bool SentenceEnd(const std::string& s, std::size_t i) {
+    if (i >= 1 && i < s.size() && (s[i] == ' ' || s[i] == '\n'))
+        if (const char c = s[i - 1]; c == '.' || c == '!' || c == '?') return true;
+    if (i < 3) return false;
+    const std::string_view last = std::string_view(s).substr(i - 3, 3);
+    return last == "\xE3\x80\x82" || last == "\xEF\xBC\x81" || last == "\xEF\xBC\x9F";
+}
+}  // namespace
+
 std::vector<std::string> LinePages(const std::string& utf8, std::size_t letters, std::size_t bytes) {
     std::vector<std::string> out;
     const auto blank = [&](std::size_t i) { return utf8[i] == ' ' || utf8[i] == '\n'; };
@@ -1120,6 +1151,14 @@ std::vector<std::string> LinePages(const std::string& utf8, std::size_t letters,
         if (end < utf8.size() && !blank(end)) {   // (a word left whole when a space is in the page's second half)
             const std::size_t space = utf8.find_last_of(" \n", end);
             if (space != std::string::npos && space > at && (space - at) * 2 >= end - at) end = space;
+        }
+        if (end < utf8.size()) {   // (more follows: the page ends with a sentence when one ends in its second half)
+            for (std::size_t i = end; i > at && (i - at) * 2 >= end - at; --i) {
+                if (SentenceEnd(utf8, i)) {
+                    end = i;
+                    break;
+                }
+            }
         }
         if (end == at) {   // (no letter fits: one, so the loop moves on)
             std::size_t n = 1;
@@ -1397,16 +1436,19 @@ std::vector<ListLine> DetailLines(const SessionView& v) {
         says.resize(says.size() - std::string_view(kStillInCoopSave).size());
         while (!says.empty() && says.back() == ' ') says.pop_back();
     }
+    // (kicked or banned: the host's sentence, with what to do next after it on the page)
+    const bool host_did = CoopTitleMenu::IsHostSentence(says.substr(0, says.find('.') + 1));
     if (!v.says.empty()) {
-        header = says == kHostEndedSays ? kHostEndedHeader
+        header = says == kHostEndedSays || host_did ? kHostEndedHeader
                  : says == kGaveUpSays || says.starts_with(coop::net::kLinkLoopSays) ? kLinkLostHeader
                                                                                      : "Could not start";
         why = says;
     } else if (v.s.failed && !v.s.in_one) {
         header = "Co-op failed";
     } else if (!v.turned_away.empty()) {
-        header = v.link_loop ? kLinkLostHeader : "Turned away";
-        why = v.turned_away + "." + (!v.banned && !v.turned_next.empty()
+        const std::string host = CoopTitleMenu::HostSentence(v.turned_away);
+        header = v.link_loop ? kLinkLostHeader : host.empty() ? "Turned away" : kHostEndedHeader;
+        why = (host.empty() ? v.turned_away + "." : CoopI18n::Tr(host)) + (!v.banned && !v.turned_next.empty()
                                          ? " " + CoopI18n::Tr(v.turned_next)
                                          : CoopI18n::Tr(v.banned ? " Leave." : " Leave, then join again."));
     } else if (v.s.hosting) {
@@ -1551,7 +1593,12 @@ std::vector<ListLine> DetailLines(const SessionView& v) {
     // takes it when it needs it)
     // (the why lines above ("Forward UDP 27510 to this PC", the server's words) were composed in English here and
     // never went through add(), so they must be in the player's language before the wrap cuts them)
-    why = CoopI18n::Tr(why);
+    if (const std::size_t end = why.find(". "); host_did && end != std::string::npos) {
+        // (the note's two lines, joined by the page: the table has each sentence, not the pair)
+        why = CoopI18n::Tr(why.substr(0, end + 1)) + " " + CoopI18n::Tr(why.substr(end + 2));
+    } else {
+        why = CoopI18n::Tr(why);
+    }
     if (coop_save) why += (why.empty() ? "" : " ") + CoopI18n::Tr(kStillInCoopSave);
     const std::size_t left = lines.size() - at;
     if (!why.empty() && left > 0) {
@@ -1682,8 +1729,12 @@ MenuList MenuLines(const CoopPauseMenu::View& menu, int tab, int top, bool list,
         // wide for the space between them, or a choice at an end, keeps the typed form: never less than before)
         const bool arrows = ArrowsFit(tr, typing);
         if (arrows) value = tr.own_value ? tr.value : CoopI18n::Tr(tr.value);
-        out.lines[k] = ListLine{FitTo(name.empty() ? std::string(" ") : name, value.empty() ? kListLineChars : kListNameChars),
-                                FitTo(value, kMenuValueChars)};   // (row 357: a menu value's own budget)
+        // (a name's marks, " (you)", stay whole: the name before them is cut, here by letters and by the width in FitPut)
+        const std::string& tail = tr.own_name ? tr.name_tail : std::string();
+        const std::string fitted = CoopTextFit::FitShown(name.empty() ? std::string(" ") : name, tail, "", false,
+                                                         value.empty() ? kListLineChars : kListNameChars);
+        out.lines[k] = ListLine{fitted, FitTo(value, kMenuValueChars)};   // (row 357: a menu value's own budget)
+        if (!tail.empty() && fitted.ends_with(tail)) out.lines[k].name_tail = tail;
         out.lines[k].arrows = arrows;
         out.rows[k] = i;
         out.selectable[k] = tr.kind != RowKind::kHeading && tr.kind != RowKind::kNote;

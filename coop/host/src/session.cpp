@@ -150,7 +150,7 @@ FrameReport Session::frame(const std::optional<PlayerReading>& reading, FlagStor
       const bool settled = !watcher_->settling() && !watcher_->holding() && !watcher_->table_owed() && !watcher_->run();
       FlagHealStep step = heal_.frame(*watcher_, *flags, watcher_->role() == FlagRole::host, settled,
                                       report.server_now_us, report.heal_lines);
-      if (!step.answer.empty()) out.emplace_back(FlagChanges{std::move(step.answer)});
+      if (!step.answer.empty()) out.emplace_back(FlagChanges{std::move(step.answer), watcher_->role() == FlagRole::host});
       if (step.digest) out.emplace_back(protocol::Message{std::move(*step.digest)});
       if (step.ask) out.emplace_back(protocol::Message{std::move(*step.ask)});
     }
@@ -198,7 +198,8 @@ FrameReport Session::frame(const std::optional<PlayerReading>& reading, FlagStor
 }
 
 void Session::queue_flags(const std::vector<Outgoing>& out, std::vector<Outbound>& to) {
-  FlagChanges changes;
+  const bool as_host = watcher_->role() == FlagRole::host;
+  FlagChanges changes{{}, as_host};
   FlagTable table;
   bool has_table = false;
   for (const Outgoing& m : out) {
@@ -214,11 +215,11 @@ void Session::queue_flags(const std::vector<Outgoing>& out, std::vector<Outbound
     } else if (auto* load = std::get_if<protocol::FlagLoad>(&message)) {
       // design-reset-fence-seq-0144: the ack of a host save load, in its place. The changes gathered before it were
       // made before it, so they go first; the ones after it (the frame's FLAG_SET) follow it.
-      if (!changes.flags.empty()) to.emplace_back(std::exchange(changes, FlagChanges{}));
+      if (!changes.flags.empty()) to.emplace_back(std::exchange(changes, FlagChanges{{}, as_host}));
       to.emplace_back(protocol::Message{*load});
     } else if (auto* ack = std::get_if<protocol::FlagDeltaAck>(&message)) {
       // design-progress-loss-0152 phase 3: a player's count change our game added, before the total it is in.
-      if (!changes.flags.empty()) to.emplace_back(std::exchange(changes, FlagChanges{}));
+      if (!changes.flags.empty()) to.emplace_back(std::exchange(changes, FlagChanges{{}, as_host}));
       to.emplace_back(protocol::Message{*ack});
     } else if (auto* part = std::get_if<protocol::FlagSnapshot>(&message)) {
       // The client splits the table again; it wants it whole.
@@ -288,7 +289,7 @@ void Session::send(Outbound& out) {
     // FLAG_SET, or FLAG_STATE when we host. When it cannot go (a drop), a
     // player's watcher still holds the changes as unanswered and sends them
     // after the reconnect; a host sends its whole table then.
-    client_.set_flags(changes->flags);
+    client_.set_flags(changes->flags, changes->as_host);
   } else {
     // False when we no longer host; the new host sends its own.
     client_.send_flag_snapshot(std::get<FlagTable>(out).flags);

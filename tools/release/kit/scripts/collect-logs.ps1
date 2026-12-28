@@ -214,6 +214,11 @@ if ($v4) {
             $picked += @($f.File.FullName, $(if ($f.Sub -eq 'game') { "$gameTo\$($f.File.Name)" } else { "$to\$($f.File.Name)" }))
         }
         foreach ($ini in $lay.CoopIni, $lay.CoopPlayerIni) { $picked += @($ini, "$to\$(Split-Path -Leaf $ini)") }
+        # (the randomizer's last seed: OOTRR's output, and what the launcher's Randomizer page did; masked like every text file)
+        foreach ($f in 'last-build.txt', 'last-launcher.txt') {
+            $p = Join-Path $lay.Profile "mods\oot-remake-randomizer\$f"
+            if (Test-Path -LiteralPath $p) { $picked += @($p, "$to\$f") }
+        }
     }
 }
 $logHelp = @()

@@ -35,6 +35,7 @@
 #include <vector>
 
 #include "coop/protocol/messages/world.hpp"
+#include "coop_shown_queue.h"
 
 namespace CoopDoorSeen {
 
@@ -127,6 +128,9 @@ private:
     void Take(const Pending& p, const Door& door, std::uint64_t now_us, Out& out);
     void Note(Out& out, std::string line) { out.notes.push_back(std::move(line)); }
 
+    void Pend(const coop::protocol::DoorPlay& message, std::uint64_t now_us);
+
+    CoopShownQueue::Queue<coop::protocol::DoorPlay> waits_;  // design-sync-all-0152 S6: until its player is drawn there
     std::deque<Pending> pending_;
     std::map<std::uint64_t, std::string> last_;               // placement -> command at the last tick
     struct Opened {

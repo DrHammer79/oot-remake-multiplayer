@@ -18,6 +18,10 @@
 
 namespace coop::server {
 
+// What proves that a joining player is one who left: the Session's (its player key, its rejoin token), never a name.
+// Empty: nothing does.
+using HvWho = std::vector<std::string>;
+
 struct HvOut {
   std::uint8_t to = 0;  // 0: every player
   protocol::Message message;
@@ -80,6 +84,9 @@ class HeroesVillains {
   void status(std::uint8_t player, std::uint8_t bits, std::uint64_t now_us);
   // Downed, away (a text box, an event, a menu, a load, dead) or just back: no Villain hits them.
   bool shielded(std::uint8_t player, std::uint64_t now_us) const;
+  // Hide and seek: a Hero's hit (or kill) found `player`, a Villain disguised in an enemy. It lets the enemy go and
+  // seeks as a Hero until the round ends; with no Villain left the Heroes win. Nothing outside a seek round.
+  HvResult found(std::uint8_t player, std::uint8_t by, std::uint64_t now_us);
   // The enemy a Villain is in took a hit.
   void hit(std::uint8_t player, std::uint64_t now_us);
   // A hit landed between this player and another: a Villain in an enemy is revealed (POSSESS_STATE to all, once).
@@ -106,14 +113,18 @@ class HeroesVillains {
   // The host's MOD_SETTINGS. Off: every Villain a Hero, every possession released, the round over. On: staged (everyone
   // a Hero, the sides open); it is in force only after start().
   HvResult set_settings(const protocol::HvSettings& s, std::uint64_t now_us);
-  HvResult join(std::uint8_t player, std::uint64_t now_us);  // a Hero; SIDE_STATE and ROUND_STATE to it
-  HvResult leave(std::uint8_t player, std::uint64_t now_us);
+  // A Hero; a Villain who left the running match (leave() with the same `who`) is a Villain again, with the lives,
+  // cooldown and Malice it left with. Hero respawns and Villain lives used stay used on either side, until the counts
+  // are full for everyone (refill). A Hero who was out is told so (DBNO_STATE of its own number: spectating).
+  // SIDE_STATE and ROUND_STATE to all.
+  HvResult join(std::uint8_t player, std::uint64_t now_us, const HvWho& who = {});
+  HvResult leave(std::uint8_t player, std::uint64_t now_us, const HvWho& who = {});
   // design-player-left-hold-0153: a dropped player's place waits for its rejoin (the Session's seat hold). away: its
   // possession is released, all else stays (side, lives, a downed state) and counts for the round's end; it earns no
   // Malice, its time outside the area stands, and it is no Hero up when the time runs out. Nobody is told: the sides
-  // did not change. back: in again, answered as a join. Not back in time: leave.
+  // did not change. back: in again, answered as a join. Not back in time: leave, with its `who` for a later join.
   HvResult away(std::uint8_t player, std::uint64_t now_us);
-  HvResult back(std::uint8_t player, std::uint64_t now_us);
+  HvResult back(std::uint8_t player, std::uint64_t now_us, const HvWho& who = {});
   HvResult pick(std::uint8_t player, std::uint8_t side, std::uint64_t now_us);  // SIDE_PICK
   // SIDE_SET, the host's (the session checks that): only while the host assigns; past the Villain number and in a
   // running round too. A downed Hero switches once up.
@@ -135,6 +146,10 @@ class HeroesVillains {
   // `scene`: the host's, which a round with "area" is bound to. A setup started in a place (place()): the round's
   // area is that place, and it starts only while the host stands there.
   bool round_from(bool host, std::uint8_t phase, std::uint64_t now_us, HvResult& r, const std::string& scene = {});
+  // ROUND_STATE {ended, the Heroes} from a player: its game saw the last boss beaten. Open world only (Rounds off), from
+  // a Hero or the host; false: dropped. The first in a match is told to everyone, once; nothing is kept as the phase,
+  // so a later joiner is told no win.
+  bool beaten(bool host, std::uint8_t player, std::uint64_t now_us, HvResult& r);
   // The scene a player's game is in.
   void place(std::uint8_t player, const std::string& scene);
   // The running round's scene; empty: anywhere.
@@ -158,6 +173,7 @@ class HeroesVillains {
     protocol::DbnoState dbno = protocol::DbnoState::up;
     bool out = false;  // a Hero spectating with no respawn left
     bool infected = false;  // Infection: a Hero again when the round ends
+    bool found = false;     // hide and seek: found, a Hero until the round ends, then a Villain again
     std::optional<protocol::ObjectId> taken;
     std::uint16_t epoch = 0;
     bool revealed = false;  // this take: a hit has landed either way
@@ -182,9 +198,31 @@ class HeroesVillains {
     // then; the same state told again is the old one, already paid for.
     std::optional<protocol::DbnoState> dropped_as;
     bool dropped_out = false;                 // (out, with that state)
+    // join(): it left while downed, which counted as not revived. Still downed in its game: not counted yet.
+    bool left_downed = false;
+    std::uint64_t in_at = 0;                  // join() or back(): both wait for its game's word from here (kStillUs)
     std::uint8_t banished = 0;                // this round's score
     std::uint8_t taken_out = 0;
   };
+
+  // A player who left while the mode is in force: a Villain, or a Hero with a limited count (that one only until
+  // the counts are full again). Forgotten once the mode is not, and at most kMaxGone (the oldest go first).
+  struct Gone {
+    HvWho who;
+    Player player;
+    std::uint64_t order = 0;  // order_ when it left
+  };
+  static constexpr std::size_t kMaxGone = 64;
+  std::optional<Gone> take_gone(const HvWho& who);
+  bool place_gone(const Gone& g, std::size_t taken) const;
+
+  bool limited(const Player& p) const;  // its respawns or lives are limited, so there is something to keep
+  // A game still in the state it left in says so as soon as it is in. One silent for this long is a new game with its
+  // Link up: what it tells next is new. (Out is kept until its game speaks: it may still be loading.)
+  static constexpr std::uint64_t kStillUs = 5'000'000;
+  static void settle(Player& p, std::uint64_t now_us);
+  // The game of a Hero who is out may be a new one, with its Link up: told to watch again.
+  static void tell_out(std::uint8_t player, HvResult& r);
 
   protocol::SideState side_state() const;
   protocol::RoundState round_state(std::uint64_t now_us) const;
@@ -209,8 +247,15 @@ class HeroesVillains {
   bool lower_villains(std::uint64_t now_us, HvResult& r);
   // The switches asked for during a round; true if any took effect.
   bool apply_wants(std::uint64_t now_us);
+  void seeks(std::uint8_t player, std::uint64_t now_us, HvResult& r);  // hide and seek: `player` was found
+  bool hide_again(std::uint64_t now_us);  // hide and seek: the found are Villains again; true when one was
   void end_round(protocol::RoundWinner w, std::uint64_t now_us, HvResult& r);
   void check_end(std::uint64_t now_us, HvResult& r);
+  // Open world: no Hero is up or still down (its Game Over comes first) and none has a respawn left, told once
+  // (ROUND_STATE {ended, the Villains}); the respawns are full again once a Hero is up. The match goes on.
+  void check_open(std::uint64_t now_us, HvResult& r);
+  // Open world's end of a kind: ROUND_STATE {ended, w} to all, then the phase as it is (none).
+  void tell_once(protocol::RoundWinner w, std::uint64_t now_us, HvResult& r);
   std::uint8_t villains() const;  // (a dropped one whose place is kept too)
   std::size_t here(protocol::HvSide side) const;  // the players of that side whose game is in
   // How many may be Villains: the host's number, or (auto) one for every two Heroes, at least one.
@@ -225,9 +270,12 @@ class HeroesVillains {
   std::string place_;  // the started setup's place (place())
   protocol::HvSettings round_settings_;  // frozen at a round's start
   std::map<std::uint8_t, Player> players_;
+  std::vector<Gone> gone_;
   std::uint64_t order_ = 0;
   protocol::RoundPhase phase_ = protocol::RoundPhase::none;
   protocol::RoundWinner winner_ = protocol::RoundWinner::none;
+  bool won_ = false;      // Open world: this match's win was told
+  bool stopped_ = false;  // Open world: every Hero was taken out, none is up since
   std::uint64_t round_end_us_ = 0;
   std::uint64_t round_told_us_ = 0;
 };

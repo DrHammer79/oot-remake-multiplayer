@@ -180,6 +180,8 @@ void SetEnemyHearts(bool on);
 // Settings > Map > Party health (LICHII_COOP_PARTY_BAR): the other players' health as a bar instead of hearts, counting
 // at once.
 void SetPartyBar(bool on);
+// Settings > You > Chat background (LICHII_COOP_CHAT_BACKGROUND): the dark band behind the chat's text, counting at once.
+void SetChatBackground(bool on);
 
 // hos_coop_draw2: the scene drawn, in the game look when the HUD pack's font
 // and heart pictures load through the table's calls (the first call loads

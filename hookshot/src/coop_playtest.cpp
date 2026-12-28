@@ -926,7 +926,6 @@ void SayHoldEnd() {
 
 void Serve(SocketHandle client) {
     std::string buffer;
-    bool skipping = false;  // (a line over 64 KB: the rest of it)
     char chunk[8192];
     while (!g_stop.load()) {
         const int w = WaitReadable(client, 200);
@@ -949,10 +948,6 @@ void Serve(SocketHandle client) {
         for (std::size_t nl; (nl = buffer.find('\n')) != std::string::npos;) {
             std::string line = buffer.substr(0, nl);
             buffer.erase(0, nl + 1);
-            if (skipping) {
-                skipping = false;
-                continue;
-            }
             if (!line.empty() && line.back() == '\r') line.pop_back();
             if (line.empty()) continue;
             std::string error;
@@ -961,14 +956,16 @@ void Serve(SocketHandle client) {
                 req ? Handle(*req) : ErrorReply(Value{}, g_gate->Frame(), g_gate->Held(), "bad_request", error);
             SayHoldEnd();
             if (!SendAll(client, reply + "\n")) return;
-        }
-        if (buffer.size() > kMaxLine) {
-            buffer.clear();
-            skipping = true;
-            if (!SendAll(client, ErrorReply(Value{}, g_gate->Frame(), g_gate->Held(), "bad_request",
-                                            "the line is longer than 64 KB") + "\n")) {
+            if (!req && NotOurs(line)) {  // (a web page's request: what follows it is never read as commands)
+                LOG_WARNING(Core, "coop: playtest: a line that is not a request: the connection is closed");
                 return;
             }
+        }
+        if (buffer.size() > kMaxLine) {
+            LOG_WARNING(Core, "coop: playtest: a line over 64 KB: the connection is closed");
+            SendAll(client, ErrorReply(Value{}, g_gate->Frame(), g_gate->Held(), "bad_request",
+                                       "the line is longer than 64 KB") + "\n");
+            return;
         }
     }
 }

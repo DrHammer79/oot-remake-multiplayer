@@ -93,9 +93,10 @@ TEST_CASE("hv side: sides as the server tells them, and their lines") {
     CHECK(b.SideOf(1) == proto::HvSide::villain);
     // We pick Villain: ours, said our way; a full side keeps us a Hero
     lines = b.OnSides({{E{1, proto::HvSide::villain}, E{2, proto::HvSide::villain}}}, 2, name);
-    REQUIRE(lines.size() == 2);
-    CHECK(lines[0].find("You are a Villain") == 0);
-    CHECK(lines[1].find("Left stick press") == 0);
+    REQUIRE(lines.size() == 3);
+    CHECK(lines[0] == "You are a Villain now.");
+    CHECK(lines[1] == CoopHvSide::kTakeLine);
+    CHECK(lines[2] == CoopHvSide::kLeaveLine);
     CHECK(b.SideOf(2) == proto::HvSide::villain);
     lines = b.OnSides({{E{1, proto::HvSide::hero}, E{2, proto::HvSide::villain}}}, 2, name);
     CHECK(lines == std::vector<std::string>{"P1 is a Hero now."});
@@ -123,9 +124,9 @@ TEST_CASE("hv side: a Villain picked before the Start is a Hero in the game unti
     CHECK(lines[0].find("You are a Villain once the host starts") == 0);
     CHECK(b.SideOf(2) == proto::HvSide::villain);  // the pick, for the setup page
     CHECK(b.SideInForce(2, false) == proto::HvSide::hero);  // staged: revived and counted as in plain co-op
-    CHECK(b.Heroes(2, false) == 2);
+    CHECK(b.Heroes({1, 2}, false) == 2);
     CHECK(b.SideInForce(2, true) == proto::HvSide::villain);  // started
-    CHECK(b.Heroes(2, true) == 1);
+    CHECK(b.Heroes({1, 2}, true) == 1);
 }
 
 TEST_CASE("hv side: Infection's lines, for the one taken out and the others") {
@@ -140,7 +141,33 @@ TEST_CASE("hv side: Infection's lines, for the one taken out and the others") {
     lines = b.OnSides({{E{1, proto::HvSide::villain, proto::SideReason::infected},
                         E{2, proto::HvSide::villain, proto::SideReason::infected}}}, 1, name);
     REQUIRE_FALSE(lines.empty());
-    CHECK(lines[0].find("You were taken out") == 0);
+    CHECK(lines == std::vector<std::string>{"You were taken out: you are a Villain now.", std::string(CoopHvSide::kTakeLine),
+                                            std::string(CoopHvSide::kLeaveLine)});
+    CHECK(CoopHvSide::OwnSideLine(lines[0]) == CoopHvSide::OwnSide::first);
+    CHECK(CoopHvSide::OwnSideLine(lines[1]) == CoopHvSide::OwnSide::more);
+    CHECK(CoopHvSide::OwnSideLine(lines[2]) == CoopHvSide::OwnSide::more);
+    CHECK(CoopHvSide::OwnSideLine("Ann was taken out and joins the Villains.") == CoopHvSide::OwnSide::none);
+}
+
+TEST_CASE("hv side: hide and seek, one found is told so, and the round's own start lines") {
+    Book b;
+    b.Reset();
+    const auto name = [](std::uint8_t) { return std::string("Ann"); };
+    using E = proto::SideEntry;
+    const E mine{1, proto::HvSide::villain}, hers{2, proto::HvSide::villain};
+    b.OnSides({{mine, hers}}, 1, name);
+    CHECK(b.OnSides({{mine, E{2, proto::HvSide::hero, proto::SideReason::infected}}}, 1, name) ==
+          std::vector<std::string>{"Ann was found and seeks now."});
+    const auto lines = b.OnSides({{E{1, proto::HvSide::hero, proto::SideReason::infected},
+                                   E{2, proto::HvSide::hero, proto::SideReason::infected}}}, 1, name);
+    CHECK(lines == std::vector<std::string>{"You were found: you seek now."});
+    CHECK(CoopHvSide::OwnSideLine(lines.at(0)) == CoopHvSide::OwnSide::first);
+    proto::RoundState r;
+    r.phase = proto::RoundPhase::running;
+    r.seconds_left = 180;
+    CHECK(b.OnRound(r, 1, true, true) ==
+          std::vector<std::string>{"Hide and seek, 3:00: the Villains hide as enemies.",
+                                   "Heroes: a hit on a real enemy costs half a heart."});
 }
 
 TEST_CASE("hv side: a round starts, nears its end, is won, and a stop") {
@@ -161,26 +188,44 @@ TEST_CASE("hv side: a round starts, nears its end, is won, and a stop") {
     CHECK(b.RoundLine(true) == "round: 1:00 left. The host ends it with /round stop");
     r.phase = proto::RoundPhase::ended;
     r.winner = proto::RoundWinner::villains;
-    CHECK(b.OnRound(r, 1) == std::vector<std::string>{"The round is over: the Villains win. Your side won."});
+    CHECK(b.OnRound(r, 1) == std::vector<std::string>{"The round is over: the Villains win.", "Your side won."});
     r.phase = proto::RoundPhase::running;
     r.winner = proto::RoundWinner::none;
     b.OnRound(r, 1);
     r.phase = proto::RoundPhase::none;
     CHECK(b.OnRound(r, 1) == std::vector<std::string>{"The host stopped the round."});
-    CHECK(b.RoundLine(false).find("free play") != std::string::npos);
+    CHECK(b.RoundLine(false).find("Open world") != std::string::npos);
     r.phase = proto::RoundPhase::ended;  // a host's stop as the server tells it
     b.OnRound(r, 1);
     CHECK(b.RoundLine(true).find("over, no winner") != std::string::npos);
 }
 
+TEST_CASE("heroes villains: Open world tells the win and the loss once, a joiner nothing") {
+    CoopHvSide::Book b;
+    proto::RoundState r;   // (what a joiner gets, before or after the win)
+    CHECK(b.OnRound(r, 1, false).empty());
+    r.phase = proto::RoundPhase::ended;
+    r.winner = proto::RoundWinner::heroes;
+    CHECK(b.OnRound(r, 1, false) == std::vector<std::string>{"The Heroes beat the game!"});
+    CHECK(b.OnRound({}, 1, false).empty());
+    r.winner = proto::RoundWinner::villains;
+    CHECK(b.OnRound(r, 2, false) == std::vector<std::string>{"The Villains stopped the Heroes!"});
+    CHECK(b.OnRound({}, 2, false).empty());
+    // Both are the lines "Banners and fanfares" keeps off the banner; a round's own end is not.
+    CHECK(CoopHvSide::MatchLine("The Heroes beat the game!"));
+    CHECK(CoopHvSide::MatchLine("The Villains stopped the Heroes!"));
+    CHECK_FALSE(CoopHvSide::MatchLine("The host stopped the round."));
+}
+
 TEST_CASE("heroes villains: the difficulty line counts the Heroes") {
     CoopHvSide::Book book;
-    CHECK(book.Heroes(3) == 3);
+    CHECK(book.Heroes({1, 2, 3}) == 3);
     coop::protocol::SideState s{};
     s.players = {{1, coop::protocol::HvSide::hero, {}}, {2, coop::protocol::HvSide::villain, {}}};
     book.OnSides(s, 1, [](std::uint8_t) { return std::string("x"); });
-    CHECK(book.Heroes(3) == 2);
-    CHECK(book.Heroes(1) == 1);
+    CHECK(book.Heroes({1, 2, 3}) == 2);
+    CHECK(book.Heroes({1, 3}) == 2);  // the Villain dropped, its seat kept: the two Heroes in
+    CHECK(book.Heroes({2}) == 1);     // never none
 }
 
 TEST_CASE("hv side: Row 4 2026-12-09: the mode is PvP between the sides, without PVP_MODE") {

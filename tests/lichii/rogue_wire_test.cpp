@@ -27,6 +27,8 @@ TEST_CASE("rogue wire: the mod id and the keys are ones the channel takes, and t
     }
     CHECK(wire::OwnId("coop"));
     CHECK(wire::OwnId("coop.trial"));
+    CHECK(wire::OwnId("coop.ping"));
+    CHECK(wire::OwnId("coop.card"));
     CHECK_FALSE(wire::OwnId("coop.trials"));
     CHECK_FALSE(wire::OwnId("coop-trial"));
     CHECK_FALSE(wire::OwnId(""));

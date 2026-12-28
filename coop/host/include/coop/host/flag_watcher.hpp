@@ -326,6 +326,10 @@ class FlagWatcher {
   // key back only against one of these (docs/dungeon.md, "Locked doors").
   std::vector<FlagKey> take_own_count_drops() { return std::exchange(own_count_drops_, {}); }
   static constexpr std::size_t kMaxOwnCountDrops = 64;
+  // Our game's last own drop of `key` was for nothing (a door another player opened at the same moment): the group gets
+  // back what it took of the group's count, all of that drop at most. The next frame() sends it (as a count_back) or,
+  // as host, adds it. No player is told of a find.
+  void give_back(FlagKey key);
 
   // A count that only one-time pickups raise (issue 89: the Gold Skulltula
   // tokens, raised only by a Skulltula's token, whose taking sets that
@@ -818,6 +822,27 @@ class FlagWatcher {
   void put_owed(FlagStore& store);
   std::vector<KeepsFailing> keeps_failing_;  // row 140: note_write_failure, kFailureSayAt
   std::vector<FlagKey> own_count_drops_;     // take_own_count_drops
+  std::map<FlagKey, std::int32_t> own_drop_size_;  // give_back: how much our game's last own drop of a count was
+  std::map<FlagKey, std::int32_t> backs_;          // give_back: asked, not sent (or added) yet
+  Table own_backs_;                                // host: our own give-backs added this frame, as changes
+  // Host: how much of the last spends of a count the group did not have (it stops at 0). That much of the give-backs
+  // for them is not added, whoever sends them: at one door the player who gives back is the one with the higher
+  // number, not the one whose spend came too late. Only for kShortFrames: a give-back comes a moment after its spend,
+  // and two players at two doors with one key leave a shortfall no give-back is for.
+  struct Short {
+    std::int32_t by = 0;
+    std::uint64_t at = 0;
+  };
+  static constexpr std::uint64_t kShortFrames = 900;  // 15 s
+  std::map<FlagKey, Short> short_;
+  std::map<FlagKey, std::uint64_t> quiet_;  // the next rise of a count is a give-back, no find: the frame it was named
+  bool back_ = false;                       // the change being added is a give-back
+  std::set<FlagKey> back_waits_;            // a waiting change with a give-back in it: no find when it is added
+  void note_short(const FlagKey& key, std::int64_t by);
+  // Our own game's use of a count, for take_own_count_drops(): what add() put in for other players is no part of it.
+  void note_own_drop(const FlagKey& key, std::int64_t before, std::int64_t now);
+  protocol::FlagEntry settle_back(std::uint8_t player, const protocol::FlagEntry& back);  // what is left of it to add
+  void pay_backs(FlagStore& store);
   struct Guard {
     std::int32_t held = 0;          // own gain not sent yet
     std::uint64_t held_since = 0;   // frame the oldest held gain was seen

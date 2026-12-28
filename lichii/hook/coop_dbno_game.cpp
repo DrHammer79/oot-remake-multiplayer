@@ -10,6 +10,7 @@
 // - the Life step (Hookshot patch 0007) asks the guard for our Link only.
 
 #include "coop_dbno_game.h"
+#include "coop_deeds.h"
 #include "coop/protocol/scene_place.hpp"
 #include "coop_hallway.h"
 #include "coop_hv_mode.h"
@@ -48,6 +49,7 @@
 #include "coop_teleport_game.h"
 #include "coop_pad_claims.h"  // design-form-buttons-0143 R3-R5a
 #include "coop_rogue_chest.h" // Opening: our Link opens a run's chest
+#include "coop_rogue_effects_make.h"  // BlastShield
 #include "coop_rogue_run.h"   // design-rogue-core P1c: the run's rules
 #include "coop_mod_data.h"    // audit-trial-run-0144 F8: each player's trial_me
 #include "coop_local_net.h"   // design-trial-seats-0145 S3: our seats' numbers and envelopes
@@ -82,6 +84,7 @@ struct Glue {
     std::mutex mutex;  // everything below that is not atomic
     Rules rules;       // the server's DBNO_MODE; off until it says
     bool heard = false;  // this connection has had its DBNO_MODE
+    bool put_out = false;  // the server's DBNO_STATE of our own number came (Input::hv_put_out)
     Rules last_heard;    // the last DBNO_MODE of any connection (EndRules)
     bool run_said = false;  // design-rogue-core P1c: the run's rules were logged (once a run)
     Roster roster;     // the others' DBNO_STATE
@@ -95,6 +98,7 @@ struct Glue {
         bool enemy_near = false;
         std::uint64_t at_us = 0;
     };
+    std::array<bool, proto::kMaxPlayers + 1> mate_spent{};  // frame -> TheirLine (Machine::MateSpent)
     std::array<std::optional<ThreatIn>, proto::kMaxPlayers + 1> threats{};  // their DBNO_THREAT
     std::optional<SpectateFeet> spectate;  // frame -> the camera
     std::vector<std::string> lines;   // any thread -> chat
@@ -257,6 +261,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         std::lock_guard lock(g.mutex);
         g.rules = Rules{};
         g.heard = false;
+        g.put_out = false;
         g.roster.Clear();
         g.threats.fill(std::nullopt);
         g.holds.clear();
@@ -298,6 +303,11 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
                  rules.on ? "on" : "off", rules.bleed_s, rules.revive_tenths, rules.revive_life, rules.set_by);
     } else if (const auto* s = std::get_if<proto::DbnoStatus>(&event.message)) {
         std::lock_guard lock(g.mutex);
+        if (s->player_number == client.player_number()) {   // (only the server's own word: ours is never sent back)
+            g.put_out = s->state == State::spectating;
+            LOG_INFO(Core, "coop: dbno: the server says we left with no respawns left");
+            return;
+        }
         const auto before = g.roster.Downed(s->player_number);
         std::optional<proto::DbnoStatus> was;
         if (before) {
@@ -307,8 +317,13 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         }
         g.roster.Set(*s, now_us);
         const std::uint8_t reviver = was ? was->reviver : 0;
-        if (auto line = TheirLine(was, *s, NameOf(client, s->player_number), NameOf(client, reviver))) {
+        if (auto line = TheirLine(was, *s, NameOf(client, s->player_number), NameOf(client, reviver),
+                                  s->player_number <= proto::kMaxPlayers && g.mate_spent[s->player_number])) {
             g.Line(std::move(*line));
+        }
+        if (was && was->state == State::downed && s->state == State::up && reviver != 0 &&
+            reviver == CoopModData::MyNumber()) {
+            ++CoopDeeds::Tally().revives;  // the dungeon report card
         }
         if (!was || was->state != s->state) {
             LOG_INFO(Core, "coop: dbno: P{} is {}", s->player_number, StateName(s->state));
@@ -333,6 +348,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     Rules rules;
     Rules last_heard;
     bool heard = false;
+    bool put_out = false;
     std::vector<Glue::HoldIn> holds;
     std::vector<Fallen> fallen;
     {
@@ -343,6 +359,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         rules = g.rules;
         last_heard = g.last_heard;
         heard = g.heard;
+        put_out = std::exchange(g.put_out, false);
         holds.swap(g.holds);
     }
 
@@ -364,6 +381,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     // Issue 423: each player's Heroes vs Villains side, read before our lock (the side book has its own). A Villain is
     // in the team as one who never counts as up (CoopDbno::Standing), and is no fallen player to revive.
     std::array<bool, proto::kMaxPlayers + 1> villain_of{};
+    std::array<std::uint8_t, proto::kMaxPlayers + 1> respawns_of{};  // (and the respawns left, the same way)
     // audit-trial-run-0144 F8: in a run only the players whose trial_me says in_arena count as up (read before our
     // lock too; the mod data has its own). One still on the way or left outside never keeps our fall from being the
     // run's all down, and is never watched or come up beside (out of the arena).
@@ -377,6 +395,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     for (const auto& r : remotes) {
         if (r.number <= proto::kMaxPlayers) {
             villain_of[r.number] = CoopHvSideGame::SideOf(r.number) == proto::HvSide::villain;
+            respawns_of[r.number] = CoopHvSideGame::RespawnsLeft(r.number);
             if (run_on) {
                 const auto b = CoopModData::Get(r.number, CoopModData::kCoopModId, "trial_me");
                 const auto me = b ? CoopRogue::UnpackMe(*b) : std::nullopt;
@@ -415,6 +434,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             }
             t.here = reading.has_value() && ShownHere(scene, reading->position, t);
             t.villain = r.number <= proto::kMaxPlayers && villain_of[r.number];
+            t.respawns_left = r.number <= proto::kMaxPlayers ? respawns_of[r.number] : 0;
             t.out_of_run = r.number <= proto::kMaxPlayers && out_of_run[r.number];
             const bool villain = t.villain;
             team.push_back(std::move(t));
@@ -477,6 +497,11 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     in.on_title = session_over && CoopSave::OnTitle();
     in.guard_live = GuardLive();
     in.villain = CoopHvSideGame::MySide() == proto::HvSide::villain;
+    in.hv_free_play = CoopHvSideGame::FreePlay();
+    in.hv_round = CoopHvSideGame::RoundOn();
+    in.hv_no_round = CoopHvSideGame::NoRound();
+    in.hv_put_out = put_out;
+    in.respawns_left = CoopHvSideGame::MyRespawnsLeft();
     in.lethal = g.guard.TakeLethal();
     in.life = reading ? CoopObjects::OurLinkLife() : std::nullopt;
     if (const auto hearts = CoopObjects::OurLife()) {
@@ -562,6 +587,10 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         in.moved = Moved::done;
     }
     const Output out = g.machine.Frame(in);
+    {
+        std::lock_guard lock(g.mutex);
+        for (std::uint8_t n = 1; n <= proto::kMaxPlayers; ++n) g.mate_spent[n] = g.machine.MateSpent(n);
+    }
     // A move beside a seat of ours (the wave start's, a run): one sealed room, no trip: up in place the next frame.
     const bool beside_seat = out.move_beside != 0 && std::find(seat_numbers.begin(), seat_numbers.end(),
                                                                out.move_beside) != seat_numbers.end();
@@ -669,7 +698,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                                                                   CoopEventShield::GateLive().load(std::memory_order_relaxed),
                                                                   held) ||
                                        CoopRogue::TripSafe() || CoopRogueChest::Opening(),
-                                   now_ms);
+                                   now_ms) ||
+                        CoopRogueMake::TheBlastShield().On(CoopPvp::On());  // (an effect bomb at his feet: no tail)
         CoopEventShield::ShieldOn().store(body.shielded, std::memory_order_relaxed);
     }
     body.emitter = g.emitter.load(std::memory_order_acquire);
@@ -810,7 +840,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                 client->send(*threat);
             }
             for (const Event e : out.events) {
-                if (auto line = OwnLine(e, name_of(client, out.by))) {
+                if (auto line = OwnLine(e, name_of(client, out.by), out.back == Back::spent)) {
                     lines.push_back(std::move(*line));
                 }
                 LOG_INFO(Core, "coop: dbno: our Link: event {} (by P{})", static_cast<int>(e), out.by);
@@ -939,6 +969,11 @@ State OurState() {
 }
 
 State OurLinkState() { return static_cast<State>(TheGlue().own_state.load(std::memory_order_relaxed)); }
+
+bool OurLifeOwed() {
+    return OurLinkState() != State::up || Body::TheRaising().Peek() >= 0 ||
+           TheGlue().life_write.load(std::memory_order_relaxed) >= 0;
+}
 
 void NoteEnemiesNear(bool any) {
     TheGlue().enemies_near.store(any, std::memory_order_relaxed);

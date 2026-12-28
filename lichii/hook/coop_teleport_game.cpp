@@ -40,6 +40,7 @@
 #include "coop_boss.h"
 #include "coop_dbno_game.h"
 #include "coop_enemy_forms_game.h"
+#include "coop_hud.h"  // PlaceName
 #include "coop_hv_mode.h"
 #include "coop_hv_side_game.h"
 #include "coop_hv_spirit_game.h"
@@ -50,6 +51,8 @@
 #include "coop_pvp.h"
 #include "coop_pvp_game.h"
 #include "coop_flags.h"
+#include "coop_quest.h"
+#include "coop_quests.h"
 #include "coop_live_events.h"
 #include "coop_svc.h"
 #include "coop_rogue_run.h"
@@ -61,6 +64,46 @@ namespace {
 // ArrivalWatch gave up (rows 289 + 329b): what the player can still do.
 constexpr const char* kNoArrivalLine =
     "teleport: your game did not arrive (black screen?); if it stays black, load your last save";
+
+// Whether our game has made the boss of that scene's boss room (CoopBoss::AppearBodies): there, or read dead since
+// (Twinrova's sisters after they merge, a boss in its outro). Nothing when not read, or the scene has no such room.
+std::optional<bool> BossMadeIn(std::string_view scene) {
+    const CoopBoss::Room* const room = CoopBoss::RoomOfScene(scene);
+    if (room == nullptr) {
+        return std::nullopt;
+    }
+    const auto appear = CoopBoss::AppearBodies(*room);
+    // (Away: Phantom Ganon in a painting with our Link in his room: his fight goes on here.)
+    if (CoopObjects::LastBossReadDead(appear) || CoopObjects::LastBossAway(CoopBoss::Bodies(*room))) {
+        return true;
+    }
+    return CoopObjects::LastBossMade(appear, CoopBoss::Bodies(*room));
+}
+
+// Our place's no-escape box, into `local`. Returned: the text for the log (BoxReport).
+std::string ReadFightBox(Core::System& system, std::uint64_t main_base, Local& local) {
+    if (main_base == 0 || !local.scene || !local.position) {
+        return {};
+    }
+    CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main_base);
+    coop::host::GameFlags flags(memory);
+    const auto saved = [&](std::uint32_t h) { return flags.get_enum(h); };
+    const auto live = [&](std::uint32_t challenge) {
+        return CoopQuest::LiveStep(
+            [&](std::uint64_t at, void* out, std::size_t size) {
+                auto& guest = system.ApplicationMemory();
+                if (at < 0x1000 || !guest.IsValidVirtualAddressRange(at, size)) {
+                    return false;
+                }
+                guest.ReadBlockUnsafe(at, out, size);
+                return true;
+            },
+            main_base, challenge);
+    };
+    const auto& at = *local.position;
+    local.fight_box = CoopQuests::BoxAround(saved, *local.scene, at.x, at.y, at.z, live);
+    return CoopQuests::BoxReport(saved, *local.scene, at.x, at.y, at.z, live);
+}
 
 std::uint64_t SteadyUs() {
     return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
@@ -281,6 +324,10 @@ struct Glue {
     // rca-trial-start-warp-0144: held while it cannot be asked (no Link, a load, an event), asked again while the game
     // does not take it (MapAsk). retry(): ArrivalWatch's retry (its starter emptied), not a MapChange.
     MapAsk map_ask;
+    Landing landing;               // (present thread)
+    Dying dying;                   // (present thread)
+    std::atomic<bool> dying_now{false};
+    bool trip_beside = false;      // (present thread) the trip is a Beside's, not a /teleport
     // carried-warp-269 (mutex): the game's own requests refused while our Link was held (RefuseWhileHeld). A map
     // change goes to map_ask, with the arrival event and the air check it was asked with.
     HeldAsks held_asks;
@@ -335,7 +382,7 @@ struct Glue {
     // Any thread -> the hook's chat box.
     std::vector<std::string> lines;
     // Present thread only.
-    Trip trip{by_event};
+    Trip trip{by_event, &CoopHud::PlaceName};
     // The respawn's entrance (ToEntrance, by_event): its map change event may be asked until then (no trip carries
     // it); 0 none. Ended by a load.
     std::uint64_t entrance_until_us = 0;
@@ -495,7 +542,7 @@ void FallFrame(Core::System& system, std::uint64_t main_base, const Local& local
         LOG_INFO(Core, "coop: unstuck: you kept falling: beside player {}", step.partner->number);
         g.unstuck_moved_us = now;
         g.falls.Clear();
-        lines.push_back("unstuck: you kept falling: beside " + step.partner->name);
+        lines.push_back("You kept falling: now beside " + step.partner->name);
         break;
     case FallRescue::Kind::to_target:
     {
@@ -504,7 +551,7 @@ void FallFrame(Core::System& system, std::uint64_t main_base, const Local& local
         g.falls.Clear();  // placed or refused: this fall loop is over
         if (const auto* no = std::get_if<UnstuckNo>(&plan)) {
             lines.push_back(UnstuckLine(*no, in));
-            LOG_INFO(Core, "coop: unstuck: you kept falling: refused: {} ({}, in {})", lines.back(),
+            LOG_INFO(Core, "coop: unstuck: you kept falling: refused: {} ({}, in {})", UnstuckLogText(*no, in),
                      FallWhyText(step.why), local.scene.value_or("-"));
             break;
         }
@@ -518,7 +565,7 @@ void FallFrame(Core::System& system, std::uint64_t main_base, const Local& local
             g.unstuck_moved_us = now;
             lines.push_back(FallDoneLine(p));
         } else {
-            lines.push_back("unstuck: could not move Link");
+            lines.push_back("Unstuck could not move you");
         }
     }
         break;
@@ -545,8 +592,8 @@ void ComeBackFrame(Core::System& system, std::uint64_t main_base, const Local& l
     // (rca-trial-start-warp-0144: and our Link's actor: the place outlives him after the load, Local::link)
     const bool free = main_base != 0 && local.scene && local.position && local.link && !local.not_here &&
                       !local.loading_banc && !local.event && !local.menu && !local.in_hands &&
-                      !LoadReserved(local) && !down &&
-                      g.trip.phase() == Trip::Phase::idle;
+                      !local.landing && !local.dying && !LoadReserved(local) && !down &&
+                      g.trip.phase() == Trip::Phase::idle;   // (landing: not beside the join's arrival event, A314)
     const auto wall_ms = [] {
         return static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                              std::chrono::system_clock::now().time_since_epoch())
@@ -651,7 +698,7 @@ void ComeBackFrame(Core::System& system, std::uint64_t main_base, const Local& l
                      p.place->y, p.place->z, ok ? "asked" : "NOT asked");
             if (ok) {
                 std::lock_guard lock(g.mutex);
-                g.lines.push_back("come back: you are back where you left");
+                g.lines.push_back("You are back where you left off");
                 g.come_back_check = Glue::MoveCheck{*p.place, now + 1'000'000, 0};
             }
             g.come_back.reset();
@@ -689,7 +736,7 @@ void ComeBackFrame(Core::System& system, std::uint64_t main_base, const Local& l
     if (!p.place) {
         LOG_INFO(Core, "coop: come back: at {} of {} (start point only)", p.start, p.scene);
         std::lock_guard lock(g.mutex);
-        g.lines.push_back("come back: you are back where you left");
+        g.lines.push_back("You are back where you left off");
         return;
     }
     const bool ok = CoopBoss::MoveLink(system, main_base, CoopBoss::Vec{p.place->x, p.place->y, p.place->z});
@@ -699,7 +746,7 @@ void ComeBackFrame(Core::System& system, std::uint64_t main_base, const Local& l
         g.come_back_check = Glue::MoveCheck{*p.place, now + 1'000'000, 0};
     }
     std::lock_guard lock(g.mutex);
-    g.lines.push_back("come back: you are back where you left");
+    g.lines.push_back("You are back where you left off");
 }
 
 // The guess line's answer: where Link stands 1 s after the come-back's place move.
@@ -792,11 +839,11 @@ void UnstuckFrame(Core::System& system, std::uint64_t main_base, const Local& lo
         break;
     case UnstuckWant::Step::dropped_menu:
         LOG_INFO(Core, "coop: unstuck: refused: the menu stayed open");
-        lines.push_back("unstuck: stopped: the menu stayed open");
+        lines.push_back("Unstuck stopped: the menu stayed open");
         break;
     case UnstuckWant::Step::dropped_form:
         LOG_INFO(Core, "coop: unstuck: refused: our enemy form did not end");
-        lines.push_back("unstuck: stopped: your form did not end");
+        lines.push_back("Unstuck stopped: your form did not end");
         break;
     case UnstuckWant::Step::dropped_scene:
         LOG_INFO(Core, "coop: unstuck: dropped: the scene changed or a load ran");
@@ -807,7 +854,7 @@ void UnstuckFrame(Core::System& system, std::uint64_t main_base, const Local& lo
         const auto plan = PlanUnstuck(in);  // again, on the free frame (the menu is closed now)
         if (const auto* no = std::get_if<UnstuckNo>(&plan)) {
             lines.push_back(UnstuckLine(*no, in));
-            LOG_INFO(Core, "coop: unstuck: refused: {}", lines.back());
+            LOG_INFO(Core, "coop: unstuck: refused: {}", UnstuckLogText(*no, in));
             break;
         }
         const UnstuckPlan& p = std::get<UnstuckPlan>(plan);
@@ -832,7 +879,7 @@ void UnstuckFrame(Core::System& system, std::uint64_t main_base, const Local& lo
             g.rescue.Drop();
             lines.push_back(UnstuckDoneLine(p));
         } else {
-            lines.push_back("unstuck: could not move Link");
+            lines.push_back("Unstuck could not move you");
         }
     }
         break;
@@ -1154,6 +1201,16 @@ std::optional<bool> TakeRespawnMove(Asker asker) {
     return g.respawn_moved.Take(asker);
 }
 
+bool TakeGaveUp(Asker asker) {
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    return g.respawn_moved.TakeGaveUp(asker);
+}
+
+bool DyingNow() {
+    return TheGlue().dying_now.load(std::memory_order_acquire);
+}
+
 void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     using coop::net::EventKind;
     Glue& g = TheGlue();
@@ -1267,6 +1324,14 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
     if (main_base != 0 && !reading) {  // (a load has no reading)
         CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main_base);
         load_runs = coop::host::GameFlags(memory).get_bool(RequestFlags().loading).value_or(false);
+    }
+    // (followed with the mode off too, so a mode that comes on finds them right; they hold a map change only with it on)
+    local.plain = !CoopHvMode::InForce().on;
+    local.landing = g.landing.Tick(local, load_runs, now) && !local.plain;
+    local.dying = g.dying.Tick(CoopObjects::OurLinkLife(), CoopDbno::OurLifeOwed(), local.event, now) && !local.plain;
+    if (g.dying_now.exchange(local.dying, std::memory_order_acq_rel) != local.dying) {
+        LOG_INFO(Core, "coop: teleport: {}", local.dying ? "our Link's life is out: no map change of ours until it is over"
+                                                         : "our Link's death is over");
     }
     const std::uint64_t game_now = g.clock.Tick(now, g.steps.load(), load_runs);
     if (g.starter.active() && main_base != 0) {
@@ -1417,12 +1482,26 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         want_entrance = std::exchange(g.want_entrance, false);
     }
 
+    if (want_entrance) {
+        // (NEXT2-306: which step was read, and where we lay, could not be told from the log)
+        const std::string report = ReadFightBox(system, main_base, local);
+        if (!report.empty()) {
+            LOG_INFO(Core, "coop: teleport: respawn: no-escape boxes here: {} (we lay at {:.1f} {:.1f} {:.1f})", report,
+                     local.position->x, local.position->y, local.position->z);
+        }
+    }
+    if (want_entrance && local.fight_box != nullptr) {
+        LOG_INFO(Core, "coop: teleport: in the no-escape box of {} {}: no move out of that fight", local.fight_box->scene,
+                 local.fight_box->step);
+    }
     // Down but not out's respawn: how its move goes (nothing: not known yet).
     std::optional<bool> respawn_moved;
+    bool gave_up = false;
     std::vector<Trip::Actions> all;
     if (want) {
         all.push_back(g.trip.Start(want->first, want->second, local, now, want_beside && beside_same));
         g.beside_to = want_beside ? want->first : 0;
+        g.trip_beside = want_beside;
         if (g.beside_to != 0 && !all.back().ask) {
             respawn_moved = false;  // refused at once (an event of ours, a boss fight, not connected)
             g.beside_to = 0;
@@ -1432,36 +1511,59 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         // The game's own respawn point: our scene again, at its entrance nearest us. Same scene, so a place move
         // (respawn-289: no load, no arrival event that can stay black); the map change event only when the move
         // cannot be asked.
-        const auto plan = PlanEntranceRespawn(local);
+        // (fix-respawn-no-escape: in our own fight up inside it, never past the game's NoEscape box)
+        const auto self = session != nullptr
+                              ? session->with_client([](coop::net::Client& c) { return c.player_number(); })
+                              : std::uint8_t{0};
+        const auto made = local.scene ? BossMadeIn(*local.scene) : std::nullopt;
+        const auto plan = PlanEntranceRespawn(local, local.scene ? CoopBoss::FightRoomIn(*local.scene) : nullptr, self,
+                                              made);
+        if (local.scene && CoopBoss::RoomOfScene(*local.scene) != nullptr) {
+            LOG_INFO(Core, "coop: teleport: respawn: the boss of {} in our game: {} ({})", *local.scene,
+                     !made ? "not read" : *made ? "made" : "not made",
+                     CoopBoss::BossName(*CoopBoss::RoomOfScene(*local.scene)));
+        }
+        const bool in_fight = plan && plan->kind != EntranceRespawn::Kind::entrance;
         // (row 289: a boss room runs inside its dungeon's scene, so the line says when our boss fight ran;
         // tools/seen_check.py keys on it)
         const char* const boss = local.fighting ? " in our boss fight" : "";
-        const auto start = plan ? std::optional<std::string>(plan->start) : std::nullopt;
+        const auto start = plan && !in_fight ? std::optional<std::string>(plan->start) : std::nullopt;
         bool placed = false;
         if (plan && plan->place && main_base != 0 && local.link && !local.loading_banc && !local.event &&
             !LoadReserved(local)) {
             placed = CoopBoss::MoveLink(system, main_base,
                                         CoopBoss::Vec{plan->place->x, plan->place->y, plan->place->z});
-            LOG_INFO(Core, "coop: teleport: respawn at the entrance {} of {}{}: place move to {:.1f} {:.1f} {:.1f}: {}",
-                     plan->start, plan->scene, boss, plan->place->x, plan->place->y, plan->place->z,
-                     placed ? "asked" : "NOT asked (LICHII_COOP_BOSS=0?): the map change event instead");
+            if (in_fight) {
+                LOG_INFO(Core, "coop: teleport: respawn inside our fight ({}) in {}{}: place move to {:.1f} {:.1f} "
+                               "{:.1f}: {}",
+                         plan->kind == EntranceRespawn::Kind::fight_arrival ? "its arrival spot" : "where we lay",
+                         plan->scene, boss, plan->place->x, plan->place->y, plan->place->z,
+                         placed ? "asked" : "NOT asked");
+            } else {
+                LOG_INFO(Core,
+                         "coop: teleport: respawn at the entrance {} of {}{}: place move to {:.1f} {:.1f} {:.1f}: {}",
+                         plan->start, plan->scene, boss, plan->place->x, plan->place->y, plan->place->z,
+                         placed ? "asked" : "NOT asked (LICHII_COOP_BOSS=0?): the map change event instead");
+            }
         }
         // (row 329: nor in the gap between the game's own map change event and its load: LoadReserved)
         if (placed) {
             respawn_moved = true;
         } else if (!start || !g.by_event || main_base == 0 || !local.link || local.loading_banc || local.event ||
-                   local.menu || LoadReserved(local)) {
+                   local.menu || local.landing || LoadReserved(local)) {
             // (review-pr-412: under a game menu the map change event is refused while the world runs under it, and
             // in solo it waits for the menu: not asked, so the respawn says failed and falls back, never a false done)
             respawn_moved = false;
             LOG_INFO(Core, "coop: teleport: respawn at the entrance: not asked ({})",
-                     !start                ? "no start point known here"
+                     in_fight              ? "in our fight: no map change out of it"
+                     : !start              ? "no start point known here"
                      : !g.by_event         ? "no place move, and the map change event is off"
                      : main_base == 0      ? "no game"
                      : !local.link         ? "our Link's actor is missing"
                      : local.loading_banc  ? "a load runs"
                      : local.event         ? "an event runs"
                      : local.menu          ? "a game menu is in front"
+                     : local.landing       ? "the last load's arrival is not over"
                                            : "a scene load is reserved");
         } else if (local.in_hands) {
             // warp-held-softlock: through MapAsk, which has the hands let go first and then asks.
@@ -1605,6 +1707,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
                 g.saved_read = false;
             }
         }
+        gave_up = gave_up || (act.gave_up && g.trip_beside);
         if (act.menu_wait_over) {
             LOG_WARNING(Core, "coop: teleport: a game menu has been in front for {} s: the trip's give-up clock runs "
                         "again (gamebreak-sweep-0130)", Trip::kMenuWaitUs / 1'000'000);
@@ -1749,6 +1852,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
     if (respawn_moved) {
         g.respawn_moved.Done(*respawn_moved);
     }
+    if (gave_up) g.respawn_moved.GaveUp();
     // fix-trial-age-pick-black-screen-0152 (LoadUnderway): an ask only held (g.map_ask waits) is not under way yet
     const bool ours = g.map_ask.phase() == MapAsk::Phase::asked || g.starter.active() || g.watch.active() ||
                       g.trip.phase() == Trip::Phase::travelling || g.trip.phase() == Trip::Phase::settling;

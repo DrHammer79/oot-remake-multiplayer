@@ -49,11 +49,17 @@ target_link_libraries(coop PUBLIC enet coop_protocol coop_net PRIVATE coop_warni
 # server and the emulator's core, so a new commit or tag recompiles one small file and relinks those (no test relinks);
 # tools/dev/kit.ps1 -Tag re-stamps the text in the built files with no compile at all (design-dev-speed 3.4).
 set(_coop_version_cpp "${CMAKE_CURRENT_BINARY_DIR}/coop_version/version.cpp")
+set(_coop_version_info)   # (Windows: version_info.h for the programs' details, cmake/program_info.cmake)
+if(WIN32 AND COOP_VERSION_INFO_H)
+  set(_coop_version_info "${COOP_VERSION_INFO_H}")
+endif()
 add_custom_target(coop_version_text
   COMMAND "${CMAKE_COMMAND}" "-DCOOP_GIT_DIR=${CMAKE_CURRENT_SOURCE_DIR}/.." "-DCOOP_VERSION_OUT=${_coop_version_cpp}"
+          "$<$<BOOL:${_coop_version_info}>:-DCOOP_VERSION_INFO_OUT=${_coop_version_info}>"
           -P "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/coop_version.cmake"
-  BYPRODUCTS "${_coop_version_cpp}"
+  BYPRODUCTS "${_coop_version_cpp}" ${_coop_version_info}
   COMMENT "co-op version (git describe)"
+  COMMAND_EXPAND_LISTS
   VERBATIM)
 add_library(coop_version STATIC "${_coop_version_cpp}")
 add_dependencies(coop_version coop_version_text)

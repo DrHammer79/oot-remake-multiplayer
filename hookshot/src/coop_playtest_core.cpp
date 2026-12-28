@@ -326,6 +326,12 @@ bool PlainText(std::string_view s, std::size_t max) {
 
 }  // namespace
 
+bool NotOurs(std::string_view line) {
+    if (line.size() > kMaxLine) return true;
+    const auto v = CoopModJson::Parse(line, nullptr);
+    return !v || v->kind != CoopModJson::Value::Kind::Object;
+}
+
 std::optional<Request> ParseRequest(std::string_view line, std::string& error) {
     if (line.size() > kMaxLine) {
         error = "the line is longer than 64 KB";

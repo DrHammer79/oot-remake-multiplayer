@@ -144,6 +144,29 @@ TEST_CASE("original game: with no list before, the way back leaves none") {
     CHECK_FALSE(fs::exists(f.mods / CoopOriginal::kBackupFile));
 }
 
+TEST_CASE("original game: a file that cannot be written whole: the old one stays, and the reason is said") {
+    Folder f;
+    const std::string mine = "coop-mods 1\non oot-remake-randomizer\n";
+    Put(f.mods / "coop-mods.list", mine);
+    // (no new file can be made beside it, as on a full disk)
+    fs::create_directories(f.mods / "coop-mods.list.new" / "in the way");
+    std::string why;
+    CHECK_FALSE(CoopOriginal::ApplyMods(f.mods, true, why));
+    CHECK(why.rfind("could not write coop-mods.list (open: error ", 0) == 0);
+    CHECK(Slurp(f.mods / "coop-mods.list") == mine);
+    CHECK(Slurp(f.mods / CoopOriginal::kBackupFile) == mine);   // (the way back still has the player's list)
+    // The switch's own file: the tab stays as it was and names the file and the reason, never the folder
+    const fs::path options = f.root / "coop-options.ini";
+    Put(options, "original_game = on\n");
+    fs::create_directories(f.root / "coop-options.ini.new" / "in the way");
+    CoopOriginal::Tab tab;
+    tab.Open(options, f.mods);
+    CHECK(tab.Input(HOS_COOP_MENU_LEFT, 0, 0));
+    CHECK(tab.on());
+    CHECK(tab.note().rfind("Could not write coop-options.ini (open: error ", 0) == 0);
+    CHECK(CoopOriginal::OnIn(Slurp(options)));
+}
+
 TEST_CASE("original game: the F1 tab turns it back, and on again") {
     Folder f;
     const fs::path options = f.root / "coop-options.ini";

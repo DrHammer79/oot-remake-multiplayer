@@ -20,6 +20,7 @@
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "coop_every.h"
+#include "coop_hv_side.h"
 #include "coop_hv_side_game.h"
 #include "coop_ngplus.h"
 #include "coop_rogue_run.h"
@@ -247,7 +248,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     g.state.set_by = m->set_by;
     g.now.store(PackValues(m->values));
     g.told.store(true);
-    const std::size_t players = CoopHvSideGame::Heroes(client.players().size());  // (this client included)
+    const std::size_t players = CoopHvSideGame::Heroes(CoopHvSide::Numbers(client.players()));  // (this client included)
     if (changed) {
         for (auto& notice : Notices(g.state.choice, m->values, players)) g.Line(std::move(notice));
     }
@@ -367,7 +368,7 @@ bool OnChat(std::string_view text, coop::host::Session& session) {
         switch (command->kind) {
         case Command::Kind::show:
             // (the same lines as a change's, so the chat's languages have them: coop_i18n.cpp's shapes)
-            shown = Notices(now.choice, now.values, CoopHvSideGame::Heroes(client.players().size()));
+            shown = Notices(now.choice, now.values, CoopHvSideGame::Heroes(CoopHvSide::Numbers(client.players())));
             return;
         case Command::Kind::bad:
             line = "difficulty: /difficulty auto, easy, normal or hard, /difficulty scale on or off, or /difficulty "

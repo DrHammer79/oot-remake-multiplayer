@@ -136,6 +136,28 @@ TEST_CASE("boss: entering sends in_room at once and every 2 s, leaving sends lef
     CHECK(s.phase() == Sync::Phase::none);
 }
 
+TEST_CASE("boss: a Villain alone in a boss room says nothing and starts nothing (hv-spirit-all-doors)") {
+    for (const CoopBoss::Room& room : CoopBoss::Rooms()) {
+        CAPTURE(room.scene);
+        Sync s;
+        Local l = At(std::string(room.scene).c_str(), {room.centre_x, (room.y_low + room.y_high) / 2.0f, room.centre_z});
+        l.lone_villain = true;
+        l.shut_in = true;
+        for (std::uint64_t t = 1; t <= 30; ++t) {
+            l.event = t > 5 && t < 12;
+            const Actions a = s.Tick(l, t * kS);
+            CHECK(a.send.empty());
+            CHECK(s.phase() == Sync::Phase::none);
+        }
+        // A Hero past the door: he is in the room as anyone.
+        l.lone_villain = false;
+        l.event = false;
+        CHECK(Has(s.Tick(l, 31 * kS), proto::BossState::in_room));
+        l.lone_villain = true;
+        CHECK(Has(s.Tick(l, 32 * kS), proto::BossState::left));
+    }
+}
+
 TEST_CASE("boss: intro, fight and the boss's death") {
     Sync s;
     s.Tick(At("ForestTemple", Forest().arrive), 1 * kS);

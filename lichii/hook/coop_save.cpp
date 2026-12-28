@@ -32,6 +32,7 @@
 #include "coop/protocol/messages.hpp"
 #include "coop_boundary.h"
 #include "coop_every.h"
+#include "coop_file_write.h"
 #include "coop_gold_mode.h"
 #include "coop_mod_share.h"
 #include "coop_own_file.h"
@@ -294,9 +295,7 @@ std::uint32_t NextTransferId() {
     }
     return g_next_id++;
 }
-constexpr const char* kNotKept =
-    "There is no room to keep your newer save of this game, so the host's save was not written over it. Free some disk "
-    "space, then join again.";
+bool g_keep_in_use = false;   // why the last KeepGroupLocked said false: a file in use, else a full disk (not_kept_line)
 bool KeepGroupLocked(const fs::path& dir, bool say = true, bool may_move = false);   // (below, by WriteSlotTo: a guest's co-op copy kept before it goes)
 void HoldTagLocked(const fs::path& dir);
 void OwnWalkLocked();
@@ -354,11 +353,13 @@ void DecideInGame(coop::net::Client& client) {
     }
     // (the co-op folder's file loaded: the copy as it was is kept first. A new join shares nothing with that file until
     // the title: what is saved on the way there is still the tag's game. Else this host's state goes into the game now.)
-    if (!KeepGroupLocked(StoryDirLocked())) {   // (the game plays from it: nothing can be moved or held)
-        Say("There is no room to keep your newer save of this game. Free some disk space before you play on.");
+    const bool kept = KeepGroupLocked(StoryDirLocked());
+    if (!kept) {   // (the game plays from it: nothing can be moved)
+        Say(save::not_kept_line(g_keep_in_use, false));
     }
     g_own_walk = CoopOwnFile::TheHold().Waiting();
-    if (!g_own_walk) HoldTagLocked(StoryDirLocked());
+    // (not kept: the tag stays. Without it the title's keep would see nothing to keep, and the slots would be taken out)
+    if (!g_own_walk && kept) HoldTagLocked(StoryDirLocked());
     AskAtTitle();
     LOG_INFO(Core, "coop: save: a guest that joined with a file loaded: asking the host for its save; it is written "
                    "to {} and switched to on the title's menu, the game played now keeps {}",
@@ -621,8 +622,10 @@ SaveFixFn g_save_fix;   // SetSaveFix (g_mutex)
 // a save set switched to, a host's save written before this fix). Only a slot that changes is written, whole, through a
 // temporary file.
 int FixSlotsLocked(const fs::path& dir) {
-    int fixed = 0;   // (the slots written: the caller re-mounts a folder already mounted, RestageSaveFolder)
-    if (!g_save_fix || dir.empty()) return 0;
+    // (the slots written: the caller re-mounts a folder already mounted, RestageSaveFolder)
+    int fixed = save::restore_cut_slots(dir);
+    if (fixed > 0) LOG_WARNING(Core, "coop: save: {} slot(s) of a write cut off before put back", fixed);
+    if (!g_save_fix || dir.empty()) return fixed;
     std::error_code ec;
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code dec;
@@ -743,10 +746,14 @@ void GrowFromSlotLocked(const fs::path& slot, const std::string& game) {
 // Under g_mutex, in front of everything that takes the co-op folder's slots out or writes over them, and when a session
 // begins with its file loaded: the copy our game saved into is kept (save::keep_group_save). A failure is logged and the
 // join goes on. Said for a copy of an earlier session, or one saved while this game led the group.
-// False: our newer save is only in `dir` (a full disk): its slots must stay. `may_move`: they are about to go, and the game
-// does not play from them.
+// False: our newer save is only in `dir` (a full disk, or a file in use): its slots and its tag must stay. `may_move`:
+// they are about to go, and the game does not play from them.
 bool KeepGroupLocked(const fs::path& dir, bool say, bool may_move) {
+    if (const int back = save::restore_cut_slots(dir); back > 0) {   // (here, not in keep_group_save: said)
+        LOG_WARNING(Core, "coop: save: {} slot(s) of a write cut off before put back", back);
+    }
     const auto kept = save::keep_group_save(dir, GroupStoreLocked(), may_move);
+    g_keep_in_use = kept.in_use;
     switch (kept.what) {
     case save::KeepResult::What::nothing:
         return true;
@@ -885,7 +892,7 @@ save::WriteResult WriteSlotTo(const fs::path& dir, const save::SaveSlot& slot_in
         LOG_ERROR(Core, "coop: save: the host's save not written: it would take the place of our newer save of this game");
         save::note_write_failed(g_guest);
         g_lines.on_failed();
-        Say(kNotKept);
+        Say(save::not_kept_line(g_keep_in_use, true));
         return save::WriteResult::failed;
     }
     const save::SaveSlot slot = OwnGoldLocked(slot_in, race_kept);   // (after the keep, which may add to our race)
@@ -985,12 +992,13 @@ void SetSwitch(std::function<std::string()> root, std::function<bool(const std::
 
 void NoteInGame(bool in_game) {
     std::lock_guard lock(g_mutex);
-    // (the title's menu up: a Link read there is the title's own scene behind it (Link rides Epona), never a file
-    // played; read as one, a guest back on the title from a join never switched to the host's save, a test run
-    // 2026-11-20)
-    g_in_game = in_game && !g_title_up;
-    if (in_game && g_guest_live) g_guest_played = true;   // (the title's ask, TitleResync)
-    Say(g_lines.on_in_game(in_game));
+    // (the title screen lives: a Link read there is the title's own scene's, on Epona behind the menu, its movie or its
+    // Options page, where the menu's step stops: no file is played. The movie comes again and again: counted, he made a
+    // guest ask for the host's save anew each time, A303)
+    const bool played = in_game && !OnTitleLocked();
+    g_in_game = played;
+    if (played && g_guest_live) g_guest_played = true;   // (the title's ask, TitleResync)
+    Say(g_lines.on_in_game(played));
 }
 
 bool HostSaveReady() {
@@ -1058,6 +1066,23 @@ bool HostSaveComing() {
            CoopEvery::NowUs() - g_guest.last_part_us < CoopEvery::kSaveStuckUs;
 }
 
+bool HostSaveAwaited() {
+    std::lock_guard lock(g_mutex);
+    save::AwaitedSave a;
+    a.pending = !g_pending.empty();
+    a.suspended = g_suspended;
+    a.live = g_guest_live;
+    a.in_game = FolderBusyLocked();   // (a file played, or a run's trip: its file loads by itself)
+    a.save_in = g_guest.unwritten.has_value();
+    a.no_save = g_guest.no_save;
+    return save::host_save_awaited(a);
+}
+
+bool TitleListsHostSave() {
+    std::lock_guard lock(g_mutex);
+    return g_pending.empty() && save::is_coop_dir(g_dir);
+}
+
 bool HostHasNoSave() {
     std::lock_guard lock(g_mutex);
     return g_guest.no_save;
@@ -1077,6 +1102,11 @@ bool PlaysCoopSave() {
 bool SessionLive() {
     std::lock_guard lock(g_mutex);
     return g_live;
+}
+
+bool HostsSession() {
+    std::lock_guard lock(g_mutex);
+    return g_live && g_decided_host;
 }
 
 void SoloFrame() {
@@ -1220,21 +1250,15 @@ void ReadSaveSetLocked() {
     g_mp_saves = std::string_view(buf, n).find("saves = multiplayer") != std::string_view::npos;
 }
 
-void KeepSaveSetLocked() {
-    std::FILE* f = nullptr;
-#ifdef _WIN32
-    if (_wfopen_s(&f, SaveSetFile().c_str(), L"wb") != 0) f = nullptr;
-#else
-    f = std::fopen(SaveSetFile().c_str(), "wb");
-#endif
-    if (f == nullptr) {
-        LOG_WARNING(Core, "coop: save: could not write {}", SaveSetFile().string());
-        return;
-    }
+// Written whole beside the old file, then moved over it: a full disk or a game that dies here leaves the choice kept
+// before, never a cut file (which reads as solo). False when it could not be kept.
+bool KeepSaveSetLocked() {
     const std::string text = std::string("# Navi: the saves played, solo or multiplayer (Multiplayer tab, Settings, Saves)\n") +
                              "saves = " + (g_mp_saves ? "multiplayer" : "solo") + "\n";
-    std::fwrite(text.data(), 1, text.size(), f);
-    std::fclose(f);
+    CoopFileWrite::Failure why;
+    if (CoopFileWrite::WriteWhole(SaveSetFile(), text, &why)) return true;
+    LOG_WARNING(Core, "coop: save: the choice of saves could not be kept: {}", why.Text());
+    return false;
 }
 
 // Under g_mutex: the solo folder of the folder mounted now (no -coop, no -mp).
@@ -1348,7 +1372,10 @@ std::string ChooseSaveSet(bool multiplayer) {
         g_mp_saves = before;   // (not switched: the choice stays as it was)
         return note;
     }
-    KeepSaveSetLocked();
+    if (!KeepSaveSetLocked()) {
+        return std::string(multiplayer ? "Multiplayer" : "Solo") +
+               " saves for now: the choice could not be kept (see the log).";
+    }
     return note;
 }
 
@@ -2502,7 +2529,7 @@ void NewGameInGroupLocked() {
     }
     if (std::exchange(g_group_new_game, true)) return;
     if (!KeepGroupLocked(dir)) {   // (a full disk: the tag stays, so the next join tries to keep the newer save again)
-        Say("There is no room to keep your newer save of this game. Free some disk space before you play on.");
+        Say(save::not_kept_line(g_keep_in_use, false));
         return;
     }
     save::drop_group_tag(dir);

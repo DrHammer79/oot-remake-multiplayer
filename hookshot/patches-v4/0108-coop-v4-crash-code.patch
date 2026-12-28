@@ -1,0 +1,136 @@
+coop: v4 crash code: the bytes at the instruction a crash stopped at, in memory and in the program's file
+
+Base: Longshot v4.3.1 (d5018a967) + patches-v4 0001-0102 (0103-0107 claimed; none of their lines touched). Apply with: git apply hookshot/patches-v4/0108-coop-v4-crash-code.patch
+
+fix-crash-aeb108-0152 (reports/fix-crash-aeb108-0152.md, row 2627): a player's game stopped with an illegal instruction
+(0xc000001d) in a lifted function every build of that CPU runs all the time, and nothing in the record said whether the
+program's file was bad or only its page in memory. Log lines only, Windows only.
+- host/hos_crash_code.h (new) hos_crash_code_line: the 48 bytes around the stop as memory has them and as the program's
+  file has them ("the same" when equal), and the CPU's name. An illegal or privileged instruction always gets the line;
+  any other crash only when the two differ (damaged code can fault in any way).
+- host/mkw_glue.c report_crash: one more line, "CRASH: host code: file ..; memory ..; cpu ..", after the "CRASH: exception"
+  line and before the host backtrace. The crash record is written before it, as before.
+- host/tests/crash/record.cpp: the new line is asked for.
+
+diff --git a/host/hos_crash_code.h b/host/hos_crash_code.h
+new file mode 100644
+index 0000000..e4a4cf7
+--- /dev/null
++++ b/host/hos_crash_code.h
+@@ -0,0 +1,81 @@
++/* (coop-crash-code, row 2627) The bytes at the instruction a crash stopped at: as the CPU had them in memory and as the
++   program's file on disk has them. An illegal instruction in compiled code is either in the file (a bad build or a bad
++   file: the two are the same) or only in memory (a damaged page: they differ), and no other line of a crash says which.
++   Windows only. Called by report_crash (host/mkw_glue.c) after the crash record; no heap, no CRT stream. */
++#ifndef HOS_CRASH_CODE_H
++#define HOS_CRASH_CODE_H
++#ifdef _WIN32
++#include <cpuid.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++#include <windows.h>
++
++enum { HOS_CRASH_CODE_BEFORE = 16, HOS_CRASH_CODE_BYTES = 48 };
++
++/* The bytes as 0x words of four, in memory order (not little-endian numbers); " |" stands before the word at the stop */
++static int hos_crash_code_words(char *out, size_t cap, const BYTE *b, DWORD bytes, DWORD stop) {
++    int n = 0;
++    out[0] = 0;
++    for (DWORD i = 0; i + 4 <= bytes && n + 16 < (int)cap; i += 4)
++        n += snprintf(out + n, cap - n, "%s 0x%02x%02x%02x%02x", i == stop ? " |" : "", b[i], b[i + 1], b[i + 2], b[i + 3]);
++    return n;
++}
++
++/* The bytes at `rva` of the module's file, from its section table in memory; 0: not in the file, or not read */
++static int hos_crash_code_file(HMODULE mod, const IMAGE_NT_HEADERS64 *nt, DWORD rva, BYTE *to, DWORD bytes) {
++    static WCHAR path[1024];
++    const IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
++    LARGE_INTEGER at = {0};
++    int found = 0;
++    for (WORD i = 0; i < nt->FileHeader.NumberOfSections && !found; i++, s++)
++        if (rva >= s->VirtualAddress && rva - s->VirtualAddress < s->SizeOfRawData &&
++            bytes <= s->SizeOfRawData - (rva - s->VirtualAddress))
++            at.QuadPart = (LONGLONG)s->PointerToRawData + (rva - s->VirtualAddress), found = 1;
++    const DWORD len = found ? GetModuleFileNameW(mod, path, 1024) : 0;
++    if (!len || len >= 1024) return 0;
++    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0,
++                           NULL);
++    if (f == INVALID_HANDLE_VALUE) return 0;
++    DWORD got = 0;
++    const int ok = SetFilePointerEx(f, at, NULL, FILE_BEGIN) && ReadFile(f, to, bytes, &got, NULL) && got == bytes;
++    CloseHandle(f);
++    return ok;
++}
++
++/* The line for a crash at `rip` in `mod` with exception `code` into out: 1, or 0 when there is nothing to say. An illegal
++   or privileged instruction always has one; any other crash only when the file's bytes are not the memory's. */
++static int hos_crash_code_line(char *out, size_t cap, HMODULE mod, uint64_t rip, DWORD code) {
++    const int illegal = code == 0xC000001Du || code == 0xC0000096u;   /* STATUS_ILLEGAL_ / STATUS_PRIVILEGED_INSTRUCTION */
++    const uint64_t base = (uint64_t)(uintptr_t)mod;
++    MEMORY_BASIC_INFORMATION mbi;
++    if (!mod || rip < base + HOS_CRASH_CODE_BEFORE) return 0;
++    const uint64_t from = rip - HOS_CRASH_CODE_BEFORE;
++    if (!VirtualQuery((const void *)(uintptr_t)from, &mbi, sizeof mbi) || mbi.State != MEM_COMMIT || mbi.Type != MEM_IMAGE ||
++        !(mbi.Protect & (PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) || (mbi.Protect & PAGE_GUARD) ||
++        (uint64_t)(uintptr_t)mbi.BaseAddress + mbi.RegionSize - from < HOS_CRASH_CODE_BYTES)
++        return 0;
++    const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)mod;
++    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return 0;
++    const IMAGE_NT_HEADERS64 *nt = (const IMAGE_NT_HEADERS64 *)((const BYTE *)mod + dos->e_lfanew);
++    if (nt->Signature != IMAGE_NT_SIGNATURE) return 0;
++    BYTE mem[HOS_CRASH_CODE_BYTES], disk[HOS_CRASH_CODE_BYTES];
++    memcpy(mem, (const void *)(uintptr_t)from, sizeof mem);
++    const int read = hos_crash_code_file(mod, nt, (DWORD)(from - base), disk, sizeof disk);
++    const int differ = read && memcmp(mem, disk, sizeof mem) != 0;
++    if (!illegal && !differ) return 0;
++    unsigned cpu[13] = {0};   /* (the CPU's name: what it can run) */
++    if (__get_cpuid_max(0x80000000u, NULL) >= 0x80000004u)
++        for (unsigned i = 0; i < 3; i++)
++            __cpuid(0x80000002u + i, cpu[i * 4], cpu[i * 4 + 1], cpu[i * 4 + 2], cpu[i * 4 + 3]);
++    char *name = (char *)cpu;
++    for (size_t n = strlen(name); n && name[n - 1] == ' ';) name[--n] = 0;
++    char words[2][192];
++    hos_crash_code_words(words[0], sizeof words[0], mem, sizeof mem, HOS_CRASH_CODE_BEFORE);
++    if (differ) hos_crash_code_words(words[1], sizeof words[1], disk, sizeof disk, HOS_CRASH_CODE_BEFORE);
++    else snprintf(words[1], sizeof words[1], "%s", read ? " the same" : " not read");
++    snprintf(out, cap, "CRASH: host code: file%s; memory%s; cpu %.48s", words[1], words[0], *name ? name : "?");
++    return 1;
++}
++#endif
++#endif
+diff --git a/host/mkw_glue.c b/host/mkw_glue.c
+index d7c3e2e..856ac98 100644
+--- a/host/mkw_glue.c
++++ b/host/mkw_glue.c
+@@ -6,6 +6,7 @@
+ #endif
+ #include "hos.h"
+ #include "hos_crash_record.h"
++#include "hos_crash_code.h"
+ #include "hos_paths.h"
+ #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
+ #include "../gpu/vk/compat/longshot_env.h"
+@@ -696,6 +697,10 @@ static LONG WINAPI report_crash(EXCEPTION_POINTERS *info) {
+             (unsigned long long)addr, (unsigned long long)(addr - (uint64_t)A64_MEM), base ? base + 1 : name,
+             (unsigned long long)(rip - (uint64_t)mod));
+ #ifdef _WIN32
++    if (!abort_what) {   /* (coop-crash-code) the instruction's bytes, in memory and in the program's file */
++        char code[512];
++        if (hos_crash_code_line(code, sizeof code, mod, rip, rec->ExceptionCode)) hos_log("%s", code);
++    }
+     {   /* the host stack from the faulting frame (x64 unwind data), as module+offset (the link map names mkw.exe's) */
+         CONTEXT ctx = *info->ContextRecord;
+         const StackRange stack = own_stack();
+diff --git a/host/tests/crash/record.cpp b/host/tests/crash/record.cpp
+index 0451e1b..cff1bd9 100644
+--- a/host/tests/crash/record.cpp
++++ b/host/tests/crash/record.cpp
+@@ -17,6 +17,7 @@ TEST_CASE("the report, fatal errors and the start keep their order") {
+     CHECK(report.rfind("hos_log(") < report.find("if (log_report) hos_log_crash_end();"));
+     src_has_all(report, {"CRASH: exception %#lx (%s %#llx, guest %#llx) at %s+%#llx", "CRASH: host backtrace:",
+                          "CRASH: host registers: fault %#llx rip %#llx",
++                         "if (hos_crash_code_line(code, sizeof code, mod, rip, rec->ExceptionCode)) hos_log(\"%s\", code);",
+                          "CRASH: thread %s, sp %#llx", "CRASH: guest backtrace: lr %#llx",
+                          "CRASH: [x%d+%#05x] %016llx %016llx %016llx %016llx"});
+     const std::string fatal = src_block(threads, "void hos_fatal(");

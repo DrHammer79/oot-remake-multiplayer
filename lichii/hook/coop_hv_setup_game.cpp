@@ -36,6 +36,7 @@ struct Glue {
     std::vector<std::string> lines;
     std::uint8_t asked_flags = 0;       // the flags of the Start under way (view.starting)
     std::vector<std::string> own_told;  // this game's failing lines already in chat (each once until it passes)
+    bool page_open = false;             // the setup page shows in this game (SetPageOpen)
     std::string started_line;           // the last Start's "hv setup:" line, as logged (Copy setup)
     std::vector<std::pair<std::uint8_t, std::string>> names;  // the session's players by the last HV_PREFLIGHT
 
@@ -119,9 +120,10 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     if (const auto* s = std::get_if<proto::HvSetup>(&event.message)) {
         CoopHvMode::OnSetup(*s);
         CoopHvPlaceGame::OnSetup(*s, client.is_host());   // (Phase 2: a started setup's place, once per number)
-        std::string line;
+        std::string line, told;
         {
             std::lock_guard lock(g.mutex);
+            told = CoopHvSetup::PlayerLine(g.view.stage, g.view.number, *s);
             g.view.stage = s->stage;
             g.view.number = s->number;
             g.view.starting = false;
@@ -142,7 +144,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         LOG_INFO(Core, "coop: {}", line);
         std::lock_guard lock(g.mutex);
         if (s->stage == proto::HvStage::started) g.started_line = line;
-        g.Line(std::move(line));
+        if (!told.empty()) g.Line(std::move(told));
     } else if (const auto* p = std::get_if<proto::HvPreflight>(&event.message)) {
         std::lock_guard lock(g.mutex);
         const std::uint8_t self = client.player_number();
@@ -151,15 +153,10 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
                                    [&](std::uint8_t n) { return NameOf(client, n); })) {
             LOG_INFO(Core, "coop: {}", fail);
         }
-        // Once per failing check: the line in this player's chat, with what to change.
-        const std::vector<std::string> own = CoopHvSetup::OwnLines(*p, self);
-        std::vector<std::string> said;   // (told by this very check: a refused Start's reason is not said twice)
-        for (const std::string& line : own) {
-            if (std::find(g.own_told.begin(), g.own_told.end(), line) != g.own_told.end()) continue;
-            g.Line("Heroes vs Villains: your game is not ready: " + line);
-            said.push_back(line);
-        }
-        g.own_told = own;
+        // Once per failing check, on the setup page or for a Start: the line in this player's chat, with what to change.
+        const std::vector<std::string> said =   // (told by this very check: a refused Start's reason is not said twice)
+            CoopHvSetup::LinesToTell(*p, self, g.page_open || g.view.starting, g.own_told);
+        for (const std::string& line : said) g.Line(std::string(line));
         // A Start of ours under way: the server answers a refused one with the check alone, so its reason is said here.
         if (g.view.starting) {
             std::string why = CoopHvSetup::FirstFail(*p, g.asked_flags, self,
@@ -173,6 +170,12 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         g.view.preflight = *p;
         g.view.self = self;
     }
+}
+
+void SetPageOpen(bool open) {
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    g.page_open = open;
 }
 
 std::vector<std::string> TakeLines() {
@@ -224,7 +227,7 @@ bool OnChat(std::string_view text, coop::host::Session& session) {
         line = CoopHvSetup::NotHostLine(*command);
     } else if (*command == Kind::start || *command == Kind::start_alone) {
         if (v.stage == proto::HvStage::off) {
-            line = "Heroes vs Villains is off: turn it on first (Host a game or Game modes > Heroes vs Villains).";
+            line = "Turn Heroes vs Villains on first: Host a game, or Game modes.";
         } else if (v.stage == proto::HvStage::started) {
             line = "Heroes vs Villains is already running.";
         } else if (Start(session, *command == Kind::start_alone ? proto::kHvSetupTestAlone : 0)) {

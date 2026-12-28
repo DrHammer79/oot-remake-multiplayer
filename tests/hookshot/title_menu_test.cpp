@@ -3,15 +3,18 @@
 // Host and Join in plain words, the addresses for a home network or VPN, and the host's save loaded after a join.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <map>
 #include <string>
 #include <vector>
 #include <variant>
 
+#include "coop/protocol/join_password.hpp"
 #include "coop_match_host.h"
 #include "coop_start_env.h"
 #include "coop_steam_link.h"
+#include "coop_i18n.h"
 #include "coop_title_menu.h"
 #include "hos_coop_host.h"
 
@@ -394,6 +397,18 @@ void Run(SaveWait& a, std::uint64_t from, std::uint64_t to, const SaveWait::Inpu
 }
 }  // namespace
 
+TEST_CASE("title menu: a guest back on the title waits for the host's save with its co-op rows open (A303)") {
+    SaveWait a;
+    a.Start(1000, "Saria", false);
+    CHECK(a.waiting());
+    CHECK_FALSE(a.active());   // (Leave stays in reach)
+    CHECK(a.Line() == "Getting Saria's save: don't load a save yet...");
+    a.Step(3000, Look(true, true));
+    CHECK(a.Line() == "Saria's save is in: load any save.");
+    a.Start(4000, "Saria");   // (a Join: the rows wait again)
+    CHECK(a.active());
+}
+
 TEST_CASE("title menu: after Join the title says what the host's save does, and presses nothing") {
     // Tick has nothing that presses: only rearm (the host's save offered again).
     static_assert(sizeof(SaveWait::Tick) == sizeof(bool));
@@ -580,20 +595,64 @@ TEST_CASE("title menu: the host drops while the save is awaited: it stops waitin
     CHECK_FALSE(a.watching());
     CHECK(a.Line() == "Saria's game ended before the save came: Continue plays your own save, New Game starts a "
                       "new one.");
+    // our own Leave (A303): stopped before the session goes, so nobody's game "ended"
+    SaveWait left;
+    left.Start(0, "Saria", false);
+    Run(left, 100, 3000, Look(false, true));
+    left.Stop();
+    left.Step(3100, off);
+    CHECK_FALSE(left.watching());
+    CHECK(left.Line().empty());
     // late: the same
     SaveWait late;
     late.Start(0, "Saria");
     Run(late, 100, SaveWait::kWaitSaveMs + 2000, Look(false, true));
     late.Step(SaveWait::kWaitSaveMs + 3000, off);
     CHECK_FALSE(late.watching());
-    // once the save is in, a drop does not take the line away (the folder is already the host's)
+    // that line ends too once Link is in the game (it came back on every later title)
+    CHECK(a.told());
+    a.Step(5000, off);
+    CHECK_FALSE(a.Line().empty());
+    a.Step(6000, Look(false, false, false, true));
+    CHECK(a.Line().empty());
+    // once the save is in, the session's end takes the line away: the title is back on this game's own saves
     SaveWait in;
     in.Start(0, "Saria");
     in.Step(100, Look(true, true));
+    CHECK(in.Line() == "Saria's save is in: load any save.");
     SaveWait::Input gone = Look(true, true);
     gone.session_live = false;
     in.Step(200, gone);
-    CHECK(in.Line() == "Saria's save is in: load any save.");
+    CHECK(in.Line().empty());
+}
+
+TEST_CASE("title menu: no line about the host's save outlives the session or a change of host") {
+    SaveWait::Input off = Look(false, true);
+    off.session_live = false;
+    SaveWait none;   // the host has no save yet, then the session ends
+    none.Start(0, "Saria");
+    none.Step(100, Look(false, true));
+    none.NoSave();
+    none.Step(200, Look(false, true));
+    CHECK(none.Line() == "Saria has no save yet: New Game starts one, Continue plays your own.");
+    none.Step(300, off);
+    CHECK(none.Line().empty());
+    // the host left and this game hosts now: nothing comes from Saria any more, in any state
+    SaveWait::Input host = Look(false, true);
+    host.hosting = true;
+    SaveWait wait;
+    wait.Start(0, "Saria", false);
+    Run(wait, 100, 1000, Look(false, true));
+    wait.Step(1000, host);
+    CHECK_FALSE(wait.waiting());
+    CHECK(wait.Line().empty());
+    SaveWait gone;
+    gone.Start(0, "Saria", false);
+    gone.Step(100, Look(false, true));
+    gone.Step(200, off);
+    REQUIRE(gone.told());
+    gone.Step(300, host);
+    CHECK(gone.Line().empty());
 }
 
 TEST_CASE("Same network or VPN: the addresses a friend can use, and the line Join takes") {
@@ -817,6 +876,12 @@ TEST_CASE("title menu: aim with the left stick (design-n64-aim-stick-0152): off 
         }
     }
     CHECK(seen == 1);
+    CHECK_FALSE(IniGet(opt, "LICHII_COOP_DPAD").has_value());   // (the D-pad page: the same way)
+    REQUIRE(o.dpad.Set(CoopDpadSlots::kAdult, CoopDpadSlots::kWithL, CoopDpadSlots::kUp, CoopDpadSlots::Item("Bow")));
+    o.Write(c, opt);
+    CHECK(IniGet(opt, "LICHII_COOP_DPAD") == "adult.l+up:Bow");
+    CHECK(Options::Read("", opt).dpad == o.dpad);
+    CHECK(PlayerKey("LICHII_COOP_DPAD"));
     CHECK(Options::Read("", "LICHII_COOP_AIM_STICK=on\r\n").aim_stick[0] == Mode::kOn);
     // Several games sharing one kit: it goes with the controller, each game's own, never another game's.
     CHECK(PlayerKey("LICHII_COOP_AIM_STICK"));
@@ -854,6 +919,41 @@ TEST_CASE("title menu: enemy hearts are off unless turned on: on writes 1, off t
     o.Write(c, opt);
     CHECK_FALSE(IniGet(opt, "LICHII_COOP_ENEMY_HEARTS").has_value());
     CHECK_FALSE(Options::Read("", "LICHII_COOP_ENEMY_HEARTS=0\r\n").enemy_hearts);
+}
+
+TEST_CASE("title menu: the chat's dark background is off unless turned on: on writes 1, off takes the line away") {
+    CHECK_FALSE(Options{}.chat_background);
+    CHECK_FALSE(Options::Read("", "").chat_background);
+    const Options base;
+    Options o;
+    o.chat_background = true;
+    CHECK(o.LiveChanges(base) == Options::Live{.chat_background = true});   // (counts at once)
+    std::string c, opt;
+    o.WriteChanges(base, c, opt);
+    CHECK(IniGet(opt, "LICHII_COOP_CHAT_BACKGROUND") == "1");
+    CHECK(Options::Read("", opt).chat_background);
+    const auto env = o.Environment();
+    CHECK(std::find(env.begin(), env.end(), std::pair<std::string, std::string>{"LICHII_COOP_CHAT_BACKGROUND", "1"}) != env.end());
+    const Options on = o;
+    o.chat_background = false;
+    o.WriteChanges(on, c, opt);
+    CHECK_FALSE(IniGet(opt, "LICHII_COOP_CHAT_BACKGROUND").has_value());
+    CHECK_FALSE(Options::Read("", "LICHII_COOP_CHAT_BACKGROUND=0\r\n").chat_background);
+    // Local co-op: a game's own, as the chat key. Game 2 turns it on, then (the kit's on) off: the kit's line stays.
+    CHECK(ViewKey("LICHII_COOP_CHAT_BACKGROUND"));
+    for (const bool kit_on : {false, true}) {
+        const std::string kit = kit_on ? "pvp = on\r\nLICHII_COOP_CHAT_BACKGROUND=1\r\n" : "pvp = on\r\n";
+        const std::string merged = WithPlayerOptions(kit, "");
+        const Options had = Options::Read("", merged);
+        CHECK(had.chat_background == kit_on);
+        Options mine = had;
+        mine.chat_background = !kit_on;
+        std::string coop, edited = merged, kit_out = kit, player;
+        mine.WriteChanges(had, coop, edited);
+        SplitPlayerOptions(edited, kit_out, player);
+        CHECK(kit_out == kit);
+        CHECK(Options::Read("", WithPlayerOptions(kit_out, player)).chat_background == !kit_on);
+    }
 }
 
 TEST_CASE("title menu: voice chat is off unless turned on: on writes open, ptt stays ptt, off writes off") {
@@ -1002,7 +1102,7 @@ TEST_CASE("title menu: a join told to connect says joining until the session's w
     h.refused = "the host banned you from this game";
     h.banned = true;
     CHECK(PlainStatus(h) ==
-          std::vector<std::string>{"Your friend's game turned this one away: the host banned you from this game.",
+          std::vector<std::string>{"The host banned you from this game.",
                                    "Press Leave."});
     h.banned = false;
     h.refused.clear();
@@ -1014,8 +1114,28 @@ TEST_CASE("title menu: a refusal's row keeps the part before the first ':'") {
     CHECK(ShortReason("the session is full") == "the session is full");
     CHECK(ShortReason("a: b: c") == "a");
     CHECK(RefusedLine("x: y") == "Your friend's game turned this one away: x.");
-    CHECK(RefusedLine("The connection to the host keeps dropping (timeout)") ==
-          "The connection to the host keeps dropping (timeout).");
+    // kicked or banned: what the host did, a sentence that does not read like an error
+    CHECK(RefusedLine("the host took you out of the game: you can join again") == "The host took you out of the game.");
+    CHECK(TurnedAwayLine("the host took you out of the game: you can join again") == "The host took you out of the game.");
+    CHECK(TurnedAwayLine("the host banned you from this game") == "The host banned you from this game.");
+    CHECK(TurnedAwayLine("server full") == "Turned away: server full");
+    CHECK(IsHostSentence("The host took you out of the game."));
+    // (a vote's, an admin's or the server's own kick: never "the host took you out" on the page)
+    CHECK(TurnedAwayLine("you were kicked by a vote") == "You were kicked by a vote.");
+    CHECK(RefusedLine("you were kicked by a vote") == "You were kicked by a vote.");
+    CHECK(TurnedAwayLine("you were taken out: idle for 11 minutes, and the game is full") == "You were taken out.");
+    CHECK(IsHostSentence("You were kicked by a vote."));
+    CHECK_FALSE(IsHostSentence("You were kicked by a vote"));
+    CHECK_FALSE(IsHostSentence("The host ended the session."));
+    CHECK_FALSE(IsHostSentence(""));
+    for (const char* code : {"zh-Hans", "zh-Hant"}) {
+        for (const char* line : {"The host took you out of the game.", "The host banned you from this game.",
+                                 "You can Join again.", "Session ended"}) {
+            CHECK(CoopI18n::Tr(CoopI18n::ForCode(code), line) != line);
+        }
+    }
+    CHECK(RefusedLine("The connection keeps dropping (timeout)") ==
+          "The connection keeps dropping (timeout).");
 }
 
 TEST_CASE("title menu: the voice's microphone in coop-options.ini") {
@@ -1839,6 +1959,20 @@ TEST_CASE("title menu: a bare Join name is a PC or a room, and its line through 
     CHECK(std::get<JoinAddress>(t).password == "kokiri");
 }
 
+TEST_CASE("title menu: a public game's line (coop_server --list-rooms, the launcher's Join) is one Paste code and join takes") {
+    // (the password the game's own list makes for a public room; nobody types it)
+    const std::string password = coop::protocol::public_join_password("Forest-Gang");
+    const std::string line = "Forest-Gang@relay.example.net:27530 " + password;
+    CHECK(OneLine(line) == line);
+    CHECK_FALSE(RelayLineWithoutPassword(line));
+    CHECK_FALSE(BareJoinName(line).has_value());
+    const auto t = ReadJoin(line, {});
+    REQUIRE(std::holds_alternative<JoinAddress>(t));
+    CHECK(std::get<JoinAddress>(t).server == "Forest-Gang@relay.example.net:27530");
+    CHECK(std::get<JoinAddress>(t).password == password);
+    CHECK_FALSE(NeedsNameLookup(std::get<JoinAddress>(t).server));
+}
+
 TEST_CASE("title menu: an unchanged relay or room name line is kept as the player wrote it") {
     std::string c, opt = "relay=old.example.net:27530   # my friend's\r\nrelay_room = old-room ; ours\r\n";
     Options o = Options::Read("", opt);
@@ -2003,6 +2137,37 @@ TEST_CASE("title menu: each of Multiplayer's rows has a hint that fits the title
             CHECK(std::string(MenuHint(sub.rows[i].action)).size() <= 135);
         }
     }
+}
+
+TEST_CASE("title menu: fix-rejoin-port-0152: the start settings' game is joined again on its own port") {
+    CHECK(StartJoinLine("192.0.2.7", 27600, "abc123") == "192.0.2.7:27600 abc123");
+    CHECK(StartJoinLine("192.0.2.7", kDefaultPort, "") == "192.0.2.7");   // (as the Join page writes it)
+    CHECK(StartJoinLine("my-pc", 27600, "") == "my-pc:27600");
+    CHECK(StartJoinLine("192.0.2.7", 27600, "two words") == "192.0.2.7:27600");
+    CHECK(StartJoinLine("", 27600, "abc123").empty());
+    CHECK(StartJoinLine("::1", 27600, "").empty());   // (no IPv6 anywhere in Join)
+    // Kept in coop.ini and read back, Join dials that port.
+    const std::string ini = IniSet("server = 192.0.2.7\n", "last_invite", StartJoinLine("192.0.2.7", 27600, "abc123"), true);
+    const auto t = ReadJoin(IniGet(ini, "last_invite").value_or(""), CodeResult{});
+    const auto* a = std::get_if<JoinAddress>(&t);
+    REQUIRE(a != nullptr);
+    CHECK(a->server == "192.0.2.7:27600");
+    CHECK(a->password == "abc123");
+    // A password that only LICHII_COOP_PASSWORD gave is not written; this run's Join again still has it.
+    const std::string line = "192.0.2.7:27600 abc123";
+    CHECK(KeptStartLine("name = X\n", line) == "192.0.2.7:27600");
+    CHECK(KeptStartLine("password = other\n", line) == "192.0.2.7:27600");
+    CHECK(KeptStartLine("password = abc123\n", line) == line);         // (Join.bat wrote it there)
+    CHECK(KeptStartLine("last_invite = " + line + "\n", line) == line);
+    CHECK(KeptStartLine("", "192.0.2.7") == "192.0.2.7");
+    CHECK(LastInvite("last_invite = 192.0.2.7:27600\n", line) == line);
+    CHECK(LastInvite("last_invite = 192.0.2.7:27600\n", "") == "192.0.2.7:27600");
+    CHECK(LastInvite("last_invite = 192.0.2.8\n", line) == "192.0.2.8");   // (another game: as it is)
+    CHECK(LastInvite("", "").empty());
+    CHECK(ThisPcAddress("127.0.0.1"));
+    CHECK(ThisPcAddress("LocalHost"));
+    CHECK_FALSE(ThisPcAddress("192.0.2.7"));
+    CHECK_FALSE(ThisPcAddress("127.example.net"));
 }
 
 TEST_CASE("title menu: fix-local-same-world-2: a local co-op seat joins player 1's game on this PC") {

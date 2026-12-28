@@ -9,10 +9,12 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <functional>
 #include <string>
 
 #include "coop/host/player_reader.hpp"
 #include "coop_lift_player.h"
+#include "coop_puppet.h"
 
 namespace coop::host {
 class Session;
@@ -26,6 +28,25 @@ namespace CoopLiftPlayerGame {
 
 // Any thread: the switch (on unless LICHII_COOP_LIFT_PLAYER=0, read once).
 bool On();
+
+// carry-doors-2 (coop_carry_door.h): a carried player goes through a door with the carrier.
+// The calc thread, once a frame: whether a door is our Link's attention target or a dungeon door he stands at, and his do
+// action. Reads nothing unless a player is in our hands or the opening of a door goes on. `main`: the game's main module.
+void ReadDoor(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t link);
+// The one set down at the door that opens now (0: none). Any thread.
+std::uint8_t DoorPartner();
+// The player whose copy must not shut the door (CoopCarryDoor::Passenger; 0: none), and how many of its sensors are off for
+// it, for the log. The calc thread.
+std::uint8_t DoorPassenger();
+void SetDoorSensorsOff(std::size_t n);
+// The game's pad: A (`a`: its bit) held back or given while a door is opened with a carried player.
+// `menu`: a menu or card has the pad: A is its own.
+std::uint64_t DoorPad(std::uint64_t buttons, std::uint64_t a, bool menu);
+// The game's attention pick (Hookshot patch 0051) of our Link's `receiver`, while a door is opened: its door entry.
+std::optional<std::uint64_t> PickDoor(std::uint64_t receiver, std::uint64_t mask, std::uint32_t w2, std::uint32_t w3,
+                                      const std::function<bool(std::uint64_t, void*, std::size_t)>& read);
+// Set down by a carrier who went through a door: where our Link is to be moved, once (the hook's frame moves it).
+std::optional<CoopLiftPlayer::Vec3> TakeFollow();
 
 // Network thread, from the session's on_event (the network lock is held): LIFT_ASK, LIFT_ANSWER and LIFT_PLACE.
 void OnEvent(const coop::net::Event& event, coop::net::Client& client);

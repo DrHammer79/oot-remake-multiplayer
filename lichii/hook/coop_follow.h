@@ -628,6 +628,8 @@ public:
         items_.erase(items_.begin(), items_.begin() + static_cast<std::ptrdiff_t>(i));
         return &items_.front().second;
     }
+    // The newest value come so far (not shown yet, as a rule); none: nullptr.
+    const T* Newest() const { return items_.empty() ? nullptr : &items_.back().second; }
     void Clear() { items_.clear(); }
 
 private:

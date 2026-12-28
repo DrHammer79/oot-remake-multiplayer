@@ -37,6 +37,7 @@ the plan; [dungeons-boss.md](dungeons-boss.md) says how the sync works today.
 - **Never from an owner whose game still runs the boss's stun** (rows 1114 1116 1138 1139, v0.14.2: King Dodongo lay `Down` 25 s at one life, nobody's hit taking any, until the stall check's re-choice). His `Down` after a bomb is his owner's own interrupt (`DungeonBossDodongo.action.interruptweakpointhit.module.ainb`): its chance time counter ends it after 180 frames, 130 after the first hit, +120 (`DungeonBossCommonParam` `ChanceTimeParameters`), and only while it runs does a hit take life. A game given him in it never ran that interrupt: no chance time there (no hit takes life) and nothing ends it. Now a boss whose owner's samples show its stun (`anim::IsStun`: `Down*`, `Stun*`, `Fall*`, `Faint*`) stays with a downed or dead owner whose game still runs it, as a roll does, until it ends, at most `boss_stun_hold_max_us` (12 s; 0 off); log once a stun `boss stun: <actor> of player N lies in its stun in its owner's game (<why>): no hand-over until its own chance time ends`, stat `boss_kept_mid_stun`. A loading, paused, own-cutscene or gone owner hands him over at once; the hook then makes a copy made ours in its old owner's stun choose again at once (`PlanMadeOurs` `in_stun`, log `made ours in its old owner's stun ('Down'): our AI never ran that stun, so it chooses again`), instead of starting the old owner's move over under the stun or going on. A copy's own stun (its own bomb) stays its own time (row 169). Tests: `session_test.cpp`, `boss_native_test.cpp` (fix-kd-down-stall-0144).
 - **A stun on a copy refused for a moment is asked again** (issues 150, 437: Gohma stunned with her eye open in one game and guarded in the other, King Dodongo down in one game and still moving in the other, hits that do not land). A stun on a copy (a seed in Gohma's eye, a bomb King Dodongo ate in that game) is in the stunner's game only; its DAMAGE 0 asks the server for the boss. Refused by the 1 s `stun_handover_cooldown_us` after a change of owner (a turn passes at every attack's end, so this is common) or by another hand-over still waiting, it was dropped: the stunner's boss lay stunned while the owner's moved on, and the stunner's hits were judged by an owner whose boss had no chance time. Now such a stun is kept (`Object::stun_retry`) and asked again once that term ends, within `boss_stun_retry_us` (1.5 s; 0 off), inside the copy's late window (its own stun's asks are made late as the new owner's, `kHitLateSteps`). Not asked again when the owner's own boss shows a stun too (both games agree: a change of owner would cut it), when it is the stunner's already, in the boss's finish, or when the stunner turns unfit (busy, not loaded, not begun). The `boss fight:` line adds `refused stuns asked again: given N, owner stunned too N, lapsed N`; a lapse logs `boss stun: <actor> in <scene>: player N's stun was not handed over within 1500 ms (<why>)`. Every boss with a stun takes this path (Gohma, King Dodongo, Barinade, Phantom Ganon, Bongo Bongo, Twinrova, Big Octo and the mid-bosses); Dark Link's mirror stun never asks. Tests: `session_test.cpp` (fix-boss-sync-0144).
 - **King Dodongo's stun stays with his owner** (fix-dodongo-roll-0144, issue 437: "goes down but still moves or is undamageable", and his roll that never ends). A bomb he eats in a copy's game only (the bomb reaches his mouth there and not in his owner's game) stunned him in that game alone, and its DAMAGE 0 handed him to that player, also mid-roll or mid-move (no turn rule holds a stun's hand-over). The new owner's body lay where its copy ate the bomb while the move state put in (his roll corner and target place, CoopBrainState) was the old owner's, so his next roll from there aimed across the lava pit, where no wall ends it (`ours held 'Rolling_Loop' ... 25 s with no hit`). His row in `server/boss_turns.hpp` now has `stun_stays` (one owner for the fight; a hit on a copy goes to the owner, who decides): the stun is not handed over and not asked again; its DAMAGE 0 with the stun's hit record still goes to the owner, whose game replays it in its own AI (`ReplayStuns`), and every copy follows his owner's Down. Log once a fight: `boss stun: Enemy_DungeonBoss_Dodongo in <scene>: player N's stun stays with its owner player M (one owner for the fight): the owner's game replays it`; stat `boss_stun_kept`; the `boss fight:` line adds `kept with the owner N`. Way back: `boss_turn_table = false` (every boss the default row). The stall guard (row 149) stays as the last guard. Tests: `session_test.cpp` (fix-dodongo-roll-0144, 2 and 3 players), `boss_parts_test.cpp`.
+- **An item's stun is started in the owner's game by its own condition** (fix-boss-guest-stun-0152). The replayed hit record alone never stunned Big Octo: the boomerang, hookshot, hammer, nut and light arrow stun by a bad condition. The stun's DAMAGE 0 now names the item and the owner's game starts that condition on its boss, once. King Dodongo's bomb is not one of them: his owner's game takes the bomb itself for his mouth ([dungeons-boss.md](dungeons-boss.md)). Per boss: [dungeons-boss.md](dungeons-boss.md), "An item's stun is a condition". Not yet seen in game.
 - **A steered boss stays with its first fighter for every stun** (design-boss-sync-plus-0151 E1, owner rc-0151-2: "the boss stays with the player who fights it first; no broken boss"). Since design-boss-owner-model P3 a stun by a copy with its hit record stays with the owner, who replays it; one WITHOUT a record (an older game, a weak-point hit that moved no hit id) still handed the boss to the stunner mid-move. For a steered boss (`TurnRule::steered`: Gohma, King Dodongo, Barinade, Volvagia, Ganon) that hand-over is off too (`SessionConfig::boss_steered_stun_stays`): its DAMAGE 0 goes to the owner, nothing is replayed (stat `boss_stun_kept_unreplayed`), the boss keeps its owner. The leave, pause, down and death hand-overs and Twinrova's and Bongo Bongo's turns are kept; Since design-boss-takeover-stuck-0153 P1 every other boss and mini-boss (Lizalfos, Flare Dancer, Phantom Ganon, Morpha, ...) keeps its owner the same way once its fight began under one owner (`boss_one_owner`, `Session::begun_fight`); before the fight, and once it ended or stood still, such a stun still hands an unsteered one to the stunner. The `boss fight:` line says how many were lost (`no hit record, lost N`). Way back: `LICHII_COOP_BOSS_STUN_HANDOVER=1` in the host's environment (coop_server and the in-game host). Tests: `session_test.cpp` (design-boss-sync-plus-0151 E1), `objects_test.cpp` (every boss part's zero-life hit goes to its owner with its record).
 - **Nor on a player held in a cutscene of their own** (row 164 follow-up): an item get, Navi's talk or a late intro of their own game holds the owner's Link, and the boss's AI (which fights that Link alone) stood with it on every screen. A boss whose owner has been `in_cutscene` for 3 s (`fight_owner_cutscene_us`; 0 off) goes to a player up, playing and in no cutscene. Never while the boss itself plays an event or its death or is at life 0 (its own intro, phase change or death: every game is in that one, the owner's AI is in it on purpose), and never to a game in a cutscene too. Only a boss whose AI stands in that event: never in its attack (`attack_hold_max_us`), never while a piece of it holds its owner's Link (row 232), and only once its owner's samples show one move (animation, action verb, life) unchanged for those 3 s, so a boss that grabs or throws its owner's Link (Morpha's tentacle: an event of about 6 s in its owner's game) keeps it. Stat `boss_from_cutscene`. Tests: `session_test.cpp` (row 164 follow-up).
 - **Plain enemies take turns too, for the big melee kinds only** (`enemy_turns`, on; the kinds are the hook's list
@@ -98,11 +99,20 @@ except the split shots below.
   fight after its start (joined or reconnected mid-fight). A mini-boss's line has no intro/outro/beaten fields (no
   events of its own). The host's log has `boss end: <dungeon> (boss N): players N intro N outro N beaten N`, with
   ` away N` for players out of the room at the death (walked out, died out of it, passed through): they are never
-  "missing". A `missing ... from player N` line names a player who was in the fight and did not get that scene.
+  "missing". A `missing ... from player N` line names a player who was in the fight and whose game did not say that
+  scene. The line waits while such a player is still in a cutscene (one player skips the death scene, another watches
+  all of it, about 47 s for Queen Gohma), at most 5 minutes after the death. A missing outro says what that game did
+  show: `(no cutscene there since the death)` = that player probably got no ending; `(in a cutscene or a talk for N s
+  after the death, no end said)` = any event that holds Link counts (a talk, an item get, the warp), so a short N proves
+  no death scene, while a long one (about 47 s) is most likely the scene with only its message missing; `(still in a
+  cutscene, N s)` = it hangs or is very long. `, dead` and `, loading` are added when that player was so at that
+  moment. `, who left now` = that player left while the fight was kept open for its scene.
 - **0.15.0 removes three false alarms** of the 0.14.1/0.14.2 reports (892, 896, 898, 959, 973, 999): a game that heard
   another game's defeat first never said its own fight was over ("missing beaten"); a player who had left the room was
   judged ("missing intro, outro, beaten"); a boss let go as its death began was logged "end left". No intro or death
   event name was proven missing, so the scene table (coop_boss_scenes.cpp) is unchanged.
+- **Up to 0.15.1 a `missing outro` line (also with `beaten`) is no proof of a lost ending**: the fight was closed 30 s
+  after the first player's end, before the end of a player who watched the whole scene could come.
 
 ## Tools we have or can build
 
@@ -120,7 +130,25 @@ except the split shots below.
 ### Queen Gohma (Deku Tree, child)
 - **Ceiling / wander:** she crawls toward her target and drops eggs. With turns she goes after each player; the
   eggs hatch in every game. Fun: yes, one player stuns the eye with the slingshot, the others slash.
-- **Change:** none needed. Later: more eggs with more players (the enemies scale says 125%).
+- **Change (Multiplayer fights on, two or more players; not yet seen in a game):** more eggs a drop, and larvae that
+  move faster and rest less between jumps. Their jump's wind-up and a bite's damage stay the game's own. By the players
+  the fight started with, a straight line between the rows (`lichii/hook/coop_gohma_brood.h`):
+
+  | Players | Eggs a drop (game: 3) | Most eggs and larvae alive | Larva speed | Rest between jumps |
+  |---|---|---|---|---|
+  | 2 | 8 | 12 | 115% | 85% |
+  | 4 | 8 | 12 | 125% | 70% |
+  | 8 | 8 | 12 | 135% | 60% |
+  | 16 | 8 | 12 | 140% | 50% |
+
+  The game that runs her makes the extra eggs beside each egg she lays, toward a different player each, through the
+  spawn director (key bit 53 under a rogue key); the minion rule shares them as hers, so there is no new message, and
+  a hand-over does not make a drop's extras twice. At the limit no extra egg is made; her own three always are.
+  Eggs and limit do not grow with the players: a guest has 16 copy slots for all shared enemies, and the server takes 16
+  spawns at once from one maker, then 2 a second. A rest she shares with the larvae is left as it is.
+  Difficulty makes no copies in a boss room, so it does not multiply them. Every game in the fight scales the larva's
+  own `MovementParam` and `AttackInterval` values from what they are, and puts them back when she is dead or gone, or
+  the session ends. Test: `tests/lichii/gohma_brood_test.cpp`.
 - **Her surface on a copy (fix-gohma-walls-0144):** her CCT move state (2 ceiling, 1 climb, 0 ground) is changed by
   her brain, which a copy skips; a copy's body stayed in the ceiling state the whole fight and went through walls
   and into the ceiling, and a game made her owner ran her on it. A copy now follows its owner's move state through
@@ -128,6 +156,20 @@ except the split shots below.
   surface. Test: `tests/lichii/brain_state_test.cpp`, "fix-gohma-walls-0144". fix-boss-copy-body-0151: every boss and
   part copy follows the same way (not Dark Link's mirror): with one owner per fight a non-leader's boss is never made
   ours, so its body kept its appear state (King Dodongo inside the floor, a Twinrova sister and Phantom Ganon unseen).
+- **Her wait's invincibility (boss-prebattle-0153):** while she waits, her brain holds her invincible by the name
+  `PreBattle` (`OneShotLifeSetInvincible`, main+0x8d7520: the list at Life + 0x1c60) and she cannot be locked on
+  (`OneShotAttentionSenderChangeValid` false). Only the start step of her brain ends both, when that game's own AI finds
+  a target. A copy goes into the fight by its owner's brain verb, so its game never ran the step; made her owner, it
+  kept the name through the fight (seen in logs: one name to the end), and the game's damage step refuses every hit
+  while a name is there. Now a game made her owner in the fight (brain verb 12 or 15) makes the step's two calls that are
+  missing, once each: main+0x8d75e0 takes the name out, main+0x6b9890 puts the lock-on back. Not while she waits, not
+  while her event runs here, not on a copy (its owner judges the hits). main+0x8d75e0 empties the whole list when the
+  name is in it, so it waits while another name is there too. The step's perception reset is not made (its effect was
+  not looked at). Log: `made ours in her fight: her start step never ran here: 'PreBattle' invincibility taken out`.
+  Solo: nothing runs. The other bosses (AI files read): the names held between two steps (Bongo Bongo `Interrupt`,
+  Morpha `Ride`, the Flare Dancer's) are set and taken out in action or utility steps, not in a brain step that waits for a target.
+  When our own session ends while she is a copy here nobody is made her owner, so `Table::EndSession` keeps her for the same two calls (`KeepAlone` forgets her when her body goes or a load starts; it does not run in the frames right after a leave, so `Step` also checks her name before each call). A new session that lists her as ours before the calls are done takes them over.
+  Test: `tests/lichii/brain_state_test.cpp`, "boss-prebattle-0153".
 - **Her look-up start in every game (fix-gohma-start-0144):** her fight starts when a Link looks up at her on the ceiling, from anywhere in the room. Her brain perceives only the Link of the game it runs in, and a copy's own asks are skipped at the wrap, so before this only her owner's look started it (row 303 claimed her only for a Link right under her, 4 m across). Now a boss copy's own AI asking another brain verb than the owner's, or starting another move, is told (`Table::TakeOwnFinds`), and while the owner's copy still waits on the ceiling (`WaitsOnCeilingForLink`) the Sync flags her targeting for 3 s (`Sync::NoteOwnFind`, `kCeilingFindKeepUs`). The server's row-303 rule gives her to that player (`chased_by`, never an unready game), whose game plays her find and intro; every other game's copy follows its verbs. Log: `bosses: Enemy_DungeonBoss_Gohma: our game's own AI found our Link while its owner's waits on the ceiling: claimed for our game, its fight starts here (fix-gohma-start-0144)`.
 - **Her drop is owed to the fight (fix-gohma-no-drop-0152, replaces the one-starter claim):** `Dm_Deku_BossIn` is not the door's cutscene but her drop from the ceiling (`C01`..`C03`), the flow her Appear (`InsideTheDekuTree_BossAppear`) asks; the door's cutscene is the room's `InsideTheDekuTree_BossArea_ShutIn`. A game that joins another's start in her own room is never asked that flow by name, whoever owns her (`Director::Join`; fix-gohma-second-in-0152): its own door event plays it as its own part, and she stays in her wait with her owner. Asked by name on a copy, it waited behind that door event and ran a second time after it. Played on her own body, the flow ran the drop as a plain flow, asked by no boss and told to no copy (gohma-1d8-run2). Before her fight she moves only to a game whose Link she found (row 303; a copy whose own Appear is held keeps that find alive, `Book::TakeHeldAppears`); the starter no longer claims her (`Sync::SetStarter` is fed nothing). The Appear itself is owed: when she is ours, seen in her wait in this visit and out of it now, unhurt, and no Appear was taken in this fight, our game asks it through her own performer (`Director::AppearOwedOurs`, log `boss ask: ... (ours): out of her wait`), as after a hand-over in the middle of a find (gohma-1d8-run5); the ask gate marks it and each copy follows while she is unhurt, whatever animation it shows (`Director::AppearOwed`). "The fight has begun" is her Appear taken here, or lost life, never an animation (`CoopBoss::Readiness`). No game skips its door event at the starter's end (`Director::Skip`): skipped, it never set its flag, the room asked it again, and the copy was left in `Walk_Start` (gohma-4313-run3). After any event of ours, what a boss copy does is no find and no claim until it is back in its owner's wait, at most 10 s (`Sync::kEventLeftoverUs`). Whether her drop was played is read from her owner's animation in every game (`Director::NoteOwnerShows`): a player who came back in the middle of her fight and becomes her owner does not ask it again. A copy's Appear that passed with no owner's ask counts as the ask once she is made ours within 10 s (`Book::Publish`).
 - **No split shot (from the game's files):** Queen Gohma has no spit or other shot. Her pack's `ActorHolderParam` holds one made actor, `Enemy_DungeonBoss_Gohma_Egg` (her eggs, made by `DungeonBossGohma.action.spawn` through `OneShotActorHolderTryRequestCreateActor`, from the boss owner only, #178), and no `*_Bullet_*` actor of the game is hers. Her attacks are the claw (`action.basicattack`) and the jump off the ceiling, both on her own body.
@@ -136,11 +178,46 @@ except the split shots below.
 - **Inhale / fire breath:** aimed at one player; any player can throw the bomb in. **Roll:** chases one player.
 - Fun with turns: yes (whoever he faces is the bait, another bombs him). **Change:** turn after **every** roll and
   every breath (turn length = every attack), so nobody waits a whole minute.
+- **Second breath (2 or more players in the fight; built, not run in a game).** `enemies/extra/001-king-dodongo.json`:
+  his `BasicAttack` (inhale, then fire) becomes two of them with 6 frames between and 60 frames after. The second
+  inhale is a second open mouth for a bomb; a bomb he eats in either one stuns him as before and ends the move. The
+  second inhale also calls his babies: his breath skips them only right after a roll that called them, and the first
+  breath ends that. The chain sits on `Run`, an action his land battle graph never asks for; with one player `BasicAttack` is his own node.
+  Each game reads its own count, so a downed player's screen may show one breath only. One breath as before with the
+  option "Multiplayer fights" off, in race mode and in a Trial of Courage. Only a randomizer seed built with the kit's
+  extra enemy files has it, and the kit gives those only once `OOTRR.txt` says `extra_behaviors=1`
+  ([README](../enemies/extra/README.md)).
 
 ### Barinade (Jabu-Jabu, child)
 - **Tentacles (3), jellyfish ring, body:** the beam is aimed at one player.
 - **Change:** part targets for the tentacles' zaps (each player cuts one); the jellyfish ring spins toward its
   target, so turns every attack. Not tested yet (no save with Barinade's room before his fight).
+
+### Group hits and the limit per down (boss-group-hits)
+Only with the host's **Multiplayer fights** option on and another player up near the boss. Alone, co-op idle or the option
+off: the game's own fight. Not proven in game yet.
+- **What one down may take** (`coop_boss_down.h`). Life / most a down takes / downs: Phantom Ganon 42 / 14 / 3,
+  Ganondorf 70 / 14 / 5, Gohma 21 / 7 / 3, King Dodongo 24 / 8 / 3, Barinade 15 / 4 / 4, Volvagia 60 / 12 / 5, Morpha
+  48 / 10 / 5, Bongo Bongo 56 / 14 / 4, Twinrova 48 / 14 / 4, Ganon 36 / 14 / 3, his second half 18 / 14 / 2. A down
+  that starts at its share or less is the last one and may kill. No final volley decides it (the volley stays off).
+  A hit outside a down is the game's own, and a boss whose down is not read has no limit. The owner's game applies it in
+  its Life step, to every hit alike; the hit keeps its sum, so the boss flinches. Koume and Kotake have no limit.
+- **Half of the group hits** (`coop_boss_group.h`). At every opening half of the players up in the room (rounded up)
+  must hit the boss, at the last one everyone: Gohma, Barinade, Volvagia, Morpha, Bongo Bongo, Ganon (any hit while he
+  is down), King Dodongo (the bomb he ate; one that ends within 8 m of him counts for its thrower) and Ganondorf (any
+  hit from 0.5 s after he went down). Phantom Ganon and the fused Twinrova have the limit only. Too few: the next down
+  is the same opening again, the hits stay counted, and at the last opening the boss stays at 1 life at least.
+  Ganondorf's and Ganon's last opening is all in one down: one miss and all go again; the first Ganon has no last
+  opening. The banner says "King Dodongo: 1/2".
+- **Who is waited for:** players who are up in the room when the down begins. Down, gone or kicked: not waited for, so
+  no boss can become unkillable that way. There is no idle rule: the host kicks. But an opening that came again three
+  times with too few waits for nobody any more, so one player's missing hits never keep a boss alive for good: a
+  standing host, or a guest's split-screen player, whose hits come as that guest's. The owner sends the count in
+  component 52, so a new owner goes on with it.
+- **Koume and Kotake** (`coop_boss_sisters_hold.h`): no sister falls before half of the players up (rounded up) have
+  each sent a beam back; until then she keeps 1 life and goes on attacking, and the server hands her on after each
+  attack to a player who has not done it (`group_wait`). After the first falls the count starts again for the other.
+  Six beams in a row with nobody new end the wait here too.
 
 ### Phantom Ganon (Forest Temple, adult)
 - **Stage 1, paintings:** he rides out of a painting toward his target; the others can shoot him. With turns each
@@ -153,8 +230,10 @@ except the split shots below.
   two Links): every copy's Shooter makes the owner's shot (one native ball per screen from the same call); a
   return goes to the owner, whose Ganon answers it (volley, knockdown), and comes back to every game as a reflect.
   Every ball goes to a random player in the room who is not down, the one who sent it back too (P-C).
-  - **A return by a player who does not own him** (fix-phantom-ganon-rally-0152): his owner's ball is over by the time
-    that return arrives, so it cannot be sent back there. The returned ball hits his copy in that player's game; that
+  - **A return by a player who does not own him** (fix-phantom-ganon-rally-0152): his owner's ball waits at that
+    player's figure for the return or the word that it ended there (fix-rally-ball-waits-for-player-0152; objects.md,
+    "Boss rally balls"), then flies back to him and his own AI parries or falls. Without the wait it was over by the time
+    that return arrived; for a word that still comes too late the rest of this point holds. The returned ball hits his copy in that player's game; that
     hit counts as theirs (`CoopBossRally::OurReturns`; the game names the ball or its maker as the attacker) and goes to
     his owner as a stun with its hit record. The owner's game plays that hit; if he does not fall in 0.6 s, his own
     knock-down move is asked of him (`CoopBossNative::Table::KnockDown`, verb 139), only when that player's return came in
@@ -247,6 +326,26 @@ except the split shots below.
 ### Bongo Bongo (Shadow Temple, adult)
 - **Two hands, the eye:** both hands must be stunned, then the eye shot. Built for two players already: one takes
   the left hand, one the right.
+- **Change (Multiplayer fights on, two or more players; not yet seen in a game):** now and then small hands come at
+  different players. By the players standing in his room now, those down, out or gone not counted
+  (`lichii/hook/coop_bongo_hands.h`; one left standing: none):
+
+  | Players | New hands a wave | Most alive |
+  |---|---|---|
+  | 2 | 1 | 1 |
+  | 4 | 2 | 3 |
+  | 8 | 4 | 5 |
+  | 16 | 8 | 8 |
+
+  A wave is one hand per two players, rounded up; the most alive is a straight line between the rows. The first wave
+  comes 20 s into the fight, the next 30 s after the last; none while his eye is open (his row `IsWeakpointEnable`), nor in the 5 s after. A hand is
+  the game's own `Enemy_Floormaster_Little` (life 2), made by the spawn director in the game that runs him (key bit 52
+  under a rogue key) about 5 m from its player, always on the drum's skin (within 8.5 m of its middle, x -138.3 z 22; a
+  player stands safely to 9.4 m), and shared as an ordinary enemy (`Sync::ShareFight`), so the game of the
+  player nearest to it runs it. It has no Floormaster, so there is nothing for it to grow back into. The game takes no
+  hit on a hand that holds a player: here a friend's hit goes through, and a hold of 4 s ends the same way. When he dies
+  or is gone, each game takes off the hands it runs. Difficulty makes no copies in a boss room. Test:
+  `tests/lichii/bongo_hands_test.cpp`.
 - **Change:** part targets: the left hand goes for one player, the right for another (today both go for the
   owner). Turns between slams.
 
@@ -259,7 +358,8 @@ except the split shots below.
   charge). A sister at life 0 or in her death never moves. The manager keeps its owner and row 222's rule below and
   still decides both sisters' battle state (S4). Log: `boss part: Enemy_KotakeKoumeBattleManager part
   Enemy_DungeonBoss_Koume -> player N (why)`.
-- **Stage 2, Twinrova:** one body, one target: turns every attack. Later: a charged Mirror Shield blast from any
+- **Stage 2, Twinrova:** one body, one target: turns every attack. Her shots: each game's own bullet flies at its own
+  Link, so every living player has one to catch (played by its author in two games, 2026-12-27; `docs/dungeons-boss.md`). Later: a charged Mirror Shield blast from any
   player stuns her for all (stun for all).
 - **Row 222 (sisters held in an attack, the fight never ends; reports/twinrova-222-2.md):** each game's
   `Enemy_KotakeKoumeBattleManager` chooses the sisters' battle state from its own Link, and only their brain and
@@ -289,7 +389,32 @@ except the split shots below.
 ### Ganon (final battle)
 - **Stage 1:** he faces one player; the tail is the weak spot. With turns the player he faces is the bait and the
   others go for the tail: the most Four-Swords fight in the game as it is.
-- **Stage 2 (sword lost):** same; turns every swing.
+- **Stage 2 (sword lost):** same.
+- Who he goes at, both stages: "Ganon's target" below.
+- **Turns faster (Multiplayer fights on; not yet seen in a game):** with two or more players there (an open fight: a game that
+  loads first is alone until the next is in, up to his first lost life), his own
+  turn speeds are 15% higher in both stages: `Enemy_DungeonBoss_Ganon.action.root`'s floats `BasicAttackMaxRotSpeed`,
+  `ClimaxBasicAttackMaxRotSpeed`, `WalkRotateSpeed` and `RunRotateSpeed`, on his own AI board in every game of the
+  fight. Written once, put back when he is dead or gone or the session ends (`coop_boss_pieces.h`; test:
+  `tests/lichii/boss_pieces_test.cpp`). His turn on the spot is an animation and keeps its speed.
+
+### Wolfos: howl and flank (multiplayer fights)
+
+Not run in a game yet. With "Multiplayer fights" on, two or more players near and two or more living Wolfos (white ones too) run by one game, now and then one that is not attacking stops, turns to the player and howls. 1 s after the howl begins another one jumps to the player's far side. A hit on the howler, or any reaction of its own, before the jump calls it off. First after 6 s of the fight, then 20 s from the end of one to the next. It is at most one at a time, and no more damage, life or speed.
+
+- **The moves are the game's own**: Provoke (80, `Wolfos.action.Provoke.module`: it stands up to 4 s, then plays `Intimidation`) and Jump (13, `Wolfos.action.Jump.module`: it lands at the ask's first place). They are put in where its AI asks for a fight move, in the wrap of the action request (main+0xc08f0), before the owner records the ask, so the copies play them the usual way. No message of its own. `CoopWolfosPack` (`lichii/hook/coop_wolfos_pack.{h,cpp}`).
+- **The player** is the Link of the game that runs the pack: its AI chases that one.
+- **The landing** is 2.5 m behind the player as seen from the howler, and only within 1.2 m of ground the player or a Wolfos has stood or walked on in this fight (its height steady for 0.6 s, so no place passed in the air), at the player's height, so nothing jumps into a pit. None there within 2 s: no jump.
+- **On the other screens**: a plain enemy copy shows the owner's slot 0 animation only, about 0.1 s late, and its own play is refused (docs/objects.md), so the howl should come with the owner's, whatever wait the copy's own Provoke counts. To see in a game.
+
+### A friend's hit frees you (multiplayer fights)
+
+Not run in a game yet. With "Multiplayer fights" on and another player near, a friend's hit on the ReDead or Gibdo whose scream froze you, or on the ReDead, Gibdo or Dead Hand's hand that holds you, frees you, and none of them freezes or grabs you again for 5 s. Mashing the buttons works as ever.
+
+- **It runs in the held player's game** (`CoopFriendFrees`, `lichii/hook/coop_friend_frees.{h,cpp}`): the Link is frozen there, and the enemy that grabs him is run there. No message of its own.
+- **The scream**: our Link runs InterruptSleepParalysis (239). The one that screamed is the nearest ReDead or Gibdo within 8 m, one playing `Shout` first. A frozen Link hits nothing, so when it loses life a friend hit it (a bomb he laid before counts too: any life it loses does; with several ReDeads near, the wrong one may be taken for the screamer). Our Link's Wait is asked, by the way that ends a stun (`CoopPvpStunGame::Wake`), again every 150 ms while he is still frozen, and with it the game's own heal of his SleepParalysis condition (210 frames), which would else keep him in that reaction. For 5 s his own 239 is answered as taken.
+- **The grab** (BasicAttack 112): the friend's hit goes in through the holder's invincibility if it has one, so its own reaction ends the grab. If it still grabs 250 ms later, its next ask becomes a Wait. For 5 s a new 112 is answered as a busy slot. All this also starts at one that runs its grab within 2.5 m and has not caught the player yet.
+- **To see in a game**: whether a holder takes no hit while it holds, whether its AI asks 112 again while it runs it (only then does the Wait come), whether the Wait ends the freeze at once, and how the let-go looks.
 
 ## Who each boss attack goes at (read-150-boss-aim-0141, issue #150, code read of dev 60c7d44af; sisters row after build-bpt-4, 6b9ec6c9f)
 
@@ -319,11 +444,11 @@ for every row unless the row says otherwise:
 | Volvagia | falling rocks | each game's arena, at its own Link | "Volvagia's falling rocks" below (row 234) | rocks fall on every player | whether a copy's Volvagia switches its arena on: not checked in a game |
 | Morpha | tentacle grab | every tentacle runs in her owner's game (boss_parts_follow_root); each goes at the target of its own search, never set by us (`KeepsOwnTarget`: a set is followed by its end); in the Spin (the grab) her body goes at the owner's Link (design-boss-darklink-morpha-0144 C1). B-GRAB: in the Spin her owner may pick a player who runs a tentacle (FilterGrab). `LICHII_COOP_BOSS_GRAB_ANY=0` turns it off | coop_boss_game.cpp Steer, coop_boss_aim.h KeepsOwnTarget / KeepsOurLink / FilterGrab | slams at the player each tentacle's own search found; in the Spin that player too: our Link is grabbed, a Spin at another player's copy most likely misses (the catch is somebody riding the tentacle; read, not seen in a game) | - |
 | Bongo Bongo | punch, swipe, crush, clap, clench (both hands) | both hands run in the body's owner's game (boss_parts_follow_root) and, with boss_steer_all, go at the body's pick; the clench (the grab) and the clap go at the owner's Link | coop_boss_aim.h FollowsRoot, HandKeepsOurLink; "Bongo Bongo's hands" below | the punch, swipe and crush go at the picked player on every screen | not seen in a game; a guest is never clapped or grabbed; what the clap does to another player's copy is not known |
-| Twinrova (sisters) | fire and ice beams | both sisters run in the fight owner's game (`boss_parts_follow_root`) and aim at that game's own Link (`kNotSteered`); every game makes the beam (split) at the owner's prepared place (shooter table), along the owner's broom (`coop_boss_look.h`) | coop_objects_sync.cpp:451-462; coop_boss_shooter_table.h:12-16, 37 | each beam flies the same line on both screens and hits who stands on it | not seen in a game |
-| Twinrova (fused) | fire, ice, mixed shots | turn rule (4 ends, 12 s) + perception; split, at the owner's place | boss_turns.hpp:33-34; coop_boss_shots.cpp:37 | she shoots at the turn's player on both screens | - |
+| Twinrova (sisters) | fire and ice beams | both sisters run in the fight owner's game (`boss_parts_follow_root`) and, with boss_steer_all, go at one player picked between beams ("Koume and Kotake" below); every game makes the beam (split) at the owner's prepared place (shooter table), along the owner's broom (`coop_boss_look.h`) | coop_objects_sync.cpp:451-462; coop_boss_shooter_table.h:12-16, 37 | each beam flies the same line on both screens and hits who stands on it | not seen in a game |
+| Twinrova (fused) | fire, ice, mixed shots | turn rule (4 ends, 12 s) + perception; split, at the owner's place | boss_turns.hpp:33-34; coop_boss_shots.cpp:37 | she looks at the turn's player on both screens; each screen's bullet flies at its own Link (played by its author in two games, 2026-12-27; a catch is not checked) | - |
 | Ganondorf | energy balls, multi-ball | light/charge balls shared (one ball, the owner's), other shots split | coop_enemy_shots.cpp IsSplitShot (IsRallyBall), design-boss-rally-0151 P-A | one ball; a non-owner's charge-ball return is P-C (IsReflect) | **not seen in a game** |
 | Ganondorf | dash, slam, shockwaves | turn rule + perception; shocks split | coop_enemy_shots.cpp:58-61 | at the turn's player | - |
-| Ganon | sword swings, tail | turn rule (2 ends, 6 s) + perception | boss_turns.hpp:39-41 | he faces the turn's player | - |
+| Ganon | sword swings, tail | the owner's score of who stands up to him ("Ganon's target" below); no turns | coop_boss_aim.h (Aggro) | he faces the player who blocks in front of him | **not seen in a game** |
 | Dead Hand | grab (hands), bite | the hands are plain enemies (the nearer player owns each); his body: turn rule + perception | "Mini-bosses" below (row 232) | a hand grabs the player near it | - |
 | Dark Link | every move | **mirror per game** (design-150-darklink-mirror-0141): every game's copy runs its own AI, body, animation and place, so his Player* keys read THAT game's Link; the owner only judges his one life (held life, hits sent whole), his death releases every copy; no turns, a stun moves nothing. Phase 2: a copy whose Link is downed or an enemy form is held in its own slot 0 by the copy gate (`LICHII_COOP_DARKLINK_UNFIT_GATE=0`: only the log) | coop_boss_native.cpp (Entry::mirror, UnfitWatch in coop_boss_mirror.h); "Mini-bosses" below | each player fights their own Dark Link copying them, on one life bar; at the last hit every game's Dark Link dies on its own screen, then its doors open (B1: his room's clear is each game's own, `OWN_CLEARS`); a player still outside when another starts the fight can walk in and meets his own (the room lock waits at the door, docs/dungeon.md "Dark Link's room"); other players' Links swing at air on your screen. He picks his target by perception, once: while he is here every other player's puppet AND real Player copy is unseen to him (fix-darklink-nonowner-idle-0152, `Crawl::StepReals`), so he takes that game's Link; `boss aim: Enemy_MiddleBoss_DarkLink slot0=` says whom in every game | `LICHII_COOP_DARKLINK_MIRROR=0`: the owner's mirror on every screen |
 | Big Octo | facing, spin, Shabom | turn rule + perception; Shaboms are owner-made minions | coop_objects_sync.cpp:465-466; "Mini-bosses" below | he turns to the turn's player | - |
@@ -407,6 +532,21 @@ own death. Dark Link runs his own AI in each game (the mirror), so two co-op cas
   for the end: asked`, then `... asked by us (taken)`. Once per stage load, again only if not taken, at most 3 times.
   Session only (solo and co-op idle never), with the boss cutscenes off too, never in a Trial run.
 - The way out of a rematch stays the game's own: the museum's Navi talk, which gives the own pouch back.
+
+### A Like Like's hold in co-op
+
+- **Freeing a friend:** any player's hit on it lets its catch go, the game's own way. The game whose Link it holds says
+  "held here" (`object_presence::grabbed_here`, as for a carried Cucco), so the server runs it in that game at once. This works with the
+  Multiplayer fights off too.
+- **It holds longer only while a friend is near (Multiplayer fights on; not yet seen in a game):** with two players who can act
+  within 30 m of it (not downed, away or gone), `GachaInputFrame` on its own `Enemy_LikeLike.action.BasicAttack.module`
+  board is 480 frames (8 s) instead of 330 (5.5 s). It lets go by itself then. The game reads the time as a hold
+  starts, so a hold that has begun keeps its time when the friend leaves. Otherwise the game's own value
+  (`coop_boss_pieces.h`; tests: `tests/lichii/boss_pieces_test.cpp`, `objects_test.cpp`).
+- **The one caught always gets free:** that module ends a hold by this one timer or by its catch being off it, and the
+  timer runs out sooner with each press (`GachaTimeSpeed` 24), so a longer time only takes more presses.
+- **To check in the game:** the same data has `MaxRestraintFrame` (360, 6 s). That module does not read it, and what
+  does is not known; if it ends a hold, the 8 seconds stop at 6.
 
 ## Whole-game survey (2026-11-21): every enemy, room event and push puzzle
 
@@ -606,7 +746,8 @@ name):
 | Volvagia | none (event only) | clean |
 | Morpha | `QueryTargetIsSwim` (actionseq.root) | met by a land filter (C1 below): steered with boss_steer_all |
 | Bongo Bongo | body: `QueryGetPlayerStatusIsActiveGlassTruth`; hands: `OneShotEnemyRequestPredationEatDamageToPlayer`, `QueryBongoBongoCatchPosition` (the grab), `QueryTargetIsAfterRevivalFairyInvincible` | hands: follow the body's pick, the clench and the clap keep the owner's Link ("Bongo Bongo's hands" below) |
-| Twinrova (Kotake, Koume) | `QueryTargetGetTargetEquipedMirrorShieldAbsorbElement` (the manager's actionseq and utility) | open |
+| Kotake, Koume, their manager | `QueryKotakeKoumeGetBattleTargetMirrorShieldState`, `QueryIsTargetHaveActionVerbAttribute` 22 (the beam's target was hit) | met ("Koume and Kotake" below): steered with boss_steer_all |
+| Twinrova (fused) | `QueryTargetGetTargetEquipedMirrorShieldAbsorbElement` (actionseq and utility) | open |
 | Ganondorf | none by name; `PlayerOnlyBoss` today | open |
 | Ganon | none by name | clean |
 | Dead Hand (mini-boss) | hand: `OneShotEnemyRequestPredationEatDamageToPlayer`, `OneShotEnemyRequestRestraintSuperArmorEndToPlayer`, `QueryIsPlayerChild` | open |
@@ -736,6 +877,17 @@ old put-back fought it 4 times a second). Lines: `boss aim: <boss>: the game wro
 (n this fight)`, and `reasserts=n` on the fight's end line. Tests: `boss_aim_test.cpp` (T1b). **Not proven in a
 game:** that the boss keeps going at the close player after the re-set.
 
+Ganon's target (fair-aggro, both halves; `CoopBossAim::Scored`, `Aggro`): he goes at the player who stands up to him, so
+one can hold him while the others go for the tail. The owner's game keeps points per player: shield up and facing him,
+in front of him (60 degrees to either side) within 6 m: 3; only in front that near: 2; a hit from the front: 1 on top,
+not stacked; a hit from behind or being close: 0. Points fade to 0 over 6 s after the action stops. He changes target
+only between attacks (and after the gate's 4 s), to a player with at least 2 points more; with nobody ahead he keeps his
+target, then the nearest. This replaces the last-hitter and 3 m rules above for him; his stun rule stays. Left out while
+another player fits: downed, away (paused, loading, cutscene, menu, dead), carried, frozen, shocked or asleep, our own
+Link too. With one player who fits nothing changes. Nothing new is sent (the guard is component 12 of the player
+sample); a new owner starts at 0. Line, at each attack's start: `boss aim: <boss> attacks <who> (points: ...)`. Tests:
+`boss_aim_test.cpp` ("boss aim aggro"). **Not proven in a game**; the numbers are first guesses.
+
 Refill (design-boss-twinrova-ganondorf-0144 phase G1, with `boss_steer_all`): a steered boss whose slot 0 held an actor
 this fight and holds none for 3 s gets a player put back, again every 3 s while it lasts (never in an event or its
 stun; judged by the slot, never by stillness), also with nobody else here. Our own Link first when it is up (its attack
@@ -754,7 +906,7 @@ the same copy with no act at it since the first keeps that copy out 60 s instead
 Plain enemies, slot 0 and the parked body (NEXT2-274, an Iron Knuckle hit by another player; not yet seen fixed in a
 game). Slot 0 of an enemy of ours can name another player's real Player, which is parked 500 m up while their donor
 shows an action: the enemy then waits for good. Read each frame for every enemy of ours while another player is here
-(`Table::OurEnemies`; not the steered bosses, nor those of `kNotSteered`: Twinrova and the sisters, Dark Link, Dead Hand,
+(`Table::OurEnemies`; not the steered bosses, nor those of `kNotSteered`: the fused Twinrova, Dark Link, Dead Hand,
 the Gerudo thieves): the players it names keep their real
 Player in place as in a boss fight (`CoopPuppet::SetAimedPlayers`). Parked away all the same (within 3 m of our Link, a
 cutscene, a carry), our Link is put in the slot after 3 s if he is within 20 m. And an enemy with an empty slot that
@@ -771,13 +923,18 @@ inferred (fix-morpha-stuck-0153; the fix is not yet seen in a game). Still open:
 nothing, so one whose own search took another player's copy still asks for its end when that copy goes away (the player
 leaves, or the copy is made again), and she could stick again if the attack does wait on it. The steered mid-bosses'
 AI (Big Octo, the Poes, Flare Dancer, Lizalfos, Nabooru's Iron Knuckle) was not read for the same check.
+Her stop after a hand-over between two attacks (verb 24 for good) is her ride records: docs/dungeons-boss.md, "Morpha
+stops for good after a hand-over between attacks".
 Her other stop, action verb 116 (the rush at a swimmer): LandBattle's `SelectorMorphaBattleFeeling` takes `TargetSwim`
 (verb 40 for 200 frames, then 116) while slot 0's target swims (`QueryTargetIsSwim`: attribute 14 of any of the
 target's five current action verbs) or its last place is 0.5 m or more below her home. A player's copy that left the
 water kept its swim: its own `PreAbyss` asks are answered as taken, which leaves the old verb running. Now such an ask
 becomes the game's Wait while its player is out of the water (`CoopNativeGuard::CopyLeavesSwim`), and a copy the game
 still reads as swimming is no candidate (`SwimsForTheGame`). That the copy held a swim verb is inferred (its height
-rules the other input out; the verb was not logged); not yet seen in a game. While her carried
+rules the other input out; the verb was not logged); not yet seen in a game.
+Two readings that help with other bosses: `QueryGenericMultiBool` mode 0 is OR, mode 1 AND (main+0x2a07560); and her
+brain's own target search (`brain.root` [21]) runs only while slot 0 holds nothing or its target is not valid, so a
+valid copy set there stays until something sets another. While her carried
 `NowTentacleAttack` is 2, the Spin (the grab: the tentacle root's case 2, `MorphaTentacleSpin`, which acts on the real
 Link), she goes at the owner's Link (`KeepsOurLink`). Her pick changes only between attacks: when
 `NowTentacleAttack` / `NextTentacleAttack` change and 0.5 s
@@ -825,10 +982,25 @@ attacking, that no attack breaks off any more, and what the clench and the clap 
 (the grab's damage node names no target).
 
 Lines: `boss aim: Enemy_DungeonBoss_BongoBongo_LeftHand order
-<n>: goes at ...`. Still not steered, with their reasons in `kNotSteered`: Twinrova and her sisters (the target's
-Mirror Shield; each sister runs in her own player's game), Dead Hand (his hands are plain enemies, each in its nearest
+<n>: goes at ...`. Still not steered, with their reasons in `kNotSteered`: the fused Twinrova (the target's
+Mirror Shield), Dead Hand (his hands are plain enemies, each in its nearest
 player's game), the Gerudo thieves and Dark Link (they read the player's own moves). **Not proven in a game.** Tests:
 `boss_aim_test.cpp`.
+
+Koume and Kotake (fix-twinrova-sisters-aim-guest-0152): both went only at the Link of the game that owns them. Now one
+sister (Kotake, or Koume once Kotake is beaten) picks as every steered boss does: the nearest player who can fight, or who
+last hit her. The other sister and their battle manager go at the same player.
+- **No change in a beam.** While either sister attacks, all three keep their player. If that player goes down or leaves, the
+  next one is picked at once but aimed at after the beam, on every screen: the other games are told whom she really goes at.
+- **One hit.** Every game makes the beam and it hits that game's own Link. So her hits on another player's copy are not
+  sent (`OnlySplitShots`).
+- **The end of a beam.** 30 frames after the game sees its target hit; if a copy does not show that, at the beam's own
+  limit of 110 frames.
+- **Mirror Shield.** The fight follows whichever player's shield is in use (dungeons-boss.md "Mirror Shield state"). A player
+  whose game sends no shield state (before 0.14.0) is not picked.
+- `LICHII_COOP_BOSS_SISTERS_AIM=0` in the owner's game: her own Link only, as before. The fused Twinrova is not changed.
+- Lines: `boss aim: the sisters go at ...`, `boss aim: Enemy_DungeonBoss_Kotake goes at P2 (nearest, ...)`,
+  `...'s beam hit P2's copy here: not said`. **Not proven in a game.**
 
 ## Who asks which scene (design-boss-event-flag-0142 phase 0, 2026-12-12)
 
@@ -915,3 +1087,73 @@ time), `the session is over` or `the host loaded a save`. A repeat of an ask tha
 (its owner's last ask was used already)`; it is no wait of its own and gets no end line, unless the copy still asks
 10 s after that ask: a wait starts then. An owner who dies or leaves needs no reason of its own: the server gives the
 boss to another player's game (ours, or a new owner whose ask counts).
+
+A Gerudo thief's catch (`Arrest`) is outside these rules (A272, 2026-12-24): it is the scene of the one Link she caught,
+asked in the game her blow landed in. Before, a copy's catch was held 10 s, so the caught player stood free that long.
+Her owner's catch also went out as an ask, because it raises the same `IsRequestEvent` as her death: for 10 s her copies'
+defeat scene could pass before she was beaten, and their flag was set from outside. Now the gate passes a catch
+untouched, and a thief's flag alone gives no mark; her death's mark comes from its request, which names the scene.
+Covers all four thieves. The other catches that throw a player out (Wallmaster's) are not asked this way and were never
+held. Read from the code and unit tests; not yet seen in a game.
+
+## Fire rings (2026-12-22)
+
+A multiplayer change of the fights (`ENHANCE_FIGHT`): only with the option on and two or more players in the fight; solo
+and off are the game's own. A burning circle at a player's feet: 1.5 s warning that hurts nobody, 4.5 s of fire, then out.
+A player who touches the fire hurts the whole group, once a ring: King Dodongo 1 heart, Volvagia 2, Twinrova 3, Ganon 4.
+No other fight has one. Code: `lichii/hook/coop_boss_rings.{h,cpp}` (rules), `coop_boss_rings_game.{h,cpp}` (hook side).
+
+- **What is shown:** the game's own burning floor of Twinrova (`Twinrova_Bullet_FireField`: effects `FireField_Omen`,
+  `FireField_Start`, `FireField_End`, with the last two's sounds) on the pack's stand-in `CoopFx_FireRing`, which has its
+  effect and sound users only. A pack without the stand-in: that game starts no ring and does not judge its own touch.
+  The game's emit (main+0x440630) says nothing when it makes no effect (its user asleep, a file not loaded, no free event),
+  so the director looks whether the effect runs on the stand-in's user, asks again every 0.1 s while it does not, and logs
+  it (`CoopFx_FireRing: copy N: '<key>' found, emit n made its effect | made NO effect`, then at 0.5 s and 2 s, with where
+  the actor and the user's root matrix are). While a ring's effect does not run in a game, that game judges no touch of its
+  own and its Link is not hurt.
+  One emit alone runs and shows nothing (two runs, 2026-12-24). The game makes such a field of 19 emits, one in the middle, 6
+  round it at 2 m and 12 at 4 m, and after each writes size 1 (+0xd4), a matrix with the piece's own place (+0xe0) and the
+  flags for both (`+0x1ac |= 0x28`) on the event the emit's handle names. `Director::PlaceRingPiece` does the same, and the log
+  says `19 of 19 pieces placed`; a ring with no piece placed does not count as running. Not taken over: the node's ray to the
+  ground under each piece (ours all lie at the ring's height) and its random wait before each. In the game only this field
+  (main+0x2879fd0, +0x287a250), the foot effects (+0x5c3e50), the weather and area effects (+0x2658f80, +0x265c470) and one
+  function not named (+0x7f09c0) write those three on what they emit. Of these we emit one more: `FootEffect`, which
+  `LINK_EFFECT` plays on a player's copy with one bare emit; whether its dust is seen there has not been looked at.
+- **Ice rings (Twinrova only, 2026-12-23):** the same ring from the game's own frozen floor (`Twinrova_Bullet_IceField`:
+  `IceField_Omen`, `IceField_Start`, `IceField_End`) on the stand-in `CoopFx_IceRing`; same times, calm rule and hearts,
+  and it does not freeze. Koume sends fire and Kotake ice, each only while she lives: the game that owns a sister places
+  her rings, and a beaten sister's ring goes out with her. With both alive, and with the joined Twinrova, the kinds
+  take turns, fire first; each game remembers the last one it saw in `BOSS_RING`. A game that came in
+  later may not know it, so a turn that has not come after 5 s of calm (added up) is passed over and the other sister's
+  ring comes. The other bosses send fire only.
+- **When:** the game that owns the body which sends the ring's kind places it; the one that owns the first living body
+  leads: it calls a ring off and says whether a touch counts. Every living body must have been in a known quiet animation
+  (`MoodOf`: waiting, walking, flying about) for 0.5 s, not attacking, in no event. An animation not listed is not
+  quiet. First ring 12 s into the fight, then 15 s between two (5 s after one that was called off), one at a time.
+- **He attacks (changed 2026-12-25):** a ring that is up stays for its whole time and a touch costs the same as in a quiet
+  moment. Before, it was free while he attacked and for 1 s after, so most rings cost nothing.
+- **An opening starts:** a touch costs nobody anything until 1 s after it, so nobody pays for running in to hit him.
+  `MoodOf` tells an opening by the animation's name, also while the boss still reads as attacking (that stays on after a
+  hit he took): every boss down, stunned, hurt or in a chance time; King Dodongo breathing in (`Inhale*`, the moment for
+  the bomb); Volvagia's head out of a hole (`Wait`); a sister tired, confused or cowering. With two sisters, either one's
+  opening is enough. The sisters' beam is an attack, though it is sent back at them. An animation not listed, a boss not
+  read for 0.5 s and a cutscene are free too.
+- **Called off** in every game (`BOSS_RING` cancelled; a game whose own fight has no changes shows none) only by a cutscene, the option off, or the boss or sister that
+  sends it gone; the end of the fight and a wipe forget it. The other games show the fire 0.2 s after the one that leads,
+  so a call-off at the end of the warning lets no fire start there.
+- **In the log** while a ring is up: `coop: ring N: touch costs|touch free: <boss> '<animation>' calm|busy|opening|not
+  listed`, at each change. A touch costs from 1 s after the last `touch free`.
+- **Heroes vs Villains:** a villain has no part: no ring is put at one, a villain is not hurt by one and cannot set one off.
+- **Ganon's combos (when they come; not on this branch or its base):** never together with a ring (`coop_boss_one_at_a_time.h`): no ring starts from a combo's first move until its
+  opening is over, and no combo starts while a ring is up. A touch in a combo would be free: its opening is his `Wait`.
+- **Where:** at a player who is up, in the boss room and at one height for 0.3 s. One round place of 4 m with 1.8 s to
+  walk out: any way out will do.
+- **The touch:** each game judges its own Link (4 m, 1 m up or down, from 0.3 s into the fire, no opening) and asks
+  (`BOSS_RING` ask); the game that owns the first living body has the last word by its own view of the boss (touched). Every
+  game then hurts its own Link through the game's own hit; one the game refuses (his invincible frames just after another
+  hit) is dropped, as any enemy's. Down, gone or in a cutscene: not hurt, not waited for.
+- **Hand-over, joiner, wipe:** the ring runs by itself in every game, so a new owner changes nothing; one who comes in
+  later has no part in it; leaving the fight forgets it.
+- **Try Again:** a wipe ends the option's fight in that game (`Attempt`): with our Link's visit to the boss room, and for
+  Ganon, who has none, with a new body of his. The next try asks the server again, so alone it is the game's own fight.
+- **Not seen in a game yet:** the drawn size of the fire and of the ice against the 4 m, and that the animation names read are the listed ones.
