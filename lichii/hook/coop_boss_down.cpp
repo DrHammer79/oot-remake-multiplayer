@@ -2,9 +2,32 @@
 #include "coop_boss_down.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
+#include "coop_boss_aim.h"
+
 namespace CoopBossDown {
+
+Near WhoIsNear(const coop::protocol::Vec3& boss_at, const std::vector<Person>& people) {
+    Near out;
+    for (const Person& p : people) {
+        if (p.number < 1 || p.number > coop::protocol::kMaxPlayers) continue;
+        const float metres = p.place ? CoopBossAim::Distance(*p.place, boss_at) : 0.0f;
+        std::string why = !p.up       ? "down or away"
+                          : p.villain ? "a villain"
+                          : !p.place  ? "no place in our scene"
+                          : !(metres <= CoopBossAim::kAreaM)
+                              ? (std::isfinite(metres) ? std::to_string(std::lround(metres)) + " m away" : "place not read")
+                              : "";
+        if (why.empty()) {
+            out.players |= static_cast<std::uint16_t>(1u << (p.number - 1));
+            why = "near";
+        }
+        out.why += (out.why.empty() ? "P" : ", P") + std::to_string(p.number) + " " + why;
+    }
+    return out;
+}
 
 const Limit* LimitOf(std::string_view boss) {
     for (const Limit* l : {&kPhantomGanon, &kGanondorf}) {

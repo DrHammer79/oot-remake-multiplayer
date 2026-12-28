@@ -12,11 +12,30 @@
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "coop/protocol/messages.hpp"
+
 namespace CoopBossDown {
+
+// fix-boss-count-by-place-0152: who is up near a boss, for every rule that counts players (the limit per down, the group
+// hits, the sisters). By the place each player sends, never by a body a boss could aim at (FightCandidatePlace): that
+// body is parked 500 m up while its player acts near our Link or in lift reach, and always in the fight of a boss that
+// is not steered (Twinrova), so a player with the Mirror Shield up was counted by nobody but their own game.
+struct Person {
+    std::uint8_t number = 0;
+    bool up = false;       // not down, loading, in a menu or a cutscene
+    bool villain = false;  // on the villains' side (heroes vs villains)
+    std::optional<coop::protocol::Vec3> place;  // in our scene; none: elsewhere or not heard from
+};
+struct Near {
+    std::uint16_t players = 0;  // bit n - 1: player n counts
+    std::string why;            // for the log: each player and the reason they do not count
+};
+Near WhoIsNear(const coop::protocol::Vec3& boss_at, const std::vector<Person>& people);
 
 struct Limit {
     std::string_view boss;

@@ -209,6 +209,10 @@ off: the game's own fight. Not proven in game yet.
   is the same opening again, the hits stay counted, and at the last opening the boss stays at 1 life at least.
   Ganondorf's and Ganon's last opening is all in one down: one miss and all go again; the first Ganon has no last
   opening. The banner says "King Dodongo: 1/2".
+- **Near him** (limit, group hits, the sisters) is by the place each player sends (`CoopPuppet::SentPlace`, within 40 m),
+  not by a body a boss could aim at (`FightCandidatePlace`): that body is parked 500 m up while its player acts within
+  3 m of our Link or in lift reach, and always in the fused Twinrova's fight, who is not steered. Until 2026-12-28 such a
+  player was not counted. What a boss, a rally ball or a small enemy goes at still needs that body, on purpose.
 - **Who is waited for:** players who are up in the room when the down begins. Down, gone or kicked: not waited for, so
   no boss can become unkillable that way. There is no idle rule: the host kicks. But an opening that came again three
   times with too few waits for nobody any more, so one player's missing hits never keep a boss alive for good: a

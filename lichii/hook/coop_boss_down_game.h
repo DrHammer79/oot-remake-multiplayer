@@ -8,6 +8,7 @@
 #include <string_view>
 
 #include "coop/protocol/messages.hpp"
+#include "coop_boss_down.h"
 
 namespace CoopBossDown {
 
@@ -16,6 +17,8 @@ namespace CoopBossDown {
 bool AnotherUpNear(const coop::protocol::Vec3& boss_at);
 // Everyone who is up near him, our Link too and a Villain not: bit n - 1, player n.
 std::uint16_t PlayersUpNear(const coop::protocol::Vec3& boss_at, const std::optional<coop::protocol::Vec3>& our_link);
+// The same, with each one's reason for the log.
+Near WhoIsUpNear(const coop::protocol::Vec3& boss_at, const std::optional<coop::protocol::Vec3>& our_link);
 // The animation of a hit he takes (a "Damage" one).
 bool IsHitReaction(std::string_view animation);
 
