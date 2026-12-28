@@ -202,8 +202,10 @@ Helpers::Did Helpers::Walk(const Look& look, const std::vector<Seen>& seen, std:
 
     // Is there a fight for them?
     if (look.here) {
+        // (a new try can put him at the same address: then he was away in between)
+        const bool back = now_ms - here_ms_ >= n.absent_ms;
         here_ms_ = now_ms;
-        if (look.body != body_) {
+        if (look.body != body_ || back) {
             if (look.fresh) {
                 Restart(now_ms);
             } else if (started_) {  // his second half
@@ -400,6 +402,52 @@ void Helpers::Keep(const std::vector<std::uint64_t>& actors) {
 bool Helpers::Waiting(std::string_view name) const {
     return std::any_of(made_.begin(), made_.end(),
                        [&](const Made& m) { return m.address == 0 && !m.gone && NameOf(m.kind) == name; });
+}
+
+void Dives::Walk(const std::vector<Keese>& keese, std::uint64_t now_ms) {
+    std::lock_guard lock(mutex_);
+    for (const Keese& k : keese) {
+        const auto was = std::find_if(keese_.begin(), keese_.end(), [&](const Keese& w) { return w.address == k.address; });
+        // (ours are noted at their ask)
+        if (!k.ours && k.diving && k.player && (was == keese_.end() || !was->diving)) {
+            last_[*k.player] = {k.address, now_ms};
+        }
+    }
+    keese_ = keese;
+    if (keese_.empty()) {
+        last_.clear();
+    }
+    any_.store(!keese_.empty(), std::memory_order_release);
+}
+
+bool Dives::Holds(std::uint64_t bsa, std::int32_t verb, std::int32_t running, std::uint64_t now_ms) {
+    if (verb != kDive || running == kDive || bsa == 0) {
+        return false;
+    }
+    std::lock_guard lock(mutex_);
+    const auto k = std::find_if(keese_.begin(), keese_.end(), [bsa](const Keese& w) { return w.bsa == bsa && w.ours; });
+    if (k == keese_.end() || !k->player) {
+        return false;
+    }
+    const auto last = last_.find(*k->player);
+    // (a clock read before the other's note: no time has passed)
+    if (last != last_.end() && last->second.keese != k->address &&
+        (now_ms < last->second.ms || now_ms - last->second.ms < kNumbers.dive_gap_ms)) {
+        ++held_;
+        return true;
+    }
+    last_[*k->player] = {k->address, now_ms};
+    return false;
+}
+
+std::uint64_t Dives::Held() const {
+    std::lock_guard lock(mutex_);
+    return held_;
+}
+
+Dives& TheDives() {
+    static Dives dives;
+    return dives;
 }
 
 }  // namespace CoopGanonHelpers

@@ -11,8 +11,10 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string_view>
@@ -63,6 +65,7 @@ struct Numbers {
     std::uint64_t again_ms = 2'000;         // one told to go that is still there is told again
     std::uint64_t absent_ms = 2'000;        // he is not in the walk for this long: gone
     std::uint64_t few_ms = 3'000;           // fewer than two players for this long: the helpers go
+    std::uint64_t dive_gap_ms = 1'000;      // from the start of a dive at a player to the next Keese's at the same one
     unsigned keese_a_player = 3;            // at most, of the players who are up
     // The leash.
     float leash_m = 12.0f;                  // a Keese further than this from everyone who is up ...
@@ -193,5 +196,37 @@ private:
     std::uint64_t step_next_ = 0;
     std::uint64_t spot_since_ = 0;
 };
+
+// Not all at once: a Keese's dive at a player another one began to dive at less than dive_gap_ms ago waits. Its AI's ask for
+// the dive (verb BasicAttack, the wrap of the action request) is answered "slot busy", so it flies on and asks again; a
+// dive that runs is never touched. The dives of the Keese other games run count by their copies here.
+// Threads: the objects walk (Walk) and the wrap (Holds, any game thread) take one lock.
+class Dives {
+public:
+    static constexpr std::int32_t kDive = 112;  // BasicAttack
+    struct Keese {
+        std::uint64_t address = 0;
+        std::uint64_t bsa = 0;
+        std::optional<std::uint8_t> player;  // whom it goes at: their number
+        bool ours = false;                   // this game runs it
+        bool diving = false;
+    };
+    void Walk(const std::vector<Keese>& keese, std::uint64_t now_ms);  // none: no fight, nothing is held
+    bool Holds(std::uint64_t bsa, std::int32_t verb, std::int32_t running, std::uint64_t now_ms);
+    bool Any() const { return any_.load(std::memory_order_acquire); }
+    std::uint64_t Held() const;  // asks held back since the start (log)
+
+private:
+    struct Dive {
+        std::uint64_t keese = 0;
+        std::uint64_t ms = 0;
+    };
+    mutable std::mutex mutex_;
+    std::atomic<bool> any_{false};
+    std::vector<Keese> keese_;
+    std::map<std::uint8_t, Dive> last_;  // by player: the newest dive's start
+    std::uint64_t held_ = 0;
+};
+Dives& TheDives();
 
 }  // namespace CoopGanonHelpers

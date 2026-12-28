@@ -7351,6 +7351,7 @@ private:
             hands_go_.clear();
             hands_fight_ = hands_over_ = false;
             ganon_helpers_.Reset();
+            CoopGanonHelpers::TheDives().Walk({}, 0);
             ganon_lowered_.clear();
             ganon_said_ = {};
             ganon_turn_.Forget();
@@ -11481,6 +11482,7 @@ private:
         if (scene != G::kScene) {
             if (std::exchange(ganon_scene_, false)) {
                 ganon_helpers_.Reset();
+                G::TheDives().Walk({}, 0);
                 ganon_lowered_.clear();
                 ganon_said_ = {};
             }
@@ -11489,6 +11491,7 @@ private:
         ganon_scene_ = true;
         G::Look look;
         std::vector<G::Helpers::Seen> helpers;
+        std::vector<G::Dives::Keese> dives;
         std::map<u64, s32> life;
         for (const Seen& s : seen) {
             const G::Point at{s.position[0], s.position[1], s.position[2]};
@@ -11514,8 +11517,18 @@ private:
             if (!kind || !id || !Sync::IsGanonHelper(*id, s.name)) {
                 continue;
             }
-            helpers.push_back({s.address, *kind, at, dead, sync_.OwnerOf(s.address) == self});
+            const bool ours = sync_.OwnerOf(s.address) == self;
+            helpers.push_back({s.address, *kind, at, dead, ours});
+            if (*kind == G::Kind::keese && !dead) {
+                const auto& board = CoopBossAim::TheBoard();
+                dives.push_back({s.address, s.bsa_component, ours ? board.OwnedAt(s.address) : board.AimedAt(s.address), ours,
+                                 s.animation && s.animation->name.starts_with("Attack_")});
+            }
             life[s.address] = s.life ? s.life->life : 0;
+        }
+        G::TheDives().Walk(dives, SteadyNowMs());
+        if (const u64 held = G::TheDives().Held(); held != 0 && !std::exchange(ganon_held_said_, true)) {
+            LOG_INFO(Core, "coop: ganon: a Keese's dive waits, another one dives at the same player");
         }
         const auto add = [&look](const G::Point& at, CoopDbno::State state) {
             look.all.push_back(at);
@@ -14924,6 +14937,7 @@ private:
     std::set<u64> ganon_lowered_;               // ... those of ours whose life was brought down
     CoopGanonHelpers::Amounts ganon_said_;      // (log only)
     bool ganon_scene_ = false;
+    bool ganon_held_said_ = false;              // (log only: the first dive held back)
     bool hands_seen_boss_ = false;
     bool hands_fight_ = false;              // the fight has them
     bool hands_over_ = false;               // he is dead or gone: those left go, while we are in his scene

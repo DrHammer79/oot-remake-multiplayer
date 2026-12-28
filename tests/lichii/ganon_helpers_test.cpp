@@ -215,6 +215,25 @@ TEST_CASE("ganon helpers: a new try starts the clock again, his second half does
     CHECK(f.came.size() >= 5);
 }
 
+TEST_CASE("ganon helpers: a new try with him at the same address starts the clock again") {
+    Fight f(2);
+    f.Begin();
+    f.Run(20'000);
+    CHECK(f.seen.size() == 2);
+    f.look.here = false;
+    f.seen.clear();
+    f.Run(3'000);
+    f.look.here = true;
+    f.came.clear();
+    f.Run(150'000);
+    CHECK(f.came.empty());  // none before his first down
+    f.look.closed = false;
+    f.Run(5'000);
+    f.look.closed = true;
+    f.Run(10'000);
+    CHECK_FALSE(f.came.empty());
+}
+
 TEST_CASE("ganon helpers: another game's helpers keep our clock, so a new owner makes no wave twice") {
     Fight a(2), b(2);
     b.look.ours = false;
@@ -317,4 +336,43 @@ TEST_CASE("ganon helpers: sixteen players get the whole table") {
     CHECK(f.Count(Kind::stalfos) == 12);
     CHECK(f.Count(Kind::redead) == 4);
     CHECK(f.Count(Kind::keese) == 10);
+}
+
+TEST_CASE("ganon helpers: a second Keese's dive at the same player waits a second, a dive that runs goes on") {
+    constexpr std::int32_t kFly = 1, kDive = Dives::kDive;
+    Dives d;
+    CHECK_FALSE(d.Any());
+    CHECK_FALSE(d.Holds(11, kDive, kFly, 900));
+    std::vector<Dives::Keese> keese{{1, 11, std::uint8_t{1}, true, false},
+                                    {2, 12, std::uint8_t{1}, true, false},
+                                    {3, 13, std::uint8_t{2}, true, false},
+                                    {4, 14, std::nullopt, true, false},
+                                    {5, 15, std::uint8_t{2}, false, false}};
+    d.Walk(keese, 1'000);
+    CHECK(d.Any());
+    CHECK_FALSE(d.Holds(11, kDive, kFly, 1'000));
+    CHECK(d.Holds(12, kDive, kFly, 1'000));
+    CHECK_FALSE(d.Holds(13, kDive, kFly, 1'000));    // another player
+    CHECK_FALSE(d.Holds(14, kDive, kFly, 1'000));    // nobody known
+    CHECK_FALSE(d.Holds(12, kFly, kFly, 1'000));     // no dive
+    CHECK_FALSE(d.Holds(11, kDive, kDive, 1'500));   // it runs: asked on every frame
+    CHECK(d.Holds(12, kDive, kFly, 1'999));
+    CHECK_FALSE(d.Holds(12, kDive, kFly, 2'000));    // counted from the start of the first
+    CHECK(d.Holds(11, kDive, kFly, 2'500));
+    CHECK(d.Held() == 3);
+    // One another game runs dives at player 2: ours waits, from the moment it is seen, however long it dives.
+    keese[4].diving = true;
+    d.Walk(keese, 5'000);
+    d.Walk(keese, 5'500);
+    CHECK(d.Holds(13, kDive, kFly, 5'900));
+    CHECK_FALSE(d.Holds(15, kDive, kFly, 5'900));    // not ours: its own game judges it
+    CHECK_FALSE(d.Holds(13, kDive, kFly, 6'000));
+    // It is given another player, and the fight ends.
+    keese[2].player = std::uint8_t{1};
+    d.Walk(keese, 6'100);
+    CHECK_FALSE(d.Holds(11, kDive, kFly, 6'200));
+    CHECK(d.Holds(13, kDive, kFly, 6'300));
+    d.Walk({}, 6'400);
+    CHECK_FALSE(d.Any());
+    CHECK_FALSE(d.Holds(13, kDive, kFly, 6'500));
 }
