@@ -12,8 +12,11 @@
 // would let be opened now. A at such a door is:
 //   the carrier's game (Opener): the carried player is set down by the game's own drop, A is held back until the hands
 //   are empty, the picker is given the door (not 'Pick Up' of the one set down), then A reaches the game: its own door.
-//   the carried player's game (Follower): set down by a carrier who then goes through a door event: once that event is
-//   over, our Link is moved to the carrier. No message is new: both sides use what is already shared.
+//   the carried player's game (Follower): set down by a carrier who then goes through that door: once their event is
+//   over, our Link is moved past the door. No message is new: both sides use what is already shared.
+// Whether the carrier went through is read off the door itself (Crossing), found at the start: his places while his
+// event runs, on which side of it. Not where he stands once the event is over: many doors play a scene inside their own
+// event (the Forest Temple's first door the Poe Sisters', its ChildEventList), which lasts long and may leave him far off.
 // Anywhere else A throws as before. Pure (tests/lichii/carry_door_test.cpp); the glue is coop_lift_player_game.cpp.
 #pragma once
 
@@ -228,6 +231,96 @@ inline constexpr float kDoorWalkM = 6.0f;   // the actor walk keeps the doors th
 
 inline constexpr float kMarginM = 0.1f;     // the box's own margin (AutoMarginDefault)
 
+// A door as it stands, kept from the start: the actor may be gone (a room unloaded) when the event is over.
+struct Door {
+    std::string name;
+    Vec3 at{};
+    std::array<float, 9> turn{};  // rows of 3
+    DoorKind kind{};
+};
+// A place in the door's own frame: beside the middle of the way, before (+) or behind (-) it, above it.
+struct Spot {
+    float beside = 0.0f, before = 0.0f, above = 0.0f;
+};
+inline Spot SpotAt(const Door& d, const Vec3& p) {
+    const float dx = p[0] - d.at[0], dz = p[2] - d.at[2];
+    return {dx * d.turn[0] + dz * d.turn[6] - d.kind.middle,  // the door's own X, by its first column
+            dx * d.turn[2] + dz * d.turn[8],                  // and Z, by its third: through the door
+            p[1] - d.at[1]};
+}
+inline std::optional<Door> ReadDoorPlace(const CoopDbno::Body::GuestRead& read, std::uint64_t door, const DoorKind& k) {
+    Door d;
+    d.kind = k;
+    if (door == 0 || !read(door + door_addr::kPosition, d.at.data(), sizeof d.at) ||
+        !read(door + door_addr::kRotation, d.turn.data(), sizeof d.turn)) {
+        return std::nullopt;
+    }
+    return d;
+}
+
+inline constexpr float kPastM = 1.0f;       // this far behind the door: through it (its event walks Link 3.5 m on)
+inline constexpr float kBackM = 0.3f;       // this far before it again: back
+inline constexpr float kPastHighM = 2.0f;   // a place by the door is on its floor
+inline constexpr float kWayM = 1.0f;        // this far beside the way is still through the door (its event walks straight on)
+inline constexpr float kStartM = 3.0f;      // whoever opens the door stands this near before it when the event starts
+
+// Whether someone went through the door found at the start, from their places by it. A place further off says nothing: a
+// scene inside the door's event may set them anywhere, and a missed door is never taken for a crossing.
+class Crossing {
+public:
+    void Start(std::optional<Door> door, const Vec3& from) {
+        *this = Crossing{};
+        door_ = std::move(door);
+        from_ = last_ = from;
+        started_ = true;
+        if (door_) side_ = SpotAt(*door_, from).before < 0.0f ? -1.0f : 1.0f;
+    }
+    void See(const Vec3& p) {
+        last_ = p;
+        if (!door_) return;
+        const Spot s = SpotAt(*door_, p);
+        if (!(std::hypot(s.beside, s.before) <= kDoorWalkM && std::abs(s.above) <= kPastHighM)) return;
+        const float before = s.before * side_;
+        if (before >= kBackM) past_.reset();
+        else if (before <= -kPastM && InWay(s)) past_ = p;  // (not beside it: the next door, or a wall between)
+    }
+    // Before the door, where whoever opens it stands.
+    bool Before(const Vec3& p) const {
+        if (!door_) return false;
+        const Spot s = SpotAt(*door_, p);
+        const float before = s.before * side_;
+        return before >= -kBackM && before <= kStartM && InWay(s) && std::abs(s.above) <= kPastHighM;
+    }
+    bool Behind(const Vec3& p) const { return door_ && SpotAt(*door_, p).before * side_ <= -kPastM; }
+    bool Started() const { return started_; }
+    bool HasDoor() const { return door_.has_value(); }
+    // The last place by the door on its other side: they went through (and did not come back).
+    const std::optional<Vec3>& Past() const { return past_; }
+    // On the other side of the door's plane, however far off.
+    bool Beyond(const Vec3& p) const { return door_ && SpotAt(*door_, p).before * side_ < 0.0f; }
+    // For the log: the door found at the start, both places and what they say.
+    std::string Words() const {
+        char text[224];
+        std::snprintf(text, sizeof text, "from %.2f %.2f %.2f to %.2f %.2f %.2f", static_cast<double>(from_[0]),
+                      static_cast<double>(from_[1]), static_cast<double>(from_[2]), static_cast<double>(last_[0]),
+                      static_cast<double>(last_[1]), static_cast<double>(last_[2]));
+        const std::string way = text;
+        if (!door_) return "no dungeon door was found at the start; " + way;
+        std::snprintf(text, sizeof text, " at %.2f %.2f %.2f; ", static_cast<double>(door_->at[0]),
+                      static_cast<double>(door_->at[1]), static_cast<double>(door_->at[2]));
+        return "the door at the start: " + door_->name + text + way +
+               (past_ ? ": through it" : ": not seen behind it");
+    }
+
+private:
+    bool InWay(const Spot& s) const { return std::abs(s.beside) <= door_->kind.half + kWayM; }
+    std::optional<Door> door_;
+    std::optional<Vec3> past_;
+    Vec3 from_{}, last_{};
+    float side_ = 1.0f;
+    bool started_ = false;
+};
+
 // A door against Link: in the door's own frame, how far beside the middle of the way, before it and above it he is, and
 // how far he faces it (cosine).
 struct Found {
@@ -239,21 +332,20 @@ struct Found {
 
 // Link (its place and rotation) against the door `door` of kind `k`.
 inline Found FindDoor(const CoopDbno::Body::GuestRead& read, std::uint64_t door, const DoorKind& k, std::uint64_t link) {
-    Vec3 at{}, us{};
-    std::array<float, 9> turn{}, ours{};
+    Vec3 us{};
+    std::array<float, 9> ours{};
     Found f;
-    if (door == 0 || link == 0 || !read(door + door_addr::kPosition, at.data(), sizeof at) ||
-        !read(link + door_addr::kPosition, us.data(), sizeof us) ||
-        !read(door + door_addr::kRotation, turn.data(), sizeof turn) ||
+    const auto d = ReadDoorPlace(read, door, k);
+    if (!d || link == 0 || !read(link + door_addr::kPosition, us.data(), sizeof us) ||
         !read(link + door_addr::kRotation, ours.data(), sizeof ours)) {
         return f;
     }
     f.read = true;
-    const float dx = us[0] - at[0], dz = us[2] - at[2];
-    f.beside = dx * turn[0] + dz * turn[6] - k.middle;  // the door's own X, by its first column
-    f.before = dx * turn[2] + dz * turn[8];             // and Z, by its third: through the door
-    f.above = us[1] - at[1];
-    const float along = ours[2] * turn[2] + ours[8] * turn[8];
+    const Spot spot = SpotAt(*d, us);
+    f.beside = spot.beside;
+    f.before = spot.before;
+    f.above = spot.above;
+    const float along = ours[2] * d->turn[2] + ours[8] * d->turn[8];
     f.facing = f.before > 0.0f ? -along : along;
     // (written so that a reading that is no number is no door)
     if (!(std::abs(f.beside) <= k.half + kMarginM && std::abs(f.before) <= kDoorDeepM + kMarginM &&
@@ -314,7 +406,8 @@ inline constexpr std::uint64_t kEmptyUs = 100'000;       // the hands read empty
 inline constexpr std::uint64_t kPressUs = 100'000;       // A held for the game
 inline constexpr std::uint64_t kGiveUpUs = 3'000'000;    // no empty hands or no door prompt: A is the player's again
 inline constexpr std::uint64_t kNoEventUs = 2'000'000;   // pressed and no event: a door without one, or it stayed shut
-inline constexpr std::uint64_t kThroughMaxUs = 20'000'000;
+inline constexpr std::uint64_t kThroughMaxUs = 20'000'000;  // our own menu or event is waited out this long
+inline constexpr std::uint64_t kSceneMaxUs = 180'000'000;   // the carrier's event with its scene: a guard only
 
 // The carrier's side. Pad and Frame run on different threads: the glue's lock covers both.
 class Opener {
@@ -329,11 +422,14 @@ public:
         bool in_event = false;
         bool can = true;            // connected, up, no menu or pause in our status
         Look look = Look::unread;   // for the log line of a press that is no door's
+        std::optional<Door> door;   // the dungeon door by our Link now: the one at the start is kept
+        Vec3 us{};                  // our Link's place
     };
     struct Out {
         bool drop = false;         // set the carried player down now
         const char* said = nullptr;
         const char* missed = nullptr;  // A pressed with a player in our hands, and it was not the door's: why
+        std::string trip;              // with a `said` once a door was started: Crossing::Words
     };
 
     // The pad's A as the game gets it. `menu`: a menu or card has the pad this frame, and A is the menu's: nothing starts,
@@ -367,7 +463,9 @@ public:
                                       : Word(n.look);
         }
         if (state_ == State::idle) return out;
+        if (crossing_.Started()) crossing_.See(n.us);
         if (!n.can || menu_) {
+            if (crossing_.Started()) out.trip = crossing_.Words();
             End();
             out.said = "stopped (not connected, down or a menu)";
             return out;
@@ -385,6 +483,7 @@ public:
                     break;
                 }
                 who_ = n.who;
+                crossing_.Start(n.door, n.us);
                 out.drop = true;
                 out.said = "A at a door: set down first, then the door opens";
                 break;
@@ -397,6 +496,7 @@ public:
             } else if (in >= kGiveUpUs) {
                 out.said = empty_us_ == 0 ? "gave up (the hands not empty in 3 s): A is the player's again"
                                           : "gave up (hands empty, but no door prompt in 3 s): A is the player's again";
+                out.trip = crossing_.Words();
                 End();
             }
             break;
@@ -405,12 +505,16 @@ public:
             break;
         case State::through:
             if (n.in_event) saw_event_ = true;
-            if ((saw_event_ && !n.in_event) || (!saw_event_ && in >= kNoEventUs) || in >= kThroughMaxUs) {
-                out.said = saw_event_ ? "the door's event is over" : "no door event came";
+            if (saw_event_ ? !n.in_event || in >= kSceneMaxUs : in >= kNoEventUs) {
+                out.said = !saw_event_  ? "no door event came"
+                           : n.in_event ? "still in the event after 3 minutes"
+                                        : "the door's event, with any scene in it, is over";
+                out.trip = crossing_.Words();
                 End();
             }
             break;
         }
+        if (out.said != nullptr && out.trip.empty() && crossing_.Started()) out.trip = crossing_.Words();
         return out;
     }
 
@@ -435,11 +539,13 @@ private:
         state_ = State::idle;
         want_drop_ = ready_ = saw_event_ = false;
         who_ = 0;
+        crossing_ = Crossing{};
     }
     State state_ = State::idle;
     bool a_was_ = false, ready_ = false, want_drop_ = false, swallow_ = false, saw_event_ = false;
     bool menu_ = false, carrying_ = false, missed_ = false;
     std::uint8_t who_ = 0;
+    Crossing crossing_;
     std::uint64_t since_us_ = 0, empty_us_ = 0;
 };
 
@@ -447,12 +553,14 @@ inline constexpr std::uint64_t kDoorSoonUs = 5'000'000;  // from the set-down to
 inline constexpr std::uint64_t kOverUs = 200'000;        // the carrier out of the event this long
 inline constexpr float kThroughM = 1.5f;   // the carrier this far from the set-down spot, and from us: it is through
 inline constexpr float kFarM = 15.0f;      // further is no door: left alone
+inline constexpr float kSetDownM = 3.0f;   // the door we were set down at is this near (the carrier stood within 1.6 m)
 inline constexpr float kWalkedM = 3.0f;    // we walked off ourselves: left alone
 
 inline float Flat(const Vec3& a, const Vec3& b) { return std::hypot(a[0] - b[0], a[2] - b[2]); }
 
 // The carried player's side. A door may shut for good behind the carrier, so what only delays the move (a menu or an
-// event of ours, an event of the carrier's after the door) is waited out, up to kThroughMaxUs.
+// event of ours, the carrier's event with a scene in it) is waited out. The carrier went through when he was seen behind
+// the door found by our own Link when we were set down (Crossing); with no such door, by how far he is once it is over.
 class Follower {
 public:
     struct Now {
@@ -462,56 +570,110 @@ public:
         std::optional<Vec3> carrier;  // nothing: gone, or in another scene
         bool carrier_event = false;   // in an event, loading or dead
         bool carrier_passage = false;  // that event is a door or passage of this map
+        bool carrier_dead = false;     // dead (or down): he may come back at an entrance
+        std::optional<Door> door;      // the dungeon door by our Link (asked for while WantsDoor)
     };
     void SetDown(std::uint8_t by, const Vec3& at, std::uint64_t now_us) {
         *this = Follower{};
         by_ = by;
-        at_ = at;
+        at_ = from_ = at;
         since_us_ = now_us;
     }
     std::uint8_t By() const { return by_; }
+    bool WantsDoor() const { return by_ != 0 && !crossing_.Started(); }
     // The place to move our Link to, once.
     std::optional<Vec3> Frame(const Now& n, std::uint64_t now_us) {
         if (by_ == 0) return std::nullopt;
-        if (!n.free || !n.carrier || (n.us && Flat(*n.us, at_) > kWalkedM) ||
-            now_us - since_us_ >= (passage_ ? kThroughMaxUs : kDoorSoonUs)) {
-            by_ = 0;
-            return std::nullopt;
+        if (WantsDoor() && n.door && AtIt(*n.door)) {
+            // (his place says the side best: we may have been set down right at the door)
+            crossing_.Start(n.door, n.carrier && !began_ && !n.carrier_event ? *n.carrier : at_);
+        }
+        if (!n.free) return End("we are out, lifted again, lifting or leaving");
+        if (!n.carrier) return End("the carrier left or is on another map");
+        // An event of ours may move us (a scene we joined): only what we walk ourselves counts.
+        if (n.busy && n.us) from_ = *n.us;
+        if (!n.busy && n.us && Flat(*n.us, from_) > kWalkedM) return End("we are not where we were set down any more");
+        // Any event of his with a door known: not every door's event is a passage by its name (a scene's own door). It
+        // must start before that door: one that starts elsewhere (the next door, or on past an open one) is not its.
+        const bool in_event = n.carrier_event || n.carrier_passage;
+        if (!in_event) {
+            stood_ = n.carrier;
+            elsewhere_ = false;
+        } else if (!began_ && !elsewhere_ && (n.carrier_passage || (crossing_.HasDoor() && !n.carrier_dead))) {
+            began_ = !crossing_.HasDoor() || crossing_.Before(stood_ ? *stood_ : *n.carrier);
+            elsewhere_ = !began_;
+            began_us_ = now_us;
+        }
+        if (!began_) {
+            return now_us - since_us_ >= kDoorSoonUs ? End("the carrier opened no door in 5 s") : std::nullopt;
         }
         if (n.carrier_passage) {
             passage_ = true;
-            over_us_ = 0;
             to_.reset();
-            return std::nullopt;
         }
-        if (!passage_) return std::nullopt;
         if (!to_) {
-            if (n.carrier_event) {  // (a boss's intro right after his door: its own pull may bring us in first)
+            if (n.carrier_dead) died_ = true;
+            else crossing_.See(*n.carrier);  // (where he died may be no floor)
+            if (in_event) {  // (a boss's intro: its own pull may bring us in first)
                 over_us_ = 0;
-                return std::nullopt;
+                return now_us - began_us_ >= kSceneMaxUs ? End("the carrier is still in an event after 3 minutes")
+                                                         : std::nullopt;
             }
             if (over_us_ == 0) over_us_ = now_us;
             if (now_us - over_us_ < kOverUs) return std::nullopt;
             const float gone = Flat(*n.carrier, at_);
-            if (gone < kThroughM || gone > kFarM) {
-                by_ = 0;
-                return std::nullopt;
+            if (died_ && gone > kFarM) return End("the carrier went down and is far off now");
+            if (crossing_.Past()) {
+                to_ = crossing_.Past();  // just past the door, wherever a scene left him
+            } else if (gone >= kThroughM && gone <= kFarM &&
+                       (!crossing_.HasDoor() || (passage_ && crossing_.Beyond(*n.carrier)))) {
+                to_ = n.carrier;  // (a hitch: a door's own event, and no place of his behind it came)
+            } else {
+                return End("the carrier did not go through");
             }
-            to_ = n.carrier;  // just past the door: kept while we are busy, however far they walk on
         }
-        if (n.busy || !n.us) return std::nullopt;
-        by_ = 0;
-        if (Flat(*to_, *n.us) < kThroughM) return std::nullopt;
-        return to_;
+        if (n.busy || !n.us) {
+            return now_us - over_us_ >= kThroughMaxUs ? End("an event or menu of ours did not end in 20 s") : std::nullopt;
+        }
+        // With the door known its plane says it: just before it we may be nearer than 1.5 m to the place just behind.
+        const bool there = crossing_.HasDoor()
+                               ? crossing_.Behind(*n.us) ||
+                                     (Flat(*n.us, at_) > kWalkedM && Flat(*n.us, *n.carrier) < kWalkedM)
+                               : Flat(*to_, *n.us) < kThroughM;
+        if (there) {
+            return End("we are past the door already");
+        }
+        const auto to = to_;
+        End("we go after the carrier");
+        return to;
     }
+    // Why the last try ended, once (nothing: it goes on, or ended before the carrier opened anything).
+    std::optional<std::string> TakeSaid() { return std::exchange(said_, std::nullopt); }
     void Reset() { *this = Follower{}; }
 
 private:
+    // The door we were set down at, not another one a few metres on.
+    bool AtIt(const Door& d) const {
+        const Spot s = SpotAt(d, at_);
+        return std::hypot(s.beside, s.before) <= kSetDownM && std::abs(s.above) <= kPastHighM;
+    }
+    std::optional<Vec3> End(const char* why) {
+        by_ = 0;
+        if (began_ || crossing_.HasDoor()) {
+            said_ = std::string(why) + " (the carrier: " +
+                    (crossing_.Started() ? crossing_.Words() : "no dungeon door was found by us") + ")";
+        }
+        return std::nullopt;
+    }
     std::uint8_t by_ = 0;
-    Vec3 at_{};
-    bool passage_ = false;
+    Vec3 at_{}, from_{};  // where we were set down; where we stood when an event of ours last had us
+    std::optional<Vec3> stood_;  // the carrier's last place outside an event
+    bool began_ = false, died_ = false, passage_ = false;
+    bool elsewhere_ = false;  // the event he is in did not start at the door
+    Crossing crossing_;
     std::optional<Vec3> to_;
-    std::uint64_t since_us_ = 0, over_us_ = 0;
+    std::optional<std::string> said_;
+    std::uint64_t since_us_ = 0, began_us_ = 0, over_us_ = 0;
 };
 
 }  // namespace CoopCarryDoor
