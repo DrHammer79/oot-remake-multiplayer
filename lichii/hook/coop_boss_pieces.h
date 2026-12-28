@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Small things that fights played together get while the host's Enhancement option is on (docs/boss-multiplayer.md):
 // - Ganon turns 15% faster (his own turn speeds, as his AI reads them).
-// - Ganon's attacks play faster, by how many players are in his fight (kGanonSteps).
+// - Ganon's attacks play faster and hurt more, by how many players are in his fight (kGanonSteps).
 // - A Like Like holds its catch up to 8 seconds instead of 5.5 while a friend is near to free them.
 // Solo, with the option off or with one player there, nothing is written: the game's own values.
 //
@@ -41,11 +41,19 @@ inline constexpr float kGanonTurn = 1.15f;
 struct GanonStep {
     unsigned players;  // this many or more
     std::uint16_t speed_pct;
+    std::uint16_t damage_pct;  // on top of what Difficulty makes of his hits (coop_difficulty.h Kinds::Mark `extra_pct`)
 };
-inline constexpr std::array<GanonStep, 3> kGanonSteps{{{2, 120}, {3, 125}, {4, 130}}};
+inline constexpr std::array<GanonStep, 3> kGanonSteps{{{2, 120, 125}, {3, 125, 140}, {4, 130, 150}}};
 inline constexpr std::uint16_t kGanonMostSpeed = 130;  // never faster, whatever the table says: he stays avoidable
 // The row for `players`; under two players the game's own (100).
 GanonStep GanonStepFor(unsigned players);
+// The percent for his damage: the row's; with the host's "Scale with players" off, the first row's for any group.
+std::uint16_t GanonDamagePct(unsigned players, bool scales);
+// What he throws (his shockwave and ground shot), not one a Mirror Shield sent back. The boss rings are no hit of his:
+// they take their own quarters (coop_boss_rings.h QuartersOf), without this.
+bool IsGanonShot(std::string_view actor);
+// The percent on his hits now (100: the game's own); the object walk writes it.
+std::atomic<std::uint16_t>& TheGanonDamage();
 // An AS command of his that is an attack and may play faster (both bodies run the same AI). Not his jump up and
 // through the air (JumpAttack_Start, _Loop): the AI sets that move's speed by the animation's frames left, so played
 // faster he would land short; his landing (JumpAttack_End) is. Not DoubleChargeWeaponAttack_Demo_*, the middle scene.

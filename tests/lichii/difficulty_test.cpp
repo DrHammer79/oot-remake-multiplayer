@@ -1844,3 +1844,50 @@ TEST_CASE("difficulty: HitsAsEnemy names every enemy kind, a run's enemies too, 
         CHECK_FALSE(CoopDifficulty::HitsAsEnemy(k));
     }
 }
+
+TEST_CASE("difficulty: an attacker's own extra goes on top of the boss damage, up to the most a boss may do") {
+  using CoopDifficulty::WithExtra;
+  // Ganon with 2, 3, 4 and 6 players: Normal, then Hard (docs/boss-multiplayer.md has the same totals).
+  CHECK(WithExtra(105, 125) == 131);
+  CHECK(WithExtra(110, 140) == 154);
+  CHECK(WithExtra(115, 150) == 172);
+  CHECK(WithExtra(125, 150) == 187);
+  CHECK(WithExtra(157, 125) == 196);
+  CHECK(WithExtra(165, 140) == 231);
+  CHECK(WithExtra(172, 150) == 258);
+  CHECK(WithExtra(187, 150) == 280);
+  CHECK(WithExtra(100, 125) == 125);
+  CHECK(WithExtra(390, 150) == coop::protocol::kMaxBossDamagePct);
+  CHECK(WithExtra(400, 100) == 400);
+}
+
+TEST_CASE("difficulty: a hit with an extra takes it once, and only from the attacker that has it") {
+  using CoopDifficulty::Kind;
+  auto kinds = std::make_unique<CoopDifficulty::Kinds>();
+  constexpr std::uint64_t kBoss = 0x30'0000'7000, kShot = 0x30'0000'7800, kOther = 0x30'0000'8000,
+                          kLinkLife = 0x30'0000'9000;
+  CHECK(kinds->Mark(kBoss, Kind::boss, 0, 125));
+  CHECK(kinds->Mark(kShot, Kind::enemy, 0, 125));
+  CHECK(kinds->Mark(kOther, Kind::boss));
+  CHECK(kinds->Mark(kLinkLife, Kind::our_link_life));
+  Values v{};
+  // Each hit in quarter hearts on its own, at 125% (nothing else on): 1, 2 and 3 cost no more, 4 and up do.
+  const int first[] = {0, 1, 2, 3, 5, 6, 7, 8, 10, 11, 12, 13, 15, 16, 17, 18, 20};
+  for (int hit = 1; hit <= 16; ++hit) {
+    auto fresh = std::make_unique<CoopDifficulty::Kinds>();
+    CHECK(fresh->Mark(kBoss, Kind::boss, 0, 125));
+    CHECK(fresh->Mark(kLinkLife, Kind::our_link_life));
+    CHECK(fresh->Step(kLinkLife, hit, v, 0, [&] { return kBoss; }) == first[hit]);
+  }
+  // The parts are kept: four hits of a quarter cost five.
+  int total = 0;
+  for (int hit = 0; hit < 4; ++hit) total += kinds->Step(kLinkLife, 1, v, 0, [&] { return kBoss; });
+  CHECK(total == 5);
+  CHECK(kinds->Step(kLinkLife, 8, v, 0, [&] { return kShot; }) == 10);
+  CHECK(kinds->Step(kLinkLife, 8, v, 0, [&] { return kOther; }) == 8);
+  CHECK(kinds->Step(kLinkLife, 8, v, 0, [] { return std::uint64_t{0}; }) == 8);  // a hit another game sent, scaled there
+  v.boss_damage_pct = 105;
+  CHECK(kinds->Step(kLinkLife, 100, v, 0, [&] { return kBoss; }) == 131);
+  CHECK(kinds->Mark(kBoss, Kind::boss));  // he is dead, or the fight is over
+  CHECK(kinds->Step(kLinkLife, 100, v, 0, [&] { return kBoss; }) == 105);
+}

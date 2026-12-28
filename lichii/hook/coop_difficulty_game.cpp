@@ -140,6 +140,12 @@ unsigned BossPlayers() {
     return CoopRogue::RunOn() ? 0u : TheGlue().boss_players.load();
 }
 
+bool ScalesWithPlayers() {
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    return g.state.choice.auto_scale;
+}
+
 std::uint16_t SceneCount(std::string_view scene) {
     const std::uint16_t session = Now().count_pct;
     Glue& g = TheGlue();

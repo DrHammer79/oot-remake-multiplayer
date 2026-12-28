@@ -344,7 +344,7 @@ std::size_t Kinds::Hash(std::uint64_t address) noexcept {
     return static_cast<std::size_t>(((address >> 4) * 0x9e3779b97f4a7c15ull) >> 54);  // 10 bits: kSlots
 }
 
-bool Kinds::Mark(std::uint64_t address, Kind kind, std::uint64_t fold_key) noexcept {
+bool Kinds::Mark(std::uint64_t address, Kind kind, std::uint64_t fold_key, std::uint16_t extra_pct) noexcept {
     if (address == 0 || address == kFreed) {
         return false;
     }
@@ -358,6 +358,7 @@ bool Kinds::Mark(std::uint64_t address, Kind kind, std::uint64_t fold_key) noexc
         if (key == address) {
             marked_[at] = walk_;
             s.fold_key.store(fold_key, std::memory_order_release);
+            s.extra.store(extra_pct, std::memory_order_release);
             if (s.kind.load(std::memory_order_relaxed) != k) {
                 s.carry.store(0, std::memory_order_relaxed);  // another actor at that address now
                 s.pass.store(0, std::memory_order_relaxed);
@@ -386,6 +387,7 @@ bool Kinds::Mark(std::uint64_t address, Kind kind, std::uint64_t fold_key) noexc
     room->carry.store(0, std::memory_order_relaxed);
     room->pass.store(0, std::memory_order_relaxed);
     room->fold_key.store(fold_key, std::memory_order_relaxed);
+    room->extra.store(extra_pct, std::memory_order_relaxed);
     room->kind.store(k, std::memory_order_release);
     room->key.store(address, std::memory_order_release);
     return true;
