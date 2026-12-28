@@ -1194,6 +1194,20 @@ TEST_CASE("drops: TakePicked names nothing for a take called off (an unload, Lin
     CHECK(a.sync.TakePicked().empty());
 }
 
+TEST_CASE("drops: what co-op takes away itself drops nothing, no supply either (gohma-larvae-end)") {
+    CoopDrops::MakerRow r;
+    r.owned = true;
+    r.no_loot = true;
+    CHECK(CoopDrops::VerdictOf(&r) == CoopDrops::Verdict::no_loot);
+    CHECK(CoopDrops::StopsCreate(CoopDrops::VerdictOf(&r), true));
+    CHECK(CoopDrops::StopsCreate(CoopDrops::VerdictOf(&r), false));
+    r.no_loot = false;
+    r.owned = false;
+    r.died_by_word = true;   // (a copy a player killed: as before)
+    CHECK_FALSE(CoopDrops::StopsCreate(CoopDrops::VerdictOf(&r), true));
+    CHECK(CoopDrops::StopsCreate(CoopDrops::VerdictOf(&r), false));
+}
+
 // design-drop-owner-roll-0142 phase 1: the owner's roll is the drop.
 TEST_CASE("drops: the roller verdict, one rule each (design-drop-owner-roll-0142 P1)") {
     using CoopDrops::MakerRow;
