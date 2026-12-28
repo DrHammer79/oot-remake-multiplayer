@@ -169,7 +169,7 @@ std::vector<std::uint64_t> Brood::LetGo(const std::vector<Seen>& seen, bool over
             told[s.address] = was->second;
         }
         if (out.empty() && (was == told_.end() || now_ms - was->second >= kAgainMs) &&
-            (told_.empty() || now_ms - last_go_ms_ >= kGoGapMs)) {
+            (last_go_ms_ == 0 || now_ms - last_go_ms_ >= kGoGapMs)) {
             told[s.address] = last_go_ms_ = now_ms;
             out.push_back(s.address);
         }

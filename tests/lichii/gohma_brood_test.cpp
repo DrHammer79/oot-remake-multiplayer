@@ -155,10 +155,13 @@ TEST_CASE("Gohma's brood: at her death the extra ones go one at a time, hers sta
     using List = std::vector<std::uint64_t>;
     CHECK(b.LetGo(seen, true, 1100) == List{2});
     CHECK(b.LetGo(seen, true, 1150).empty());
+    seen[1].dead = true;   // dead inside the gap: the next one still waits for it
+    CHECK(b.LetGo(seen, true, 1200).empty());
+    CHECK(b.LetGo(seen, true, 1099 + Brood::kGoGapMs).empty());
     CHECK(b.LetGo(seen, true, 1100 + Brood::kGoGapMs) == List{3});
     CHECK(b.LetGo(seen, true, 1100 + 2 * Brood::kGoGapMs) == List{4});
     CHECK(b.LetGo(seen, true, 1100 + 3 * Brood::kGoGapMs).empty());
-    seen[1].dead = seen[2].dead = true;
+    seen[2].dead = true;
     CHECK(b.LetGo(seen, true, 1600 + Brood::kAgainMs) == List{4});   // told, still there: again
     seen[3].dead = true;
     seen[4].ours = true;   // its game left: this one runs it now

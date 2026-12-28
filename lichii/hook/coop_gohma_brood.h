@@ -94,7 +94,7 @@ private:
     std::size_t next_player_ = 0;
     std::uint64_t next_key_ = 1;
     std::map<std::uint64_t, std::uint64_t> told_;  // LetGo: told to go, when
-    std::uint64_t last_go_ms_ = 0;
+    std::uint64_t last_go_ms_ = 0;                 // LetGo: the last one told (0: none yet)
 };
 
 // The larva's parameters (main+ addresses). Each is a parameter object (first word: its vtable) whose fields are f32,
