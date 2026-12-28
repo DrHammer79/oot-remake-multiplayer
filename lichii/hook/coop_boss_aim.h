@@ -876,6 +876,7 @@ public:
     void SetSelf(std::uint8_t self);
     std::uint8_t Self() const;
     void Own(std::uint64_t boss, std::optional<std::uint8_t> player);
+    std::optional<std::uint8_t> OwnedAt(std::uint64_t boss) const;  // whom ours goes at: a player's number (ours too)
     std::uint32_t Hit(std::uint64_t boss, std::uint8_t player, std::int32_t quarters, const coop::protocol::Vec3& at,
                       std::uint64_t now_us,
                       const std::optional<std::array<std::uint32_t, coop::protocol::kStrikeKindWords>>& kind =

@@ -931,6 +931,14 @@ void Board::Own(std::uint64_t boss, std::optional<std::uint8_t> player) {
     owned_[boss].player = player;
 }
 
+std::optional<std::uint8_t> Board::OwnedAt(std::uint64_t boss) const {
+    const std::uint8_t self = Self();
+    std::lock_guard lock(mutex_);
+    const auto it = owned_.find(boss);
+    if (it == owned_.end() || !it->second.player) return std::nullopt;
+    return *it->second.player == 0 ? self : *it->second.player;
+}
+
 std::uint32_t Board::Hit(std::uint64_t boss, std::uint8_t player, std::int32_t quarters, const proto::Vec3& at,
                          std::uint64_t now_us,
                          const std::optional<std::array<std::uint32_t, proto::kStrikeKindWords>>& kind) {
