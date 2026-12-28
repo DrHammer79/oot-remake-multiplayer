@@ -11513,8 +11513,8 @@ private:
             enemies.push_back(std::move(c));
         }
     }
-    // Ganon's tail can be hurt now. A place for the tail's own part of the fight; until then: he is down.
-    static bool GanonTailOpen(bool down) { return down; }
+    // Ganon's tail can be hurt now: he is down, or his tail is open (coop_boss_tail.h).
+    static bool GanonTailOpen(bool down) { return down || CoopBossTail::TailNow() == CoopBossTail::State::open; }
     // Ganon's helpers in a multiplayer fight (coop_ganon_helpers.h): the game that runs him makes them; every game keeps
     // the clock, and takes away those it runs that reach nobody, and all it runs once the fight is over.
     void PlanGanonHelpers(const std::string& scene, std::uint8_t self, u64 server_now_us, const std::vector<Seen>& seen,
