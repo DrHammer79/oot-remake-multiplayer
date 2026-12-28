@@ -257,46 +257,46 @@ TEST_CASE("title menu: the Join field is an invite code, an address or an error"
 }
 
 TEST_CASE("title menu: Host and Join in plain words, nothing about ports or passwords") {
-    HostView h;
-    h.host = true;
-    h.state = HOS_COOP_HOSTING;
-    h.invite = "ABCDE-FGHJK";
-    h.copied = true;
-    h.players = 1;
+    HostView solo;
+    solo.host = true;
+    solo.state = HOS_COOP_HOSTING;
+    solo.invite = "ABCDE-FGHJK";
+    solo.copied = true;
+    solo.players = 1;
     // Hosting as it should: nothing. The Host page's rows say it (Code, Players, Room); the lines were the page's help
     // under them, the same words twice (the audit's item 16: "Code: Starting..." and "Starting...").
-    auto s = PlainStatus(h);
+    auto s = PlainStatus(solo);
     CHECK(s.empty());
-    h.copied = false;
-    h.players = 3;
-    CHECK(PlainStatus(h).empty());
-    h.invite.clear();   // (the code still being made: the Code row says "Starting...")
-    CHECK(PlainStatus(h).empty());
-    h.invite_done = true;   // (none could be made: said, the row says "None")
-    CHECK(PlainStatus(h)[0] == "No code could be made: your internet connection blocks it.");
-    h.code_shown = true;   // (A293: the Code row shows the relay's room or code: friends join with that one)
-    CHECK(PlainStatus(h).empty());
-    h.code_shown = false;
-    h.invite_done = false;
-    h.problem = HOS_COOP_PROBLEM_UPNP_REFUSED;   // (what no row says stays)
-    CHECK(PlainStatus(h) == std::vector<std::string>{
+    solo.copied = false;
+    solo.players = 3;
+    CHECK(PlainStatus(solo).empty());
+    solo.invite.clear();   // (the code still being made: the Code row says "Starting...")
+    CHECK(PlainStatus(solo).empty());
+    solo.invite_done = true;   // (none could be made: said, the row says "None")
+    CHECK(PlainStatus(solo)[0] == "No code could be made: your internet connection blocks it.");
+    solo.code_shown = true;   // (A293: the Code row shows the relay's room or code: friends join with that one)
+    CHECK(PlainStatus(solo).empty());
+    solo.code_shown = false;
+    solo.invite_done = false;
+    solo.problem = HOS_COOP_PROBLEM_UPNP_REFUSED;   // (what no row says stays)
+    CHECK(PlainStatus(solo) == std::vector<std::string>{
                                 "Your router may block friends: if so, turn on UPnP in its settings."});
     // UPnP error 718: UPnP is on, an old forward of the port is in the way, so not "turn on UPnP". No longer than the
     // refused line it stands in for (the page's lines fit it).
-    const std::string refused_line = PlainStatus(h)[0];
-    h.problem = HOS_COOP_PROBLEM_UPNP_PORT_TAKEN;
-    CHECK(PlainStatus(h) == std::vector<std::string>{
+    const std::string refused_line = PlainStatus(solo)[0];
+    solo.problem = HOS_COOP_PROBLEM_UPNP_PORT_TAKEN;
+    CHECK(PlainStatus(solo) == std::vector<std::string>{
                                 "Your router sends this port to another device: undo that there."});
-    CHECK(PlainStatus(h)[0].size() <= refused_line.size());
-    h.state = HOS_COOP_STARTING;
-    h.problem = HOS_COOP_PROBLEM_NONE;
-    CHECK(PlainStatus(h).empty());
-    h.state = HOS_COOP_HOSTING;
-    h.problem = HOS_COOP_PROBLEM_PORT_TAKEN;
-    CHECK(PlainStatus(h)[0] == "Another co-op window is already open on this PC.");
-    h.problem = HOS_COOP_PROBLEM_BAD_CODE;   // the host pasted an answer code that is not right
-    h.invite = "ABCDE-FGHJK";
-    s = PlainStatus(h);
+    CHECK(PlainStatus(solo)[0].size() <= refused_line.size());
+    solo.state = HOS_COOP_STARTING;
+    solo.problem = HOS_COOP_PROBLEM_NONE;
+    CHECK(PlainStatus(solo).empty());
+    solo.state = HOS_COOP_HOSTING;
+    solo.problem = HOS_COOP_PROBLEM_PORT_TAKEN;
+    CHECK(PlainStatus(solo)[0] == "Another co-op window is already open on this PC.");
+    solo.problem = HOS_COOP_PROBLEM_BAD_CODE;   // the host pasted an answer code that is not right
+    solo.invite = "ABCDE-FGHJK";
+    s = PlainStatus(solo);
     CHECK(s[0] == "That answer code didn't work: ask your friend to copy it again.");
     CHECK(s[2] == "ABCDE-FGHJK");   // (the invite code stays in sight)
 
@@ -316,6 +316,16 @@ TEST_CASE("title menu: Host and Join in plain words, nothing about ports or pass
         CHECK(PlainStatus(j) == std::vector<std::string>{"Your friend could not be reached.",
                                                          "Too many wrong ones: wait 10 minutes."});
     }
+    // A Steam-friends-only Host without Steam says so, not "check that this PC is online".
+    HostView nosteam;
+    nosteam.host = true;
+    nosteam.state = HOS_COOP_FAILED;
+    nosteam.problem = HOS_COOP_PROBLEM_STEAM;
+    nosteam.message = "Steam friends only needs the Steam link";
+    CHECK(PlainStatus(nosteam) ==
+          std::vector<std::string>{"Hosting did not start.", "Steam friends only needs the Steam link."});
+    nosteam.problem = HOS_COOP_PROBLEM_ACCESS_KIND;   // (server_allow or server_bind: its own words, as before)
+    CHECK(PlainStatus(nosteam)[0] == "Not hosted: server_allow or server_bind is set.");
     j.message = "type the join password the host sent you (every session has one)";
     for (const int problem : {HOS_COOP_PROBLEM_NO_PASSWORD, HOS_COOP_PROBLEM_BAD_PASSWORD}) {
         j.problem = problem;
@@ -1061,6 +1071,16 @@ TEST_CASE("title menu: a join told to connect says joining until the session's w
     CHECK(ShownState(HOS_COOP_CONNECTED, false, false) == HOS_COOP_JOINING);
     CHECK(ShownState(HOS_COOP_CONNECTED, false, true) == HOS_COOP_CONNECTED);
     CHECK(ShownState(HOS_COOP_HOSTING, true, false) == HOS_COOP_HOSTING);
+    // "Co-op is on" only while a session runs: never for a refused or failed Host, or one still starting.
+    using CoopTitleMenu::SessionRuns;
+    CHECK_FALSE(SessionRuns(HOS_COOP_FAILED, false));
+    CHECK_FALSE(SessionRuns(HOS_COOP_IDLE, false));
+    CHECK_FALSE(SessionRuns(HOS_COOP_STARTING, false));
+    CHECK_FALSE(SessionRuns(HOS_COOP_JOINING, false));
+    CHECK(SessionRuns(HOS_COOP_HOSTING, false));
+    CHECK(SessionRuns(HOS_COOP_CONNECTED, false));
+    CHECK(SessionRuns(HOS_COOP_WAIT_HOST, false));
+    CHECK(SessionRuns(HOS_COOP_IDLE, true));   // (co-op that came with the game's start, in a session)
     CHECK(ShownState(HOS_COOP_JOINING, false, false) == HOS_COOP_JOINING);
     // Kit2 lanes (2026-12-11): a guest from the game's start (coop.ini) left the menu idle: its Your game page said
     // "Connecting..." while it was in. The session took it in: joined. Its host is joined too (fix-handover-host-page-0145:
@@ -2337,4 +2357,37 @@ TEST_CASE("title menu: a switch set before the game started is what hosting from
     }
     CHECK(cheats);
     CHECK_FALSE(CoopTitleMenu::Options::Read("", "", false).cheats);
+}
+
+TEST_CASE("title menu: server_allow and server_bind are read from coop-options.ini for the in-game Host") {
+    const auto o = CoopTitleMenu::Options::Read("", "server_allow = 25.1.2.3, 26.0.0.0/8\nserver_bind=25.1.2.3\n");
+    CHECK(o.server_allow == "25.1.2.3, 26.0.0.0/8");
+    CHECK(o.server_bind == "25.1.2.3");
+    CHECK(CoopTitleMenu::Options::Read("", "# server_allow = 25.1.2.3\n").server_allow.empty());
+    // (in any case, as the start scripts take the line)
+    const auto mixed = CoopTitleMenu::Options::Read("", "Server_Allow = 25.1.2.3\nSERVER_BIND = 25.4.5.6\n");
+    CHECK(mixed.server_allow == "25.1.2.3");
+    CHECK(mixed.server_bind == "25.4.5.6");
+}
+
+TEST_CASE("title menu: with server_bind only that address is shown to friends") {
+    const std::vector<CoopTitleMenu::LanAddress> all = {{"25.1.2.3", "Hamachi"}, {"192.168.1.5", "home network"}};
+    const auto one = CoopTitleMenu::HeardAddresses(all, "25.1.2.3");
+    REQUIRE(one.size() == 1);
+    CHECK(one.front().address == "25.1.2.3");
+    CHECK(CoopTitleMenu::HeardAddresses(all, "").size() == 2);
+    CHECK(CoopTitleMenu::HeardAddresses(all, "10.0.0.1").empty());
+}
+
+TEST_CASE("title menu: Host takes server_allow and server_bind from the file as it is at the press") {
+    CoopTitleMenu::Options page;   // (read before the lines were written)
+    page.name = "Saria";
+    const auto set = CoopTitleMenu::WithAccessNow(page, "server_allow = 25.1.2.3 \nserver_bind=25.4.5.6\n");
+    CHECK(set.server_allow == "25.1.2.3");
+    CHECK(set.server_bind == "25.4.5.6");
+    CHECK(set.name == "Saria");
+    // (and lines taken out, or a bad one mended, are gone at once)
+    const auto gone = CoopTitleMenu::WithAccessNow(set, "");
+    CHECK(gone.server_allow.empty());
+    CHECK(gone.server_bind.empty());
 }
