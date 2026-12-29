@@ -759,12 +759,17 @@ const CoopStory::Effect* FindEffect(std::string_view setting, std::string_view f
     return nullptr;
 }
 
-std::vector<const CoopStory::Effect*> Due(const std::map<std::uint32_t, bool>& bools) {
+std::vector<const CoopStory::Effect*> Due(const std::map<std::uint32_t, bool>& bools,
+                                          const std::map<std::uint32_t, std::uint32_t>& enums = {}) {
     std::array<const CoopStory::Effect*, CoopStory::kEffectsMax> out{};
     const auto n = CoopStory::EffectsDue(
         [&](std::uint32_t h) -> std::optional<bool> {
             const auto it = bools.find(h);
             return it == bools.end() ? std::nullopt : std::optional<bool>(it->second);
+        },
+        [&](std::uint32_t h) -> std::optional<std::uint32_t> {
+            const auto it = enums.find(h);
+            return it == enums.end() ? std::nullopt : std::optional<std::uint32_t>(it->second);
         },
         out);
     return {out.begin(), out.begin() + n};
@@ -898,6 +903,60 @@ TEST_CASE("story effects: due only once the event played, while the flag is read
     // Anything unread counts as not due.
     CHECK(Due({{owl->flag, false}}).empty());
     CHECK(Due({{owl->played, true}}).empty());
+}
+
+TEST_CASE("story effects: a save past the owl without her played flag still gets her effects (issue 600)") {
+    const auto* clock = FindEffect("HyruleField_Goto_HyruleCastle_Kaepora", "HyruleField_ArriveEntrance");
+    const auto* visit = FindEffect("HyruleField_Goto_HyruleCastle_Kaepora", "IsVisitLocation.HyruleField");
+    REQUIRE(clock != nullptr);
+    REQUIRE(visit != nullptr);
+    const std::uint32_t quest = host::flag_hash("Step_Goto_HyruleCastle");
+    // Every event's flag 0 and every effect missing, as in a save that played none of them.
+    std::map<std::uint32_t, bool> bools;
+    for (const auto& e : CoopStory::Effects()) {
+        bools[e.played] = false;
+        bools[e.flag] = !e.value;
+    }
+    // Before her (a new save, the Deku Tree, on the way to the field): she still comes, nothing is given.
+    for (const char* step : {"NotReady", "Ready", "Step01"}) {
+        CHECK_MESSAGE(Due(bools, {{quest, host::flag_hash(step)}}).empty(), step);
+    }
+    // From her step on: her two effects and no other event's.
+    for (const char* step : {"Step02", "Step02_01", "Step03", "Step03_01", "Step03_02", "Step04", "Complete"}) {
+        INFO(step);
+        const auto due = Due(bools, {{quest, host::flag_hash(step)}});
+        CHECK(due.size() == 2);
+        CHECK(std::find(due.begin(), due.end(), clock) != due.end());
+        CHECK(std::find(due.begin(), due.end(), visit) != due.end());
+    }
+    const std::uint32_t step02 = host::flag_hash("Step02");
+    // Her own flow, or a mend before, set them: nothing to do.
+    CHECK(Due({{clock->played, false}, {clock->flag, true}, {visit->flag, true}}, {{quest, step02}}).empty());
+    // Anything unread, or an unknown step, counts as not due.
+    CHECK(Due(bools).empty());
+    CHECK(Due(bools, {{quest, 0x12345678u}}).empty());
+    CHECK(Due({{clock->flag, false}}, {{quest, step02}}).empty());
+    CHECK(Due({{clock->played, false}}, {{quest, step02}}).empty());
+    // Another quest at a step of the same name proves nothing.
+    CHECK(Due(bools, {{host::flag_hash("Step_Meet_DekuTree"), step02}}).empty());
+}
+
+TEST_CASE("story effects: a past event's steps are the end of its shared quest's list, in order (issue 600)") {
+    REQUIRE_FALSE(CoopStory::PastEvents().empty());
+    for (const auto& p : CoopStory::PastEvents()) {
+        const bool listed = std::any_of(CoopStory::Effects().begin(), CoopStory::Effects().end(),
+                                        [&](const auto& e) { return e.played == p.played; });
+        CHECK(listed);
+        const auto* quest = CoopQuests::Find(p.quest);
+        REQUIRE(quest != nullptr);
+        REQUIRE(p.steps.size() < quest->steps.size());
+        const std::size_t first = quest->steps.size() - p.steps.size();
+        for (std::size_t i = 0; i < p.steps.size(); ++i) {
+            CHECK_MESSAGE(p.steps[i] == host::flag_hash(quest->steps[first + i]), quest->steps[first + i]);
+        }
+        // The step before the first one proves nothing: the quest's floor (Step01) or later.
+        CHECK(static_cast<std::int32_t>(first) > quest->floor);
+    }
 }
 
 TEST_CASE("story effects: every one comes from a shared played flag and is not shared itself") {

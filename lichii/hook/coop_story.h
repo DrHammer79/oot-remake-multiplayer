@@ -270,20 +270,50 @@ private:
 };
 inline constexpr std::size_t kEffectsMax = 64;  // Effects().size() stays under it (story_test; 34 with row 228)
 
-// The effects due now: the played flag is 1 and the effect's flag is known
-// and not its value. `read` gives a Bool's value, nothing when unread
+// Issue 600: an event our own quest is past, its played flag still 0. The quest's step and the played flag reach a
+// game apart (the owl's flow sets Step02 a while before the event ends, and only the end sets the played flag), so a
+// save made in between, or a player who left in between, can hold the step without the flag. For the owl that is a dead
+// end: her area at the field entrance (Logic/HyruleField_Child_Prefab_de5f) is deleted once Goto_HyruleCastle is after
+// Step01, so she never comes, HyruleField_ArriveEntrance stays 0 and the clock never starts. Her flow is the only
+// setter of Step02 in every event flow and AI graph, so Step02 or later proves that a player met her, and what her
+// flow sets is due here as if the played flag were 1 (that flag itself is not written: only our own quest rule reads
+// it).
+// The other events of the list were read for the same shape and need no row (docs/flags.md, row 129).
+struct PastEvent {
+    std::uint32_t played;  // HavePlayedEvent.<setting>, as in Effect
+    std::uint32_t quest;   // the quest's Enum, Step_<quest>
+    std::span<const std::uint32_t> steps;  // each step that proves the event: the one only it sets, and all after it
+};
+std::span<const PastEvent> PastEvents();
+// True when our `step` of the event's quest proves it. `read_enum` gives an Enum's value, nothing when unread.
+template <class ReadEnum>
+bool EventPast(std::uint32_t played, ReadEnum&& read_enum) {
+    for (const PastEvent& p : PastEvents()) {
+        if (p.played != played) continue;
+        const std::optional<std::uint32_t> step = read_enum(p.quest);
+        if (!step) continue;
+        for (const std::uint32_t s : p.steps) {
+            if (s == *step) return true;
+        }
+    }
+    return false;
+}
+
+// The effects due now: the played flag is 1 (or 0 with our quest past the
+// event, EventPast) and the effect's flag is known and not its value. `read`
+// gives a Bool's value, `read_enum` an Enum's, nothing when unread
 // (unknown inputs count as "not due"). Each flag is due at most once: several
 // events can set the same flag (DeathMtCrater_IsFirstEntry from both crater
 // entrances, MelodyGet_Time_EndConversationWithZelda from both Song of Time
 // scenes; story_test checks every flag has one value), and the first played
 // row stands for all of them.
-template <class ReadBool>
-std::size_t EffectsDue(ReadBool&& read, std::span<const Effect*> out) {
+template <class ReadBool, class ReadEnum>
+std::size_t EffectsDue(ReadBool&& read, ReadEnum&& read_enum, std::span<const Effect*> out) {
     std::size_t n = 0;
     for (const Effect& e : Effects()) {
         if (n == out.size()) break;
         const std::optional<bool> played = read(e.played);
-        if (!played || !*played) continue;
+        if (!played || (!*played && !EventPast(e.played, read_enum))) continue;
         const std::optional<bool> now = read(e.flag);
         if (!now || *now == e.value) continue;
         bool listed = false;

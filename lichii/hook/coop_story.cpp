@@ -656,6 +656,28 @@ std::span<const Effect> Effects() {
 }
 
 namespace {
+// Goto_HyruleCastle from the owl's step on (issue 600).
+constexpr std::uint32_t kOwlMetSteps[] = {
+    0x0e5afad8u,  // Step02: set by the owl's flow only (Goto_HyruleCastle_Kaepora_00)
+    0x608637dfu,  // Step02_01
+    0x6f917dfeu,  // Step03
+    0x14376953u,  // Step03_01
+    0xd932a31cu,  // Step03_02
+    0x27f660feu,  // Step04
+    0x4c0a63f4u,  // Complete
+};
+constexpr PastEvent kPastEvents[] = {
+    {0x98bf10c1u,  // HavePlayedEvent.HyruleField_Goto_HyruleCastle_Kaepora
+     0xdb89c1a9u,  // Step_Goto_HyruleCastle
+     kOwlMetSteps},
+};
+} // namespace
+
+std::span<const PastEvent> PastEvents() {
+    return kPastEvents;
+}
+
+namespace {
 // Saria's gift (rows 195/204): the setting and both scenes it plays.
 constexpr std::uint32_t kSariaPlayed[] = {
     0xd21c4627u,  // HavePlayedEvent.KokiriForest_ArriveLostWood
