@@ -99,7 +99,8 @@ function Show-KitLocalPlayersHint([string]$Kit) {
     $env:OOT_COOP_LOCAL_PRESSED = ''
     $env:OOT_COOP_LOCAL_HINT_AT = ''
     # (OOT_COOP_LOCAL_SETUP=1, Start Squadala Local Co-op.bat: the setup window opens anyway, nothing to press or keep)
-    if ("$env:OOT_COOP_LOCAL_PLAYERS".Trim() -match '^[1-4]$' -or "$env:OOT_COOP_LOCAL_SETUP".Trim() -eq '1' -or -not (Test-KitLocalConsole)) { return }
+    # (OOT_COOP_LOCAL_LAUNCHER=1, Squadala.exe: local co-op is set up on its own page, no key here)
+    if ("$env:OOT_COOP_LOCAL_PLAYERS".Trim() -match '^[1-4]$' -or "$env:OOT_COOP_LOCAL_SETUP".Trim() -eq '1' -or "$env:OOT_COOP_LOCAL_LAUNCHER".Trim() -eq '1' -or -not (Test-KitLocalConsole)) { return }
     $file = Join-Path $Kit $script:KitLocalPressedName
     try { if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force } } catch { }   # (a start before's)
     $env:OOT_COOP_LOCAL_PRESSED = $file
@@ -201,6 +202,8 @@ function Read-KitLocalPlayers([string]$Kit, [int]$Seconds = 15, [scriptblock]$Re
         }
         return $n
     }
+    # (Squadala.exe's Play, Host and Join: one game; a key pressed in the start's window never opens the setup window)
+    if ("$env:OOT_COOP_LOCAL_LAUNCHER".Trim() -eq '1') { return 1 }
     # (the window needs a desktop, not a console: Start Squadala Local Co-op.bat's start opens it either way)
     if ("$env:OOT_COOP_LOCAL_SETUP".Trim() -eq '1') { return Invoke-KitLocalSetup $Kit 0 @() $Seconds $ReadKey $Monitors }
     if (-not $console) { return 1 }

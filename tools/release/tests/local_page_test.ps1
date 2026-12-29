@@ -59,7 +59,15 @@ try {
     $env:OOT_COOP_LOCAL_LAUNCHER = '1'
     $n = Read-KitLocalPlayers $kit -Monitors $mons 6>$null
     Check ($n -eq 2 -and $script:opened -eq 0 -and [System.IO.File]::ReadAllText("$kit\logs\local-coop.log") -match 'Player 2 has no controller') 'launcher start with a Problem: no window, 2 games, the Problem in the log'
+    $env:OOT_COOP_LOCAL_PLAYERS = $null
+    $said = "$(Show-KitLocalPlayersHint $kit 6>&1)"
+    $n = @(foreach ($key in 'S', '3', 'L') { Read-KitLocalPlayers $kit 1 { $null } @($key) 0 $mons 6>$null })
+    Check ($said -eq '' -and ($n -join ',') -eq '1,1,1' -and $script:opened -eq 0) "launcher Play: no key is offered, and S, 3 or L pressed in the start's window opens nothing [$said|$($n -join ',')]"
     $env:OOT_COOP_LOCAL_LAUNCHER = $null
+    $null = Read-KitLocalPlayers $kit 1 { $null } @('S') 0 $mons 6>$null
+    Check ($script:opened -eq 1) 'Start Squadala.bat without the launcher: S opens the window, as before'
+    $script:opened = 0
+    $env:OOT_COOP_LOCAL_PLAYERS = '2'
     $null = Read-KitLocalPlayers $kit -Monitors $mons 6>$null
     Check ($script:opened -eq 1) 'the .bat without the launcher: a Problem opens the window, as before'
     $env:OOT_COOP_LOCAL_PLAYERS = $null
