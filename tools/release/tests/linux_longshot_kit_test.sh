@@ -1263,6 +1263,14 @@ check 'update --notice: newer, does not play together, what is new (plain charac
 check 'update --notice: the same protocol plays together' [ "$(kit_notice same)" = 'state=newer|mine=v0.1.0-beta2|tag=v0.1.0-beta3|plays=yes|new=Small fixes.|auto=yes|' ]
 check 'update --notice: no such line, or two of them: not known' bash -c '[ "$1" = "$2" ] && [ "$1" = "state=newer|mine=v0.1.0-beta2|tag=v0.1.0-beta3|plays=unknown|new=|auto=yes|" ]' _ "$(kit_notice releases)" "$(kit_notice twice)"
 check 'update --notice: what is new is cut at 160 characters' bash -c 'n=${1#*new=}; n=${n%%|*}; [ ${#n} -le 160 ] && [ ${#n} -ge 155 ] && [ "${n%...}" != "$n" ]' _ "$(kit_notice long)"
+"$py" - "$tmp/rel/says.json" "$tmp/rel/huge.json" <<'EOF'
+import json, sys
+l = json.load(open(sys.argv[1]))
+l[1]["body"] = 'A line of "plain" text.\r\n' * 40000 + l[1]["body"]
+json.dump(l, open(sys.argv[2], "w"), indent=1)
+EOF
+notice_huge() { OOT_COOP_UPDATE_API=$tmp/rel/huge.json timeout 15 bash "$kit/scripts/update.sh" --notice | tr '\n' '|'; }
+check 'update --notice: a very long text (1 MB) is read in seconds, the same answer' [ "$(notice_huge)" = "$(kit_notice says)" ]
 check 'update --notice: no release list: failed, with why' bash -c 'case $1 in "state=failed|"*"|why=GitHub did not answer"*) ;; *) false ;; esac' _ "$(kit_notice missing)"
 check 'the question says what is new and that it does not play together' \
     [ "$(question says n)" = 'Co-op v0.1.0-beta3 is out (this kit: v0.1.0-beta2). It does not play with v0.1.0-beta2: everyone in your game needs to update.|New: Bosses keep [31mtheir health; a \ too.|no|' ]
@@ -1270,6 +1278,17 @@ check 'the question: the same protocol, friends can update later' \
     [ "$(question same '')" = 'Co-op v0.1.0-beta3 is out (this kit: v0.1.0-beta2). It also plays with v0.1.0-beta2, so your friends can update later.|New: Small fixes.|yes|' ]
 check 'the question about a release that does not say, or with no answer from GitHub: as it always was' bash -c \
     '[ "$1" = "$2" ] && [ "$1" = "Co-op v0.1.0-beta3 is out (this kit: v0.1.0-beta2). Every player needs the same version.|yes|" ]' _ "$(question releases y)" "$(question missing y)"
+# A server that takes the connection and then says nothing (a curl that hangs): the start goes on after its limit.
+mkdir -p "$tmp/hang"
+printf '#!/usr/bin/env bash\nsleep 30\n' >"$tmp/hang/curl"
+chmod +x "$tmp/hang/curl"
+silent() { PATH=$tmp/hang:$PATH KIT_ASK_LIMIT=1 OOT_COOP_UPDATE_API=http://127.0.0.1:9/ bash -c ". \"\$1/scripts/lib.sh\"; $1" _ "$kit" <<<y 2>/dev/null | tr '\n' '|'; }
+SECONDS=0
+check 'a silent server: --status is ended by its limit' [ "$(silent 'kit_ask_updater --status; echo $?')" = '124|' ]
+check 'a silent server: the question comes, as it always was' \
+    [ "$(silent 'kit_update_question v0.1.0-beta3 && echo yes')" = 'Co-op v0.1.0-beta3 is out (this kit: v0.1.0-beta2). Every player needs the same version.|yes|' ]
+check 'a silent server: neither waits for it' [ "$SECONDS" -lt 20 ]
+check 'start.sh asks with that limit' grep -q '^    status=$(kit_ask_updater --status) ||' "$kit/scripts/start.sh"
 printf 'half\n' >"$kit/update-in-progress.txt"
 check 'update --notice: an update that did not finish' bash -c 'case $1 in "state=unfinished|"*) ;; *) false ;; esac' _ "$(kit_notice says)"
 rm -f "$kit/update-in-progress.txt"

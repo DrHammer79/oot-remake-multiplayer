@@ -841,12 +841,20 @@ kit_auto_update() {
     case ${v,,} in yes | no) printf '%s\n' "${v,,}" ;; *) echo ask ;; esac
 }
 
+# update.sh $1 (--status, --notice) for the start, for 20 s at most: a server that takes the connection and then says
+# nothing must not hold the start.
+kit_ask_updater() {
+    local -a limit=()
+    command -v timeout >/dev/null 2>&1 && limit=(timeout "${KIT_ASK_LIMIT:-20}")   # (KIT_ASK_LIMIT: tests)
+    KIT_QUIET_FETCH=1 ${limit[@]+"${limit[@]}"} bash "$KIT/scripts/update.sh" "$1" 2>/dev/null
+}
+
 # start.sh's question about the newer release $1 (0: yes), with what that release says about itself (update.sh --notice):
 # what is new, and whether it plays with this kit. No answer, or a release that does not say: the words as they always were.
 kit_update_question() {
     local a mine news plays='' new=''
     mine=$(kit_version)
-    news=$(KIT_QUIET_FETCH=1 bash "$KIT/scripts/update.sh" --notice 2>/dev/null) || news=''
+    news=$(kit_ask_updater --notice) || news=''
     if grep -qx 'state=newer' <<<"$news" && grep -qxF "tag=$1" <<<"$news"; then
         plays=$(sed -n 's/^plays=//p' <<<"$news") new=$(sed -n 's/^new=//p' <<<"$news")
     fi

@@ -172,14 +172,30 @@ namespace Squadala
             finally { Environment.SetEnvironmentVariable("OOT_COOP_CONSOLE_HIDDEN", null); Environment.SetEnvironmentVariable("OOT_COOP_LOCAL_LAUNCHER", null); }
         }
 
-        // Start for a program asked on a thread of its own. An antivirus may hold it for long, and .NET starts one such program at
+        // Start for a program asked on a thread of its own (OnThread). An antivirus may hold it for long, and .NET starts one such program at
         // a time: while Starting, the window's own thread starts none (it would hang with it). Run is not one: Windows' shell does that.
         public static Process StartAside(ProcessStartInfo si)
         {
-            System.Threading.Interlocked.Increment(ref aside);
+            if (!counted) System.Threading.Interlocked.Increment(ref aside);
+            counted = false;
             try { return Process.Start(si); }
             finally { System.Threading.Interlocked.Decrement(ref aside); }
         }
+        // Runs "ask" on a thread of its own. Its start counts from here on, not only once the thread comes to it: a page opened
+        // in between would start a program too, and wait with it.
+        public static void OnThread(System.Threading.ThreadStart ask)
+        {
+            System.Threading.Interlocked.Increment(ref aside);
+            System.Threading.Thread t = new System.Threading.Thread(delegate()
+            {
+                counted = true;
+                try { ask(); }
+                finally { if (counted) { counted = false; System.Threading.Interlocked.Decrement(ref aside); } }    // (it started nothing)
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+        [ThreadStatic] private static bool counted;     // this thread's start is in "aside" already
         private static int aside;
         public static bool Starting { get { return System.Threading.Thread.VolatileRead(ref aside) > 0; } }
 
@@ -1714,6 +1730,8 @@ namespace Squadala
                 si.WorkingDirectory = Path.GetDirectoryName(exe);
                 lock (gate) { if (turn != stops) { a.State = Silent; return a; } }      // (a start or the window's end came first)
                 // (never under the lock: an antivirus may hold a program's start, and the window's thread takes it in Stop)
+                // (the whole program's: a child does not get a thread's own mode. A game started meanwhile does not get it: Kit.Run
+                // goes through Windows' shell, which starts programs with the usual one)
                 uint had = SetErrorMode(0x8003);    // (a kit with a file missing: an exit code, never Windows' own message box)
                 try { p = Kit.StartAside(si); } finally { SetErrorMode(had); }
                 lock (gate)
@@ -3358,6 +3376,8 @@ namespace Squadala
         private readonly GameList gameList;
         private bool asking;                    // the public games are being asked for
         private DateTime askedAt = DateTime.MinValue;
+        private int roomsAsk;                   // which ask: the answer of one given up is dropped
+        private readonly Timer roomsLimit = new Timer();        // ... given up here, whatever holds it (Rooms ends its own program after 12 s)
         // Local co-op
         private readonly Seg countSeg, shareSeg;
         private readonly Chooser layoutChooser, fitChooser;
@@ -3938,6 +3958,8 @@ namespace Squadala
             noticeTimer.Tick += delegate { if (page == NoticePage && start == null) ShowNotice(); else noticeTimer.Stop(); };
             noticeLimit.Interval = 16500;
             noticeLimit.Tick += delegate { Notice.Stop(); NoticeCame(new Notice.Answer()); };
+            roomsLimit.Interval = 13500;
+            roomsLimit.Tick += delegate { Rooms.Stop(); Rooms.Answer none = new Rooms.Answer(); none.State = Rooms.Silent; ShowRooms(none); };
 
             // ---- under every page: what happens now ----
             meter = Put(new Meter(this), -1, 0, 544, WideAt100, 4, 0);
@@ -3964,7 +3986,7 @@ namespace Squadala
             glide.Interval = 16;
             glide.Tick += delegate { GlideStep(); };
             Activated += delegate { if (start == null && !waiting) { LoadSettings(); if (page == RandoPage || page == SeedMorePage) LookAtSeed(); } };
-            FormClosed += delegate { noticeLimit.Stop(); Rooms.Stop(); Notice.Stop(); EndSite(); CloseLocal(); if (looking != null) looking.Drop(); if (making != null) making.Drop(); };
+            FormClosed += delegate { noticeLimit.Stop(); roomsLimit.Stop(); Rooms.Stop(); Notice.Stop(); EndSite(); CloseLocal(); if (looking != null) looking.Drop(); if (making != null) making.Drop(); };
             FormClosing += delegate
             {
                 if (making != null) making.Stop();      // (a seed half made: ended, and the one before it stays)
@@ -3985,7 +4007,7 @@ namespace Squadala
                     // (just updated: nothing newer to look for; not done after all: asked, and the box says so)
                     string mine = Kit.Version(this.top);
                     if (Updated && mine.Length > 0 && !Notice.Stopped(this.top)) { SayUpdate(Notice.Updated(mine, Notice.WentBack(this.top, mine))); return; }
-                    if (NoticeTest == "held" || NoticeTest == "heldclose" || NoticeTest == "heldpages") TestHeld();
+                    if (NoticeTest == "held" || NoticeTest == "heldclose" || NoticeTest == "heldpages" || NoticeTest == "heldseed" || NoticeTest == "heldrooms") TestHeld();
                     Timer once = new Timer();
                     once.Interval = 300;
                     once.Tick += delegate { once.Dispose(); if (start == null) AskNotice(); };
@@ -4541,13 +4563,11 @@ namespace Squadala
             noticeAsking = true;
             int turn = Notice.Turn, ask = ++noticeAsk;
             noticeLimit.Start();
-            System.Threading.Thread t = new System.Threading.Thread(delegate()
+            Kit.OnThread(delegate
             {
                 Notice.Answer a = Notice.Ask(top, turn);
                 try { BeginInvoke((MethodInvoker)delegate { if (ask == noticeAsk) NoticeCame(a); }); } catch (InvalidOperationException) { }     // (the window has closed)
             });
-            t.IsBackground = true;
-            t.Start();
         }
 
         private void NoticeCame(Notice.Answer a)
@@ -4713,8 +4733,26 @@ namespace Squadala
         }
 
         // (--notice-page held, heldclose, heldpages: Play, the window's X, or the pages that start a program, while the start of the asked script hangs)
+        // (heldseed: the Randomizer page opened then, and what it has read later; heldrooms: the Join page while its own program's start hangs, then Play)
         private void TestHeld()
         {
+            if (NoticeTest == "heldseed" || NoticeTest == "heldrooms")
+            {
+                bool rooms = NoticeTest == "heldrooms", opened = false;
+                Stopwatch since = Stopwatch.StartNew();
+                Timer look = new Timer();
+                look.Interval = 250;
+                look.Tick += delegate
+                {
+                    if (!opened && since.ElapsedMilliseconds > 1500) { opened = true; SelectPage(rooms ? JoinPage : RandoPage, true); Program.Say("opened: " + (rooms ? "asking=" + asking : "starting=" + Kit.Starting)); }
+                    if (!opened || ((rooms ? asking : seed.Presets.Count == 0 && seed.Get("blocked").Length == 0) && since.ElapsedMilliseconds < 20000)) return;
+                    look.Dispose();
+                    Program.Say(rooms ? "rooms: asking=" + asking + " starting=" + Kit.Starting + " " + Strip(refreshButton.Text) : "seed: read=" + (seed.Presets.Count > 0 || seed.Get("blocked").Length > 0));
+                    if (rooms) { SelectPage(Home, true); playButton.PerformClick(); } else Close();
+                };
+                look.Start();
+                return;
+            }
             Timer once = new Timer();
             once.Interval = 1500;
             once.Tick += delegate
@@ -4733,6 +4771,7 @@ namespace Squadala
         private void TestNotice(string box)
         {
             string what = NoticeTest;
+            if (what == "heldseed" || what == "heldrooms") return;      // (TestHeld has its own steps)
             Program.Say("shows=" + (box.Length > 0 ? box : tabs[3].Mark ? "mark" : "nothing") + " card=" + Strip(updateCard.Text) + " page=" + page);
             if (what == "early") { noticeUpdate.PerformClick(); noticeLater.PerformClick(); Program.Say("early: page=" + page + " started=" + (start != null)); NoticeTest = null; Close(); return; }
             if (what == "card" && page != KitPage && page != NoticePage) { NoticeTest = "carded"; SelectPage(KitPage, false); updateCard.PerformClick(); return; }
@@ -5030,7 +5069,8 @@ namespace Squadala
         private void LookAtSeed()
         {
             if (shot || looking != null || making != null) return;
-            if (Kit.Starting) { seedWaits = true; seedTimer.Start(); return; }      // (SeedStep looks again)
+            if (Kit.Starting) { seedLater = true; seedTimer.Start(); return; }      // (SeedStep looks again)
+            seedLater = false;
             SeedDesk d = new SeedDesk();
             if (d.Start(top, "show", "", "", "") != null) return;
             looking = d;
@@ -5094,12 +5134,13 @@ namespace Squadala
                 if (commanded && seedAsked) SeedTold();
             }
             if (looking != null || making != null) return;
-            if (!seedWaits || (page != RandoPage && page != SeedMorePage)) { seedTimer.Stop(); return; }
+            if ((!seedWaits && !seedLater) || (page != RandoPage && page != SeedMorePage)) { seedTimer.Stop(); return; }
             if (Environment.TickCount - seedLooked < 1000) return;      // (a game or a start: the page is back when it ended)
             seedLooked = Environment.TickCount;
             if (Settings.Busy() == null && !Kit.Starting) { seedWaits = false; LoadSettings(); LookAtSeed(); }
         }
         private bool seedWaits;     // the page is grey because a game or a start runs
+        private bool seedLater;     // it was not read yet: another start was held (its own flag: ShowSeed sets seedWaits anew)
         private int seedLooked;
 
         // (--seed-page, tests: the page's press with no hand on it; what the player reads is printed and the window closes)
@@ -5360,18 +5401,19 @@ namespace Squadala
             askedAt = DateTime.UtcNow;
             refreshButton.Text = "Looking...";
             if (gameList.Count == 0) gameList.Say(Rooms.Asking);
-            int turn = Rooms.Turn;
-            System.Threading.Thread t = new System.Threading.Thread(delegate()
+            int turn = Rooms.Turn, ask = ++roomsAsk;
+            roomsLimit.Start();
+            Kit.OnThread(delegate
             {
                 Rooms.Answer a = Rooms.Ask(top, turn);
-                try { BeginInvoke((MethodInvoker)delegate { ShowRooms(a); }); } catch (InvalidOperationException) { }     // (the window has closed)
+                try { BeginInvoke((MethodInvoker)delegate { if (ask == roomsAsk) ShowRooms(a); }); } catch (InvalidOperationException) { }     // (the window has closed)
             });
-            t.IsBackground = true;
-            t.Start();
         }
 
         private void ShowRooms(Rooms.Answer a)
         {
+            roomsLimit.Stop();
+            roomsAsk++;
             asking = false;
             refreshButton.Text = "&Refresh";
             // (a start ended the ask: what was listed stays, and the page asks anew when it is opened again)
