@@ -841,6 +841,25 @@ kit_auto_update() {
     case ${v,,} in yes | no) printf '%s\n' "${v,,}" ;; *) echo ask ;; esac
 }
 
+# start.sh's question about the newer release $1 (0: yes), with what that release says about itself (update.sh --notice):
+# what is new, and whether it plays with this kit. No answer, or a release that does not say: the words as they always were.
+kit_update_question() {
+    local a mine news plays='' new=''
+    mine=$(kit_version)
+    news=$(KIT_QUIET_FETCH=1 bash "$KIT/scripts/update.sh" --notice 2>/dev/null) || news=''
+    if grep -qx 'state=newer' <<<"$news" && grep -qxF "tag=$1" <<<"$news"; then
+        plays=$(sed -n 's/^plays=//p' <<<"$news") new=$(sed -n 's/^new=//p' <<<"$news")
+    fi
+    case $plays in
+        no) say "Co-op $1 is out (this kit: $mine). It does not play with $mine: everyone in your game needs to update." ;;
+        yes) say "Co-op $1 is out (this kit: $mine). It also plays with $mine, so your friends can update later." ;;
+        *) say "Co-op $1 is out (this kit: $mine). Every player needs the same version." ;;
+    esac
+    [[ -z $new ]] || say "New: $new"
+    read -r -t 60 -p 'Update now? Your saves and settings are kept. [Y/n] (type Y or N, then Enter; no answer in 60 s: yes) ' a || a=y
+    [[ ! $a =~ ^[nN] ]]
+}
+
 # The built game: data/game/longshot. The kit builds without Longshot's packaged-builder layout (no
 # bin/ and launcher script), so the game, its renderer (longshot_vk.so), SDL, our module, coop.ini and
 # mods/ are in one folder that Longshot (host/hos_paths.h) and the module (its GameDir) both read.
