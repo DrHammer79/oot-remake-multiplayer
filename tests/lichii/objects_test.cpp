@@ -8701,6 +8701,51 @@ TEST_CASE("objects: a plain enemy's copy stunned beside another player's shot co
     CHECK(damage[0].amount == 0);
 }
 
+TEST_CASE("objects: King Dodongo's copy does not lie down again alone while its owner's gets up and rolls") {
+    // Owner play test rc-0152-7 (P1.dod 3323-3337): the copy's own AI went back to 'Down' in the owner's 'Damage_End'.
+    const std::string dodongo = "Enemy_DungeonBoss_Dodongo";
+    CHECK(CoopObjects::UpFromDown(dodongo, "Damage_End"));
+    CHECK(CoopObjects::UpFromDown(dodongo, "Rolling_Start"));
+    CHECK_FALSE(CoopObjects::UpFromDown(dodongo, "Damage"));
+    CHECK_FALSE(CoopObjects::UpFromDown(dodongo, "BombEat"));
+    CHECK_FALSE(CoopObjects::UpFromDown(dodongo, ""));
+    CHECK_FALSE(CoopObjects::UpFromDown("Enemy_DungeonBoss_Gohma", "Damage_End"));
+
+    for (const std::string& owners : std::vector<std::string>{"Damage_End", "Rolling_Start", "BombEat"}) {
+        CAPTURE(owners);
+        const bool up = owners != "BombEat";
+        Sync owner;
+        Seen e = Enemy(0x100, 0x11, 1, 0.0f, dodongo);
+        e.animation = proto::Animation{owners, 10.0f, 1.0f};
+        Tick(owner, 0, {e});
+        const proto::ObjectId id = *owner.IdOf(0x100);
+        Own(owner, id, 1, 4);
+        const auto samples = All<proto::ObjectSample>(Tick(owner, 10 * kMs, {e}));
+        REQUIRE(samples.size() == 1);
+
+        Sync copy;
+        Seen c = Enemy(0x200, 0x11, 1, 0.0f, dodongo);
+        c.animation = proto::Animation{owners, 10.0f, 1.0f};
+        Tick(copy, 0, {c}, 2);
+        Own(copy, id, 1, 4);
+        proto::ObjectSample s = samples[0];
+        s.player_number = 1;
+        s.state.time = {1000 * kMs, 1};
+        copy.Receive(s);
+        Tick(copy, 1010 * kMs, {c}, 2);
+        c.animation = proto::Animation{"Down", 0.0f, 1.0f};
+        const auto asks = All<proto::Damage>(Tick(copy, 1100 * kMs, {c}, 2));
+        const auto stuns = copy.TakeOwnStuns();
+        std::vector<CoopObjects::PlayWish> plays;
+        copy.Plays(1110 * kMs, plays);
+        REQUIRE_FALSE(plays.empty());
+        CHECK(plays[0].name == owners);
+        CHECK(plays[0].keep_own_stun == !up);  // up: the owner's animation goes over it, its own is refused
+        CHECK(asks.size() == (up ? 0u : 1u));   // and no stun is said to the owner
+        CHECK(stuns.empty() == up);
+    }
+}
+
 TEST_CASE("objects: a boss copy's own stun is told every walk while it plays, never the owner's (row 169)") {
     const std::string dodongo = "Enemy_DungeonBoss_Dodongo";
     Sync owner;
