@@ -496,7 +496,8 @@ std::optional<std::int32_t> RogueMagicMost(EmulatorMemory& memory) {
 // flow never ran (CoopStory::Effects: the owl's HyruleField_ArriveEntrance,
 // without which the game's clock never starts). Only while no event runs here
 // (`idle`: known to run none), so an event this game plays itself sets its own
-// flags first, and after the same 3 s hold.
+// flags first, and after the same 3 s hold. Our own quest past such an event
+// counts as its played flag (CoopStory::PastEvents: the owl, issue 600).
 struct MendClocks {
     std::array<std::uint64_t, CoopStory::kMends> mends{};
     // Row 140 (flag-oneway-c): each mend at most once per load, like the effects: one the game sets back after we
@@ -810,7 +811,9 @@ void MendStory(EmulatorMemory& memory, MendClocks& clocks, bool idle, std::strin
     }
     MendGifts(memory, flags, clocks, idle, now_us, kHoldUs);
     std::array<const CoopStory::Effect*, CoopStory::kEffectsMax> due{};
-    const std::size_t n = idle ? CoopStory::EffectsDue([&](std::uint32_t h) { return flags.get_bool(h); }, due) : 0;
+    const auto read_enum = [&](std::uint32_t h) { return flags.get_enum(h); };
+    const std::size_t n =
+        idle ? CoopStory::EffectsDue([&](std::uint32_t h) { return flags.get_bool(h); }, read_enum, due) : 0;
     if (n == 0) {
         clocks.effects = 0;
     } else if (clocks.effects == 0) {
@@ -822,8 +825,14 @@ void MendStory(EmulatorMemory& memory, MendClocks& clocks, bool idle, std::strin
             case CoopStory::EffectsGiven::Verdict::give:
                 if (coop::host::GameFlags::set_bool(memory, due[i]->flag, due[i]->value)) {
                     clocks.given.Given(*due[i]);  // only once written: a failed write is tried again
-                    LOG_INFO(Core, "coop: story: {} set to {}: {} was played here by another game (row 129)",
-                             due[i]->name, due[i]->value ? 1 : 0, due[i]->setting);
+                    if (flags.get_bool(due[i]->played) == true) {
+                        LOG_INFO(Core, "coop: story: {} set to {}: {} was played here by another game (row 129)",
+                                 due[i]->name, due[i]->value ? 1 : 0, due[i]->setting);
+                    } else {
+                        LOG_INFO(Core, "coop: story: {} set to {}: our quest is past {}, which is not marked played "
+                                       "here (issue 600)",
+                                 due[i]->name, due[i]->value ? 1 : 0, due[i]->setting);
+                    }
                 }
                 break;
             case CoopStory::EffectsGiven::Verdict::set_back:
