@@ -48,7 +48,9 @@ inline constexpr std::uint64_t kParamEnable = 8;       // its byte + 8, logged a
 // design-rogue-conditions-0144 fact 3: words the start's checks read, logged by the rogue probe line (read only).
 inline constexpr std::uint64_t kBusyWord = 0x28;       // bit 0: suspended, bit 2: time stopped
 inline constexpr std::uint64_t kSwitchedOff = 0x160;   // bit `type`: switched off by its AI
-inline constexpr std::uint64_t kWhyWord = 0x420;       // the start's last answer (1: a check refused, 4: a delay runs)
+// The start's last answer: 0 no request that update, 1 a request was there (written BEFORE the checks and left by a start
+// that worked too: act1 / act5 say whether it did), 2 a hit's bit asked, 4 a delay runs. No answer names the check.
+inline constexpr std::uint64_t kWhyWord = 0x420;
 inline constexpr std::uint64_t kModelDirty = 0x120;    // the model's dirty word (design P0a `dirty=`)
 inline constexpr int kTypes = 17;                      // every accessor bounds the type with cmp #0x11
 
@@ -219,6 +221,98 @@ inline std::optional<bool> Takes(CoopPuppet::Guest& guest, std::uint64_t actor, 
     const auto component = ComponentOf(guest, actor);
     if (!component) return std::nullopt;
     return TakesAt(guest, *component, type);
+}
+
+// fix-copy-burn-refused-flame-0153: what the start's checks (main+0x603ba0, then 0x6034fc) read of a body whose game never
+// took our start, for the why=refused line. Read only; each pointer is tested before it is followed. "?": unreadable,
+// "none": the body has no such component.
+//   state   the actor's state (4 updated, 6 asleep: then nothing answers the request)
+//   life    its life now
+//   req     our start request is still set (1: its game has not run its Condition since we asked)
+//   busy    the component's +0x28 (bit 0 suspended, bit 2 time stopped);  off  this type switched off by its AI (+0x160)
+//   death   the word at [[actor + 0x270] + 0x1c0] + 0x20: the start is refused while bits 1-3 are not all 0 and
+//           (word & 0x6000) != 0x2000 (0x603528-0x60353c; the death request 0x3a8bb0 tests the same word)
+//   act     its running action forbids conditions: bit 57 of the flags of any of its action slots (0x603c18-0x603c78)
+//   takes   its own ConditionParam takes the type (TakesAt)
+inline constexpr std::uint64_t kActorStateWord = 0x2c;
+inline constexpr std::uint64_t kLifeEntry = 0x2b8, kLifeValuePtr = 0x1c10, kLifeNow = 8;
+inline constexpr std::uint64_t kDeathEntry = 0x1c0, kDeathWord = 0x20;
+inline constexpr std::uint64_t kActionEntry = 0x188, kActionSlots = 0x1c0;
+inline constexpr int kActionSlotCount = 5;
+inline constexpr std::uint64_t kActionId = 0x28, kActionIdElse = 0x4c;   // of a slot's record
+inline constexpr std::uint32_t kActionIds = 0x11a;                       // this id: kActionIdElse counts instead
+inline constexpr std::uint64_t kActionFlags = 0x4b0, kActionFlagsOf = 8;  // table of 16 bytes an id, its flags at + 8
+inline constexpr int kActionNoCondition = 57;
+// Whether an action the body runs forbids conditions, as the start's check reads it. nullopt: a read failed.
+inline std::optional<bool> ActionForbids(CoopPuppet::Guest& guest, std::uint64_t action) {
+    std::uint64_t flags = 0;
+    for (int slot = 0; slot < kActionSlotCount; ++slot) {
+        std::uint64_t record = 0;
+        if (!guest.Read(action + kActionSlots + 8 * static_cast<std::uint64_t>(slot), &record, sizeof record)) {
+            return std::nullopt;
+        }
+        if (record == 0) continue;
+        std::uint32_t id = 0, other = 0;
+        if (!guest.Read(record + kActionId, &id, sizeof id) || !guest.Read(record + kActionIdElse, &other, sizeof other)) {
+            return std::nullopt;
+        }
+        if (id == kActionIds) id = other;
+        if (id >= kActionIds) id = 0;   // (the game takes the table's first entry)
+        std::uint64_t f = 0;
+        if (!guest.Read(action + kActionFlags + 16 * static_cast<std::uint64_t>(id) + kActionFlagsOf, &f, sizeof f)) {
+            return std::nullopt;
+        }
+        flags |= f;
+    }
+    return (flags >> kActionNoCondition & 1u) != 0;
+}
+inline std::string RefusedFacts(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint64_t component, int type) {
+    const auto word = [&guest](std::uint64_t at) -> std::optional<std::uint32_t> {
+        std::uint32_t v = 0;
+        if (!guest.Read(at, &v, sizeof v)) return std::nullopt;
+        return v;
+    };
+    // A component of the body: nullopt unreadable, 0 none.
+    std::uint64_t table = 0;
+    const bool have_table = actor != 0 && guest.Read(actor + kActorComponents, &table, sizeof table) && table != 0;
+    const auto part = [&](std::uint64_t entry) -> std::optional<std::uint64_t> {
+        std::uint64_t p = 0;
+        if (!have_table || !guest.Read(table + entry, &p, sizeof p)) return std::nullopt;
+        return p;
+    };
+    const auto number = [](std::optional<std::uint32_t> v) { return v ? std::to_string(*v) : std::string("?"); };
+    const auto hex = [](std::optional<std::uint32_t> v) -> std::string {
+        if (!v) return "?";
+        char b[16];
+        std::snprintf(b, sizeof b, "%#x", static_cast<unsigned>(*v));
+        return b;
+    };
+    const auto yes = [](std::optional<bool> v) -> std::string { return !v ? "?" : *v ? "1" : "0"; };
+    const auto bit = [&](std::uint64_t at) -> std::optional<bool> {
+        const auto v = word(at);
+        if (!v || type < 0 || type >= kTypes) return std::nullopt;
+        return (*v >> type & 1u) != 0;
+    };
+
+    std::string life = "?";
+    if (const auto p = part(kLifeEntry); p && *p == 0) {
+        life = "none";
+    } else if (p) {
+        std::uint64_t value = 0;
+        std::int32_t now = 0;
+        if (guest.Read(*p + kLifeValuePtr, &value, sizeof value) && value != 0 &&
+            guest.Read(value + kLifeNow, &now, sizeof now)) {
+            life = std::to_string(now);
+        }
+    }
+    std::string death = "?";
+    if (const auto p = part(kDeathEntry)) death = *p == 0 ? std::string("none") : hex(word(*p + kDeathWord));
+    std::string act = "?";
+    if (const auto p = part(kActionEntry)) act = *p == 0 ? std::string("none") : yes(ActionForbids(guest, *p));
+    return " state=" + (actor != 0 ? number(word(actor + kActorStateWord)) : std::string("?")) + " life=" + life +
+           " req=" + yes(bit(component + kStartRequest)) + " busy=" + hex(word(component + kBusyWord)) +
+           " off=" + yes(bit(component + kSwitchedOff)) + " death=" + death + " act=" + act +
+           " takes=" + yes(TakesAt(guest, component, type));
 }
 
 // P0a: one line when a body's condition changes (each type that went on or off), and while one is on a `tick` line
@@ -666,7 +760,7 @@ public:
                 // ConditionParam disables it, U9, or whose condition is its parent's). Said once; no more asks, not
                 // worn (so a boss copy is not held as frozen), and no heal at the end (nothing to heal).
                 m.refused = true;
-                Say(lines, m, w.name, "off", left, "refused");
+                Say(lines, m, w.name, "off", left, "refused" + RefusedFacts(guest, w.actor, c->component, *type));
             } else if (!on && m.frames > kTakeFrames) {
                 // Its own game ended it before the owner did (U7), or never took it yet (U10): asked again.
                 Start(guest, w.actor, *type);
@@ -738,7 +832,7 @@ private:
         lines.push_back(std::move(line));
     }
     void Say(std::vector<std::string>& lines, const Mine& m, const std::string& name, const char* on_off,
-             std::uint16_t left, const char* why) {
+             std::uint16_t left, const std::string& why) {
         Line(lines, "look: " + Word(m.type) + " actor=" + name + " side=copy " + on_off +
                         " left=" + std::to_string(left) + " why=" + why);
     }

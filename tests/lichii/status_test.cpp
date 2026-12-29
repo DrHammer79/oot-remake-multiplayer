@@ -707,7 +707,9 @@ TEST_CASE("status P4: a start the copy's game never takes is let go after kRefus
     REQUIRE(all.size() == 3);
     CHECK(all[0] == "look: freeze actor=Enemy_Wolfos side=copy on left=2000 why=sync");
     CHECK(all[1].starts_with("look: freeze actor=Enemy_Wolfos side=copy req type=1 act1=0 act5=0"));
-    CHECK(all[2] == "look: freeze actor=Enemy_Wolfos side=copy off left=2000 why=refused");
+    // (this fake maps none of what the start's checks read but the request word: each unreadable one says "?")
+    CHECK(all[2] == "look: freeze actor=Enemy_Wolfos side=copy off left=2000 why=refused state=? life=? req=0 busy=? off=? "
+                    "death=? act=? takes=?");
     CHECK_FALSE(looks.Wears(kActor));
     CHECK(looks.Worn().empty());  // a boss copy is not held as frozen for a freeze its game never showed
     // A refresh asks nothing either; the owner's end heals nothing and says nothing (said at the refusal).
@@ -745,7 +747,62 @@ TEST_CASE("status P4: a look the game took and then ended by its own timer is as
     }
     CHECK(starts >= 5);
     CHECK(looks.Wears(kActor));
-    for (const auto& l : all) CHECK_FALSE(l.ends_with("why=refused"));
+    for (const auto& l : all) CHECK(l.find("why=refused") == std::string::npos);
+}
+
+TEST_CASE("fix-copy-burn-refused-flame-0153: the refused line says what the start's checks read, and writes nothing") {
+    constexpr std::uint64_t kLife = 0x80060000, kValue = 0x80061000, kDeath = 0x80062000, kAction = 0x80064000;
+    constexpr std::uint64_t kRecord = 0x80068000, kSettings = 0x80069000, kOwn = 0x8006a000;
+    RwMemory m;
+    RwBody(m);
+    const auto facts = [&m](int type = 1) { return CoopStatus::RefusedFacts(m, kActor, kCond, type); };
+    // A dead copy that is still updated.
+    m.Put<std::uint32_t>(kActor + CoopStatus::kActorStateWord, 4);
+    m.Put<std::uint32_t>(kCond + CoopStatus::kBusyWord, 0x2);
+    m.Put<std::uint32_t>(kCond + CoopStatus::kSwitchedOff, 0);
+    m.Put<std::uint64_t>(kTable + CoopStatus::kLifeEntry, kLife);
+    m.Put<std::uint64_t>(kLife + CoopStatus::kLifeValuePtr, kValue);
+    m.Put<std::int32_t>(kValue + CoopStatus::kLifeNow, 0);
+    m.Put<std::uint64_t>(kTable + CoopStatus::kDeathEntry, kDeath);
+    m.Put<std::uint32_t>(kDeath + CoopStatus::kDeathWord, 0x40a3);
+    m.Put<std::uint64_t>(kTable + CoopStatus::kActionEntry, kAction);
+    for (int s = 0; s < CoopStatus::kActionSlotCount; ++s) {
+        m.Put<std::uint64_t>(kAction + CoopStatus::kActionSlots + 8 * static_cast<std::uint64_t>(s), 0);
+    }
+    m.Put<std::uint64_t>(kCond + CoopStatus::kParamOwner, kOwn);
+    m.Put<std::uint64_t>(kOwn + CoopStatus::kParamOfOwner, kSettings);
+    m.Put<std::uint8_t>(kSettings + 0x16a, 1);  // Frozen: its own setting ...
+    m.Put<std::uint8_t>(kSettings + 0x153, 1);  // ... on
+    const int writes = m.writes;
+    CHECK(facts() == " state=4 life=0 req=0 busy=0x2 off=0 death=0x40a3 act=0 takes=1");
+
+    // Asleep: the request was never answered. Switched off by its AI, its setting off.
+    m.Put<std::uint32_t>(kActor + CoopStatus::kActorStateWord, 6);
+    m.Put<std::uint32_t>(kCond + CoopStatus::kStartRequest, 0x2);
+    m.Put<std::uint32_t>(kCond + CoopStatus::kSwitchedOff, 0x2);
+    m.Put<std::uint8_t>(kSettings + 0x153, 0);
+    CHECK(facts() == " state=6 life=0 req=1 busy=0x2 off=1 death=0x40a3 act=0 takes=0");
+
+    // An action of the last slot forbids it; id 0x11a means the record's other id.
+    m.Put<std::uint64_t>(kAction + CoopStatus::kActionSlots + 8 * 4, kRecord);
+    m.Put<std::uint32_t>(kRecord + CoopStatus::kActionId, 0x11a);
+    m.Put<std::uint32_t>(kRecord + CoopStatus::kActionIdElse, 7);
+    CHECK_FALSE(CoopStatus::ActionForbids(m, kAction));  // its flags unreadable
+    m.Put<std::uint64_t>(kAction + CoopStatus::kActionFlags + 16 * 7 + CoopStatus::kActionFlagsOf, 1ull << 57);
+    CHECK(CoopStatus::ActionForbids(m, kAction) == std::optional<bool>(true));
+    CHECK(facts().find(" act=1 ") != std::string::npos);
+    m.Put<std::uint32_t>(kRecord + CoopStatus::kActionId, 3);  // another action, without the bit
+    m.Put<std::uint64_t>(kAction + CoopStatus::kActionFlags + 16 * 3 + CoopStatus::kActionFlagsOf, 1ull << 56);
+    CHECK(CoopStatus::ActionForbids(m, kAction) == std::optional<bool>(false));
+
+    // No such component, and a component whose memory is gone: said, never followed.
+    m.Put<std::uint64_t>(kTable + CoopStatus::kLifeEntry, 0);
+    m.Put<std::uint64_t>(kTable + CoopStatus::kDeathEntry, 0);
+    m.Put<std::uint64_t>(kTable + CoopStatus::kActionEntry, 0);
+    CHECK(facts() == " state=6 life=none req=1 busy=0x2 off=1 death=none act=none takes=0");
+    m.Put<std::uint64_t>(kActor + CoopStatus::kActorComponents, 0);
+    CHECK(facts() == " state=6 life=? req=1 busy=0x2 off=1 death=? act=? takes=0");
+    CHECK(m.writes == writes);
 }
 
 TEST_CASE("status P4: the per-boss table: one row per (part, kind), parent rows name a parent, kinds are real") {
