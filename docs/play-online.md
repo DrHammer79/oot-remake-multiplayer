@@ -637,7 +637,7 @@ Yes, once your game has saved. Shared progress means the items, songs, chests, k
 
 For the Longshot kit, with **Host** and **Join** in the game. (Emulator kits: [Emulator kit troubleshooting](#emulator-kit-troubleshooting).) Find the words you see on the screen: the card or the note on **Host** / **Join**, or a line in the chat. Cannot find them? See [Still stuck](#still-stuck).
 
-Some messages still name `Join.bat` or a server window. In the Longshot kit there is neither: use **Join** and **Host** in the game. To update, take **Update now** in the Squadala window or run `Update.bat` in the kit's `Tools` folder ([setup.md, Updating](setup.md#updating); Linux: [setup-linux.md](setup-linux.md#steps)).
+Some messages still name `Join.bat` or a server window. In the Longshot kit there is neither: use **Join** and **Host** in the game. To update, press **Update** in the box the Squadala window shows, or take **Update now** (**Update to v...**) on its **Kit and help** page, or run `Update.bat` in the kit's `Tools` folder ([setup.md, Updating](setup.md#updating); Linux: [setup-linux.md](setup-linux.md#steps)).
 
 ### Host fails
 

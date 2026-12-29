@@ -69,7 +69,7 @@ To check it works: in the game the other players show as Link with their name ta
 | **Local co-op** | The number of players, the layout, and each player's screen and controller (press **A** or **B** on a controller to take it). **Start local co-op** saves it and starts the games |
 | **Player** | Your **Name**, **Tunic colour** and **Voice chat** (Off, Open mic, Push to talk). These are the game's own settings (Settings > You and Voice): a change here shows in the game at its next start, and the other way round. While a game runs, change them in the game |
 | **Randomizer** | Makes a randomizer seed before the game starts ([randomizer.md](randomizer.md#in-the-squadala-window-before-the-game-starts)) |
-| **Kit and help** | **Update now**, **Report a problem** ([below](#reporting-a-problem)), **Make a full log zip**, **Tools folder** and **Desktop shortcut** |
+| **Kit and help** | **Update now** (a dot on this page's name: a new version is out), **Report a problem** ([below](#reporting-a-problem)), **Make a full log zip**, **Tools folder** and **Desktop shortcut** |
 
 The code and the password go to the game over the clipboard only, never into a file. While the kit starts, the window shows the start's last line and closes by itself when the game opens; **Show the start window** opens the text window any time.
 
@@ -85,6 +85,10 @@ The code and the password go to the game over the clipboard only, never into a f
 From 0.14.1, put a new `.nup` beside the one Squadala uses (or in the kit folder, or the folder the kit is in) and the next start asks once: `Found another game file: <path> (<GB>, <date>). Use it?` Type **Y** and Enter to build from it from then on; Enter alone keeps the one you have, and that file is not asked about again. Only a file newer than yours, of this game in the right version, is offered (another game or version is named, not offered); a start with no one at the window never asks. To pick any other file at any time, run `Tools\Choose Game File.bat`: it lists the `.nup` files found on this PC (or take one you drag in) and builds the game from the one you choose. Longshot's build cache knows a `.nup` by the file itself (its size and its table of contents' SHA-256), not by its name or place, so nothing built from the old file is reused for a different one.
 
 ## Updating
+
+**In the Squadala window** (from the first release after 0.15.3): a moment after `Squadala.exe` opens, a box says when a new Squadala is out, what is new and whether it plays with yours. **Update** does it all: it downloads the new version, checks it, puts it in this folder and opens Squadala again. There is nothing to download by hand and no file to overwrite. **Later** closes the box for 24 hours, and Play does not ask about that version meanwhile; a dot stays on **Kit and help**, where the first card updates any time. Close the game before you press **Update**. With `auto_update = no` in `coop-options.ini` only the dot shows.
+
+**When you start the game** without that window (a shortcut, Steam, `Start Squadala.bat`), the start looks too:
 
 Nothing to do: on every start the kit asks GitHub whether a new co-op version is out, and if so asks you once (`auto_update = yes` in `coop-options.ini` updates without asking, `no` never does). It downloads the new kit, checks it, keeps your settings, your game file and the built game, and puts the new co-op into the game in seconds. It builds the game again only when the update moves to a new Longshot (it says so: about 15 minutes). Every player needs the same version.
 

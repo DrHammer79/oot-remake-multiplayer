@@ -686,6 +686,19 @@ try {
     Test-Started $kit 'declined'
     Test-UpdateLine $kit 'update: skipped: v0\.1\.0-beta4 is out; the player said no$' 'declined'
 
+    # "Later" in the Squadala window (OOT_COOP_UPDATE_LATER, the version it was pressed for): this start does not ask again and
+    # the game does not inherit it; for another version, or with auto_update = yes, as always.
+    foreach ($c in @(@('ask', 'v0.1.0-beta4', 'later'), @('ask', 'v0.1.0-beta3', 'asked'), @('yes', 'v0.1.0-beta4', 'updated'))) {
+        $kit = Join-Path $tmp "kit later $($c[2])"; New-Kit $kit 'v0.1.0-beta3' 'old'
+        $o = "$kit\coop-options.ini"; [System.IO.File]::WriteAllText($o, ([System.IO.File]::ReadAllText($o) -replace 'auto_update = ask', "auto_update = $($c[0])"))
+        $p = "$kit\scripts\play.ps1"; [System.IO.File]::WriteAllText($p, ([System.IO.File]::ReadAllText($p)).Replace("Value ('old'", "Value ('old' + `$env:OOT_COOP_UPDATE_LATER"))
+        $env:OOT_COOP_UPDATE_LATER = $c[1]
+        try { Start-Play $kit 'n' $good } finally { Remove-Item Env:OOT_COOP_UPDATE_LATER -ErrorAction SilentlyContinue }
+        $asked = ($out -join ' ') -match 'Update now\?'
+        Check ($asked -eq ($c[2] -eq 'asked') -and ((Get-Played $kit) -join '|') -eq $(if ($c[2] -eq 'updated') { 'new NoUpdate' } else { 'old' })) "Later for $($c[1]), auto_update = $($c[0]): $($c[2]) [asked $asked, $((Get-Played $kit) -join '|')]"
+        Test-UpdateLine $kit $(switch ($c[2]) { 'later' { 'update: skipped: v0\.1\.0-beta4 is out; Later in the window$' } 'asked' { 'the player said no$' } default { 'updated from' } }) "Later for $($c[1]), auto_update = $($c[0])"
+    }
+
     # A game of the Squadala home runs (local co-op, one player restarts from the game's menu): no question, no update, one
     # line, and the game starts at once; also with auto_update = yes. Its shader preparation is no game: asked as always.
     $sqHad = $env:SQUADALA_HOME

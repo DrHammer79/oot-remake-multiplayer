@@ -27,6 +27,10 @@ $ErrorActionPreference = 'Stop'
 # The marker the co-op module looks for: a game started without it (its own start file by hand) says in the chat to use
 # Start Squadala (player report 225). Every game this script starts inherits it.
 $env:OOT_COOP_KIT_START = '1'
+# The version "Later" was pressed for in the Squadala window that started this (Squadala.cs class Notice): not asked about
+# again below. Taken out of the environment: it is for this start, not for one the game makes later.
+$laterTag = "$env:OOT_COOP_UPDATE_LATER"
+Remove-Item Env:OOT_COOP_UPDATE_LATER -ErrorAction SilentlyContinue
 . (Join-Path $PSScriptRoot 'coop-ini.ps1')
 . (Join-Path $PSScriptRoot 'kit-paths.ps1')
 . (Join-Path $PSScriptRoot 'hosting.ps1')
@@ -194,7 +198,8 @@ if (-not $NoUpdate -and (Test-Path $updater)) {
             if ($line -match '^\s*auto_update\s*=\s*(ask|yes|no)\s*$') { $when = $Matches[1].ToLowerInvariant() }
         }
         $busy = $when -ne 'no' -and (Test-KitGameRuns)
-        $go = if ($busy) { Write-Host "$what A game is running, so this start does not update: close every game, then start again."; $false } else { switch ($when) {
+        $later = $when -eq 'ask' -and $laterTag -and $status -eq "newer $laterTag"
+        $go = if ($later) { Write-Host "$what You chose Later in the Squadala window."; $false } elseif ($busy) { Write-Host "$what A game is running, so this start does not update: close every game, then start again."; $false } else { switch ($when) {
             'yes' { Write-Host "$what Updating (auto_update = yes in coop-options.ini)."; $true }
             'no' { Write-Host "$what Close the games and run Update.bat to update (auto_update = no)."; $false }
             default { Read-YesNo "$what Update now? Your saves, keys and settings are kept." 10 }
@@ -202,7 +207,7 @@ if (-not $NoUpdate -and (Test-Path $updater)) {
         $to = 'the unfinished update'
         if ($status -eq 'unfinished') { $to = 'the unfinished update' } elseif ($status -match '^newer (\S+)$') { $to = $Matches[1] }
         if (-not $go) {
-            Write-KitUpdateLine $kit $(if ($busy) { "update: skipped: a game is running ($to waits)" } elseif ($when -eq 'no') { "update: skipped: $to is out; auto_update = no in coop-options.ini" } else { "update: skipped: $to is out; the player said no" })
+            Write-KitUpdateLine $kit $(if ($later) { "update: skipped: $to is out; Later in the window" } elseif ($busy) { "update: skipped: a game is running ($to waits)" } elseif ($when -eq 'no') { "update: skipped: $to is out; auto_update = no in coop-options.ini" } else { "update: skipped: $to is out; the player said no" })
         }
         if ($go) {
             # The update replaces this script, so it runs from a copy, and the new kit's own
