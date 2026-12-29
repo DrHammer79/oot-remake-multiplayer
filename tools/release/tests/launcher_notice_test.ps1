@@ -31,15 +31,16 @@ $H = 'Squadala files'
 & (Join-Path $release 'make_update_bat.ps1') -Out "$tmp\Update.bat" | Out-Null
 function New-Release([string]$Tag, [string]$Protocol) {
     $k = "$tmp\src\Squadala-$Tag"
-    $own = @("$H\scripts\start.ps1", "$H\scripts\update.ps1", "$H\scripts\kit-layout.ps1", "$H\hookshot\PIN", "$H\hookshot\hookshot_coop.dll",
+    $own = @("$H\scripts\start.ps1", "$H\scripts\update.ps1", "$H\scripts\kit-layout.ps1", "$H\scripts\longshot-install.ps1", "$H\longshot4\Longshot.exe", "$H\hookshot\hookshot_coop.dll",
         'Tools\Update.bat', 'Start Squadala.bat', 'Start Squadala Local Co-op.bat', 'collect-logs.cmd', 'Squadala.exe')
     foreach ($rel in $own) { Write-File "$k\$rel" "$Tag $rel" }
     Copy-Item -LiteralPath "$tmp\Update.bat" -Destination "$k\Tools\Update.bat" -Force
     foreach ($f in 'update.ps1', 'kit-layout.ps1') { Copy-Item -LiteralPath "$scripts\$f" -Destination "$k\$H\scripts\$f" -Force }
     foreach ($n in 'Start Squadala.bat', 'Start Squadala Local Co-op.bat') { Write-File "$k\$n" "@echo [%OOT_COOP_UPDATE_LATER%] %*> ""%~dp0$H\played.txt""`r`n" }
+    Write-File "$k\$H\longshot4\squadala-program.json" '{"made_for":"v4.3.1","bases":[]}'
     Write-File "$k\$H\coop-options.ini" "auto_update = ask`r`n"
     Write-File "$k\$H\VERSION.txt" "kit: Squadala-$Tag-windows (release $Tag)`r`nprotocol: $Protocol`r`n"
-    [System.IO.File]::WriteAllLines("$k\$H\MANIFEST.txt", [string[]](@("$H\MANIFEST.txt", "$H\VERSION.txt") + $own))
+    [System.IO.File]::WriteAllLines("$k\$H\MANIFEST.txt", [string[]](@("$H\MANIFEST.txt", "$H\VERSION.txt", "$H\longshot4\squadala-program.json") + $own))
     & $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $release 'launcher\build-launcher.ps1') -Out "$k\Squadala.exe" -Release $Tag | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Squadala.exe did not build' }
     return $k

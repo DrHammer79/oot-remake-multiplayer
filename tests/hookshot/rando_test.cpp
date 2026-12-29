@@ -4336,8 +4336,12 @@ TEST_CASE("rando: our own Generate cut off by joining a host says nothing about 
         std::atomic<bool> join{false};
         hooks.run = [&](const fs::path& p, const std::vector<std::string>& a, const fs::path& log) {
             if (join.exchange(false)) {
-                loader.SetHostValues(seed ? std::vector<CoopMods::SharedValue>{{kId, "on", "1"}, {kId, "seed", "HOST9"}}
-                                          : std::vector<CoopMods::SharedValue>{});
+                std::vector<CoopMods::SharedValue> host;
+                if (seed) {
+                    host.push_back({kId, "on", "1"});
+                    host.push_back({kId, "seed", "HOST9"});
+                }
+                loader.SetHostValues(host);
             }
             return w.Hooks().run(p, a, log);
         };
