@@ -237,7 +237,8 @@ never carries a crash record or the whole log. Formats and golden files: `tests/
   `Start-KitV4Play` opens, ending with the game), Linux `problem_report.py player-watch` (`start.sh`). It lists that one folder every
   3 seconds. A game with no kit beside it: the next start takes it.
 - **What is sent.** `problem-report.txt`: the kit's and module's version, what it was about, the place and position, how many
-  players, whether a randomizer seed is on, the words as `Said:` lines, and the last 400 lines before the marker line that hold
+  players, whether a randomizer seed is on, the saved Output resolution with the size the game's last start drew and the main
+  screen's (the `Display:` line, from `settings.toml` and the log's `coop: picture:` line; numbers only), the words as `Said:` lines, and the last 400 lines before the marker line that hold
   `coop:` or are a problem (each cut at 300 characters; the whole text at most 96 KB). Words and lines are masked as a
   note's and a log's are: of the player's words only the one holding an address goes (`<address>`), the others stay. The kit does
   that; the bot files what it gets. With it `picture.png`, when the player left it on.

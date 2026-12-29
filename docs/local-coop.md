@@ -165,7 +165,13 @@ Use **Start Squadala Local Co-op** for this, not Nucleus Co-op. Nucleus Co-op is
 Changing the resolution in a game (Insert menu, Output resolution, Restart now): in 0.14.0 the game comes
 back in the same session, and the run's values the kit gave it (resolution, frame rate cap, field of view,
 Skip title) outlive Longshot's own restart. They are never saved to `settings.toml`: a setting the player
-changes in game wins. A window dragged or resized by hand comes back in the place the kit gave it.
+changes in game wins, also one that is the size saved before (from 0.15.3).
+
+From 0.15.3 the saved Output resolution counts on Longshot 4 at every local co-op start: up to the monitor's size a
+window draws its own pixels (a size smaller than its picture lowers it), and a size larger than the monitor draws each
+picture that much larger and scales it down, as in a game started alone. Before, it was not read and every start used the
+window's size. With the Handheld profile (the Minimum preset sets it) the game draws 1536x864 whatever the row says, and
+the row's text says so. A window dragged or resized by hand comes back in the place the kit gave it.
 
 ## On Linux and Steam Deck
 

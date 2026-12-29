@@ -53,8 +53,13 @@ $script:KitLocalMusic = 'one'
 # never written, so the title waits for the session as in 0.13.6 (design-longshot4-ui 0028). Only that row: the mod's
 # other row (Skip opening) stays as the player set it (not HOS_SYSTEM_MODS_OFF, which would turn the whole mod off).
 $script:KitSkipTitleOff = 'system/skip-title:skip_title_screen=0'
-# LONGSHOT_SET as this script found it (the player's own entries are kept; ours are added to them).
+# LONGSHOT_SET as this script found it (the player's own entries are kept; ours are added to them). Started from a local
+# co-op game ("Start the games", HOS_ASPECT there) the list is that game's: its window's output_res is not the others'
+# (a free window or the 16:9 picture sets none of its own, and took it; the Linux kit's local_coop_add leaves it out too).
 $script:KitLocalListsAtLoad = @{ LONGSHOT_SET = $env:LONGSHOT_SET }
+if ($env:HOS_ASPECT -and $env:LONGSHOT_SET) {
+    $script:KitLocalListsAtLoad.LONGSHOT_SET = @($env:LONGSHOT_SET -split ',' | Where-Object { $_.Trim() -and $_.Trim() -notlike 'system/graphics:output_res=*' }) -join ','
+}
 
 # (Add-KitEnvEntry: kit-paths.ps1, used by Start-KitV4Play too)
 
@@ -790,12 +795,16 @@ function Get-KitLocalClient([int[]]$Rect, [int[]]$Frame) {
     return , @([int]$w, [int]$h)
 }
 
-# The game's own output size in $Folder's options file (v3, Get-KitV3OptionsFile) (output_res=<w>x<h>, or a number saved before:
+# The player's own output size: in $Profile's settings\settings.toml (a Longshot 4 game, read only; 0x0 is the game's own
+# 2048x1152), else in $Folder's options file (v3, Get-KitV3OptionsFile) (output_res=<w>x<h>, or a number saved before:
 # host/nn_applet.c hos_output_parse; a number is 16:9 at its height), @(0, 0) when it has none (the game picks its own then).
-function Get-KitLocalOutputSize([string]$Folder) {
+# (fix-output-resolution-stuck-0153: a Longshot 4 start read the v3 file, which is not there, so the player's choice never counted)
+function Get-KitLocalOutputSize([string]$Folder, [string]$Profile = '') {
     $text = ''
-    try { $text = [System.IO.File]::ReadAllText((Get-KitV3OptionsFile $Folder)) } catch { return , @(0, 0) }
-    $v = Get-KitLocalIniValue $text 'output_res'
+    $file = if ($Profile) { Join-Path $Profile 'settings\settings.toml' } else { Get-KitV3OptionsFile $Folder }
+    try { $text = [System.IO.File]::ReadAllText($file) } catch { return , @(0, 0) }
+    $v = if ($Profile) { (Get-KitV4SettingsValue $text 'system/graphics' 'output_res').Trim('"') } else { Get-KitLocalIniValue $text 'output_res' }
+    if ($Profile -and $v -match '^\s*0+\s*[xX]\s*0+\s*$') { return , @(2048, 1152) }
     if ($v -match '^\s*(\d+)\s*[xX]\s*(\d+)\s*$') { return , @([int]$Matches[1], [int]$Matches[2]) }
     $h = 0
     switch ("$v".Trim()) { '1' { $h = 1440 } '2' { $h = 2160 } '3' { $h = 1080 } '4' { $h = 1440 } '5' { $h = 2880 } }
@@ -816,13 +825,19 @@ function Get-KitLocalOutputHeight([string]$Folder) { return (Get-KitLocalOutputS
 # picture before the fill (row 451): its pixels over the width its shape had letterboxed in this window. A 4K screen
 # at 150 % with output_res 1920x1080: a 1898 x 2032 half had a 1898-wide 16:9 band, 1920 >= 1898: the full 1896x2032
 # (it was 1008x1080, the own HEIGHT kept, a picture stretched 1.9x); output_res 1280x720 there: two thirds each way.
-function Get-KitLocalShapeEnv([int[]]$Client, [int]$Dpi, [int[]]$Own = @(0, 0)) {
+# $Screen (the monitor's width and height, a v4 start; @(0, 0) none): an own size larger than the monitor raises the size
+# as much as it does in a game started alone (3840x2160 on a 1080p monitor: twice each way, scaled down to the window).
+function Get-KitLocalShapeEnv([int[]]$Client, [int]$Dpi, [int[]]$Own = @(0, 0), [int[]]$Screen = @(0, 0)) {
     if (-not $Client -or $Client[0] -le 0 -or $Client[1] -le 0) { return @{} }
     $w = [double]$Client[0]; $h = [double]$Client[1]
     $k = 1.0
     if ($Own -and $Own.Count -ge 2 -and $Own[0] -gt 0 -and $Own[1] -gt 0) {
         $band = [math]::Min($w, $h * $Own[0] / $Own[1])   # (the width the player's own shape had in this window)
         if ($Own[0] -lt $band) { $k = $Own[0] / $band }
+        elseif ($Screen -and $Screen.Count -ge 2 -and $Screen[0] -gt 0 -and $Screen[1] -gt 0) {
+            $whole = [math]::Min([double]$Screen[0], [double]$Screen[1] * $Own[0] / $Own[1])   # (its width on the whole monitor)
+            if ($Own[0] -gt $whole) { $k = $Own[0] / $whole }
+        }
     }
     if ($w * $h * $k * $k -gt 5120.0 * 2880) { $k = [math]::Sqrt(5120.0 * 2880 / ($w * $h)) }
     $ow = [int]([math]::Floor($w * $k / 8) * 8); $oh = [int]([math]::Floor($h * $k / 8) * 8)
@@ -1471,12 +1486,15 @@ function Write-KitLocalPlan([string]$Kit, [hashtable]$Layout) {
     Write-KitLocalLog $Kit $log
 }
 
-# The switches for player $Player's window in $Layout, with the player's own output_res from $Folder's options file.
+# The switches for player $Player's window in $Layout, with the player's own output_res from $Profile's settings (v4), else
+# $Folder's options file (v3).
 # A full-screen slot: the picture is the monitor's shape; the window opens at its monitor's work area's size.
-function Get-KitLocalPlayerShape([hashtable]$Layout, [int]$Player, [string]$Folder) {
+function Get-KitLocalPlayerShape([hashtable]$Layout, [int]$Player, [string]$Folder, [string]$Profile = '') {
     if (-not $Layout -or $Player -lt 1 -or $Player -gt $Layout.Clients.Count) { return @{} }
     $dpi = if ($Layout.Dpis) { $Layout.Dpis[$Player - 1] } else { $Layout.Dpi }
-    $s = Get-KitLocalShapeEnv $Layout.Clients[$Player - 1] $dpi (Get-KitLocalOutputSize $Folder)
+    $slot = if ($Profile) { Get-KitLocalPlanSlot $Layout $Player } else { $null }
+    $screen = if ($slot -and $slot.Screen -and @($slot.Screen).Count -eq 4) { @([int]$slot.Screen[2], [int]$slot.Screen[3]) } else { @(0, 0) }
+    $s = Get-KitLocalShapeEnv $Layout.Clients[$Player - 1] $dpi (Get-KitLocalOutputSize $Folder $Profile) $screen
     # (patch-v4 0032: the window's place, x,y,w,h in physical pixels as Set-KitLocalWindowPlace puts it; an environment
     # switch, so after Longshot's own restart the game comes back there, display.c)
     $r = if ($Layout.Rects -and $Layout.Rects.Count -ge $Player) { @($Layout.Rects[$Player - 1]) } else { @() }
@@ -2302,7 +2320,7 @@ function Start-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Place
     $began = Get-Date
     try {
         for ($p = 1; $p -le $Players; $p++) {
-            $shape = Get-KitLocalPlayerShape $place $p $layouts[$p - 1].GameDir
+            $shape = Get-KitLocalPlayerShape $place $p $layouts[$p - 1].GameDir $layouts[$p - 1].Profile
             Set-KitLocalEnvironment $p $port $password $fps $shape -ProfileDir $layouts[$p - 1].Profile -VramMB $vram.Share -GameDir $layouts[$p - 1].GameDir
             $b = $null
             try { $b = Start-KitV4Play $layouts[$p - 1] (Get-KitV4LocalSet $p $fps -Full:($place.Full[$p - 1])) } catch { Write-Host "Local co-op: game $p did not start: $($_.Exception.Message)" -ForegroundColor Red }
@@ -2621,10 +2639,12 @@ function Get-KitLocalSeatShape([string]$Profile, [int]$GamePid) {
 
 # One seat: its recorded start ($Old, Get-KitLocalSeatShape's) against its shape in the new layout ($New,
 # ConvertTo-KitLocalSeatShape's): 'restart' (picture shape or full screen differs), 'move' (only its place differs),
-# 'same', or 'keep' (not known / its player's own picture: moved, never restarted on its own account). Pure.
+# 'same', or 'keep' (not known / its player's own picture: moved, never restarted on its own account). The picture's size is
+# not compared: in a window of the same pixels (aspect) only the player's own Output resolution makes another one, and
+# that is asked and restarted by the game's own menu. Pure.
 function Test-KitLocalReshape($Old, [hashtable]$New) {
     if (-not $Old -or $Old.State -ne 'known') { return 'keep' }
-    foreach ($k in 'aspect', 'output_res', 'window_size', 'full') { if ("$($Old.Shape[$k])" -ne "$($New[$k])") { return 'restart' } }
+    foreach ($k in 'aspect', 'window_size', 'full') { if ("$($Old.Shape[$k])" -ne "$($New[$k])") { return 'restart' } }
     if ("$($Old.Shape['rect'])" -ne "$($New['rect'])" -or "$($Old.Placed)" -ne "$($New['rect'])") { return 'move' }
     return 'same'
 }
@@ -2780,7 +2800,7 @@ function Restart-KitLocalSeatV4($Layout, [int]$Player, [int]$GamePid, [int]$Port
     $g = $null; $why = ''
     try {
         if ($Player -eq 1) { Remove-Item -Path 'env:HOS_RESTART_OF' -ErrorAction SilentlyContinue }   # (game 1 may itself have been a restart of Longshot's)
-        $shape = Get-KitLocalPlayerShape $Place $Player $Layout.GameDir
+        $shape = Get-KitLocalPlayerShape $Place $Player $Layout.GameDir $Layout.Profile
         $full = Get-KitLocalSlotFull $Place $Player
         # (window memory: the old game's close wrote window-now.txt; folded under its old slot and removed, so the new
         # game opens in $Place's part, not over it: patch-v4 0049 reads a file that is there at the window's creation)
@@ -2902,7 +2922,7 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
     $verdicts = @{}
     $judge = {
         param([int]$P, [int]$GamePid, [string]$GameDir)
-        $new = ConvertTo-KitLocalSeatShape (Get-KitLocalPlayerShape $place $P $GameDir) (Get-KitLocalSlotFull $place $P)
+        $new = ConvertTo-KitLocalSeatShape (Get-KitLocalPlayerShape $place $P $GameDir (Get-KitV4ProfileDir $Install $P)) (Get-KitLocalSlotFull $place $P)
         $v = Test-KitLocalReshape (Get-KitLocalSeatShape (Get-KitV4ProfileDir $Install $P) $GamePid) $new
         # (window memory: a seat at its player's own place, moved, resized or full-screened by hand, is never restarted
         # for it: moved to where it is)
@@ -2981,7 +3001,7 @@ function Add-KitLocalCoopV4([string]$Kit, $Install, [int]$Players, [int]$Port, [
             try {
                 $lp = Get-KitV4Layout $Install (Initialize-KitV4LocalProfile $Install $p) -Fresh
                 Write-KitLocalPlayer $lp.ProfileCoopDir $Kit $p $Port $Password $fps -V4 -Pad $script:KitLocalPadNumbers[$p - 1]
-                $shape = Get-KitLocalPlayerShape $place $p $l1.GameDir
+                $shape = Get-KitLocalPlayerShape $place $p $l1.GameDir $lp.Profile
                 $full = Get-KitLocalSlotFull $place $p
                 Set-KitLocalEnvironment $p $Port $Password $fps $shape -ProfileDir $lp.Profile -VramMB $vram.Share -GameDir $lp.GameDir
                 Write-KitLocalWorking $Result "Starting game $p..."

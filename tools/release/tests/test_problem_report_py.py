@@ -2574,7 +2574,26 @@ class PlayerReport(unittest.TestCase):
         with open(self.log, "a", encoding="utf-8") as g:
             g.write("[hos host] vk: later\n" * 2000)
         self.look(self.sent)
-        self.assertIn("Log: the last 5 lines", self.sent_text())
+        self.assertIn("Log: the last 6 lines", self.sent_text())
+
+    def test_display_line(self):
+        """fix-output-resolution-stuck-0153: the saved size, and the last start's picture line; numbers only"""
+        self.assertEqual(pr.player_display(), "Display: output_res ? saved, this run ?")
+        d = Path(self.log).parent
+        toml = d / "settings.toml"
+        toml.write_text('["system/other"]\noutput_res = "1x1"\n["system/graphics"]\noutput_res = "3840x2160"\n', encoding="utf-8")
+        log = d / "picture.log"
+        log.write_text("[hos host] coop: picture: output_res 0x0, drawn 2048x1152, main screen 1920x1080, docked\n" + "x\n" * 3000 +
+                       "[hos host] coop: picture: output_res 1920x1080 (this run's), drawn 1920x1080, main screen 1920x1080, handheld\n" +
+                       "[hos host] coop: picture: output_res C:/Users/Ann, drawn x\n", encoding="utf-8")
+        self.addCleanup(setattr, pr, "PLAYER_LOG_WINDOW", pr.PLAYER_LOG_WINDOW)
+        pr.PLAYER_LOG_WINDOW = 1000
+        self.assertEqual(pr.player_display(log, toml), "Display: output_res 3840x2160 saved, this run 1920x1080 set by the start, "
+                                                       "drawn 1920x1080, main screen 1920x1080, handheld")
+        toml.write_text('["system/graphics"]\noutput_res = "Ann"\n', encoding="utf-8")
+        self.assertEqual(pr.player_display(None, toml), "Display: output_res ? saved, this run ?")
+        toml.write_text('["system/graphics"]\nvsync = "on"\n', encoding="utf-8")
+        self.assertEqual(pr.player_display(None, toml), "Display: output_res none saved, this run ?")
 
     def test_not_a_request(self):
         f = self.request()

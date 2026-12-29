@@ -28,6 +28,8 @@ local_fit), the same plan. Kit Python only (ctypes on libX11 / libXrandr; nothin
   local_place.py keep-base --settings FILE ENTRY,ENTRY...
       LONGSHOT_KEEP_BASE for those run entries (kit-paths.ps1 Get-KitV4KeepBase: each <mod id>:<key>'s value in the
       profile's settings.toml, an empty value for no line).
+  local_place.py own-size --profile DIR
+      "W H": the player's own Output resolution in that profile's settings.toml, "0 0" for none (own_size).
 
 Knobs (tests): KIT_LOCAL_MONITORS (a JSON list of monitors instead of X's: name, x, y, w, h, primary, work
 [l, t, r, b]), KIT_LOCAL_PROC (/proc), KIT_LOCAL_WAIT (s, 120), KIT_LOCAL_POLL (s between looks, 0.5).
@@ -240,9 +242,10 @@ def client(rect, frame):
     return (int(w), int(h))
 
 
-def shape_env(cl, dpi=96, own=(0, 0)):
+def shape_env(cl, dpi=96, own=(0, 0), screen=(0, 0)):
     """Get-KitLocalShapeEnv: HOS_ASPECT, HOS_OUTPUT_RES + OutputSet (8-pixel steps, at most 5120 x 2880's pixels),
-    HOS_WINDOW_SIZE (at 96 dpi); {} for no client."""
+    HOS_WINDOW_SIZE (at 96 dpi); {} for no client. own: the player's own output size (own_size): smaller than the
+    window's picture lowers it, larger than the monitor (screen) raises it, as in a game started alone."""
     if not cl or cl[0] <= 0 or cl[1] <= 0:
         return {}
     w, h = float(cl[0]), float(cl[1])
@@ -251,6 +254,10 @@ def shape_env(cl, dpi=96, own=(0, 0)):
         band = min(w, h * own[0] / own[1])
         if own[0] < band:
             k = own[0] / band
+        elif screen and screen[0] > 0 and screen[1] > 0:
+            whole = min(float(screen[0]), float(screen[1]) * own[0] / own[1])   # (its width on the whole monitor)
+            if own[0] > whole:
+                k = own[0] / whole
     if w * h * k * k > 5120.0 * 2880:
         k = math.sqrt(5120.0 * 2880 / (w * h))
     ow = int(math.floor(w * k / 8) * 8)
@@ -268,15 +275,15 @@ def round_half_even(x):   # ([math]::Round: banker's rounding, as Python's round
     return int(round(x))
 
 
-def layout(mons, players, choice, frame=FRAME_DEFAULT):
+def layout(mons, players, choice, frame=FRAME_DEFAULT, owns=()):
     """Get-KitLocalLayout + Get-KitLocalPlayerShape: the plan and per seat its shape switches (no HOS_COOP_WINDOW_RECT:
-    the Linux game's display_sdl.c reads none; the placer puts the window there). The player's own output_res is not
-    lowered on Linux (phase 1's k = 1)."""
+    the Linux game's display_sdl.c reads none; the placer puts the window there). owns: each player's own output size
+    (own_size), by player; none: the window's."""
     pl = plan(mons, players, choice)
-    return pl, [slot_shape(s, pl['Fit'], frame) for s in pl['Slots']]
+    return pl, [slot_shape(s, pl['Fit'], frame, owns[i] if i < len(owns) else (0, 0)) for i, s in enumerate(pl['Slots'])]
 
 
-def slot_shape(s, fit, frame=FRAME_DEFAULT):
+def slot_shape(s, fit, frame=FRAME_DEFAULT, own=(0, 0)):
     """One slot's shape switches (Get-KitLocalPlayerShape): its client, or its monitor's size when full screen."""
     if not s['Rect'] or fit == '16:9':
         cl = (0, 0)
@@ -284,7 +291,7 @@ def slot_shape(s, fit, frame=FRAME_DEFAULT):
         cl = (s['Screen'][2], s['Screen'][3])
     else:
         cl = client(s['Rect'], frame)
-    env = shape_env(cl, s['Dpi'])
+    env = shape_env(cl, s['Dpi'], own, (s['Screen'][2], s['Screen'][3]) if s.get('Screen') else (0, 0))
     if s['Full'] and env.get('HOS_WINDOW_SIZE') and s['Rect']:
         c = client(s['Rect'], frame)
         if c[0] > 0:
@@ -332,13 +339,29 @@ def settings_value(text, mod_id, key):
     return ''
 
 
-def keep_base(entries, settings_path):
-    text = ''
+def settings_text(settings_path):
     try:
         with open(settings_path, encoding='utf-8', errors='replace') as f:
-            text = f.read()
+            return f.read()
     except OSError:
-        pass
+        return ''
+
+
+def own_size(profile):
+    """Get-KitLocalOutputSize of a Longshot 4 profile: the player's own Output resolution in its settings.toml (read
+    only; 0x0 is the game's own 2048x1152), (0, 0) when it has none."""
+    if not profile:
+        return (0, 0)
+    v = settings_value(settings_text(os.path.join(profile, 'settings', 'settings.toml')), 'system/graphics', 'output_res')
+    m = re.match(r'^\s*([0-9]{1,5})\s*[xX]\s*([0-9]{1,5})\s*$', v.strip('"'))
+    if not m:
+        return (0, 0)
+    w, h = int(m.group(1)), int(m.group(2))
+    return (w, h) if w and h else (2048, 1152) if not w and not h else (0, 0)
+
+
+def keep_base(entries, settings_path):
+    text = settings_text(settings_path)
     out = []
     for e in [x for x in entries if x]:
         target = e.split('=', 1)[0].strip()
@@ -1017,7 +1040,7 @@ def set_own_places(mons, pl, shapes, profiles, frame=FRAME_DEFAULT):
             continue
         um = use['Monitor']
         s.update(Rect=use['Rect'], Full=bool(e['Full']), Screen=mon_rect(um), Monitor=um['Index'], Name=um['Name'], Dpi=um['Dpi'], Own=True)
-        shapes[i] = slot_shape(s, pl['Fit'], frame)
+        shapes[i] = slot_shape(s, pl['Fit'], frame, own_size(prof))
 
 
 def own_restart_slot(slot, state_file, frame):
@@ -1059,9 +1082,10 @@ def cmd_plan(a, out=sys.stdout):
             out.write('say:Local co-op: X has no monitor list: the windows are where your desktop puts them.\n')
             return 3
     frame = read_frame(a['frame']) if a.get('frame') else FRAME_DEFAULT
-    pl, shapes = layout(mons, players, read_choice(a.get('data', '.')), frame)
-    if a.get('profiles') is not None:   # (window memory: the seats about to start, by player; '' a seat that runs)
-        set_own_places(mons, pl, shapes, a['profiles'].split('\n'), frame)
+    profiles = a['profiles'].split('\n') if a.get('profiles') is not None else []
+    pl, shapes = layout(mons, players, read_choice(a.get('data', '.')), frame, [own_size(p) for p in profiles])
+    if profiles:   # (window memory: the seats about to start, by player; '' a seat that runs)
+        set_own_places(mons, pl, shapes, profiles, frame)
     loud = pl['Layout'] != 'tile' or pl['Notes'] or pl['Problems'] or pl.get('OwnNotes') or any(s.get('Own') for s in pl['Slots'])
     for l in plan_lines(mons, pl):
         out.write('%s:%s\n' % ('say' if loud else 'log', l))
@@ -1122,10 +1146,13 @@ def main(argv):
         return cmd_place(a)
     if argv[0] == 'monitors':
         return cmd_monitors()
+    if argv[0] == 'own-size':
+        print('%d %d' % own_size(a.get('profile', '')))
+        return 0
     if argv[0] == 'keep-base':
         print(keep_base([e.strip() for e in a.get('entries', '').split(',')], a.get('settings', '')))
         return 0
-    print('local_place.py: plan, place, monitors or keep-base (--help)', file=sys.stderr)
+    print('local_place.py: plan, place, monitors, own-size or keep-base (--help)', file=sys.stderr)
     return 2
 
 

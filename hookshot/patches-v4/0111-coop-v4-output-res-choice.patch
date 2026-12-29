@@ -1,0 +1,295 @@
+coop: v4: an output resolution chosen in the game holds over its restart, and the row says so under Handheld
+
+Base: Longshot v4.3.1 (d5018a967) + patches-v4 0001-0110. Apply with: git apply hookshot/patches-v4/0111-coop-v4-output-res-choice.patch
+
+fix-output-resolution-stuck-0153 (row 2865: "The resolution seems stuck at 1080p, even though I keep changing it."). The
+report's log does not show which case that player had; these are the ones the code shows.
+- run_set.rs, settings_now.rs, settings_file.rs: local co-op starts a game with its window's size in LONGSHOT_KEEP (patch
+  0032), which holds at Longshot's own restart while the settings file has the value it had at the start. A player who
+  chose the very size the file held changed no line, so the kit's size came back. A kept value the player takes off in the
+  game is now named in [lines] kept_off, and left out at that restart; a launcher's own start removes the line.
+- game/mods/graphics/mod.toml: with the Handheld profile (the Minimum preset sets it) no Output resolution is drawn; the
+  row now says the handheld size in place of the chosen size's text (a text all languages have already).
+- host/hos_main.c: one log line a start, `coop: picture:`: output_res, whether the start set it, the size drawn, the main
+  screen's size, docked or handheld. Numbers only; the kits put it in a player report's Display line.
+A game with no LONGSHOT_KEEP: nothing changes but the row's text and the line.
+
+diff --git a/game/crates/api/src/settings/rows_data_tests.rs b/game/crates/api/src/settings/rows_data_tests.rs
+index e1d9b2234..4c50bb2d3 100644
+--- a/game/crates/api/src/settings/rows_data_tests.rs
++++ b/game/crates/api/src/settings/rows_data_tests.rs
+@@ -563,7 +563,12 @@ fn a_list_choices_line_compares_it() {
+     struct V(i64, i64);
+     impl Names for V {
+         fn get(&self, k: &str) -> Option<Val> {
+-            Some(Val::Int(if k == "value" { self.0 } else { self.1 }))
++            // (co-op, patch-v4 0111: docked)
++            Some(Val::Int(match k {
++                "value" => self.0,
++                "handheld_profile" => 0,
++                _ => self.1,
++            }))
+         }
+     }
+     // (the monitor's shape, the row's value 1)
+@@ -585,6 +590,21 @@ fn a_list_choices_line_compares_it() {
+     assert_eq!(size(&small, None), None);
+     let custom = LsSize { w: 3000, h: 1500, custom: 1, ..Default::default() };
+     assert_eq!(size(&custom, None), Some(t("Your own size, from Custom output size below.")));
++    // (co-op, patch-v4 0111: the Handheld profile draws its own size, and the row says so at every value)
++    struct Handheld(i64);
++    impl Names for Handheld {
++        fn get(&self, k: &str) -> Option<Val> {
++            Some(Val::Int(match k {
++                "value" => self.0,
++                "handheld_profile" => 1,
++                _ => 2,
++            }))
++        }
++    }
++    for value in [0, 1] {
++        let said = Rule::first(&d["output_res"].hint_when, &Handheld(value)).expect("said");
++        assert!(said["key"].as_str().unwrap().starts_with("As in the hands"), "{said}");
++    }
+ }
+ 
+ #[test]
+diff --git a/game/crates/longshot-game/src/run_set.rs b/game/crates/longshot-game/src/run_set.rs
+index cd6065c6d..3cb230735 100644
+--- a/game/crates/longshot-game/src/run_set.rs
++++ b/game/crates/longshot-game/src/run_set.rs
+@@ -41,11 +41,17 @@ fn layers() -> &'static (Entries, Entries, Entries) {
+     static LAYERS: OnceLock<(Entries, Entries, Entries)> = OnceLock::new();
+     LAYERS.get_or_init(|| {
+         let switched = switches(host_sys::paths::switch);
++        let started = launcher_start();
+         let keep = host_sys::paths::switch(KEEP).map(|text| {
+             let base = host_sys::paths::switch(KEEP_BASE).unwrap_or_default();
+             let saved = saved_lines();
+             let schema = crate::settings_file::Schema::native();
+-            let (held, left) = kept(&said(KEEP, parse(&text)), &parse(&base).0, &schema, |l| saved.get(l).cloned());
++            let mut asked = said(KEEP, parse(&text));
++            // (co-op, patch-v4 0111: what the player took off in the game before this restart)
++            let off = saved.get(crate::settings_file::KEPT_OFF).filter(|_| !started).map_or("", String::as_str);
++            let mut left = taken_off(&mut asked, off, &schema);
++            let (held, changed) = kept(&asked, &parse(&base).0, &schema, |l| saved.get(l).cloned());
++            left.extend(changed);
+             for why in left {
+                 host_sys::log::info(&format!("{KEEP}: {why}"));
+             }
+@@ -81,6 +87,33 @@ fn without_keep(switched: &Entries, keep: &Entries, set: &Entries) -> Entries {
+     all
+ }
+ 
++/// (co-op, patch-v4 0111) Whether a launcher made this start, not Longshot's own restart: `LONGSHOT_SET` names a setting
++/// `LONGSHOT_KEEP` names too (a launcher gives both; the builder drops `LONGSHOT_SET` at a restart but for the VR Headset
++/// row's entry, build-driver play.rs `set_kept_on_restart`), or there is no `LONGSHOT_KEEP`.
++#[must_use]
++pub fn launcher_start() -> bool {
++    let read = |name| host_sys::paths::switch(name).map(|t| parse(&t).0).unwrap_or_default();
++    launcher_gave(&read(KEEP), &read(SWITCH))
++}
++
++fn launcher_gave(keep: &Entries, set: &Entries) -> bool {
++    keep.is_empty() || set.keys().any(|k| k.1 != "headset" && keep.contains_key(k))
++}
++
++/// (co-op, patch-v4 0111) `keep` without the entries whose line `off` names ([`crate::settings_file::KEPT_OFF`]'s text),
++/// each said.
++fn taken_off(keep: &mut Entries, off: &str, schema: &crate::settings_file::Schema) -> Vec<String> {
++    let mut left = Vec::new();
++    keep.retain(|(id, key), value| {
++        let gone = schema.value_line(id, key).is_some_and(|line| off.split(';').any(|o| o == line));
++        if gone {
++            left.push(format!("{id}'s {key}={value} left out: the player chose it in the game (theirs now)"));
++        }
++        !gone
++    });
++    left
++}
++
+ /// The options file's lines as the previous run saved them (`settings.toml`, read as the game reads it; a line a
+ /// Quality preset fills in is none of the file's), before this run writes anything: empty when there is none.
+ fn saved_lines() -> BTreeMap<String, String> {
+@@ -755,6 +788,34 @@ mod tests {
+         assert_eq!(kept(&keep, &BTreeMap::new(), &schema, changed).0, keep);
+     }
+ 
++    #[test]
++    fn a_kept_entry_the_player_took_off_stays_off_over_the_restart() {
++        // (co-op, patch-v4 0111: the file held 3840x2160 before the start and the player chose 3840x2160 in the game: the
++        // base is still the file's value, so kept() alone holds the launcher's 1896x2032)
++        let schema = crate::settings_file::Schema::native();
++        let text = "system/graphics:output_res=1896x2032,system/graphics:fullscreen=0";
++        let mut keep = parse(text).0;
++        let base = parse("system/graphics:output_res=\"3840x2160\",system/graphics:fullscreen=").0;
++        let saved = |l: &str| (l == "output_res").then(|| "3840x2160".to_owned());
++        let size = ("system/graphics".to_owned(), "output_res".to_owned());
++        assert!(kept(&keep, &base, &schema, saved).0.contains_key(&size), "the file alone does not tell");
++        assert!(taken_off(&mut keep, "", &schema).is_empty());
++        let left = taken_off(&mut keep, "output_res", &schema);
++        assert!(left.len() == 1 && left[0].contains("the player chose it"), "{left:?}");
++        let held = kept(&keep, &base, &schema, saved).0;
++        assert!(!held.contains_key(&size) && held.len() == 1, "{held:?}");
++        // (a launcher's start gives both lists, Longshot's own restart LONGSHOT_KEEP alone, or with the headset's entry)
++        let all = parse(text).0;
++        let none = BTreeMap::new();
++        assert!(launcher_gave(&all, &all));
++        assert!(launcher_gave(&none, &none), "no launcher's list: nothing to keep off");
++        assert!(!launcher_gave(&all, &none));
++        let headset = parse("system/graphics:headset=1").0;
++        let mut with = all;
++        with.extend(headset.clone());
++        assert!(!launcher_gave(&with, &headset));
++    }
++
+     #[test]
+     fn a_kept_entrys_base_is_compared_by_its_settings_declaration() {
+         let schema = crate::settings_file::Schema::native();
+diff --git a/game/crates/longshot-game/src/settings_file.rs b/game/crates/longshot-game/src/settings_file.rs
+index 81c1354b9..249391658 100644
+--- a/game/crates/longshot-game/src/settings_file.rs
++++ b/game/crates/longshot-game/src/settings_file.rs
+@@ -49,6 +49,11 @@ pub const OLD_FILES: [&str; 2] = ["settings.ini", "longshot_options.ini"];
+ pub const LAUNCHER_FILE: &str = "launcher.ini";
+ /// The `[lines]` line that records the launcher file's lines as last read (`key=value` each, `;` between them).
+ pub const LAUNCHER_READ: &str = "launcher_read";
++/// (co-op, patch-v4 0111) The `[lines]` line that names the lines (`;` between them) whose `LONGSHOT_KEEP` value the
++/// player took off in the game: a choice equal to the file's value before it changes no other line, so
++/// [`crate::run_set::kept`] alone could not tell it from no change, and the launcher's value came back at Longshot's own
++/// restart. Removed at a launcher's own start ([`crate::run_set::launcher_start`]).
++pub const KEPT_OFF: &str = "kept_off";
+ /// The table of the lines no mod declares.
+ pub const LINES: &str = "lines";
+ /// Lines never written: `options_version` (the old file's form; the game's lines always say the current one) and the
+diff --git a/game/crates/longshot-game/src/settings_now.rs b/game/crates/longshot-game/src/settings_now.rs
+index 3a1b59dff..31d9f52e3 100644
+--- a/game/crates/longshot-game/src/settings_now.rs
++++ b/game/crates/longshot-game/src/settings_now.rs
+@@ -499,6 +499,11 @@ impl DocOptions {
+         doc
+     }
+ 
++    /// (co-op, patch-v4 0111) [`settings_file::KEPT_OFF`] removed. False: there was none.
++    fn forget_kept_off(&self) -> bool {
++        self.doc().remove(settings_file::KEPT_OFF)
++    }
++
+     fn doc(&self) -> MutexGuard<'_, OptionsDoc> {
+         lock(&self.doc)
+     }
+@@ -675,6 +680,7 @@ impl DocOptions {
+         let normalized = fog_field.and_then(|field| text.trim().parse().ok().map(|value| field.normalized(value)));
+         let text = normalized.as_deref().unwrap_or(text);
+         let mut changed = false;
++        let mut taken = false;
+         {
+             let mut o = lock(&self.overrides);
+             if let Some(forced) = o.get(key) {
+@@ -683,12 +689,16 @@ impl DocOptions {
+                 }
+                 o.remove(key);
+                 changed = true;
++                taken = KEPT_LINES.get().is_some_and(|k| k.contains(key));
+             }
+             if let Some(previous) = fog_profiles::previous_key(key) {
+                 changed |= o.remove(previous).is_some();
+             }
+         }
+         let mut doc = self.doc();
++        if taken {
++            note_kept_off(&mut doc, key);
++        }
+         if let Some(field) = fog_field {
+             if Self::fog_local(&doc, &lock(&self.overrides)) {
+                 let prefix = fog_profiles::area_prefix(&lock(&self.fog_area));
+@@ -1398,6 +1408,15 @@ static DOC: OnceLock<Arc<DocOptions>> = OnceLock::new();
+ /// The lines `LONGSHOT_KEEP` alone sets this run (co-op, patch-v4 0032): their rows are not locked.
+ static KEPT_LINES: OnceLock<std::collections::BTreeSet<String>> = OnceLock::new();
+ 
++/// (co-op, patch-v4 0111) `key`'s kept value taken off by a change in the game, noted in the file
++/// ([`settings_file::KEPT_OFF`]): Longshot's own restart leaves the launcher's value out, whatever the file held before.
++fn note_kept_off(doc: &mut OptionsDoc, key: &str) {
++    let was = doc.value_text(settings_file::KEPT_OFF).unwrap_or_default().to_owned();
++    if !was.split(';').any(|k| k == key) {
++        doc.set(settings_file::KEPT_OFF, &if was.is_empty() { key.to_owned() } else { format!("{was};{key}") });
++    }
++}
++
+ /// The lines of `all` (the run's settings over the file) that `plain` (the same without `LONGSHOT_KEEP`) has not at
+ /// that value: the ones the kept entries alone set.
+ fn kept_only(all: &[(String, String)], plain: &[(String, String)]) -> std::collections::BTreeSet<String> {
+@@ -1476,6 +1495,10 @@ pub fn open() -> Arc<DocOptions> {
+             host_sys::paths::screen_aspect(),
+             &overrides,
+         );
++        // (co-op, patch-v4 0111: a launcher's own start: what was taken off in the session before is its again)
++        if crate::run_set::launcher_start() && doc.forget_kept_off() {
++            doc.dirty.store(true, Ordering::Release);
++        }
+         let _ = AT_START.set(doc.snapshot());
+         let _ =
+             LINES_AT_START.set(doc.keys().into_iter().filter_map(|k| Some((k.clone(), doc.file_line(&k)?))).collect());
+@@ -2927,6 +2950,23 @@ fog_sky_scattering_percent = 150
+         assert!(kept_only(&all, &plain).is_empty());
+     }
+ 
++    #[test]
++    fn a_kept_value_taken_off_in_the_game_is_noted_until_a_launchers_start() {
++        // (co-op, patch-v4 0111: the player picks the size the file held already: only the note tells it at the restart)
++        let file = format!("output_res=3840x2160\noptions_version={OPTIONS_VERSION}\n");
++        let d = doc(&file, &[]);
++        note_kept_off(&mut d.doc(), "output_res");
++        note_kept_off(&mut d.doc(), "fullscreen");
++        note_kept_off(&mut d.doc(), "output_res");
++        let read = settings_file::read(&d.file_text(), &settings_file::Schema::native()).expect("TOML");
++        assert_eq!(read.doc.value_text(settings_file::KEPT_OFF), Some("output_res;fullscreen"), "{}", d.file_text());
++        assert!(read.dropped.is_empty(), "{:?}", read.dropped);
++        assert_eq!(read.doc.value_text("output_res"), Some("3840x2160"));
++        assert!(d.forget_kept_off());
++        assert!(!d.forget_kept_off(), "once");
++        assert_eq!(d.text(), file.as_str());
++    }
++
+     #[test]
+     fn a_split_screen_windows_run_output_res_reaches_its_line() {
+         // (co-op, patch-v4 0029: the local co-op kit's LONGSHOT_SET system/graphics:output_res=960x1080, a half of a
+diff --git a/game/mods/graphics/mod.toml b/game/mods/graphics/mod.toml
+index d01b7653c..23bb1a4c3 100644
+--- a/game/mods/graphics/mod.toml
++++ b/game/mods/graphics/mod.toml
+@@ -430,6 +430,8 @@ place = { tab = "display", section = "output", order = 10 }
+ [[settings]]
+ id = "output_res"
+ hintWhen = [
++  # (co-op, patch-v4 0111: under the Handheld profile, the Minimum preset's too, no Output resolution is drawn)
++  { when = "handheld_profile != 0", text = "As in the hands: the game at the console's handheld size (1536x864), lighter on the GPU." },
+   { when = "value >= 1 && output.compare == 1", text = "Your own size, from Custom output size below." },
+   { when = "value >= 1 && output.compare == 2", text = "Your screen's own size: the HUD and text pixel for pixel, nothing to scale to the window." },
+   { when = "value >= 1 && output.compare == 3", text = "The game's own reduced size, 80% of its 2560x1440: lighter on the GPU." },
+diff --git a/host/hos_main.c b/host/hos_main.c
+index 8066ea605..28b2aaa03 100644
+--- a/host/hos_main.c
++++ b/host/hos_main.c
+@@ -1007,6 +1007,21 @@ static int game_main(int argc, char **argv) {
+             hos_wide_margin = picture.margin;
+             hos_aspect_ratio = hos_wide_ratio;
+         }
++        /* (co-op, patch-v4 0111: what the run draws, what it was asked for and the screen, for the problem report's Display
++           line: numbers only. output_res 0x0: none chosen, or the game's own) */
++        {
++            int hos_monitor_main_size(int *,int *);
++            char asked[80] = "";
++            unsigned ask_w = 0, ask_h = 0;
++            int main_w = 0, main_h = 0;
++            if (hos_options_line("output_res", asked, sizeof asked) && sscanf(asked, "%u%*[xX]%u", &ask_w, &ask_h) != 2) ask_w = ask_h = 0;
++            if (!hos_monitor_main_size(&main_w, &main_h)) main_w = GetSystemMetrics(SM_CXSCREEN), main_h = GetSystemMetrics(SM_CYSCREEN);
++            hos_log("coop: picture: output_res %ux%u%s, drawn %ux%u, main screen %dx%d, %s", ask_w, ask_h,
++                    hos_options_run_set("output_res") ? " (this run's)" : "",
++                    hos_wide_out ? (unsigned)(uint32_t)hos_wide_out : handheld ? 1536u : hos_output_chosen() ? hos_output_size(0) : 2048u,
++                    hos_wide_out ? (unsigned)(hos_wide_out >> 32) : handheld ? 864u : hos_output_chosen() ? hos_output_size(1) : 1152u,
++                    main_w, main_h, handheld ? "handheld" : "docked");
++        }
+     }
+ #ifndef A64_MEM_ZERO
+     if (!hos_game_is_mkw()) hos_mem_fit_rt_pool(hos_rt_pool_planned(0x13100000ULL));

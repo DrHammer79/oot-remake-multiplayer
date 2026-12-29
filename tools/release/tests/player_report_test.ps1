@@ -143,13 +143,27 @@ try {
     (Get-Item (Join-Path $f 'report.json')).LastWriteTimeUtc = [DateTime]::UtcNow.AddSeconds(-20)
     [void](Look $k $sent)
     Check ((Result $f) -ceq 'sent 42' -and [System.Text.Encoding]::UTF8.GetString((Read-Zip (Zips $k 'sent')[0])['problem-report.txt']) -match '(?m)^Log: not found') 'never there: it goes without a log'
+    # The Display line (fix-output-resolution-stuck-0153): the saved size, the last start's picture line; numbers only
+    $pd = Join-Path $tmp 'display'; New-Item -ItemType Directory -Force -Path (Join-Path $pd 'settings') | Out-Null
+    $pl = Join-Path $pd 'squadala-run.log'
+    [System.IO.File]::WriteAllText((Join-Path $pd 'settings\settings.toml'), "[`"system/other`"]`noutput_res = `"1x1`"`n[`"system/graphics`"]`noutput_res = `"3840x2160`"`n")
+    [System.IO.File]::WriteAllText($pl, "[hos host] coop: picture: output_res 0x0, drawn 2048x1152, main screen 1920x1080, docked`n" + ("x`n" * 3000) +
+        "[hos host] coop: picture: output_res 1920x1080 (this run's), drawn 1920x1080, main screen 1920x1080, handheld`n[hos host] coop: picture: output_res C:/Users/Ann, drawn x`n")
+    $script:PlayerLogWindow = 1000
+    try { $dl = Get-PlayerDisplayText @{ File = $pl } } finally { $script:PlayerLogWindow = 8MB }
+    Check ($dl -ceq 'Display: output_res 3840x2160 saved, this run 1920x1080 set by the start, drawn 1920x1080, main screen 1920x1080, handheld') "the Display line [$dl]"
+    [System.IO.File]::WriteAllText((Join-Path $pd 'settings\settings.toml'), "[`"system/graphics`"]`noutput_res = `"Ann`"`n")
+    [System.IO.File]::WriteAllText($pl, "nothing`n")
+    $dl = Get-PlayerDisplayText @{ File = $pl }
+    Check ($dl -ceq 'Display: output_res ? saved, this run ?' -and (Get-PlayerDisplayText $null) -ceq $dl) "the Display line, nothing known [$dl]"
+
     # The marker far behind the log's end (sent at a later start), and an open log
     $k = New-TestKit; $f = New-Request $k; $log = New-GameLog $k
     $script:PlayerLogWindow = 4096
     $hold = [System.IO.File]::Open($log, 'Append', 'Write', 'ReadWrite')
     $b = $utf8.GetBytes(('[hos host] vk: later' + "`n") * 2000); $hold.Write($b, 0, $b.Length); $hold.Flush()
     try { [void](Look $k $sent) } finally { $hold.Dispose(); $script:PlayerLogWindow = 8MB }
-    Check ([System.Text.Encoding]::UTF8.GetString((Read-Zip (Zips $k 'sent')[0])['problem-report.txt']) -match 'Log: the last 5 lines') 'the marker is found far behind the end of a log the game still writes'
+    Check ([System.Text.Encoding]::UTF8.GetString((Read-Zip (Zips $k 'sent')[0])['problem-report.txt']) -match 'Log: the last 6 lines') 'the marker is found far behind the end of a log the game still writes'
 
     # What is not a request
     $k = New-TestKit; $f = New-Request $k -NoJson; [void](New-GameLog $k)

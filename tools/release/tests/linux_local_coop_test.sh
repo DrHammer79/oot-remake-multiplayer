@@ -102,6 +102,11 @@ check 'shape: 2 players on 1920x1080 = halves (960 x 1000 with the title bar), t
     s=$(local_coop_shape 1920 1080 2 1)
     grep -qx HOS_ASPECT=960:1000 <<<"$s" && grep -qx HOS_OUTPUT_RES=960x1000 <<<"$s" && grep -qx HOS_WINDOW_SIZE=960x1000 <<<"$s" &&
     grep -qx OUTPUT_SET=system/graphics:output_res=960x1000 <<<"$s"'
+check 'shape: the player'"'"'s own output size: 3840x2160 on a 1080p screen twice each way, 640x360 lowered, the screen'"'"'s as none' lc '
+    grep -qx HOS_OUTPUT_RES=1920x2000 <<<"$(local_coop_shape 1920 1080 2 1 3840 2160)" &&
+    grep -qx HOS_OUTPUT_RES=640x664 <<<"$(local_coop_shape 1920 1080 2 1 640 360)" &&
+    [ "$(local_coop_shape 1920 1080 2 1 1920 1080)" = "$(local_coop_shape 1920 1080 2 1)" ] &&
+    [ "$(local_coop_shape 1920 1080 2 1 0 0)" = "$(local_coop_shape 1920 1080 2 1)" ]'
 check 'shape: 4 players = quarters; Steam Deck 1280x800 two = 640x720; too small = none' lc '
     grep -qx HOS_OUTPUT_RES=960x456 <<<"$(local_coop_shape 1920 1080 4 4)" &&
     grep -qx HOS_ASPECT=960:460 <<<"$(local_coop_shape 1920 1080 4 4)" &&

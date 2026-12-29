@@ -609,6 +609,21 @@ try {
     $qc = Get-KitLocalClient (Get-KitLocalRects @(0, 0, 3840, 2100) 4)[3] $f144
     $q = Get-KitLocalShapeEnv $qc 144
     Check ($qc[0] -eq 1920 - $fw -and $qc[1] -eq 1050 - $fh -and $q.HOS_ASPECT -eq "$($qc[0]):$($qc[1])") "row 301: 4K, a quarter: its own shape ($($q.HOS_ASPECT))"
+    # fix-output-resolution-stuck-0153: a Longshot 4 game's own size is its profile's (settings.toml), and counts
+    $full = @(1920, 1080)
+    $o = @(@(3840, 2160), @(2560, 1440), @(1280, 720), @(1920, 1080)) | ForEach-Object { (Get-KitLocalShapeEnv $full 96 $_ $full).HOS_OUTPUT_RES }
+    Check (($o -join ',') -eq '3840x2160,2560x1440,1280x720,1920x1080') "own size: full screen on a 1080p monitor: the player's choice ($($o -join ','))"
+    $o = @((Get-KitLocalShapeEnv @(952, 1009) 96 @(3840, 2160) $full).HOS_OUTPUT_RES, (Get-KitLocalShapeEnv @(1898, 2032) 144 @(3840, 2160) @(3840, 2160)).HOS_OUTPUT_RES)
+    Check (($o -join ',') -eq '1904x2016,1896x2032') "own size: a half: raised past the monitor's size only ($($o -join ','))"
+    $o = foreach ($l in 'output_res = "2560x1440"', 'output_res = "0x0"', 'vsync = "on"') {
+        Write-File (Join-Path $root 'ownprof\settings\settings.toml') "[`"system/other`"]`noutput_res = `"640x360`"`n[`"system/graphics`"]`n$l`n"
+        (Get-KitLocalOutputSize (Join-Path $root 'none') (Join-Path $root 'ownprof')) -join 'x'
+    }
+    Check (($o -join ',') -eq '2560x1440,2048x1152,0x0') "own size: read from the profile's settings.toml ($($o -join ','))"
+    Write-File (Join-Path $root 'ownprof\settings\settings.toml') "[`"system/graphics`"]`noutput_res = `"2560x1440`"`n"
+    $lay = @{ Clients = @(, $full); Dpi = 96; Plan = @{ Slots = @(@{ Screen = @(0, 0, 1920, 1080) }) } }
+    $o = @((Get-KitLocalPlayerShape $lay 1 (Join-Path $root 'none') (Join-Path $root 'ownprof')).OutputSet, (Get-KitLocalPlayerShape $lay 1 (Join-Path $root 'none')).OutputSet)
+    Check (($o -join ',') -eq 'system/graphics:output_res=2560x1440,system/graphics:output_res=1920x1080') "own size: a seat starts at it ($($o -join ','))"
     Write-File (Join-Path $root 'opts\longshot_options.ini') "output_res=1920x1080`r`nfullscreen=0`r`n"
     Check ((Get-KitLocalOutputHeight (Join-Path $root 'opts')) -eq 1080 -and ((Get-KitLocalOutputSize (Join-Path $root 'opts')) -join 'x') -eq '1920x1080') 'row 301/451: the player''s own output_res is read'
     Write-File (Join-Path $root 'opts\longshot_options.ini') "output_res=2`r`n"
@@ -1454,7 +1469,7 @@ try {
         @{ Old = $kn; New = (& $nw @{ rect = '960,0,960,1080' }); Want = 'move'; What = 'only its rect' }
         @{ Old = @{ State = 'known'; Shape = $kn.Shape; Placed = '5,5,960,1080' }; New = (& $nw @{}); Want = 'move'; What = 'placed elsewhere since' }
         @{ Old = $kn; New = (& $nw @{ aspect = '1920:1080' }); Want = 'restart'; What = 'aspect' }
-        @{ Old = $kn; New = (& $nw @{ output_res = '1920x1080' }); Want = 'restart'; What = 'output_res' }
+        @{ Old = $kn; New = (& $nw @{ output_res = '1920x1080' }); Want = 'same'; What = 'only the player''s own output_res' }
         @{ Old = $kn; New = (& $nw @{ window_size = '1920x1040' }); Want = 'restart'; What = 'window size' }
         @{ Old = $kn; New = (& $nw @{ full = '1' }); Want = 'restart'; What = 'full screen' }
         @{ Old = @{ State = 'unknown'; Shape = @{}; Placed = '' }; New = (& $nw @{ aspect = '1:1' }); Want = 'keep'; What = 'unknown' }

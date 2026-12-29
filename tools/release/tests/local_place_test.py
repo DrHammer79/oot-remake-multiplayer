@@ -78,6 +78,27 @@ class Rects(unittest.TestCase):   # local_coop_test.ps1 "--- The windows ---"
         self.assertTrue(w == 640 and abs(h - 1009 * 640 / 952) <= 8)
         self.assertEqual(lp.shape_env((952, 480), 96, (1280, 720))['HOS_OUTPUT_RES'], '952x480')
 
+    def test_own_size(self):
+        """fix-output-resolution-stuck-0153: the player's saved Output resolution counts in a local co-op game"""
+        # (larger than the monitor: raised as in a game started alone; at the monitor's size or with no monitor known: the window's)
+        full = (1920, 1080)
+        self.assertEqual(lp.shape_env(full, 96, (3840, 2160), full)['OutputSet'], 'system/graphics:output_res=3840x2160')
+        self.assertEqual(lp.shape_env(full, 96, (2560, 1440), full)['HOS_OUTPUT_RES'], '2560x1440')
+        self.assertEqual(lp.shape_env(full, 96, (1280, 720), full)['HOS_OUTPUT_RES'], '1280x720')
+        self.assertEqual(lp.shape_env((952, 1009), 96, (3840, 2160), full)['HOS_OUTPUT_RES'], '1904x2016')
+        self.assertEqual(lp.shape_env((1898, 2032), 144, (3840, 2160), (3840, 2160))['HOS_OUTPUT_RES'], '1896x2032')
+        self.assertEqual(lp.shape_env((952, 1009), 96, (3840, 2160))['HOS_OUTPUT_RES'], '952x1008')
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual((lp.own_size(''), lp.own_size(d)), ((0, 0), (0, 0)))
+            os.makedirs(os.path.join(d, 'settings'))
+            for line, want in (('output_res = "2560x1440"', (2560, 1440)), ('output_res = "0x0"', (2048, 1152)),
+                               ('vsync = "on"', (0, 0)), ('output_res = "x"', (0, 0))):
+                with open(os.path.join(d, 'settings', 'settings.toml'), 'w') as f:
+                    f.write('["system/other"]\noutput_res = "640x360"\n["system/graphics"]\n%s\n' % line)
+                self.assertEqual(lp.own_size(d), want, line)
+        pl, shapes = lp.layout(MIXED(), 2, {'Layout': 'monitors'}, (8, 31, 8, 8), [(2560, 1440), (2560, 1440)])
+        self.assertEqual([s['HOS_OUTPUT_RES'] for s in shapes], ['2560x1440', '2560x1440'])
+
     def test_big_and_small(self):
         bw, bh = map(int, lp.shape_env((3824, 4200), 96)['HOS_OUTPUT_RES'].split('x'))
         self.assertTrue(bw * bh <= 5120 * 2880 and abs(bw / bh - 3824 / 4200) < 0.01)
