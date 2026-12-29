@@ -17,12 +17,14 @@ For players in different places. Every player has done [setup.md](setup.md) firs
 - [Lobby](#lobby)
 - [PvP: players hurting each other](#pvp-players-hurting-each-other)
 - [Heroes vs Villains (0.15.0)](#heroes-vs-villains-0150)
+- [Race mode](#race-mode)
 - [Lifting another player (0.13.0, row 317)](#lifting-another-player-0130-row-317)
 - [Down but not out](#down-but-not-out)
 - [Difficulty](#difficulty)
 - [Your name](#your-name)
 - [Your colour](#your-colour)
 - [Buttons](#buttons)
+- [Ping (look there)](#ping-look-there)
 - [On Longshot](#on-longshot)
 - [When you are done](#when-you-are-done)
 - [Does shared progress stay in my save after I disconnect?](#does-shared-progress-stay-in-my-save-after-i-disconnect)
@@ -32,11 +34,11 @@ For players in different places. Every player has done [setup.md](setup.md) firs
 
 Host and Join are in the game's menu, **Multiplayer** tab ([setup.md](setup.md) step 5 says how to open it); there is no `.bat` file to start.
 
-1. **The host** opens **Host**. The Host screen's first row, **Code**, shows the invite code, which is on your clipboard already. The game starts the server on UDP port `27510` by default (or the **Port** chosen in **Host** / **Settings -> Port when you host**), asks your router to open it while it runs (UPnP), makes a random join password and puts your internet address and that password in the code. Send the code to your friends in a DM (Discord, a text), never in a public channel. Press **Code** to put it back on the clipboard, and **Port** lets you change the hosting port at any time (changing it while hosting restarts hosting: friends join again with the new code).
-2. **The others** open **Join a game** > **Type an address**, type the host's room name (through the relay) or address into **Type a room or address**, then **Password**, and press **Join**; a code or an address line on the clipboard joins too: **Paste code and join** on Join a game (A with a controller), or Ctrl+V on the page. A name without a dot is tried as a PC on your home network first, then as a room. The room line the host's game copies (on hosting, and with **Code**) has the join password after it (`forest-gang@relay:27530 PASSWORD`): pasted (Paste code and join, Join.bat), it joins with nothing to type. Like the invite code, it lets anyone who has it in: send it in a DM only. Over a port forward or VPN: the host's address, **Port** and **Password** (the word after the address on the host's Same network or VPN line).
+1. **The host** opens **Host a game** and chooses **Start hosting**. The code for your friends is put on your clipboard as soon as the game has it. Send it in a DM (Discord, a text), never in a public channel: it lets in anyone who has it. What it is: with Steam on, a Steam code, which only your Steam friends can use; else your room name or a join code on Squadala's relay; when the relay does not answer, an invite code with your internet address. **Your game** > **Copy invite code** copies the one that works without Steam at any time; the **Steam code** row copies the Steam one. The join password is in the copied text each time. The game starts the server on UDP port `27510` by default (or the one in **Settings** > **Hosting** > **Port when you host**) and asks your router to open it while it runs (UPnP). **Your game** > **Connection** > **Port** changes the port at any time (that restarts hosting: friends join again with the new code).
+2. **The others** copy the code, open **Join a game** and press **Paste code and join** (or Ctrl+V on the page). To type it instead: **Type an address**, the host's room name or address into **Type a room or address**, then **Password**, then **Join**. A name without a dot is tried as a PC on your home network first, then as a room. The room line the host's game copies (on hosting, and with **Copy invite code**) has the join password after it (`forest-gang@relay:27530 PASSWORD`): pasted (Paste code and join, Join.bat), it joins with nothing to type. Like the invite code, it lets anyone who has it in: send it in a DM only. Over a port forward or VPN: the host's address, **Port** and **Password** (the word after the address on the line of the host's **Copy address: network** or **Copy address: VPN**).
 3. **No connection?** Try a free VPN (Radmin VPN, Hamachi, ZeroTier, Tailscale; below): everyone joins the same VPN network, the host picks **Copy address: VPN** (or **Copy address: network**) on Your game > **Connection** and sends that one line instead of the invite code ([play-lan.md](play-lan.md#in-the-game-the-multiplayer-tab)), or the guests type that line's address, **Port** and **Password** on Join a game > **Type an address**. Or forward that UDP port (27510 by default) on the host's router to the host's PC by hand (below) and use the invite code or the address and **Port** again.
 
-The host's settings (who may join, a fixed join password, `server_port`, `upnp`, `pvp`) are lines in `coop-options.ini` in the kit's `Squadala files` folder ([Who can join](#who-can-join)). **Leave** in the Multiplayer tab ends your session; the host's leaving stops the server.
+The host's settings (who may join, a fixed join password, `server_port`, `upnp`, `pvp`) are lines in `coop-options.ini` in the kit's `Squadala files` folder ([Who can join](#who-can-join)). **Your game** > **Leave the game** ends your session; the host's **Stop hosting** stops the server.
 
 The sections below (from "On an emulator kit") were written for the emulator kits (up to the early test release of 2026-11-12, the last with the emulator), where `Host.bat` and `Join.bat` do what the Multiplayer tab does. The network parts (the VPNs, port forwarding, the firewall, who can join, PvP, down but not out, difficulty, saves) are the same in the Longshot kit: where they say `Host.bat`, use **Host** in the game; where they say `Join.bat`, use **Join**. The places they give for files are the emulator kit's: in a 0.14.0 kit `check-hosting.cmd` is in `Tools\`, `coop-options.ini` and `server\` are in `Squadala files\`, and `collect-logs.cmd` is in the kit folder.
 
@@ -50,7 +52,7 @@ No router settings, no VPN, no server of ours.
 
 What Host.bat does for this, by itself:
 
-- It makes a **new random join password** each time it starts (20 letters, 100 random bits) and puts it in the invite code, so nobody has to type it. If you set your own `server_password` in `coop-options.ini` (at least 6 characters, from 0.15.0: a shorter one falls to guessing; the server, Host.bat and the game's Host refuse it, while joining an older host's shorter one still works), that one is used instead (an empty `server_password =` line is the same as none: a new random one). **With a room name** (`relay_room`, or Settings > Hosting > **Room name**) the password is made once and kept for that name (`kept_password` and `kept_password_room` in `coop-options.ini`), in the game's Host and in `Host.bat`, so a friend's **Join again** works after you start again. Another room name gets a new one. For a new one with the same name: press Enter on an empty **Change join password** in the game, or delete the `kept_password` line. **Every session has a join password**: the server does not start without one. Hosting from the game, you can change it while you host: the pause menu, System, Multiplayer, Hosting, **Join password**, **Change join password** (the list on the right turns into typing keys: Letter, Delete, OK, Cancel; the PC keyboard types too). Players who join after that need the new one; players already in stay in (one who drops gets back in on its own, with the password it joined with), and the invite code is made again with it: copy the new one from the Hosting page.
+- It makes a **new random join password** each time it starts (20 letters, 100 random bits) and puts it in the invite code, so nobody has to type it. If you set your own `server_password` in `coop-options.ini` (at least 6 characters, from 0.15.0: a shorter one falls to guessing; the server, Host.bat and the game's Host refuse it, while joining an older host's shorter one still works), that one is used instead (an empty `server_password =` line is the same as none: a new random one). **With a room name** (`relay_room`, or Settings > Hosting > **Room name**) the password is made once and kept for that name (`kept_password` and `kept_password_room` in `coop-options.ini`), in the game's Host and in `Host.bat`, so a friend's **Join again** works after you start again. Another room name gets a new one. For a new one with the same name: press Enter on an empty **Change join password** in the game, or delete the `kept_password` line. **Every session has a join password**: the server does not start without one. Hosting from the game, you can change it while you host: the − menu's Multiplayer tab, **Your game** > **Who can join** > **Change join password** (the list on the right turns into typing keys: Letter, Delete, OK, Cancel; the PC keyboard types too). Players who join after that need the new one; players already in stay in (one who drops gets back in on its own, with the password it joined with), and the invite code is made again with it: copy the new one with **Your game** > **Copy invite code**.
 - With the join password the **game traffic is encrypted** (X25519 and XChaCha20-Poly1305, from the password and the join messages; the password itself is never sent). Someone on the path (a shared Wi-Fi, a VPN, a relay) can neither read nor change it. The co-op panel's first line ends in `, encrypted`. Every session is encrypted: there is no plain mode, and a game does not join a server that does not encrypt.
 - It asks your router to **forward the game's UDP port** (UPnP) while the server runs; see [Let the router forward the port](#let-the-router-forward-the-port-upnp). Many routers have UPnP off; the invite code then still works for most friends through the answer code.
 - It asks a free public **STUN server** (Google's `stun.l.google.com`, then Cloudflare's `stun.cloudflare.com`) which internet address and port your router gives the game's port. That address goes into the invite code.
@@ -184,8 +186,8 @@ no server-wide block list or report button; chat has the per-player rate limit b
 With Steam open on both PCs, a friend can join through Steam instead of an invite code. Nobody's internet address
 reaches anyone: Valve's relays carry the game between the PCs.
 
-- **Host**: Host a game as usual. With Steam open, the Host page shows a **Steam code** row first (`S-` and 13 letters
-  or digits), above the usual Code. Press A on it: the Steam code and your join password go on the clipboard. Send it
+- **Host**: Host a game as usual. With Steam open, **Your game** (on the title screen the Host page) shows a **Steam code** row
+  (`S-` and 13 letters or digits), above **Copy invite code**. Press A on it: the Steam code and your join password go on the clipboard. Send it
   to a Steam friend.
 - **Join**: Join a game > Paste code and join takes a Steam code like any code. Or open **Friends** (the first list,
   above Public games and Games near you): every co-op game a Steam friend has open, named after its host ("Saria's
@@ -194,14 +196,14 @@ reaches anyone: Valve's relays carry the game between the PCs.
   title's Browse games lists your friends' games first too (marked Friend). A friend's public game is in both Friends
   and Public games.
 - The join password, Approve joins and everything else work as with an invite code. Players with Steam and without it
-  can be in one game: friends without Steam use the Code row.
+  can be in one game: friends without Steam use the code of **Copy invite code**.
 - Only Steam friends can use your Steam code (Steam keeps the game to friends). That goes for a public game too:
   everyone else joins it from Public games.
 - **Steam friends only**: Host a game > Who can join has a third value with Steam open: **Steam friends only**. Your game
   then shows only in your Steam friends' Friends section, and only they get in (your game checks your own Steam friends
   list; anyone else with the code is turned away: "this game lets in only its host's Steam friends"). They still type
-  your join password. There is no invite code, network address or public list for it: the Host page shows the Steam
-  code, the password and the players. Steam must stay open: if the Steam link stops, the game goes on for those in it,
+  your join password. There is no invite code, network address or public list for it: Your game shows the Steam
+  code and the players. Steam must stay open: if the Steam link stops, the game goes on for those in it,
   but nobody new gets in until you host again. A friend who is Invisible on Steam, or has Steam closed, does not see it.
   Host.bat does not host it (`friends_only = on` in `coop-options.ini`): host from the game's Multiplayer menu.
 
@@ -259,7 +261,7 @@ Solo play never starts anything of Steam: only Host, Join with a Steam code, or 
 3. **The others** choose **Join a game** on the Multiplayer tab and press **Paste code and join** with the line copied (or Ctrl+V on the Join page). Nothing else to type.
 4. If Windows asks about the firewall on the host's PC, allow the game on private networks.
 
-The invite code is for friends over the internet: it holds the host's internet address, which often does not work from inside the same house. **Code** on the Host page brings the invite code back (A copies it).
+The invite code is for friends over the internet: it holds the host's internet address, which often does not work from inside the same house. **Your game** > **Copy invite code** brings the invite code back.
 
 Nobody touches a router. Only people with the network password can reach the server. If the others cannot connect, the host runs `check-hosting.cmd` in the kit folder while the server window is open: it prints exactly what is wrong and the command that fixes it (usually one firewall line for Radmin addresses; it changes nothing by itself).
 
@@ -293,7 +295,7 @@ The firewall rule (step 4) is still needed, and stays your choice: the kit print
 
 ## Advanced: relay with join codes
 
-Off, and not needed for most players: the invite code above does the same without a third PC. For hosts who cannot open a port at all (CGNAT, a dorm or a phone hotspot) and players who do not want a VPN. Someone whose UDP port is reachable from the internet runs a **relay**: a friend who has forwarded a port, or a small rented server. Nothing is hosted by this project and no other service is used.
+The Longshot kit uses **Squadala's own relay** by itself: nothing to set up, and hosts who cannot open a port at all (CGNAT, a dorm or a phone hotspot) can still host. The rest of this section is for running a relay of your own instead. Someone whose UDP port is reachable from the internet runs it: a friend who has forwarded a port, or a small rented server. Set its address in the game under Settings > Hosting > **Relay**.
 
 1. **Relay owner:** run `start-relay.cmd` in a kit (or `coop_server --relay` on any PC with the server). It listens on UDP port **27530**: forward that port and allow `coop_server.exe` in the firewall as in [Without a VPN](#without-a-vpn-port-forwarding). Give the hosts your address. Optional: `start-relay.cmd --relay-key-env NAME` with a host key in that environment variable, so only hosts with the key can use it.
 2. **Host:** in `coop-options.ini` remove the `#` in front of `relay =` and write the relay's address (`relay = relay.example.net:27530`; `relay_key =` if the owner gave you one). Start `Host.bat`. A few seconds later the server window shows `relay: join code ABCD-EFGH. Give your friends ABCD-EFGH@relay.example.net:27530` and copies it. Your router needs no change: the server connects out to the relay. A **join password is required** (`server_password`): without one Host.bat does not use the relay and says so. The join code only finds your server; the password is the lock. `server_allow` does not help here, because every guest through the relay reaches your server from your own PC (127.0.0.1).
@@ -446,9 +448,9 @@ Longshot: the **Lobby** tab of the − menu, right after **Multiplayer**. Multip
 
 ## PvP: players hurting each other
 
-Off unless the host turns it on. With PvP on, your sword, arrows, seeds and bombs hurt the other players' Links as they hurt enemies, and theirs hurt you; with it off, nothing changes.
+**On by default** (since 0.13.0); the host can turn it off for everyone. With PvP on, your sword, arrows, seeds and bombs hurt the other players' Links as they hurt enemies, and theirs hurt you; with it off, nothing changes.
 
-- **The host decides, for everyone.** In the host's coop-options.ini: `pvp = on` (the line is `pvp = off` in a new kit; Host.bat passes it to the server). A guest's own `pvp` line does nothing, so nobody is hurt in a session whose host did not choose it. In the game the host sets it with the **PvP** row (Multiplayer tab, Host a game > Game rules, or Your game > Game rules while hosting), which changes it at once in a game they host and is saved for their next Host; while playing, the host can also type `/pvp on` or `/pvp off` in the chat; anyone can type `/pvp` to see it. The co-op panel shows "PvP on" while it is on, and the chat says when it changes.
+- **The host decides, for everyone.** In the host's `coop-options.ini` the line is `pvp = on`; `pvp = off` turns it off. A guest's own `pvp` line does nothing. In the game the host sets it with the **PvP** row (Multiplayer tab, Host a game > Game rules, or Your game > Game rules while hosting), which changes it at once in a game they host and is saved for their next Host; while playing, the host can also type `/pvp on` or `/pvp off` in the chat; anyone can type `/pvp` to see it. The chat says when it changes.
 - **The attacker's screen decides (0.12.1, row 388).** Every hit that lands on the attacker's screen hurts you, for every weapon and item: there is no invincible time between PvP hits (a fast combo hits every time, also right after you get up), and lag never takes a landed hit away. Only a Link that cannot be hurt at all takes nothing: one that is down or dead, in a cutscene or talk, in a menu, paused or loading.
 - **How much:** a sword hit takes half a heart, a seed or the boomerang a quarter, an arrow (fire and ice too) a heart, a light arrow or a bomb two hearts; a Deku nut stuns nobody and hurts nobody. The chat says who hit whom ("Saria hit you (-1/2 heart)", "you defeated Mido").
 - **Heroes vs Villains:** with the mode on, hits between a Hero and a possessing Villain need no `/pvp`: the mode turns them on between the two sides whatever the PvP setting is ([heroes-villains.md](heroes-villains.md), "Hurting whom"). Hero to Hero follows the host's friendly fire setting; Villain to Villain never.
@@ -457,6 +459,17 @@ Off unless the host turns it on. With PvP on, your sword, arrows, seeds and bomb
 ## Heroes vs Villains (0.15.0)
 
 The host sets it up on one page: the title's **Host a game > Heroes vs Villains** (before or after Start hosting), or **Game rules > Game modes > Heroes vs Villains** in a session. Pick the sides, the place and the rules, then **Start**: it stays grey, and says why, until every player's puppet pack, mods, randomizer seed and co-op release match the host's. A joiner sees the same page, fixed, with their own fix first ("Your mods differ: open the Mods tab"). With a dungeon as the place, a round starts only with the host inside it (the chat says so otherwise). **Copy setup** on the checklist copies the `hv setup:` line for a report. The rules: [heroes-villains.md](heroes-villains.md).
+
+## Race mode
+
+Each player plays their own world and save, in sight of the others: you see each other, chat and talk, but no item, chest, enemy, boss or door is shared. It also suits players who each play their own randomizer seed. The fastest wins.
+
+1. **Before hosting**, the host turns on **Race mode**: Host a game > Game rules > **Game modes**, or the game mode **Race** on the Squadala window's Host a game page. Turned on while you host, it counts from your next Host.
+2. While hosting, **Your game** > Game rules > **Game modes** has **Race goal** (Ganon, Six medallions or Forest Medallion) and **Start race**. Every game counts down 3, 2, 1, and Link holds still until Go.
+3. The clock, the goal and your medallions show on the screen, a banner says each medallion and finish, and a card shows the results. **Stop race** ends it.
+
+A medallion you already had at the start does not count. Race mode cannot be on together with a Trial of Courage run or Heroes vs Villains. How it works: [world.md](world.md).
+
 ## Lifting another player (0.13.0, row 317)
 
 Any Link can pick up any other player's Link, child or adult, the way Link lifts Ruto: walk up to him and press **A** when
@@ -568,8 +581,10 @@ keyboard; the co-op keys are set in Settings.
 | ZL held, then the other stick pressed (the right stick by default) | [Ping](#ping-look-there): "look there" for the others | co-op |
 | B held beside a downed teammate | Revive ([Down but not out](#down-but-not-out)) | co-op |
 | **F1** | the Multiplayer tab | co-op |
+| **F5** | the Squadala window in the game (Host, Join, settings) | co-op |
 | **T** / **H** | open the chat / show the chat for a moment ([Chat](#chat-everyone-and-private-0143)) | co-op |
 | **F6** | the player list | co-op |
+| **F7** | Report a problem ([setup.md](setup.md#reporting-a-problem)) | co-op |
 | **V** held | talk, in Push to talk mode ([voice.md](voice.md)) | co-op |
 | **Insert** | Longshot's own menu | Longshot |
 
@@ -591,9 +606,9 @@ your camera it is not drawn. A player in another area sees nothing.
 
 ## On Longshot
 
-The Longshot kit runs the game as a native PC program ([Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot), Team MagicBean and contributors, GPL-3.0; its changes are being merged into [Hookshot](https://git.notrexed.dev/Hookshot/Hookshot)), built on your PC from your own game files ([setup.md](setup.md)). Longshot and emulator players cannot play together: every player needs the same release. The co-op features are drawn over the game's picture: chat with **T** (another key in Settings), the player list with **F6**, the panel with **F7**; name tags and edge arrows show over the other players.
+The Longshot kit runs the game as a native PC program ([Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot), Team MagicBean and contributors, GPL-3.0; its changes are being merged into [Hookshot](https://git.notrexed.dev/Hookshot/Hookshot)), built on your PC from your own game files ([setup.md](setup.md)). Longshot and emulator players cannot play together: every player needs the same release. The co-op features are drawn over the game's picture: chat with **T** (another key in Settings), the player list with **F6**, Report a problem with **F7**; name tags and edge arrows show over the other players.
 
-**Voice chat** (Longshot only) is off by default: no microphone, nobody heard, and your HUD line says **You (mic off)**. Turn it on with the Proximity voice chat row in the game's co-op settings, or the line `LICHII_COOP_VOICE=open` in `coop-options.ini`; on, your microphone opens only while you are in a co-op session (never solo). On, it is **open mic**: just talk (silence and quiet noise are not sent). The **Voice mode** row under it switches to **Push to talk (V)**: then hold **V** to talk (`LICHII_COOP_VOICE=ptt`). The others hear you from where your Link stands, up to about 30 m in the same scene, and only players who turned it on hear or talk. "(talking)" or "(muted)" after a name in the player HUD shows who is talking (yours in a **You** row). On speakers rather than headphones, push to talk keeps the others' voices from echoing back. Your microphone: the **Microphone** row right under Proximity voice chat (Left and Right: **Default** or one of the microphones plugged in; `LICHII_COOP_VOICE_MIC`); Default is the one chosen in Longshot's Insert menu (Gameplay: Microphone). More in [voice.md](voice.md).
+**Voice chat** (Longshot only) is off by default: no microphone, nobody heard, and your HUD line says **You (mic off)**. Turn it on with **Settings** > **Voice** > **Proximity voice chat**, or the line `LICHII_COOP_VOICE=open` in `coop-options.ini`; on, your microphone opens only while you are in a co-op session (never solo). On, it is **open mic**: just talk (silence and quiet noise are not sent). The **Voice mode** row under it switches to **Push to talk (V)**: then hold **V** to talk (`LICHII_COOP_VOICE=ptt`). The others hear you from where your Link stands, up to about 30 m in the same scene, and only players who turned it on hear or talk. "(talking)" or "(muted)" after a name in the player HUD shows who is talking (yours in a **You** row). On speakers rather than headphones, push to talk keeps the others' voices from echoing back. Your microphone: the **Microphone** row right under Proximity voice chat (Left and Right: **Default** or one of the microphones plugged in; `LICHII_COOP_VOICE_MIC`); Default is the one chosen in Longshot's Insert menu (Gameplay: Microphone). More in [voice.md](voice.md).
 
 ## When you are done
 
@@ -642,7 +657,7 @@ Some messages still name `Join.bat` or a server window. In the Longshot kit ther
 | `Steam friends only needs Steam: turn on Settings > Use Steam ...`, `Steam: ...` | Start Steam, turn on **Use Steam**, host again. See [Steam](#steam-a-steam-code-and-the-friends-section-0150). |
 | `Steam stopped: host again to let friends in` | Those already playing stay. Host again to let more friends in. |
 | `the server runs, but this game's co-op did not start (see the log)`, `the co-op host stopped: ...` | Leave, restart the game and host again. If it happens again, send the logs ([Still stuck](#still-stuck)). |
-| `the name is longer than 16 characters` | Pick a shorter name in **Co-op Settings**. |
+| `the name is longer than 16 characters` | Pick a shorter name in **Settings** > **You**. |
 | `the network did not start (ENet)` | Restart the game and host again. |
 | `already hosting: leave first ...` or `already in a session: leave first ...` | Press **Leave** in the Multiplayer tab, then try again. |
 
@@ -658,8 +673,8 @@ After a refusal the game says `Turned away: <reason>` (on the title screen: `You
 | `Runs 0.14.3`, `Older version` or `Newer version` on a game in the list | That game runs another release. The older side updates. |
 | `wrong game build` | Everyone needs the same game version (1.1.1, update v131072). |
 | `server full`, a game marked `(full)`, `This game is full. Try again when someone leaves.` | Wait for a free place. |
-| `name taken` | The game asks again for a few seconds, then joins as "Name (2)". If it still says this, change your name in **Co-op Settings**. |
-| `bad name`, `the name is longer than 16 characters` | Pick a name of 16 characters or fewer in **Co-op Settings**. |
+| `name taken` | The game asks again for a few seconds, then joins as "Name (2)". If it still says this, change your name in **Settings** > **You**. |
+| `bad name`, `the name is longer than 16 characters` | Pick a name of 16 characters or fewer in **Settings** > **You**. |
 | `the host took you out of the game: you can join again` | The host kicked you. Join again. |
 | `the host banned you from this game` (`You cannot join that game again.`) | The host banned you. Joining again will not work. |
 | `the host did not let you in` | Ask the host, or try again later. |

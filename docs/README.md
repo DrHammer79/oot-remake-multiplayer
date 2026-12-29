@@ -23,7 +23,7 @@ Every page in this folder, once, grouped by what you want to do. Players need on
 
 | Page | Read it when |
 |---|---|
-| [play-online.md](play-online.md) | You host or join over the internet: invite codes, Steam codes, public games, the lobby, ports |
+| [play-online.md](play-online.md) | You host or join over the internet: codes, Steam, public games, the lobby, ports; also the game rules, Race mode, ping and the buttons |
 | [play-lan.md](play-lan.md) | Everyone is on the same network |
 | [local-coop.md](local-coop.md) | Two to four players share one PC (windows or monitors per player) |
 | [crossplay.md](crossplay.md) | Players use different clients (Longshot kit, Hookshot, emulator) in one game |

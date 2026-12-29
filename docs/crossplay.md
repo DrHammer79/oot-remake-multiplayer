@@ -11,8 +11,8 @@ check a client.
 
 A game that joins is refused only for these (`server/session.cpp` `admit`, `check_hello`):
 
-- **The protocol version** (`kProtocolVersion`, `coop/protocol/include/coop/protocol/messages.hpp`). Every 0.11 release
-  speaks 12.
+- **The protocol version** (`kProtocolVersion`, `coop/protocol/include/coop/protocol/messages/session.hpp`). 0.15.2
+  speaks 33.
 - **The game build** (`game_build_id`): the session's first player decides it, or `coop_server --game-build`. Every
   supported client runs the same build, `e0f3ccfaf50065ae` (1.1.1).
 - **The join password**, and the usual limits: a full server, a name in use or a bad one (blank, or with hidden
@@ -54,9 +54,8 @@ A launcher or a fork that builds this module into its own client stays in the sa
 2. **Its own features stay in its own game.** Save handling, menus, extra checks before a join and its own logs change
    nothing on the wire.
 3. **It runs the same game build.**
-4. **It follows this repository's releases.** Clients on different 0.11 releases connect (the same protocol), but each
-   plays with its own release's rules, so two of them can see a boss, a door or an item differently. The newest release on
-   every client is the one combination that plays as tested.
+4. **It follows this repository's releases.** Clients of different releases do not connect ("The co-op release" above), so a
+   client that stays on an older release cannot join players on the newest one.
 
 A plain Longshot, a plain Hookshot or a plain Fritchii, without this repository's patches and module, has no co-op at
 all: it cannot join or host. Other emulators: only once players ask for one.

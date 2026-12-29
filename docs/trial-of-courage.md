@@ -50,6 +50,8 @@ in a game from start to end. A report with your log helps (Report a problem).
   Footing.
 - A level up opens a pick screen with cards; enemies cannot hurt you while it is open.
   The others' world stands still meanwhile and their screen says who is choosing.
+- **Combos:** some picks make a third together. New in 0.15.2: Avalanche, Thunderclap and Blazing Stride, beside new picks such as
+  Storm Call, Frost Nova, Fire Trail, Spin Tempest, Farore's Step and Boomerang Orbit.
 - **Pots:** four pots stand in a closed arena, eight in Hyrule Field. They drop what any pot
   drops: rupees, hearts, or what you are short of. The broken ones are back, elsewhere, every third wave,
   never at a boss wave. With a player on an older version in the run there are none.

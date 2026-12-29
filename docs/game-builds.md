@@ -11,7 +11,7 @@ The hook reads the running game's build id when the game starts (`coop_hook.cpp`
 - The loader patch (`CoopSvc::PatchMain`) checks main's whole build id and the instruction words at the hook sites, and skips the patch with a log line (`Skipping "coop puppet": build id ... is not ...`) when they differ. So another build never gets code written into it.
 - The object, drop and spawn readers (`coop_objects.cpp`, `coop_drops.cpp`, `coop_spawn.cpp`) each compare the build id themselves and stay off silently; the hook's line above already says why.
 
-The fix for a player is to install the 1.1.1 update (File > Install Files to NAND, see [setup](setup.md)).
+The fix for a player is to give the kit a `.nup` of version 1.1.1 (`Tools\Choose Game File.bat`, see [setup](setup.md#a-new-game-file)); on an old emulator kit, to install the 1.1.1 update (File > Install Files to NAND).
 
 The server does not compare game builds that it could tell apart: every client sends the table's primary id in `HELLO` (`docs/protocol.md`), not the running game's, because `HELLO` goes out when the emulator starts, before any game. Two players on different builds therefore join the same room, and the one on the other build sees the panel line above.
 

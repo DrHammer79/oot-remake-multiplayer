@@ -102,7 +102,7 @@ install, an id older than `auto-intake.json` keeps, or a row a person moved) get
 loads. Kits send notes only from 0.14.1, so redeploy the bot (pull + restart `run-bot.ps1` or the logon task) before
 that release: an older bot files a note as its own 0-problem row.
 
-**Player reports (0.15.3).** A report the player sent from the game's own Report page (docs/problem-reports.md, "A report
+**Player reports (0.15.2).** A report the player sent from the game's own Report page (docs/problem-reports.md, "A report
 from the game"): `problem-report.txt` with the first line `Squadala! problem report: player report <report id>`, and
 `picture.png` when the player left the picture on. What differs from an automatic report:
 

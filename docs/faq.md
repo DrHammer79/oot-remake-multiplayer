@@ -28,7 +28,7 @@ When the host leaves, the host role **moves to another player** who is still in 
 
 ## Host in the game or start-server.cmd?
 
-- **Host** in the game's Multiplayer tab starts the co-op server on your PC and joins your own game to it. Use it when you play and run the server on the same PC. It copies an invite code; the others paste it under **Join** ([play-online.md](play-online.md)). On the same network or a VPN, **Same network or VPN** on the Host screen gives one line to paste instead ([play-lan.md](play-lan.md)).
+- **Host a game** in the game's Multiplayer tab starts the co-op server on your PC and joins your own game to it. Use it when you play and run the server on the same PC. It copies a code; the others paste it with **Join a game** > **Paste code and join** ([play-online.md](play-online.md)). On the same network or a VPN, **Your game** > **Connection** > **Copy address: network** (or **VPN**) gives one line to paste instead ([play-lan.md](play-lan.md)).
 - **`start-server.cmd`** in the kit's `Squadala files` folder starts only the server, with no game. Everyone, you included, then joins it from the game.
 
 The PC that runs the server and the host are two separate things. The server only passes messages on; the host is still whoever joins first.
@@ -51,11 +51,11 @@ We never ship save files, keys, firmware or the game in a release or in this rep
 
 ## I started longshot.exe and cannot see my friend
 
-Always start with **Start Squadala.bat** (`bash start-squadala.sh` on Linux), never `longshot.exe`. You do not need your own Longshot build: the kit builds its own game with co-op inside (from 0.14.0 in `%LOCALAPPDATA%\Squadala`; 0.13 kits: in the kit's `hookshot\game` folder). A Longshot you built or downloaded yourself has no co-op at all, so it cannot see anyone. The kit's own `longshot.exe` started by hand has co-op, but not what the start file adds (the puppet pack that gives the others their Link and colours, your settings, the update check), so the game's chat says "This game was not started with Start Squadala.bat" and the others may show as names only. Close the game and start the kit with Start Squadala.bat (the **Squadala** shortcut on your desktop does the same (0.13 kits: **Play OoT Co-op**)). Your saves are not touched either way.
+Always start with **Squadala.exe** or **Start Squadala.bat** (`bash start-squadala.sh` on Linux), never `longshot.exe`. You do not need your own Longshot build: the kit builds its own game with co-op inside (from 0.14.0 in `%LOCALAPPDATA%\Squadala`; 0.13 kits: in the kit's `hookshot\game` folder). A Longshot you built or downloaded yourself has no co-op at all, so it cannot see anyone. The kit's own `longshot.exe` started by hand has co-op, but not what the start file adds (the puppet pack that gives the others their Link and colours, your settings, the update check), so the game's chat says "This game was not started with Start Squadala.bat" and the others may show as names only. Close the game and start the kit with Start Squadala.bat (the **Squadala** shortcut on your desktop does the same (0.13 kits: **Play OoT Co-op**)). Your saves are not touched either way.
 
 ## Start Squadala.bat or Start OoT Co-op.bat?
 
-`Start Squadala.bat` (`bash start-squadala.sh` on Linux). It is the only start file from 0.11.4 on; `Start OoT Co-op.bat` (`start-oot-coop.sh`) was its old name. When your kit updates to 0.11.4, your desktop and Start menu shortcuts, the Linux menu entry and your Steam entry are moved over to the new name and the old file goes. If Steam was open at the time, restart it once.
+`Start Squadala.bat` (`bash start-squadala.sh` on Linux). (From 0.15.0 `Squadala.exe` opens a window whose **Play** runs the same start.) `Start OoT Co-op.bat` (`start-oot-coop.sh`) was its name up to 0.11.3. When your kit updates to 0.11.4, your desktop and Start menu shortcuts, the Linux menu entry and your Steam entry are moved over to the new name and the old file goes. If Steam was open at the time, restart it once.
 
 ## The update did not happen
 
@@ -86,7 +86,7 @@ Releases from 0.10.1 on are Longshot only: no emulator, but it needs a graphics 
 
 ## Is my game traffic encrypted?
 
-Yes, always. Every session has a join password, which Host makes by itself (each time, or once for your room name; or the host sets it with `server_password`), and the traffic is encrypted with it. The co-op panel's first line ends in `, encrypted`. There is no plain mode: the server does not start without a password, and the game does not join a server that does not encrypt.
+Yes, always. Every session has a join password, which Host makes by itself (each time, or once for your room name; or the host sets it with `server_password`), and the traffic is encrypted with it. There is no plain mode: the server does not start without a password, and the game does not join a server that does not encrypt.
 
 ## The other players are all green, or my colours do not show
 

@@ -1,6 +1,10 @@
 # Local co-op (split screen)
 
-Status: in work, not in any release. What is in the code today: the layout maths, the switchboard
+**To play now:** two to four players on one PC works, with one game per player: `Start Squadala Local Co-op.bat` or the
+Squadala window's **Local co-op** page ([play-lan.md](play-lan.md#two-to-four-players-on-one-pc); the layouts are
+[below](#choosing-the-layout)).
+
+Status of split screen in **one** game: in work, off by default. What is in the code today: the layout maths, the switchboard
 the menu talks to, the second player's own Player and controller on Hookshot, and each local player
 as its own player online (below), with unit tests. Nothing here has run in the game yet except the research run. Player 1's view goes into its part of the picture (step 3a); the other players' views come next.
 

@@ -29,8 +29,9 @@ zip from `bash start-squadala.sh --logs`.
    folders deep, for about 10 seconds; only this game in the right version counts) and says `Found your game file: ...`.
    Two different copies: it lists them, Enter takes number 1. None found: it asks you to drag your `.nup` into the
    terminal and press Enter. Then it builds the game, once.
-4. The game starts. **Host** or **Join** in the game's menu (the Multiplayer tab). Host gives you an invite code for
-   your friends (it is also put on your clipboard); Join takes a room name or an address and the password.
+4. The game starts. Co-op is in the game's **−** menu, the **Multiplayer** tab. **Host a game** > **Start hosting** puts
+   the code for your friends on your clipboard; they use **Join a game** > **Paste code and join** (or **Type an address**
+   for a room name or an address and the password).
 
 After the first build, `bash start-squadala.sh` starts the game in seconds, and the kit adds a **Squadala** entry to
 your applications menu. Each start checks for a new co-op version and offers it; every player needs the same one.
@@ -46,7 +47,7 @@ your applications menu. Each start checks for a new co-op version and offers it;
    Library**, tick **Squadala**, **Add Selected Programs**.
 5. Back in **Game Mode**, start Squadala from your library. The controls are the Deck's own (Steam Input gives the
    game a standard controller). **Steam + X** opens the on-screen keyboard for the chat box (T on a keyboard) and for
-   typing an invite code in the Join page. Game Mode has no clipboard tool: the invite code is shown in the
+   typing a code on Join a game. Game Mode has no clipboard tool: the invite code is shown in the
    Multiplayer tab to read out or type.
 
 **A Steam Deck kit on 0.15.1 needs one update from a terminal** (Desktop Mode: `bash start-squadala.sh`): Game
@@ -143,7 +144,7 @@ Steam Deck: Desktop Mode, and start Steam first so the controllers work. See
 
 ## Voice chat
 
-Proximity voice chat works as on Windows ([voice.md](voice.md)): turn it on in the game's co-op settings (Proximity
+Proximity voice chat works as on Windows ([voice.md](voice.md)): turn it on in the game (Settings > Voice > Proximity
 voice chat), open mic or push to talk (hold **V**; on a non-US keyboard, the key in V's place). It records through
 SDL from the system's sound server (PipeWire, PulseAudio or ALSA), so the microphone must be one the system itself
 can record from:

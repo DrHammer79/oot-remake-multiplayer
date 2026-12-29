@@ -22,8 +22,8 @@ Online and local co-op for the Ocarina of Time remake on PC: up to 16 players se
 ## Quick start
 
 1. Download the Windows zip from **[the latest release](https://github.com/daurosk/oot-remake-multiplayer/releases/latest)** (Linux and Steam Deck, experimental: the Linux zip and [setup-linux.md](docs/setup-linux.md)).
-2. Unzip it to a short folder such as `C:\Squadala` and double-click **Start Squadala.bat**. The first start asks for your game file (a `.nup`) and builds the game from it: about 10 minutes and about 4 GB free on the Windows drive, once.
-3. In the game's menu, **Multiplayer** tab (F1 in play), choose **Host** or **Join**.
+2. Unzip it to a short folder such as `C:\Squadala` and double-click **Squadala.exe** (or **Start Squadala.bat**, the same start), then **Play**. The first start looks for your game file (a `.nup`), asks for it when it finds none, and builds the game from it: about 10 minutes and about 4 GB free on the Windows drive, once.
+3. Choose **Host** or **Join** in the Squadala window, or in the game's menu, **Multiplayer** tab (F1 in play).
 
 Full steps: **[docs/setup.md](docs/setup.md)**. A kit you already have offers each update when it starts. What changed in each version: the [release notes](https://github.com/daurosk/oot-remake-multiplayer/releases).
 
@@ -44,7 +44,9 @@ The kit builds [Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot) 4 (Te
 - **Randomizer**: OOTRR is built in; in co-op the host's seed is everyone's world ([randomizer.md](docs/randomizer.md)).
 - **Playable NPCs** with Snail's [OoT Character Select](https://github.com/snaildev99/OoT-Character-Select) (the kit offers to download it), and **custom models** as skins ([mods.md](docs/mods.md#character-select)).
 - **Customize Link**: colours for the tunic and each piece of gear, seen by everyone.
-- **Modes**: Trial of Courage waves ([trial-of-courage.md](docs/trial-of-courage.md)), Heroes vs Villains (unfinished, [heroes-villains.md](docs/heroes-villains.md)), playing as the enemies you beat (experimental, [enemy-forms.md](docs/enemy-forms.md)) and optional PvP.
+- **Multiplayer fights**: bosses and some enemies are built for a group when two or more play (the host can turn it off, Difficulty page).
+- **Ping** a place or an enemy for the others: hold **ZL** and press the right stick.
+- **Modes**: Race mode (one goal, one clock on every screen), Trial of Courage waves ([trial-of-courage.md](docs/trial-of-courage.md)), Heroes vs Villains (unfinished, [heroes-villains.md](docs/heroes-villains.md)), playing as the enemies you beat (experimental, [enemy-forms.md](docs/enemy-forms.md)) and optional PvP.
 - **Proximity voice chat** (off until you turn it on), `/teleport` to a friend, and **Chinese** text.
 
 ## Documentation

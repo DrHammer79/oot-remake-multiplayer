@@ -9,7 +9,7 @@ designed below but not built: they need the probe in "Not proven" (2) first.
 
 ## The setting
 
-- **Wait for the party** on the Host settings page (the pause menu's co-op Host settings, a Toggle row beside PvP,
+- **Wait for the party** on the Game rules page (the − menu's Multiplayer tab, a Toggle row beside PvP,
   `coop_pause_menu.cpp`), **on by default** (owner 2026-11-29; it was off until then). Saved with the other host options
   in `coop-options.ini`: no line is on, `party_wait = off` is the host's off (an rc's `party_wait = on` line still reads
   on); sent at Host in `HosCoopHostOptions` (the byte that was `reserved2`; every older caller wrote 0 there: off). Host.bat
