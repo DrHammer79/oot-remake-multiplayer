@@ -1710,6 +1710,8 @@ namespace Squadala
         public static int Turn { get { lock (gate) return stops; } }
 
         [DllImport("kernel32.dll")] private static extern uint SetErrorMode(uint mode);
+        [DllImport("kernel32.dll")] private static extern uint GetErrorMode();
+        private static readonly uint usual = GetErrorMode();    // (before any ask: two asks can overlap, so none reads it itself)
 
         // Blocks for up to 12 s (its own thread). Never throws. "turn": Turn as the ask was made, on the window's thread.
         public static Answer Ask(string top, int turn)
@@ -1732,8 +1734,8 @@ namespace Squadala
                 // (never under the lock: an antivirus may hold a program's start, and the window's thread takes it in Stop)
                 // (the whole program's: a child does not get a thread's own mode. A game started meanwhile does not get it: Kit.Run
                 // goes through Windows' shell, which starts programs with the usual one)
-                uint had = SetErrorMode(0x8003);    // (a kit with a file missing: an exit code, never Windows' own message box)
-                try { p = Kit.StartAside(si); } finally { SetErrorMode(had); }
+                SetErrorMode(0x8003);    // (a kit with a file missing: an exit code, never Windows' own message box)
+                try { p = Kit.StartAside(si); } finally { SetErrorMode(usual); }
                 lock (gate)
                 {
                     if (turn != stops) { try { p.Kill(); p.WaitForExit(1000); } catch (Exception) { } a.State = Silent; return a; }

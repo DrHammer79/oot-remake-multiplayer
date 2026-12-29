@@ -842,11 +842,16 @@ kit_auto_update() {
 }
 
 # update.sh $1 (--status, --notice) for the start, for 20 s at most: a server that takes the connection and then says
-# nothing must not hold the start.
+# nothing must not hold the start. Ctrl+C ends it at once: timeout gives update.sh a group of its own, which the key does not
+# reach, so it runs beside this shell and is ended from here (every caller runs this in a $( ), so the trap stays in there).
 kit_ask_updater() {
+    local pid
     local -a limit=()
     command -v timeout >/dev/null 2>&1 && limit=(timeout "${KIT_ASK_LIMIT:-20}")   # (KIT_ASK_LIMIT: tests)
-    KIT_QUIET_FETCH=1 ${limit[@]+"${limit[@]}"} bash "$KIT/scripts/update.sh" "$1" 2>/dev/null
+    KIT_QUIET_FETCH=1 ${limit[@]+"${limit[@]}"} bash "$KIT/scripts/update.sh" "$1" 2>/dev/null &
+    pid=$!
+    trap 'kill "$pid" 2>/dev/null; trap - INT; kill -INT "$BASHPID"' INT
+    wait "$pid"
 }
 
 # start.sh's question about the newer release $1 (0: yes), with what that release says about itself (update.sh --notice):
