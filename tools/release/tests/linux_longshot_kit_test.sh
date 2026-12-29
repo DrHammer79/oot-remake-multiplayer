@@ -1512,6 +1512,8 @@ if [[ $(uname -s) == Linux && -z ${KIT_TEST_NO_MAKE_KIT-} ]]; then
              for f in scripts/build.sh scripts/apply_patch.py scripts/game-core-files.txt scripts/discord_status.py data/longshot/PIN data/longshot/patches; do [ ! -e "$1/$f" ] || exit 1; done' _ "$mkit"
         check "make_kit_linux.sh $lay: SOURCE.txt names patches-v4 and PIN-v4's commit" bash -c \
             'grep -q "hookshot/patches-v4" "$1/data/licenses/SOURCE.txt" && grep -qF "$(sed -n "s/^commit=//p" "$2/hookshot/PIN-v4")" "$1/data/licenses/SOURCE.txt"' _ "$mkit" "$repo"
+        check "make_kit_linux.sh $lay: VERSION.txt names the protocol of session.hpp" bash -c \
+            'n=$(sed -n "s/^protocol: //p" "$1/VERSION.txt") && [ -n "$n" ] && grep -q "kProtocolVersion = $n;" "$2/coop/protocol/include/coop/protocol/messages/session.hpp"' _ "$mkit" "$repo"
         if [[ $lay == clean ]]; then
             check 'make_kit_linux.sh clean: the top is start-squadala.sh, start-squadala-local-coop.sh, collect-logs.sh, Tools, "Squadala files"' \
                 [ "$(cd "$mtop" && ls -A | LC_ALL=C sort | tr '\n' '|')" = 'Squadala files|Tools|collect-logs.sh|start-squadala-local-coop.sh|start-squadala.sh|' ]

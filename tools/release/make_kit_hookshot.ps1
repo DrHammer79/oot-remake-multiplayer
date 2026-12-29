@@ -411,6 +411,7 @@ $commit = Invoke-Git $repo rev-parse HEAD
     'kind: hookshot',
     "built: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')",
     "co-op repo: $commit ($(Invoke-Git $repo rev-parse --abbrev-ref HEAD))$(if (Invoke-Git $repo status --porcelain --untracked-files=no) { ' with uncommitted changes' })",
+    "protocol: $(Get-KitSourceProtocol $repo)",
     "hookshot pin: $($pin.commit)",
     "hookshot_coop.dll: $((Get-Sha $kitDll).Substring(0, 16)) (sha256, first 16)",
     "coop_server.exe: $((Get-Sha $kitSrv).Substring(0, 16)) (sha256, first 16)",

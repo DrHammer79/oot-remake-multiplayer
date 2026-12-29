@@ -22,6 +22,7 @@ New-Item -ItemType Directory -Path $tmp | Out-Null
 $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $env:OOT_COOP_SHORTCUT_DIRS = Join-Path $tmp 'links'
 $env:OOT_COOP_STEAM_DIR = Join-Path $tmp 'no steam'
+$env:SQUADALA_HOME = Join-Path $tmp 'squadala home'   # (the updater waits for a game of it: never the PC's own)
 $env:OOT_COOP_VERIFY_NO_AUTH_CHECK = '1'
 Remove-Item env:OOT_COOP_UPDATE_KILL, env:OOT_COOP_UPDATE_WHOLE -ErrorAction SilentlyContinue
 $NL = [Environment]::NewLine

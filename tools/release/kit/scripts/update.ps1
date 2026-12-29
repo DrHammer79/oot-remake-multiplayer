@@ -7,6 +7,8 @@
 #   update.ps1 -Check                       only say whether a newer release is out
 #   update.ps1 -Status                      one line for play.ps1: "newer <version>", "unfinished",
 #                                           "failed <why>" (no answer from GitHub) or nothing
+#   update.ps1 -Notice                      for Squadala.exe's "a new version is out" box: key=value lines (Get-KitNoticeLines).
+#                                           Read only: none of -Status's side jobs (options, shortcuts)
 #   update.ps1 -Launch                      update without asking, for play.ps1 when the player
 #                                           said yes (exit code 3: updated, start the new kit);
 #                                           this kit's own co-op server is stopped first
@@ -67,6 +69,7 @@ param(
     [switch]$Yes,
     [switch]$Check,
     [switch]$Status,
+    [switch]$Notice,
     [switch]$Launch,
     [string]$Repo = 'daurosk/oot-remake-multiplayer',
     [string]$Api = '',
@@ -131,7 +134,7 @@ $KitNearKits = @()
 function Get-KitRunTop {
     $d = if ($Kit) { $Kit } else { Split-Path -Parent $PSScriptRoot }
     try { $top = Resolve-KitTop $d } catch { return $d }
-    if ($Check -or $Status -or $Tidy) { return $top }
+    if ($Check -or $Status -or $Notice -or $Tidy) { return $top }
     if ($script:KitRunTopCache.ContainsKey($top)) { return $script:KitRunTopCache[$top] }
     $found = $top
     if (-not (Test-KitFolder $top) -and -not (Test-KitUnfinished $top)) {
@@ -295,6 +298,20 @@ function Get-KitVersion([string]$KitDir) {
     return ''
 }
 
+# The co-op protocol this kit speaks, from VERSION.txt's "protocol: 34" (the kit makers write it from session.hpp);
+# '' for a kit made before that line: not known, never guessed.
+function Get-KitProtocol([string]$KitDir) {
+    foreach ($d in (Join-Path $KitDir $KitHomeName), $KitDir) {
+        $file = Join-Path $d 'VERSION.txt'
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
+        foreach ($line in [System.IO.File]::ReadAllLines($file)) {
+            if ($line -match '^protocol: (\d{1,5})\s*$') { return [string][int]$Matches[1] }
+        }
+        return ''
+    }
+    return ''
+}
+
 # True when an update of this kit started and did not finish.
 # (at the top; an older updater of an old kit wrote it there too, which is the same place)
 function Get-KitMarkerFile([string]$KitDir) {
@@ -389,7 +406,7 @@ function Read-KitReleaseList([string]$Source) {
     }
     # Windows PowerShell 5.1 does not offer TLS 1.2 unless asked; GitHub needs it.
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-    $timeout = if ($Check -or $Status) { 5 } else { 30 }
+    $timeout = if ($Check -or $Status -or $Notice) { 5 } else { 30 }
     return Invoke-RestMethod -Uri $Source -UserAgent $UserAgent -TimeoutSec $timeout -Headers @{ Accept = 'application/vnd.github+json' }
 }
 
@@ -423,10 +440,30 @@ function Select-KitRelease($Releases) {
         $zip = $pair[0]; $sum = $pair[1]
         if (-not $best -or (Compare-KitVersion $tag $best.Tag) -gt 0) {
             $best = @{ Tag = $tag; Zip = [string]$zip.browser_download_url; Sum = [string]$sum.browser_download_url;
-                       Size = [long]$zip.size; Page = [string]$r.html_url; Assets = @($r.assets) }
+                       Size = [long]$zip.size; Page = [string]$r.html_url; Assets = @($r.assets); Body = [string]$r.body }
         }
     }
     return $best
+}
+
+# What a release says about itself for -Notice, from the one hidden line of its text (docs/workflow.md; the release step
+# refuses a release without it): <!-- squadala-notice protocol=34; new=At most 160 plain characters. -->
+# @{ Protocol; New }, each '' when it is missing or odd (two such lines: neither counts). The text comes from the net and
+# goes into a window: one line of plain ASCII, cut at 160 characters.
+function Get-KitReleaseNotice([string]$Body) {
+    $r = @{ Protocol = ''; New = '' }
+    $found = [regex]::Matches($Body, '(?s)<!--\s*squadala-notice\s(.*?)-->')
+    if ($found.Count -ne 1) { return $r }
+    $facts = $found[0].Groups[1].Value
+    $at = [regex]::Match($facts, '(?:^|[\s;])new=')
+    if ($at.Success) {
+        $new = ($facts.Substring($at.Index + $at.Length) -replace '[^\x21-\x7E]+', ' ').Trim()
+        if ($new.Length -gt 160) { $new = $new.Substring(0, 157).TrimEnd() + '...' }
+        $r.New = $new
+        $facts = $facts.Substring(0, $at.Index)
+    }
+    if ($facts -match '(?:^|[\s;])protocol=(\d{1,5})\s*(?:;|$)') { $r.Protocol = [string][int]$Matches[1] }
+    return $r
 }
 
 # True for a download address of this repository's own releases. Outside tests nothing else
@@ -1170,10 +1207,17 @@ function Test-KitEmulatorChanged([string]$OldExe, [string]$NewExe) {
     } catch { return $true }
 }
 
+# The programs an update must wait for: what runs from the kit folder, and the game itself, which since 0.14 runs from the
+# Squadala home (<home>\longshot-<tag>\builds\<hash>\longshot-game.exe). Never the builder's shader preparation, the same
+# program in a folder named prepare (kit-paths.ps1 Test-KitV4GameProgram), nor a Longshot of the player's own elsewhere.
 function Get-KitRunning([string]$KitDir) {
     $root = [System.IO.Path]::GetFullPath($KitDir).TrimEnd('\') + '\'
-    return @(Get-Process -Name lichii, coop_server, longshot, hookshot -ErrorAction SilentlyContinue | Where-Object {
-        $_.Path -and $_.Path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)
+    $sq = Get-KitSquadalaHome
+    try { if ($sq) { $sq = [System.IO.Path]::GetFullPath($sq).TrimEnd('\') + '\' } } catch { $sq = '' }
+    return @(Get-Process -Name lichii, coop_server, longshot, hookshot, longshot-game -ErrorAction SilentlyContinue | Where-Object {
+        $_.Path -and ($_.Path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) -or
+            ($sq -and $_.Name -ieq 'longshot-game' -and $_.Path.StartsWith($sq, [StringComparison]::OrdinalIgnoreCase) -and
+                (Split-Path -Leaf (Split-Path -Parent $_.Path)) -ine 'prepare'))
     })
 }
 
@@ -1891,7 +1935,7 @@ function Wait-KitNotRunning([string]$Dir) {
     while ($true) {
         $running = Get-KitRunning $Dir
         if (-not $running) { return }
-        Write-Host "Close these first (they run from this kit): $(($running | ForEach-Object { $_.Name + '.exe' } | Sort-Object -Unique) -join ', ')"
+        Write-Host "Close these first (this kit's game, emulator or server): $(($running | ForEach-Object { $_.Name + '.exe' } | Sort-Object -Unique) -join ', ')"
         if ($Yes) { throw "This kit's game or server is still running: close it, then run this again." }
         Read-Host 'Press Enter when they are closed' | Out-Null
     }
@@ -1964,6 +2008,23 @@ function Get-KitStayLeft([string]$Dir, [string]$Ver) {
 
 # --- The run ----------------------------------------------------------------------------
 
+# -Notice's answer, one key=value a line:
+#   state=newer|unfinished|current|failed   as -Status (a test kit, or a version gone back to on purpose: current)
+#   mine=<this kit's version>               empty: no release
+#   tag=<the newest release found>          with state=current too (it may be newer than mine: gone back on purpose);
+#                                           empty when nothing was asked or answered
+#   plays=yes|no|unknown                    state=newer: does this kit play with tag. unknown when either does not say
+#   new=<what is new, at most 160 plain characters>   state=newer; empty: the release does not say
+#   auto=ask|yes|no                         coop-options.ini's auto_update
+#   why=<one line>                          state=failed only
+function Get-KitNoticeLines([string]$State, [string]$Mine, [string]$Auto, $Newest = $null, [string]$Protocol = '', [string]$Why = '') {
+    $n = if ($State -eq 'newer') { Get-KitReleaseNotice $Newest.Body } else { @{ Protocol = ''; New = '' } }
+    $plays = if (-not $n.Protocol -or -not $Protocol) { 'unknown' } elseif ($n.Protocol -eq $Protocol) { 'yes' } else { 'no' }
+    $lines = @("state=$State", "mine=$Mine", "tag=$(if ($Newest) { $Newest.Tag })", "plays=$plays", "new=$($n.New)", "auto=$Auto")
+    if ($State -eq 'failed') { $lines += "why=$Why" }
+    return $lines
+}
+
 function Invoke-KitUpdate {
     # (Update.bat in Tools\ or at the top, an old kit, or this script in a kit's scripts\: the kit folder, Resolve-KitTop)
     $dir = [System.IO.Path]::GetFullPath((Get-KitRunTop))
@@ -1976,7 +2037,7 @@ function Invoke-KitUpdate {
             '"Start Squadala.bat"), or move this Update.bat into that folder and double-click it there.')
         throw "This Update.bat is not in a kit folder ($dir)."
     }
-    if ($dir -ne [System.IO.Path]::GetFullPath((Resolve-KitTop $(if ($Kit) { $Kit } else { Split-Path -Parent $PSScriptRoot })))) {
+    if (-not $Notice -and $dir -ne [System.IO.Path]::GetFullPath((Resolve-KitTop $(if ($Kit) { $Kit } else { Split-Path -Parent $PSScriptRoot })))) {
         Write-Host "This Update.bat is not in a kit folder; it updates the kit it found: $dir"
     }
     $mine = Get-KitVersion $dir
@@ -1986,12 +2047,13 @@ function Invoke-KitUpdate {
     $have = if ($mine) { $mine } else { 'a test build' }
     $list = if ($Api) { $Api } else { "https://api.github.com/repos/$Repo/releases?per_page=30" }
     # Keys an older updater did not add (not while an update is half done).
-    if (-not $unfinished) { Update-KitOptions $dir | Out-Null }
+    # (-Notice does none of these jobs: the window that asks may be saving coop-options.ini at that moment)
+    if (-not $unfinished -and -not $Notice) { Update-KitOptions $dir | Out-Null }
     # Shortcuts to a start file that is gone (the old "Start OoT Co-op.bat" after an update by an older updater) follow
     # the kit's start file (said with -Tidy; -Status prints only its one line).
     # -Status does it after its line is printed (below): the line must not wait for the shortcut scan.
-    if (-not $unfinished) { Remove-KitOldExe $dir }
-    if (-not $unfinished -and -not $Status) {
+    if (-not $unfinished -and -not $Notice) { Remove-KitOldExe $dir }
+    if (-not $unfinished -and -not $Status -and -not $Notice) {
         $links = @(Update-KitStartLinks $dir)
         if ($Tidy) { foreach ($l in $links) { Write-Host $l } }
     }
@@ -2001,6 +2063,18 @@ function Invoke-KitUpdate {
     # A kit with no release in VERSION.txt (a dated test kit) is never told about a release: no notice, no 'newer' line.
     $wanted = { param($tag) $mine -and (Compare-KitVersion $tag $mine) -gt 0 -and (-not $stay -or (Compare-KitVersion $tag $stay.Left) -gt 0) }
 
+    if ($Notice) {
+        $auto = Get-KitAutoUpdate $dir
+        $lines = if ($unfinished) { Get-KitNoticeLines 'unfinished' $mine $auto } else {
+            try {
+                $newest = Select-KitRelease (Read-KitReleaseList $list)
+                Get-KitNoticeLines $(if ($newest -and (& $wanted $newest.Tag)) { 'newer' } else { 'current' }) $mine $auto $newest (Get-KitProtocol $dir)
+            } catch { Get-KitNoticeLines 'failed' $mine $auto $null '' (Get-KitErrorText $_) }
+        }
+        foreach ($l in @($lines)) { [Console]::Out.WriteLine($l) }
+        [Console]::Out.Flush()
+        return 0
+    }
     if ($Status) {
         # Straight to stdout: a function's own output would become its return value.
         # (flushed before the shortcut scan: play.ps1 reads this line even when it stops the scan at its time limit)
@@ -2101,8 +2175,8 @@ function Invoke-KitUpdate {
             $servers | ForEach-Object { try { $_.WaitForExit(5000) | Out-Null } catch { } }
             continue
         }
-        Write-Host "Close these first (they run from this kit): $(($running | ForEach-Object { $_.Name + '.exe' } | Sort-Object -Unique) -join ', ')"
-        if ($Yes) { throw "This kit's emulator or server is still running: close it, then start the kit (""Start Squadala.bat"", Host.bat or Join.bat) or Update.bat again." }
+        Write-Host "Close these first (this kit's game, emulator or server): $(($running | ForEach-Object { $_.Name + '.exe' } | Sort-Object -Unique) -join ', ')"
+        if ($Yes) { throw "This kit's game, emulator or server is still running: close it, then start the kit (""Start Squadala.bat"", Host.bat or Join.bat) or Update.bat again." }
         Read-Host 'Press Enter when they are closed' | Out-Null
     }
     if (-not $Yes) {
@@ -2292,7 +2366,7 @@ function Invoke-KitGameRepair([string]$KitDir) {
 # The window's lines into the start log (player report 266; kit-paths.ps1 Start-KitStartLog, which this copy cannot
 # dot-source: it runs from a copy in TEMP while the kit's own files are replaced): appended to the file of the start
 # that runs this (OOT_COOP_START_LOG, play.ps1 stopped its own meanwhile), or, from Update.bat, a new
-# <kit>\hookshot\logs\start-log.txt with the one before kept as start-log.1.txt. Not for -Check, -Status or -Tidy (a
+# <kit>\hookshot\logs\start-log.txt with the one before kept as start-log.1.txt. Not for -Check, -Status, -Notice or -Tidy (a
 # start's quiet look while its own log is open). Never stops the update.
 $KitUpdateLog = ''
 # Not in a kit (Update.bat dropped in another folder, no kit found): Update-log.txt beside Update.bat ($Fallback).
@@ -2319,7 +2393,7 @@ function Start-KitUpdateLog([string]$KitDir, [string]$Fallback = '') {
 }
 
 if (-not $NoRun) {
-    if (-not ($Check -or $Status -or $Tidy)) {
+    if (-not ($Check -or $Status -or $Notice -or $Tidy)) {
         [void](Disable-KitQuickEdit)
         # (where hookshot\logs\ is now: an old top's until the tidy-up moves it to home, so a stopped update goes on with
         # the same log, and never makes a second hookshot\logs\ beside a moved one: the resumed move then stops on it)
@@ -2332,12 +2406,13 @@ if (-not $NoRun) {
     try {
         $code = Invoke-KitUpdate
         # (not for play.ps1's -Launch, whose new play.ps1 does the same step next, nor going back: the older kit's start does)
-        if ($code -eq 0 -and -not ($Check -or $Status -or $Tidy -or $Launch -or $Revert)) {
+        if ($code -eq 0 -and -not ($Check -or $Status -or $Notice -or $Tidy -or $Launch -or $Revert)) {
             $kitDir = Get-KitRunTop
             if (Test-Path -LiteralPath $kitDir) { [void](Invoke-KitGameRepair ([System.IO.Path]::GetFullPath($kitDir))) }
         }
         exit $code
     } catch {
+        if ($Notice) { foreach ($l in Get-KitNoticeLines 'failed' '' 'ask' $null '' (Get-KitErrorText $_)) { [Console]::Out.WriteLine($l) }; exit 0 }
         if ($Check -or $Status -or $Tidy) { exit 0 }
         Write-Host "$(if ($Revert) { 'Going back failed' } else { 'Update failed' }): $(Get-KitErrorText $_)"
         # (play.ps1's 'update: failed: ...' line in logs\update-starts.txt: rca-old-version-installs-0152)

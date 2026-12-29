@@ -15,3 +15,11 @@ function Copy-KitText([string]$From, [string]$To, [int]$Port) {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $To) | Out-Null
     [System.IO.File]::WriteAllText($To, $text.Replace("`n", "`r`n"), [System.Text.UTF8Encoding]::new($false))
 }
+
+# The co-op protocol number of the checkout $Repo, from session.hpp: VERSION.txt's "protocol:" line, which the updater
+# compares with a newer release's (update.ps1 -Notice). make_kit_linux.sh reads the same line with sed.
+function Get-KitSourceProtocol([string]$Repo) {
+    $header = Join-Path $Repo 'coop\protocol\include\coop\protocol\messages\session.hpp'
+    if ([System.IO.File]::ReadAllText($header) -notmatch '(?m)^inline constexpr std::uint16_t kProtocolVersion = (\d+);') { throw "No kProtocolVersion in $header" }
+    return [int]$Matches[1]
+}
