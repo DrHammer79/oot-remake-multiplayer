@@ -187,6 +187,14 @@ function Read-KitLocalPlayers([string]$Kit, [int]$Seconds = 15, [scriptblock]$Re
     $console = $ReadKey -or (Test-KitLocalConsole)
     if ($given -match '^[1-4]$') {
         $n = [int]$given
+        # (OOT_COOP_LOCAL_LAUNCHER=1, Squadala.exe: its Local co-op page asked and said the Problems before the start. One that is
+        # there now, after the build, is said and logged; the setup window never opens and the games start.)
+        if ($n -ge 2 -and "$env:OOT_COOP_LOCAL_LAUNCHER".Trim() -eq '1') {
+            $problems = @(Get-KitLocalProblems $Kit $n $Monitors)
+            foreach ($p in $problems) { Write-Host $p -ForegroundColor Yellow }
+            if ($problems) { Write-KitLocalLog $Kit @($problems | ForEach-Object { "Local co-op: $_" }) }
+            return $n
+        }
         if ($n -ge 2 -and $console) {
             $problems = @(Get-KitLocalProblems $Kit $n $Monitors)
             if ($problems) { return Invoke-KitLocalSetup $Kit $n $problems $Seconds $ReadKey $Monitors }

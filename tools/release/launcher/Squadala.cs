@@ -7,7 +7,7 @@
 //
 // Command line (shortcuts, Steam, scripts; no window opens):
 //   Squadala.exe --play [args]          = "Start Squadala.bat" [args]
-//   Squadala.exe --local [2|3|4] [args] = "Start Squadala Local Co-op.bat" [2|3|4] [args]
+//   Squadala.exe --local [2|3|4] [args] = "Start Squadala Local Co-op.bat" [2|3|4] [args]; without a number the Local co-op page
 //   Squadala.exe --print <play|local|update|report|logs|tools> [args]
 //                                       prints the command a button runs and exits (tests only; nothing is started)
 //   Squadala.exe --desktop-shortcut     the "Desktop shortcut" button with no window: prints the .lnk it made
@@ -149,6 +149,8 @@ namespace Squadala
         }
 
         // Hidden: its console window starts hidden (the scripts show it for a question: OOT_COOP_CONSOLE_HIDDEN).
+        // OOT_COOP_LOCAL_LAUNCHER=1: local-coop.ps1 never opens its setup window for a start of this program (the Local co-op page
+        // is that window).
         public static Process Run(string top, string[] cmd, bool hidden)
         {
             ProcessStartInfo si = new ProcessStartInfo(cmd[0], cmd[1]);
@@ -156,8 +158,9 @@ namespace Squadala
             si.WorkingDirectory = top;
             if (hidden) si.WindowStyle = ProcessWindowStyle.Hidden;
             Environment.SetEnvironmentVariable("OOT_COOP_CONSOLE_HIDDEN", hidden ? "1" : null);
+            Environment.SetEnvironmentVariable("OOT_COOP_LOCAL_LAUNCHER", "1");
             try { return Process.Start(si); }
-            finally { Environment.SetEnvironmentVariable("OOT_COOP_CONSOLE_HIDDEN", null); }
+            finally { Environment.SetEnvironmentVariable("OOT_COOP_CONSOLE_HIDDEN", null); Environment.SetEnvironmentVariable("OOT_COOP_LOCAL_LAUNCHER", null); }
         }
 
         // The buttons whose start runs hidden and is watched by this window.
@@ -783,12 +786,12 @@ namespace Squadala
             return problem != null ? problem : Write(file, was, Ini.Set(was, "LICHII_COOP_VOICE", m, false));
         }
 
-        // The last local co-op setup the kit's setup window saved (coop-options.ini local_players, local_layout), in words.
+        // The last local co-op setup saved (coop-options.ini local_players, local_layout), in words.
         public static string LocalSetup(string top)
         {
             string text = Read(OptionsFile(top));
             string n = Ini.Get(text, "local_players");
-            if (n != "2" && n != "3" && n != "4") return "No setup is saved yet: the setup window asks.";
+            if (n != "2" && n != "3" && n != "4") return "No setup is saved yet.";
             string layout = Ini.Get(text, "local_layout");
             string where;
             switch (layout == null ? "" : layout.Trim().ToLowerInvariant())
@@ -1105,6 +1108,153 @@ namespace Squadala
             if (file == null) return;
             try { System.IO.File.Delete(file); } catch (Exception) { }
             try { System.IO.File.Delete(file + ".launcher-new"); } catch (Exception) { }
+        }
+    }
+
+    // The Local co-op page's choice: coop-options.ini's local_* keys, one entry per player where they are per player.
+    internal sealed class LocalChoice
+    {
+        public static readonly string[] Shares = new string[] { "side", "stacked", "quarters" };
+        public static readonly string[] Fits = new string[] { "fill", "16:9" };
+        public static readonly string[] Screens = new string[] { "", "full", "window" };
+        public int Players = 2;
+        public bool Split;
+        public string Layout = "auto", Share = "side", Fit = "fill";
+        public string[] Monitors = Four(), MonitorIds = Four(), Full = Four(), Pads = Four();
+
+        private static string[] Four() { return new string[] { "", "", "", "" }; }
+
+        private static string[] Four(object list)
+        {
+            string[] to = Four();
+            object[] from = list as object[];
+            for (int i = 0; from != null && i < 4 && i < from.Length; i++) to[i] = "" + from[i];
+            return to;
+        }
+
+        public static LocalChoice From(Dictionary<string, object> v)
+        {
+            LocalChoice c = new LocalChoice();
+            c.Players = Math.Max(2, Math.Min(4, Convert.ToInt32(v["players"])));
+            c.Split = Convert.ToBoolean(v["split"]);
+            c.Layout = "" + v["layout"]; c.Share = "" + v["share"]; c.Fit = "" + v["fit"];
+            c.Monitors = Four(v["monitors"]); c.MonitorIds = Four(v["monitorIds"]); c.Full = Four(v["full"]); c.Pads = Four(v["pads"]);
+            return c;
+        }
+
+        public Dictionary<string, object> Told()
+        {
+            Dictionary<string, object> v = new Dictionary<string, object>();
+            v["players"] = Players; v["split"] = Split; v["layout"] = Layout; v["share"] = Share; v["fit"] = Fit;
+            v["monitors"] = Monitors; v["monitorIds"] = MonitorIds; v["full"] = Full; v["pads"] = Pads;
+            return v;
+        }
+    }
+
+    // The Local co-op page's questions to the kit's own setup rules (scripts\local-page.ps1: one hidden PowerShell while the page is
+    // open, one JSON line each way). Its input closes when this program ends in any way, and it ends then.
+    internal sealed class LocalDesk
+    {
+        private Process worker;
+        private readonly Queue<string> lines = new Queue<string>();
+
+        // Returns why it did not start, else null.
+        public string Start(string top)
+        {
+            try
+            {
+                string home = Path.Combine(top, Kit.HomeName), script = Path.Combine(home, "scripts\\local-page.ps1");
+                if (!File.Exists(script)) return "scripts\\local-page.ps1 is missing. Unzip the kit again.";
+                ProcessStartInfo si = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell\\v1.0\\powershell.exe"),
+                    "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\" -Kit \"" + home + "\"");
+                si.UseShellExecute = false;
+                si.CreateNoWindow = true;
+                si.RedirectStandardInput = true;
+                si.RedirectStandardOutput = true;
+                si.WorkingDirectory = top;
+                worker = new Process();
+                worker.StartInfo = si;
+                worker.OutputDataReceived += delegate(object o, DataReceivedEventArgs e) { if (e.Data != null) lock (lines) lines.Enqueue(e.Data); };
+                worker.Start();
+                worker.BeginOutputReadLine();
+                return null;
+            }
+            catch (Exception e) { Stop(); return e.Message; }
+        }
+
+        public bool Ended { get { try { return worker == null || worker.HasExited; } catch (Exception) { return true; } } }
+
+        // Returns false when it is gone.
+        public bool Ask(string what, LocalChoice choice, Size picture)
+        {
+            Dictionary<string, object> v = new Dictionary<string, object>();
+            v["do"] = what; v["wide"] = picture.Width; v["high"] = picture.Height;
+            if (choice != null) v["choice"] = choice.Told();
+            StringBuilder line = new StringBuilder();
+            foreach (char c in new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(v)) { if (c < 0x7F) line.Append(c); else line.Append("\\u" + ((int)c).ToString("x4")); }
+            line.Append('\n');
+            byte[] b = Encoding.ASCII.GetBytes(line.ToString());
+            try { Stream s = worker.StandardInput.BaseStream; s.Write(b, 0, b.Length); s.Flush(); return true; }
+            catch (Exception) { return false; }
+        }
+
+        // The next answer, null while there is none.
+        public Dictionary<string, object> Take()
+        {
+            while (true)
+            {
+                string line;
+                lock (lines) { if (lines.Count == 0) return null; line = lines.Dequeue(); }
+                if (!line.StartsWith("{")) continue;        // (a line a script printed)
+                try { return new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(line) as Dictionary<string, object>; } catch (Exception) { }
+            }
+        }
+
+        // It lets go of the controllers and ends; by force when it does not (a game that starts next opens them).
+        public void Stop()
+        {
+            if (worker == null) return;
+            try { worker.StandardInput.Close(); } catch (Exception) { }
+            try { if (!worker.WaitForExit(1500)) worker.Kill(); } catch (Exception) { }
+            worker.Dispose();
+            worker = null;
+        }
+
+        // The answer to one question, waited for (--set local, --shot locallive: no window's timer).
+        public Dictionary<string, object> Wait(string what, LocalChoice choice, Size picture)
+        {
+            DateTime until = DateTime.UtcNow.AddSeconds(60);
+            if (!Ask(what, choice, picture)) return null;
+            while (DateTime.UtcNow < until)
+            {
+                Dictionary<string, object> a = Take();
+                if (a != null) return a;
+                if (Ended) { System.Threading.Thread.Sleep(200); return Take(); }
+                System.Threading.Thread.Sleep(50);
+            }
+            return null;
+        }
+
+        // The saved setup saved again with that many players, as the page's Start saves it. Null: saved.
+        public static string SaveCount(string top, string value)
+        {
+            if (value != "2" && value != "3" && value != "4") return "2, 3 or 4 players: not saved.";
+            string busy = Settings.Busy();
+            if (busy != null) return busy;
+            LocalDesk d = new LocalDesk();
+            string why = d.Start(top);
+            if (why != null) return "not saved: " + why;
+            try
+            {
+                Dictionary<string, object> a = d.Wait("read", null, new Size(270, 102));
+                if (a == null || ("" + a["error"]).Length > 0) return "not saved: " + (a == null ? "no answer" : a["error"]);
+                LocalChoice c = LocalChoice.From((Dictionary<string, object>)a["choice"]);
+                c.Players = value[0] - '0';
+                a = d.Wait("save", c, new Size(270, 102));
+                if (a == null || ("" + a["error"]).Length > 0) return "not saved: " + (a == null ? "no answer" : a["error"]);
+                return null;
+            }
+            finally { d.Stop(); }
         }
     }
 
@@ -2506,6 +2656,40 @@ namespace Squadala
         }
     }
 
+    // The screens and where each player's game opens on them (the Local co-op page): boxes of the kit's own plan.
+    internal sealed class ScreenMap : Piece
+    {
+        public object[] Screens = new object[0], Places = new object[0];
+
+        public ScreenMap(LauncherForm win) : base(win, false) { AccessibleRole = AccessibleRole.Graphic; AccessibleName = "Where each player's game opens"; }
+
+        private static Rectangle Of(object item)
+        {
+            object[] b = (object[])((Dictionary<string, object>)item)["box"];
+            return new Rectangle(Convert.ToInt32(b[0]), Convert.ToInt32(b[1]), Math.Max(4, Convert.ToInt32(b[2])), Math.Max(4, Convert.ToInt32(b[3])));
+        }
+
+        protected override void Render(Graphics g)
+        {
+            foreach (object s in Screens)
+            {
+                Rectangle r = Of(s);
+                Draw.Fill(g, r, S(4), Look.Plain ? Look.Card : Look.Bar);
+                Draw.Stroke(g, r, S(4), Look.Ink, Math.Max(1F, S(1)));
+            }
+            foreach (object p in Places)
+            {
+                Dictionary<string, object> v = (Dictionary<string, object>)p;
+                int n = Convert.ToInt32(v["player"]);
+                Rectangle r = Rectangle.Inflate(Of(p), -S(2), -S(2));
+                if (r.Width < 4 || r.Height < 4) continue;
+                Draw.Fill(g, r, S(3), Look.Plain ? Look.Card : Look.Fairies[(n - 1) % Look.Fairies.Length]);
+                Draw.Stroke(g, r, S(3), Look.Plain ? Look.Ink : Look.OnBar, Math.Max(1F, S(1)));
+                Draw.Text(g, n.ToString(), Win.F(12F, FontStyle.Bold), r, Look.Ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            }
+        }
+    }
+
     // Colours to click, one chosen (in place of a list). A = B: one colour; else two halves (by player number). Arrow keys move it.
     internal sealed class Swatches : Piece
     {
@@ -2910,8 +3094,24 @@ namespace Squadala
         private bool asking;                    // the public games are being asked for
         private DateTime askedAt = DateTime.MinValue;
         // Local co-op
-        private readonly List<Card> countCards = new List<Card>();
-        private readonly Txt localSetup;
+        private readonly Seg countSeg, shareSeg;
+        private readonly Chooser layoutChooser, fitChooser;
+        private readonly Txt[] localNames = new Txt[4];
+        private readonly Chooser[] monitorChoosers = new Chooser[4], screenChoosers = new Chooser[4], padChoosers = new Chooser[4];
+        private readonly ScreenMap localMap;
+        private readonly Txt localSay;
+        private readonly Timer localTimer = new Timer();
+        private LocalDesk localDesk;            // the kit's setup rules, while this page is open
+        private LocalChoice local = new LocalChoice();      // what the page shows (saved by Start)
+        private bool localRead;                 // the saved setup was read into it
+        private bool localLive;                 // the screens and controllers are known
+        private string localFailed = "";        // why they are not
+        private bool localAsking, localStale, localSaving;
+        private DateTime localAsked;
+        private string localExtra = "";         // --local's further arguments, for the page's Start
+        private readonly Dictionary<string, bool> localHeld = new Dictionary<string, bool>();
+        private object[] localLayouts = new object[0], localMonitorNames = new object[0], localMonitorIds = new object[0];
+        private readonly object[][] localPads = new object[][] { new object[0], new object[0], new object[0], new object[0] };
         private readonly Btn localButton;
         // Player
         private readonly Field nameField;
@@ -2946,7 +3146,6 @@ namespace Squadala
         private Process report;
 
         private string loadedName = "", loadedColor = "", loadedVoice = "off", loadedRoom = "", loadedWho = "friends";
-        private int localCount;                 // 0: ask in the setup window, else 2 to 4
 
         private readonly Timer timer = new Timer();
         private readonly Timer glide = new Timer();
@@ -3210,33 +3409,64 @@ namespace Squadala
             gameList.Filled += delegate { Show(asks, gameList.Count > 0); };
             gameList.Say(Rooms.Idle);
 
-            // ---- Local co-op: the number of players, then the kit's own setup window ----
+            // ---- Local co-op: the kit's setup window's choices (class LocalDesk: its own rules) ----
             Title(LocalPage, "Local co-op");
-            Say(LocalPage, "Number of players", 24, 118, 0, 0, 10F, FontStyle.Bold, Look.Soft);
-            string[] counts = new string[] { "Ask me", "2 players", "3 players", "4 players" };
+            panels[LocalPage].Add(Box(24, 116, 912, 92));
+            Say(LocalPage, "Players", 44, 131, 0, 0, 9.75F, FontStyle.Bold, Color.Empty).NoKeys = true;
+            countSeg = Put(new Seg(this), LocalPage, 112, 124, 180, 34, 5);
+            countSeg.Items = new string[] { "2", "3", "4" };
+            countSeg.AccessibleName = "Number of players";
+            countSeg.Changed += delegate { local.Players = countSeg.Index + 2; LocalChanged(); };
+            Say(LocalPage, "Layout", 326, 131, 0, 0, 9.75F, FontStyle.Bold, Color.Empty).NoKeys = true;
+            layoutChooser = Put(new Chooser(this), LocalPage, 396, 124, 520, 34, 5);
+            layoutChooser.AccessibleName = "Layout";
+            layoutChooser.Changed += delegate { local.Layout = "" + localLayouts[layoutChooser.Index]; LocalChanged(); };
+            Say(LocalPage, "On one screen", 44, 173, 0, 0, 9.75F, FontStyle.Bold, Color.Empty).NoKeys = true;
+            shareSeg = Put(new Seg(this), LocalPage, 156, 166, 390, 34, 5);
+            shareSeg.Items = new string[] { "Side by side", "Top and bottom", "Quarters" };
+            shareSeg.AccessibleName = "Players who share a screen";
+            shareSeg.Changed += delegate { local.Share = LocalChoice.Shares[shareSeg.Index]; LocalChanged(); };
+            Say(LocalPage, "Picture", 580, 173, 0, 0, 9.75F, FontStyle.Bold, Color.Empty).NoKeys = true;
+            fitChooser = Put(new Chooser(this), LocalPage, 648, 166, 268, 34, 5);
+            fitChooser.Items = new string[] { "Fill my part", "Keep 16:9 (black bars)" };
+            fitChooser.AccessibleName = "Picture";
+            fitChooser.Changed += delegate { local.Fit = LocalChoice.Fits[fitChooser.Index]; LocalChanged(); };
+            panels[LocalPage].Add(Box(24, 216, 912, 194));
+            string[] heads = new string[] { "Screen", "Shown as", "Controller" };
+            int[] across = new int[] { 124, 382, 554 };
+            for (int i = 0; i < 3; i++) Say(LocalPage, heads[i], across[i] + 2, 224, 0, 0, 9F, FontStyle.Bold, Look.Soft).NoKeys = true;
             for (int i = 0; i < 4; i++)
             {
-                Card c = Put(new Card(this, 3), LocalPage, 24 + i * 234, 148, 210, 104, 12);
-                c.Text = counts[i];
-                c.Big = i == 0 ? "?" : (i + 1).ToString();
-                c.Dots = i == 0 ? 0 : i + 1;
-                c.Radio = true;
-                c.Group = "count";
-                c.AccessibleRole = AccessibleRole.RadioButton;
-                c.AccessibleName = i == 0 ? "Number of players: ask in the setup window" : "Number of players: " + (i + 1);
-                int count = i == 0 ? 0 : i + 1;
-                c.Click += delegate { localCount = count; foreach (Card o in countCards) o.Chosen = o == c; };
-                c.Chosen = i == 0;
-                countCards.Add(c);
+                int row = i, y = 244 + i * 40;
+                localNames[i] = Say(LocalPage, "Player " + (i + 1), 44, y + 8, 0, 0, 9.75F, FontStyle.Bold, Color.Empty);
+                localNames[i].NoKeys = true;
+                monitorChoosers[i] = Put(new Chooser(this), LocalPage, across[0], y, 246, 34, 5);
+                monitorChoosers[i].AccessibleName = "Player " + (i + 1) + ": screen";
+                monitorChoosers[i].Changed += delegate
+                {
+                    int m = monitorChoosers[row].Index;
+                    if (m > localMonitorNames.Length) return;       // (the saved one that is not connected: kept)
+                    local.Monitors[row] = m == 0 ? "" : "" + localMonitorNames[m - 1];
+                    local.MonitorIds[row] = m == 0 ? "" : "" + localMonitorIds[m - 1];
+                    LocalChanged();
+                };
+                screenChoosers[i] = Put(new Chooser(this), LocalPage, across[1], y, 160, 34, 5);
+                screenChoosers[i].Items = new string[] { "Auto", "Full screen", "Window" };
+                screenChoosers[i].AccessibleName = "Player " + (i + 1) + ": full screen or window";
+                screenChoosers[i].Changed += delegate { local.Full[row] = LocalChoice.Screens[screenChoosers[row].Index]; LocalChanged(); };
+                padChoosers[i] = Put(new Chooser(this), LocalPage, across[2], y, 362, 34, 5);
+                padChoosers[i].AccessibleName = "Player " + (i + 1) + ": controller";
+                padChoosers[i].Changed += delegate { local.Pads[row] = "" + localPads[row][padChoosers[row].Index]; LocalChanged(); };
             }
-            panels[LocalPage].Add(Box(24, 280, 912, 214));
-            Say(LocalPage, "On this PC", 48, 300, 0, 0, 12F, FontStyle.Bold, Look.Brown);
-            Say(LocalPage, "Each player gets a game window and a controller. The setup window that opens next chooses the screens and the names.", 48, 330, 520, 44, 9.75F, FontStyle.Regular, Color.Empty);
-            localSetup = Say(LocalPage, "", 48, 380, 520, 40, 9.75F, FontStyle.Regular, Look.Soft);
-            localSetup.NoKeys = true;
-            localButton = Put(new Btn(this, 1), LocalPage, 48, 428, 240, 48, 6);
+            panels[LocalPage].Add(Box(24, 418, 912, 118));
+            localMap = Put(new ScreenMap(this), LocalPage, 40, 426, 270, 102, 0);
+            localSay = Say(LocalPage, "", 326, 426, 340, 104, 9F, FontStyle.Regular, Color.Empty);
+            localSay.NoKeys = true;
+            localButton = Put(new Btn(this, 1), LocalPage, 684, 452, 232, 48, 6);
             localButton.Text = "&Start local co-op";
-            localButton.Click += delegate { Press("local"); };
+            localButton.Click += delegate { PressLocal(); };
+            localTimer.Interval = 100;
+            localTimer.Tick += delegate { LocalStep(); };
 
             // ---- Player: the game's own Settings > You values ----
             Txt pt = Say(PlayerPage, "Player", 24, 76, 0, 0, 17F, FontStyle.Bold, Look.Brown);
@@ -3429,7 +3659,7 @@ namespace Squadala
             glide.Interval = 16;
             glide.Tick += delegate { GlideStep(); };
             Activated += delegate { if (start == null && !waiting) { LoadSettings(); if (page == RandoPage || page == SeedMorePage) LookAtSeed(); } };
-            FormClosed += delegate { Rooms.Stop(); EndSite(); if (looking != null) looking.Drop(); if (making != null) making.Drop(); };
+            FormClosed += delegate { Rooms.Stop(); EndSite(); CloseLocal(); if (looking != null) looking.Drop(); if (making != null) making.Drop(); };
             FormClosing += delegate
             {
                 if (making != null) making.Stop();      // (a seed half made: ended, and the one before it stays)
@@ -3450,6 +3680,7 @@ namespace Squadala
                     if (runNow == "host" || runNow == "trial" || runNow == "host-trial") { trialChosen = runNow != "host"; SelectPage(HostPage, false); PressHost(runNow == "host-trial" ? "host trial" : runNow); if (start == null) NothingStarted(); }
                     else if (runNow == "seed" || runNow == "seed-cancel") { seedAsked = true; seedTest = runNow == "seed" ? 1 : 2; SelectPage(RandoPage, false); seedField.Box.Text = runArgs.Trim(); }
                     else if (runNow == "join") { SelectPage(JoinPage, false); JoinWith(Clip.Get()); if (start == null) NothingStarted(); }
+                    else if (runNow == "local" && !LocalCount(runArgs)) { localExtra = runArgs; SelectPage(LocalPage, true); }     // (the setup is asked here)
                     else Begin(runNow, runArgs);
                 };
             }
@@ -3657,7 +3888,6 @@ namespace Squadala
             // each page's own fairy, in its side card
             // (the Join page's is drawn by its list while that has no game to show)
             if (which == PlayerPage) Art.Put(g, "blue", S(160), S(752), S(130));
-            else if (which == LocalPage) { Art.Put(g, "orange", S(100), S(606), S(380)); Art.Put(g, "green", S(140), S(762), S(296)); }
             else if (which == KitPage) Art.Put(g, "orange", S(60), S(508), S(352));
         }
 
@@ -3742,11 +3972,12 @@ namespace Squadala
             Invalidate(true);
             if (which == JoinPage && !commanded) AskRooms(false);
             if (which == RandoPage || which == SeedMorePage) LookAtSeed();
+            if (!shot) { if (which == LocalPage) OpenLocal(); else CloseLocal(); }
             if (!focus) return;
             if (which == Home) playButton.Focus();
             else if (which == HostPage) { foreach (Card c in modeCards) if (c.Chosen) c.Focus(); }
             else if (which == JoinPage) joinField.Box.Focus();
-            else if (which == LocalPage) { foreach (Card c in countCards) if (c.Chosen) c.Focus(); }
+            else if (which == LocalPage) { if (countSeg.Enabled) countSeg.Focus(); }
             else if (which == RandoPage) { if (presetChooser.Enabled) presetChooser.Focus(); else seedMoreButton.Focus(); }
             else if (which == SeedMorePage) { if (stringField.Enabled) stringField.Box.Focus(); else seedBack.Focus(); }
             else if (which == PlayerPage) { if (nameField.Enabled) nameField.Box.Focus(); else swatches.Focus(); }
@@ -3901,10 +4132,8 @@ namespace Squadala
 
                 // Play, Local co-op, Kit and help
                 playButton.Enabled = !running;
-                localButton.Enabled = !running;
-                foreach (Card c in countCards) c.Enabled = !running;
+                ShowLocal();
                 foreach (Card c in kitCards) c.Enabled = !running && !(c == reportCard && report != null);
-                localSetup.Text = Settings.LocalSetup(top);
                 ShowSeed();
             }
             finally { loading = false; }
@@ -3975,8 +4204,267 @@ namespace Squadala
             if (what == "report") { Report(); return; }
             string args = "";
             if (what == "play") args = extra;
-            if (what == "local" && localCount > 0) args = " " + localCount;
             Begin(what, args);
+        }
+
+        // ---- Local co-op: the setup the start scripts' own window asks for, on this page ----
+        // "2", "3" or "4" first in --local's arguments.
+        private static bool LocalCount(string args)
+        {
+            string a = args.Trim();
+            return a.Length > 0 && a[0] >= '2' && a[0] <= '4' && (a.Length == 1 || a[1] == ' ');
+        }
+
+        // The page opens: the saved setup, the screens and the controllers are asked for (about 2 seconds at first).
+        private void OpenLocal()
+        {
+            if (localDesk != null || start != null || waiting) return;
+            localLive = false;
+            localFailed = "";
+            localHeld.Clear();
+            LocalDesk d = new LocalDesk();
+            string why = d.Start(top);
+            if (why != null) localFailed = why;
+            else { localDesk = d; LocalAsk(localRead ? "plan" : "read"); localTimer.Start(); }
+            ShowLocal();
+        }
+
+        private void CloseLocal()
+        {
+            localTimer.Stop();
+            localSaving = false;
+            localAsking = false;
+            localLive = false;
+            if (localDesk != null) { localDesk.Stop(); localDesk = null; }
+        }
+
+        private void LocalFail(string why)
+        {
+            CloseLocal();
+            localFailed = why;
+            int n;      // (Start takes the saved setup, with this many players)
+            if (!localRead && Int32.TryParse(Ini.Get(Settings.Read(Settings.OptionsFile(top)), "local_players"), out n) && n >= 2 && n <= 4) local.Players = n;
+            ShowLocal();
+        }
+
+        private void LocalAsk(string what)
+        {
+            localAsking = true;
+            localStale = false;
+            localAsked = DateTime.UtcNow;
+            if (!localDesk.Ask(what, what == "read" ? null : local, localMap.ClientSize)) localAsked = DateTime.MinValue;
+        }
+
+        private void LocalChanged()
+        {
+            if (loading) return;
+            localStale = true;      // (an answer on its way is about the choice before)
+        }
+
+        // Every 100 ms while the page is open: the answer that came, then the next question (a controller plugged in or pressed, a
+        // screen connected, a changed choice).
+        private void LocalStep()
+        {
+            if (localDesk == null) { localTimer.Stop(); return; }
+            Dictionary<string, object> a = localDesk.Take();
+            if (a != null)
+            {
+                localAsking = false;
+                string error = "" + a["error"];
+                if ("" + a["do"] == "save") { LocalSaved(error); return; }
+                if (error.Length > 0) { LocalFail(error); return; }
+                if (!localStale) { try { LocalTake(a); } catch (Exception e) { LocalFail(e.Message); return; } }
+            }
+            else if (localDesk.Ended || (localAsking && DateTime.UtcNow - localAsked > TimeSpan.FromSeconds(60))) { LocalFail("The kit's setup script ended early or gave no answer."); return; }
+            if (localAsking) return;
+            LocalAsk(localSaving ? "save" : "plan");
+        }
+
+        private void LocalTake(Dictionary<string, object> a)
+        {
+            if (!localRead) { local = LocalChoice.From((Dictionary<string, object>)a["choice"]); localRead = true; }
+            loading = true;
+            try
+            {
+                localLive = true;
+                localLayouts = (object[])a["layoutKeys"];
+                localMonitorNames = (object[])a["monitorNames"];
+                localMonitorIds = (object[])a["monitorIds"];
+                List<string> screens = new List<string>();
+                screens.Add("Chosen for me");
+                foreach (object t in (object[])a["monitorTexts"]) screens.Add("" + t);
+                bool listed = Convert.ToBoolean(a["listed"]);
+                SetItems(layoutChooser, Texts((object[])a["layoutTexts"]), Math.Max(0, Array.IndexOf(localLayouts, local.Layout)));
+                object[] rows = (object[])a["rows"];
+                for (int i = 0; i < 4; i++)
+                {
+                    Dictionary<string, object> r = (Dictionary<string, object>)rows[i];
+                    int m = Convert.ToInt32(r["monitorAt"]);
+                    List<string> mine = new List<string>(screens);
+                    if (m == 0 && local.Monitors[i].Length > 0) { mine.Add("Not connected now"); m = mine.Count - 1; }
+                    SetItems(monitorChoosers[i], mine.ToArray(), m);
+                    string[] pads = Texts((object[])r["padTexts"]);
+                    if (!listed) pads[0] = "The next free controller";      // (no press can be read here)
+                    localPads[i] = (object[])r["padValues"];
+                    SetItems(padChoosers[i], pads, Convert.ToInt32(r["padAt"]));
+                }
+                localMap.Screens = (object[])a["screens"];
+                localMap.Places = (object[])a["places"];
+                localMap.Invalidate();
+                List<string> say = new List<string>();
+                object[] problems = (object[])a["problems"], notes = (object[])a["notes"];
+                foreach (object p in problems) say.Add("" + p);
+                if (problems.Length == 0)
+                {
+                    foreach (object n in notes) say.Add("" + n);
+                    if (!listed) say.Add("Your controllers are shown by name after the game was built once.");
+                    say.Add("Start saves this for next time.");
+                }
+                localSay.Colour = problems.Length > 0 ? Look.Mix(Look.Fairies[1], Look.Ink, 0.35F) : Look.Soft;
+                string first = problems.Length > 0 ? "Check before you start:\n" : "", all = first + String.Join("\n", say.ToArray());
+                for (int left = say.Count - 1; left > 0 && Draw.Measure(all, localSay.Font, localSay.Width, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height > localSay.Height; left--)
+                    all = first + String.Join("\n", say.ToArray(), 0, left) + "\nAnd " + (say.Count - left) + " more: see the rows above.";
+                SetText(localSay, all);
+            }
+            finally { loading = false; }
+            LocalPresses((object[])a["held"]);
+            ShowLocal();
+        }
+
+        // A or B on a controller nobody has: the first player still on "Press A or B" gets it. A player's row lights up while held.
+        private void LocalPresses(object[] held)
+        {
+            Dictionary<string, bool> now = new Dictionary<string, bool>();
+            foreach (object k in held)
+            {
+                string key = "" + k;
+                now[key] = true;
+                if (localHeld.ContainsKey(key) || !localButton.Enabled) continue;
+                int free = -1;
+                bool taken = false;
+                for (int i = 0; i < local.Players; i++)
+                {
+                    if ("" + localPads[i][padChoosers[i].Index] == key) taken = true;
+                    else if (free < 0 && padChoosers[i].Index == 0) free = i;
+                }
+                if (taken || free < 0) continue;
+                int at = Array.IndexOf(localPads[free], key);
+                if (at < 0) continue;
+                padChoosers[free].Index = at;
+                local.Pads[free] = key;
+                localStale = true;
+            }
+            localHeld.Clear();
+            foreach (string k in now.Keys) localHeld[k] = true;
+            for (int i = 0; i < 4; i++)
+            {
+                bool lit = localPads[i].Length > 0 && now.ContainsKey("" + localPads[i][padChoosers[i].Index]);
+                Color c = lit ? Look.Good : Color.Empty;
+                if (localNames[i].Colour != c) { localNames[i].Colour = c; localNames[i].Invalidate(); }
+            }
+        }
+
+        private static string[] Texts(object[] from)
+        {
+            string[] to = new string[from.Length];
+            for (int i = 0; i < to.Length; i++) to[i] = "" + from[i];
+            return to;
+        }
+
+        private static void SetText(Txt t, string text) { if (t.Text != text) t.Text = text; }
+
+        // (a controller's own name can be longer than its box: cut with "...")
+        private void SetItems(Chooser c, string[] items, int at)
+        {
+            int room = c.Body.Width - S(72);
+            for (int i = 0; i < items.Length; i++)
+            {
+                string s = items[i];
+                while (s.Length > 4 && Draw.Measure(s, F(9.75F, FontStyle.Bold), 0, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width > room) s = s.Substring(0, s.Length - 4).TrimEnd() + "...";
+                items[i] = s;
+            }
+            if (at < 0 || at >= items.Length) at = 0;
+            if (String.Join("\n", items) == String.Join("\n", c.Items) && c.Index == at) return;
+            c.Items = items;
+            c.Index = at;
+            c.Invalidate();
+            c.AccessibleDescription = items[at];
+        }
+
+        // The page as the choice, the last answer and what runs have it.
+        private void ShowLocal()
+        {
+            bool was = loading;
+            loading = true;
+            try
+            {
+                bool can = start == null && !waiting && making == null && !localSaving, live = can && localLive;
+                bool failed = localFailed.Length > 0;
+                countSeg.Index = local.Players - 2;
+                countSeg.Enabled = can && (localLive || failed);
+                shareSeg.Index = Math.Max(0, Array.IndexOf(LocalChoice.Shares, local.Share));
+                fitChooser.Index = Math.Max(0, Array.IndexOf(LocalChoice.Fits, local.Fit));
+                bool free = local.Layout == "free";
+                layoutChooser.Enabled = live;
+                shareSeg.Enabled = live && (local.Layout == "auto" || local.Layout == "monitors");
+                fitChooser.Enabled = live && !free;
+                for (int i = 0; i < 4; i++)
+                {
+                    bool on = i < local.Players;
+                    screenChoosers[i].Index = Math.Max(0, Array.IndexOf(LocalChoice.Screens, local.Full[i]));
+                    screenChoosers[i].Enabled = live && !free;
+                    monitorChoosers[i].Enabled = live;
+                    padChoosers[i].Enabled = live;
+                    Show(localNames[i], on); Show(monitorChoosers[i], on); Show(screenChoosers[i], on); Show(padChoosers[i], on);
+                }
+                localButton.Enabled = can && (localLive || failed);
+                if (failed) { localSay.Colour = Color.Empty; SetText(localSay, "Your screens and controllers could not be read. Start uses the saved setup. " + Settings.LocalSetup(top) + "\n" + (localFailed.Length > 120 ? localFailed.Substring(0, 117) + "..." : localFailed)); }
+                else if (!localLive && !localSaving && can) { localSay.Colour = Look.Soft; SetText(localSay, "Looking for your screens and controllers..."); }
+            }
+            finally { loading = was; }
+        }
+
+        private void PressLocal()
+        {
+            string busy = Settings.Busy();
+            if (busy != null) { status.Text = busy; return; }
+            if (localDesk == null) { Begin("local", " " + local.Players + localExtra); return; }
+            localSaving = true;     // (LocalStep saves it, then LocalSaved starts)
+            ShowLocal();
+        }
+
+        private void LocalSaved(string error)
+        {
+            localSaving = false;
+            if (error.Length > 0) { status.Text = "Not started, the setup was not saved: " + error; ShowLocal(); return; }
+            if (!Begin("local", " " + local.Players + localExtra)) OpenLocal();
+        }
+
+        // (--shot: the page with two or four players, before its answer, without one; locallive: this PC's own, nothing written)
+        private void SampleLocal(string which)
+        {
+            if (which == "localloading") return;
+            if (which == "localfailed") { localFailed = "The kit's setup script ended early or gave no answer."; return; }
+            if (which == "locallive")
+            {
+                LocalDesk d = new LocalDesk();
+                string why = d.Start(top);
+                Dictionary<string, object> a = why == null ? d.Wait("read", null, localMap.ClientSize) : null;
+                d.Stop();
+                if (a == null || ("" + a["error"]).Length > 0) throw new InvalidOperationException(a == null ? "no answer: " + why : "" + a["error"]);
+                LocalTake(a);
+                return;
+            }
+            bool four = which == "localfour";
+            string pads = "[\"Press A or B on your controller\",\"Keyboard + mouse\",\"Controller 1: Xbox Wireless Controller\",\"Controller 2: DualSense Wireless Controller with a very long name\",\"Saved controller (not plugged in now)\"]";
+            string row = "{\"monitorAt\":M,\"padAt\":P,\"padTexts\":" + pads + ",\"padValues\":[\"\",\"keyboard\",\"a\",\"b\",\"c\"]}";
+            string text = "{\"choice\":{\"players\":" + (four ? 4 : 2) + ",\"split\":false,\"layout\":\"" + (four ? "auto" : "monitors") + "\",\"share\":\"side\",\"fit\":\"fill\",\"monitors\":[\"1\",\"2\",\"" + (four ? "3" : "") + "\",\"\"]," +
+                "\"monitorIds\":[],\"full\":[\"full\",\"window\"],\"pads\":[\"keyboard\",\"a\"]},\"layoutKeys\":[\"auto\",\"monitors\"],\"layoutTexts\":[\"Auto: own monitor each if there are enough, else shared\",\"One monitor each (full screen or window per player)\"]," +
+                "\"monitorNames\":[\"1\",\"2\"],\"monitorIds\":[\"\",\"\"],\"monitorTexts\":[\"Monitor 1 (2560x1440)\",\"Monitor 2 (3840x2160)\"],\"listed\":true,\"held\":[],\"notes\":[]," +
+                "\"rows\":[" + row.Replace("M", "1").Replace("P,", "1,") + "," + row.Replace("M", "2").Replace("P,", "2,") + "," + row.Replace("M", "0").Replace("P,", "4,") + "," + row.Replace("M", "0").Replace("P,", "0,") + "]," +
+                "\"problems\":[" + (four ? "\"Player 3's monitor \\\\\\\\.\\\\DISPLAY3 (local_monitors) is not connected: player 3 is on another monitor.\",\"Player 3's controller is not plugged in.\",\"Player 4 has no controller.\"" : "") + "]," +
+                "\"screens\":[{\"box\":[4,14,126,71]},{\"box\":[134,14,126,71]}],\"places\":[" + (four ? "{\"player\":1,\"box\":[4,14,63,71]},{\"player\":3,\"box\":[67,14,63,71]},{\"player\":2,\"box\":[134,14,63,71]},{\"player\":4,\"box\":[197,14,63,71]}" : "{\"player\":1,\"box\":[4,14,126,71]},{\"player\":2,\"box\":[134,14,126,71]}") + "]}";
+            LocalTake((Dictionary<string, object>)new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(text));
         }
 
         // ---- Randomizer: nothing is made, stored or sent before "Generate seed" ----
@@ -4540,7 +5028,7 @@ namespace Squadala
             if (zip != null) { MessageBox.Show(this, zip, "Squadala", MessageBoxButtons.OK, MessageBoxIcon.Warning); return false; }
             if (making != null) { status.Text = SeedBusy; return false; }
             if (page == PlayerPage) CommitName();
-            if (Kit.Watched(what)) { Rooms.Stop(); EndSite(); }
+            if (Kit.Watched(what)) { Rooms.Stop(); EndSite(); CloseLocal(); }
             bool watched = Kit.Watched(what);
             Process p;
             try
@@ -4599,6 +5087,7 @@ namespace Squadala
             string[] names = new string[] { "play", "host", "join", "local", "player", "kit", "randomizer", "seedmore" };
             SampleRooms("join");
             SampleSeed("randoready");
+            SampleLocal("local");
             for (int p = 0; p < Pages; p++)
             {
                 SelectPage(p, false);
@@ -4625,7 +5114,7 @@ namespace Squadala
                 case "host": case "hostpublic": case "hostcode": case "hoststarting": case "hosthv": SelectPage(HostPage, false); break;
                 case "hosttrial": trialChosen = true; SelectPage(HostPage, false); break;
                 case "join": case "joinasking": case "joinnone": case "joinsilent": case "joinold": case "joinwild": case "joinstarting": SelectPage(JoinPage, false); break;
-                case "local": SelectPage(LocalPage, false); break;
+                case "local": case "localfour": case "localloading": case "localfailed": case "locallive": SampleLocal(which); SelectPage(LocalPage, false); break;
                 case "player": SelectPage(PlayerPage, false); break;
                 case "kit": SelectPage(KitPage, false); break;
                 case "rando": case "randomaking": case "randoready": case "randofailed": case "randooff": case "randoblocked": SampleSeed(which); SelectPage(RandoPage, false); break;
@@ -4789,6 +5278,7 @@ namespace Squadala
                     if (what == "name") problem = Settings.SetName(value);
                     else if (what == "color") problem = Settings.SetColor(top, value);
                     else if (what == "voice") problem = Settings.SetVoice(top, value);
+                    else if (what == "local") problem = LocalDesk.SaveCount(top, value);     // (the saved setup with that many players)
                     else if (what == "mode") problem = Settings.SetHostMode(top, value);
                     else if (what == "who") problem = Settings.SetHostWho(top, value);
                     else if (what == "players") problem = Settings.SetHostPlayers(top, value);
@@ -4801,7 +5291,7 @@ namespace Squadala
                     Out(problem == null ? "saved" : problem);
                     return problem == null ? 0 : 1;
                 }
-                if (value.Length == 0 || Array.IndexOf(new string[] { "play", "host", "hostpublic", "hosthv", "hosttrial", "hostcode", "hoststarting", "join", "joinasking", "joinnone", "joinsilent", "joinold", "joinwild", "joinstarting", "local", "player", "kit", "rando", "randomaking", "randoready", "randofailed", "randooff", "randoblocked", "seedmore", "starting", "focus", "hover" }, what) < 0) { Out("usage: --shot <play|host|hostpublic|hosthv|hosttrial|hostcode|hoststarting|join|joinasking|joinnone|joinsilent|joinold|joinwild|joinstarting|local|player|kit|rando|randomaking|randoready|randofailed|randooff|randoblocked|seedmore|starting|focus|hover> <file.png>"); return 2; }
+                if (value.Length == 0 || Array.IndexOf(new string[] { "play", "host", "hostpublic", "hosthv", "hosttrial", "hostcode", "hoststarting", "join", "joinasking", "joinnone", "joinsilent", "joinold", "joinwild", "joinstarting", "local", "localfour", "localloading", "localfailed", "locallive", "player", "kit", "rando", "randomaking", "randoready", "randofailed", "randooff", "randoblocked", "seedmore", "starting", "focus", "hover" }, what) < 0) { Out("usage: --shot <play|host|hostpublic|hosthv|hosttrial|hostcode|hoststarting|join|joinasking|joinnone|joinsilent|joinold|joinwild|joinstarting|local|localfour|localloading|localfailed|locallive|player|kit|rando|randomaking|randoready|randofailed|randooff|randoblocked|seedmore|starting|focus|hover> <file.png>"); return 2; }
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);   // (never a message box a test waits for)
