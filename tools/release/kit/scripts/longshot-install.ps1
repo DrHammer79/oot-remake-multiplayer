@@ -2052,6 +2052,7 @@ function Invoke-SquadalaV4Start([string]$Kit, $Source, [switch]$Repair, [switch]
         try { . (Join-Path $PSScriptRoot 'start-checks.ps1'); Show-KitMemoryProblem ([math]::Max(1, $players)) } catch { }
     }
     & $timeLine 'start to game launch (the start merge runs in the game after this)' $startT0
+    try { Write-Host (Get-KitSteamStartLine) } catch { }   # (fix-steam-shortcut-shaders-0153: for the start log)
     if ($players -ge 2) {
         . (Join-Path $PSScriptRoot 'local-coop.ps1')
         $games = @(Start-KitLocalCoopV4 $Kit $v4 $players)
