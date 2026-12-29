@@ -13,8 +13,10 @@ $scripts = Join-Path $release 'kit\scripts'
 . (Join-Path $scripts 'longshot-find.ps1')
 . (Join-Path $scripts 'longshot-install.ps1')
 # (no hidden report window beside the fake games: it reads install.json and asks the fake Longshot.exe while the next checks
-# replace both, and its "info" call lands in calls.log; player_report_test.ps1 tests it)
-$script:KitPlayerWatchRun = { }
+# replace both, and its "info" call lands in calls.log; player_report_test.ps1 tests it. Loading kit-paths.ps1 again would
+# bring the window back: checked after the last start)
+$script:watchAsked = 0
+$script:KitPlayerWatchRun = { $script:watchAsked++ }
 
 $failed = 0
 $fakeNup = "NUP$([char]1)fake"   # (a .nup starts with NUP 01: Test-SquadalaNupFile)
@@ -582,6 +584,13 @@ public static class FakeLongshot {
             Start-Sleep -Milliseconds 100
         }
     }
+    # (the fake game the last start played may still hold the program for a moment after it ended)
+    function Write-DamagedProgram([string]$Path) {
+        $until = [DateTime]::UtcNow.AddSeconds(60)
+        while ($true) {
+            try { [System.IO.File]::WriteAllText($Path, 'damaged'); return } catch { if ([DateTime]::UtcNow -gt $until) { throw }; Start-Sleep -Milliseconds 200 }
+        }
+    }
     $env:SQUADALA_LOCALAPPDATA = $lad
     $env:SQUADALA_HOME = Join-Path $root 'home3\Squadala'
     $script:shaCalls = 0
@@ -676,10 +685,7 @@ public static class FakeLongshot {
     $vf = (Read-Text (Join-Path $v3 'verify.txt')) -split "`n"
     Check (($vf[0..5] -join '|') -eq "verify|--profile|$p3|--repair|--output|user") 'I4: -Repair runs verify --profile <ours> --repair'
     Wait-SquadalaStandIns 'I4: before the damaged program'
-    $until = [DateTime]::UtcNow.AddSeconds(60)
-    while ($true) {   # (the fake game the last start played may still hold the program for a moment)
-        try { [System.IO.File]::WriteAllText((Join-Path $v3 'Longshot.exe'), 'damaged'); break } catch { if ([DateTime]::UtcNow -gt $until) { throw }; Start-Sleep -Milliseconds 200 }
-    }
+    Write-DamagedProgram (Join-Path $v3 'Longshot.exe')
     $said = @(Invoke-SquadalaV4Start $kit3 $src3 -Repair 6>&1)
     Check (("$($said[-1])" -eq '0') -and (Get-SquadalaSha256 (Join-Path $v3 'Longshot.exe')) -eq (Get-SquadalaSha256 $src3.Exe)) 'I4: -Repair: a damaged program is written again from the kit'
     Check (-not ($said | Where-Object { "$_" -match 'Updating Squadala' }) -and ($said | Where-Object { "$_" -match '^Repair: ' })) 'I4: -Repair of a damaged program (same kit): says Repair, not "Updating Squadala"'
@@ -1058,9 +1064,8 @@ public static class FakeLongshot {
     $n = $script:downloads; $script:builderArgs = $null
     Check ((Invoke-SquadalaV4Start $bkit $bsrc) -eq 0 -and $script:downloads -eq $n -and -not $script:builderArgs) 'list only: the next start downloads and reads nothing (fast check)'
     # (-Repair: a damaged program is fetched again; the one a game was built with is kept beside until the build)
-    $until = [DateTime]::UtcNow.AddSeconds(20)
-    while ((Get-SquadalaRunning $env:SQUADALA_HOME) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 200 }
-    Write-File $inst5 'damaged'
+    Wait-SquadalaStandIns 'list only: before the damaged program'
+    Write-DamagedProgram $inst5
     Check ((Invoke-SquadalaV4Start $bkit $bsrc -Repair) -eq 0 -and $script:downloads -gt $n -and $null -ne (Get-SquadalaReleasedBytes $inst5 $fullSha)) 'list only: -Repair fetches a damaged program again'
     Check (-not (Test-Path (Join-Path $v5 'Longshot.exe.previous'))) 'list only: after a good build no .previous is left'
     # (offline, nothing carried: one plain line, exit 1, no program written)
@@ -1081,6 +1086,7 @@ public static class FakeLongshot {
     $ij7 = Read-SquadalaInstallJson $env:SQUADALA_HOME
     Check ("$($all[-1])" -eq '0' -and (Get-FileHash -LiteralPath (Join-Path $env:SQUADALA_HOME 'longshot-4.0.0\Longshot.exe') -Algorithm SHA256).Hash.ToLowerInvariant() -eq $fullSha -and $ij7.program_sha256 -eq $fullSha -and $ij7.base -eq 'kit' -and $text -match 'uses the program this kit brings') 'offline + carried: the kit''s program, said, base kit'
     $script:offline = $false
+    Check ($script:watchAsked -gt 0 -and "$script:KitPlayerWatchRun" -match 'watchAsked') "no hidden report window beside the fake games: every start's was left out ($script:watchAsked starts; the switch: [$("$script:KitPlayerWatchRun".Trim())])"
     Remove-Item function:Install-SquadalaBuilder, function:Get-KitDownload
     Set-Item function:Install-SquadalaBuilder $realBuilder; Set-Item function:Get-KitDownload $realDownload
 } finally {
