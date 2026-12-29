@@ -5979,7 +5979,9 @@ void Session::run_ownership(std::uint64_t now_us) {
         // Row 189: a boss in its fight (its owner's game ready) never goes to a game whose boss has not begun
         // it (unready: every game's boss would go back to its wait before the fight). It waits for its owner,
         // or for a ready game; an owner that leaves still gives it on (next_owner: nobody else has it).
-        if (o.boss && !o.unready.contains(owner) && o.unready.contains(*next)) {
+        // fix-ganon-intro-guest-black-0152: nor does any other enemy a game lists unready (Ganon's helpers, in a game with no
+        // Ganon yet: it got a downed owner's and ended them for all). An order puzzle keeps its own rule (below).
+        if (!puzzle_root(o) && !o.unready.contains(owner) && o.unready.contains(*next)) {
           ++stats_.boss_kept_from_unready;
         } else {
           const bool cut_only = owner_cut && !unfit_owner(oc, now_us) && !unfit_fight_owner(oc, now_us);

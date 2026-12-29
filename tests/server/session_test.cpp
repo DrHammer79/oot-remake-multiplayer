@@ -12456,6 +12456,25 @@ TEST_CASE("row 189: a ready owner that stands still keeps its boss from a game t
   CHECK(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
 }
 
+TEST_CASE("fix-ganon-intro-guest-black-0152: a downed owner's enemy waits for it, not for a game that lists it unready") {
+  // Ganon's helpers: player 1 fights him and goes down, player 2 has no Ganon yet (unready).
+  OwnerHarness h;
+  h.receive(1, boss_presence(object_presence::awake), kChannelOwnership);
+  h.receive(2, boss_presence(object_presence::awake | object_presence::unready), kChannelOwnership);
+  h.receive(1, ObjectSample{0, placed(7), 0, state_at(0, 11)}, kChannelObjectSamples);
+  h.stand(1, 3);
+  h.stand(2, 5);
+  h.receive(1, PlayerStatus{0, status::loading}, kChannelSession);
+  h.clear();
+  h.run(5 * kSecond);
+  CHECK(h.asks() == 0);
+  CHECK(h.session.object_owner(placed(7)) == owned(1, 0));
+  // He stands in player 2's game now: it may have it.
+  h.receive(2, boss_presence(object_presence::awake), kChannelOwnership);
+  h.run(kSecond);
+  CHECK(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+}
+
 TEST_CASE("row 189: with no game ready, an owner that stands still gives its boss on as before") {
   OwnerHarness h;
   h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);

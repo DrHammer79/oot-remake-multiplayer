@@ -2001,6 +2001,9 @@ public:
     // game's DekuScrubBrothers_IsBattle). Every brother (IsScrubBrother) is flagged battle_manager, and unready while
     // this is false, so the group's owner is a game whose Link fights them. Not SetUnready: the boss code sets that.
     void SetScrubsReady(bool ready) { scrubs_ready_ = ready; }
+    // fix-ganon-intro-guest-black-0152: whether a living Ganon is in our game. While not, his helpers are listed unready:
+    // the server gives them to a game that is in his fight.
+    void SetGanonHere(bool here) { ganon_here_ = here; }
     // Their hits reach every game's manager as a WORLD_HIT (coop_scrubs; off with LICHII_COOP_SCRUBS=0). Then another
     // game's stun (DAMAGE 0) on our brother is not replayed here: that hit was given to our manager already, and a
     // replay would count it twice (a wrong order for the manager).
@@ -3735,6 +3738,7 @@ private:
     std::vector<std::uint64_t> unready_actors_;  // SetUnreadyActors
     std::vector<std::string> starter_;  // SetStarter
     bool scrubs_ready_ = true;       // SetScrubsReady (design-deku-scrubs-231-0144)
+    bool ganon_here_ = true;         // SetGanonHere
     bool scrub_hits_shared_ = true;  // SetScrubHitsShared
     bool takes_turns_ = false;  // SetTakesTurns
     bool takeover_place_ = true;  // SetTakeoverPlace (design-boss-owner-model-0144 P1c)

@@ -10098,6 +10098,31 @@ TEST_CASE("objects: the egg Gohma's owner lays is shared, hatches into a shared 
     }
 }
 
+TEST_CASE("objects: Ganon's helpers are listed unready while no Ganon is in our game (fix-ganon-intro-guest-black-0152)") {
+    const Seen helper = Enemy(0x101, ~0ULL, 8, 4.0f, "Enemy_Stalfos"), plain = Enemy(0x102, 0x33, 8, 6.0f, "Enemy_Stalfos");
+    Sync a;
+    Tick(a, 0, {plain}, 1);  // (the first walk of a scene drops the marks before it)
+    a.ShareExtra(0x101, "Enemy_Stalfos");
+    Tick(a, 100 * kMs, {helper, plain}, 1);
+    REQUIRE(a.IdOf(0x101));
+    REQUIRE(a.IdOf(0x102));
+    REQUIRE(Sync::IsGanonHelper(*a.IdOf(0x101), "Enemy_Stalfos"));
+    const auto unready = [&](std::uint64_t at_ms, std::uint64_t address) {
+        std::optional<bool> last;
+        for (const auto& p : All<proto::ObjectPresent>(Tick(a, at_ms * kMs, {helper, plain}, 1))) {
+            for (const auto& o : p.objects) {
+                if (o.id == *a.IdOf(address)) last = (o.flags & proto::object_presence::unready) != 0;
+            }
+        }
+        return last;
+    };
+    a.SetGanonHere(false);
+    CHECK(unready(3'000, 0x101) == std::optional<bool>(true));
+    CHECK(unready(6'000, 0x102).value_or(false) == false);  // (a Stalfos of the game's own: never)
+    a.SetGanonHere(true);
+    CHECK(unready(9'000, 0x101) == std::optional<bool>(false));
+}
+
 // The game's order (two-game run 12-28): a larva is first seen sitting in item 0 of its egg's holder, in the walk in
 // which the game deletes that egg, the egg still listed. So it is shared by its maker slot, never matched by distance.
 TEST_CASE("objects: a larva in its extra egg's holder is an extra one, however it is shared (gohma-larvae-end)") {

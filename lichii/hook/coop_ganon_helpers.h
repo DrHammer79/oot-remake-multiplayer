@@ -64,6 +64,7 @@ struct Numbers {
     std::uint64_t bind_wait_ms = 4'000;     // one the game did not make by then is given up
     std::uint64_t again_ms = 2'000;         // one told to go that is still there is told again
     std::uint64_t absent_ms = 2'000;        // he is not in the walk for this long: gone
+    std::uint64_t forget_ms = 5'000;        // ... and this long: this game is in no fight of his (Helpers::met_)
     std::uint64_t few_ms = 3'000;           // fewer than two players for this long: the helpers go
     std::uint64_t dive_gap_ms = 1'000;      // from the start of a dive at a player to the next Keese's at the same one
     unsigned keese_a_player = 3;            // at most, of the players who are up
@@ -189,6 +190,9 @@ private:
     std::uint64_t body_ = 0;
     std::uint64_t here_ms_ = 0;
     std::uint64_t enough_ms_ = 0;   // last with two players or more
+    // This game has seen him in this fight. One that has not (still in his intro, a late joiner) knows no end of it: it
+    // took every helper it was given off all screens at once (fix-ganon-intro-guest-black-0152).
+    bool met_ = false;
     bool over_ = false;
     bool was_open_ = false;
     bool started_ = false;          // his first down is over

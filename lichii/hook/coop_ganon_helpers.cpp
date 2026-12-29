@@ -239,7 +239,14 @@ Helpers::Did Helpers::Walk(const Look& look, const std::vector<Seen>& seen, std:
         enough_ms_ = now_ms;
     }
     const bool fight = look.here && look.on && look.players >= 2;
-    const bool over = look.dead || !look.on || now_ms - here_ms_ >= n.absent_ms || now_ms - enough_ms_ >= n.few_ms;
+    if (look.here || look.dead) {
+        met_ = true;
+    } else if (met_ && now_ms - here_ms_ >= n.forget_ms) {
+        met_ = false;   // (a new try: the others may be in it already, their helpers are not ours to end)
+        lost_.clear();
+    }
+    const bool ended = met_ && (look.dead || !look.on || now_ms - here_ms_ >= n.absent_ms);
+    const bool over = ended || now_ms - enough_ms_ >= n.few_ms;
     over_ = over && !fight;
 
     // Who is there. Those asked for and not seen yet count too.

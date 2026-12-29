@@ -1481,7 +1481,10 @@ bool Warp(Core::System& system, const std::string& scene, const std::string& ask
 
 // wear: writes the String64 flag PlayerStatus.Equip<slot> straight into the
 // game's table. Only the flag changes (the sampler sends it in PLAYER_EQUIP,
-// so the other games' puppets wear it); this game's own Link is not changed.
+// so the other games' puppets wear it). A sword or shield is put on this
+// game's own Link too (as `dress` does): a flag that names another sword
+// than his body holds is a state the game never has, and Ganon's intro
+// waited in it for ever, black (fix-ganon-intro-guest-black-0152).
 void Wear(Core::System& system, const std::string& slot, const std::string& name) {
     const auto flag = WearFlag(slot);
     if (!flag) {
@@ -1492,6 +1495,10 @@ void Wear(Core::System& system, const std::string& slot, const std::string& name
     const bool ok = coop::host::GameFlags::set_string64_now(
         memory, coop::host::flag_hash(std::string("PlayerStatus.") + *flag),
         name == "none" ? std::string{} : name);
+    const auto kind = DressKind(slot);
+    if (ok && kind && name != "none" && (*flag == "EquipWeapon" || *flag == "EquipShield")) {
+        DressAsk(*kind);
+    }
     LOG_INFO(Core, "coop: test wear {} {}: {}", slot, name, ok ? "set" : "NOT set");
 }
 

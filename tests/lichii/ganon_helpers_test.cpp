@@ -476,3 +476,48 @@ TEST_CASE("ganon helpers: who a ReDead holds is the player at its attack") {
     CHECK(Held({{5.0f, 0, 0}}, players) == 0);
     CHECK(Held({{9.0f, 6.0f, 0}}, players) == 0);
 }
+
+TEST_CASE("ganon helpers: a game that never met him ends nobody's, its own neither (fix-ganon-intro-guest-black-0152)") {
+    Fight a(2);
+    a.Begin();
+    a.Run(20'000);
+    REQUIRE(a.seen.size() == 2);
+    // The other game is in his intro: no Ganon on its walk. It sees the helpers, then is given them.
+    Fight b(2);
+    b.look.on = b.look.ours = b.look.here = b.look.fresh = false;
+    b.seen = a.seen;
+    for (auto& s : b.seen) s.ours = false;
+    b.Run(5'000);
+    CHECK_FALSE(b.h.Over());
+    CHECK_FALSE(b.h.Told(a.seen[0].address));
+    for (auto& s : b.seen) s.ours = true;
+    b.Run(60'000);
+    CHECK(b.goes == 0);
+    CHECK(b.seen.size() == 2);
+    // His fight begins here too, and he falls: now it ends them.
+    b.look.on = b.look.here = true;
+    b.Run(1'000);
+    CHECK(b.goes == 0);
+    b.look.here = false;
+    b.look.dead = true;
+    b.Run(1'000);
+    CHECK(b.goes == 2);
+}
+
+TEST_CASE("ganon helpers: a new try's intro does not end those of the others who are in it already") {
+    Fight b(2);
+    b.Begin();
+    b.look.on = b.look.here = false;  // a Game Over: he is gone, and stays so in the intro
+    b.Run(8'000);
+    b.goes = 0;
+    b.seen.push_back({5'000, Kind::stalfos, b.look.up.front(), false, false});
+    b.Run(3'000);
+    CHECK_FALSE(b.h.Told(5'000));
+    b.seen.back().ours = true;
+    b.Run(3'000);
+    CHECK(b.goes == 0);
+    // Alone in there: they go, as before.
+    b.Players(1);
+    b.Run(4'000);
+    CHECK(b.goes == 1);
+}

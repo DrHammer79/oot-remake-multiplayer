@@ -6725,6 +6725,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             flags |= proto::object_presence::battle_manager;
             if (!scrubs_ready_) flags |= proto::object_presence::unready;
         }
+        if (!ganon_here_ && IsGanonHelper(o.id, o.name)) {
+            flags |= proto::object_presence::unready;  // no Ganon in our game: his helpers belong to one in his fight
+        }
         if (grabbing.contains(o.name)) {
             flags |= proto::object_presence::grabbed_here;  // row 232: his piece holds our Link: he is wanted here
         }

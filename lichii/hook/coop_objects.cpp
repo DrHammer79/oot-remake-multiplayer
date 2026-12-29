@@ -11512,6 +11512,7 @@ private:
         namespace G = CoopGanonHelpers;
         if (scene != G::kScene) {
             if (std::exchange(ganon_scene_, false)) {
+                sync_.SetGanonHere(true);  // (nothing of his here: nothing listed)
                 ganon_helpers_.Reset();
                 G::TheDives().Walk({}, 0);
                 CoopBossAim::HeldPlayers().store(0, std::memory_order_relaxed);
@@ -11564,6 +11565,7 @@ private:
             life[s.address] = s.life ? s.life->life : 0;
         }
         ganon_there_ = life;
+        sync_.SetGanonHere(look.here);
         G::TheDives().Walk(dives, SteadyNowMs());
         if (const u64 held = G::TheDives().Held(); held != 0 && !std::exchange(ganon_held_said_, true)) {
             LOG_INFO(Core, "coop: ganon: a Keese's dive waits, another one dives at the same player");
