@@ -72,7 +72,12 @@ function Write-SquadalaInstallJson([string]$SqHome, [hashtable]$Values) {
     $tmp = "$path.new"
     $json = ([pscustomobject]$Values | ConvertTo-Json -Depth 4)
     [System.IO.File]::WriteAllText($tmp, $json + "`n", (New-Object System.Text.UTF8Encoding($false)))
-    Move-Item -LiteralPath $tmp -Destination $path -Force
+    # (the hidden window of a game started just before, kit-paths.ps1 Start-KitPlayerReportWatch, may be reading the old one:
+    # tried again for 3 s, then the error as before)
+    for ($i = 0; ; $i++) {
+        try { Move-Item -LiteralPath $tmp -Destination $path -Force -ErrorAction Stop; break }
+        catch { if ($i -ge 30) { throw }; Start-Sleep -Milliseconds 100 }
+    }
 }
 
 function Get-SquadalaSha256([string]$Path) { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
