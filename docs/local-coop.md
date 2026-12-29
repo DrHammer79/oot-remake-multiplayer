@@ -35,7 +35,8 @@ Split screen in one game, a game started alone, online play: the music as always
 Where each player's game goes is set in the kit's `coop-options.ini` (in `Squadala files`). The **setup window** writes it
 (design-local-coop-layouts phase 2, `scripts/local-setup.ps1`): it opens before any game, from
 `Start Squadala Local Co-op.bat` (always, filled in with the last setup) or when S, 2, 3 or 4 is pressed
-while `Start Squadala.bat` starts. It has the number of players, a game each or split screen, the layout
+while `Start Squadala.bat` starts. A start from `Squadala.exe` never opens it: the launcher's Local co-op page asks through
+`scripts/local-page.ps1`, with the same rules and the same keys. The window has the number of players, a game each or split screen, the layout
 with a picture of the monitors and each player's box where the game will open, the monitor and the screen (full screen or window) per player,
 the picture's shape, each player's name and tunic colour (empty = keep), and the Notes and Problems of
 the plan. Enter = Start (every key saved), Esc = Start alone. New in the window: `auto` is chosen when

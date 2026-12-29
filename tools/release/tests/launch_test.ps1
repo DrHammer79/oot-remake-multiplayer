@@ -2433,7 +2433,7 @@ try {
         $lshots = @(); $lnodesk = ''
         foreach ($scale in 100, 125, 150, 175, 200) {
             $env:OOT_COOP_LAUNCHER_SCALE = "$scale"
-            foreach ($pg in 'play', 'host', 'hostpublic', 'hosthv', 'hosttrial', 'hostcode', 'hoststarting', 'join', 'joinasking', 'joinnone', 'joinsilent', 'joinold', 'joinwild', 'joinstarting', 'local', 'player', 'kit', 'rando', 'randomaking', 'randoready', 'randofailed', 'randooff', 'randoblocked', 'seedmore', 'starting', 'focus', 'hover') {
+            foreach ($pg in 'play', 'host', 'hostpublic', 'hosthv', 'hosttrial', 'hostcode', 'hoststarting', 'join', 'joinasking', 'joinnone', 'joinsilent', 'joinold', 'joinwild', 'joinstarting', 'local', 'localfour', 'localloading', 'localfailed', 'player', 'kit', 'rando', 'randomaking', 'randoready', 'randofailed', 'randooff', 'randoblocked', 'seedmore', 'starting', 'focus', 'hover') {
                 $png = "$sk\launcher-shots\$pg-$scale.png"
                 $lr = Invoke-Launcher $lexe "--shot $pg ""$png"""
                 if ($lr[0] -eq 4) { $lnodesk = $lr[1]; continue }
@@ -2483,7 +2483,7 @@ try {
             Check ($lr[0] -eq 0 -and $lord['play'] -match '^\[Play\] \[Player\] \[Randomizer\] \[Kit and help\] \[You: .*\] \[Play\] \[Host a game\..*\] \[Join a game\..*\] \[Local co-op\..*\]$' -and
                 $lord['host'] -match '\[Back to Play\] \[Game mode: Normal\..*\] \[Who can join\] \[Players: .*\] \[Approve joins\] \[Host: start the game and host\]$' -and
                 $lord['join'] -match '\[Back to Play\] \[Code, room or address\] \[Paste from the clipboard\] \[Password\] \[Join: start the game and join\] \[Refresh the public games\] \[Public games, 1 of 6: Squadala.*\. Enter joins\]$' -and
-                $lord['local'] -match '\[Back to Play\] \[Number of players: .*\] \[Start local co-op\]$' -and $lord['player'] -match '\[Name\] \[Tunic colour\] \[Voice chat\]$' -and $lord['kit'] -match '\[Update now\..*\[Desktop shortcut\.' -and
+                $lord['local'] -match '\[Back to Play\] \[Number of players\] \[Layout\] .*\[Player 1: screen\] \[Player 1: full screen or window\] \[Player 1: controller\] \[Player 2: screen\] .*\[Start local co-op\]$' -and $lord['player'] -match '\[Name\] \[Tunic colour\] \[Voice chat\]$' -and $lord['kit'] -match '\[Update now\..*\[Desktop shortcut\.' -and
                 $lord['randomizer'] -match '\[Preset\] \[Settings: change\] \[Seed: .*\] \[Generate seed\] \[Play with this seed\] \[Randomizer\] \[Copy seed\] \[Copy settings string\] \[Advanced\]$' -and
                 $lord['seedmore'] -match '\[Back to Randomizer\] \[Settings string\] .*\[Open the spoiler log \(it spoils the seed\)\]$') "launcher window: Tab goes through each page in reading order and ends on its main button [$($lr[1] -replace '\r?\n', ' | ')]"
         }

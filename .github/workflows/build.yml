@@ -1088,6 +1088,8 @@ jobs:
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/local_coop_test.ps1
       - name: Kit local co-op controller claim tests
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/local_pads_test.ps1
+      - name: Launcher Local co-op page tests
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/local_page_test.ps1
       - name: Kit launch-update tests
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/launch_test.ps1
       - name: Kit test-mode game start (no window activation) tests
