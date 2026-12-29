@@ -328,6 +328,8 @@ local_coop_shape() {
             band = h * ow1 / oh1; if (w < band) band = w
             whole = H * ow1 / oh1; if (W < whole) whole = W
             if (ow1 < band) k = ow1 / band; else if (ow1 > whole) k = ow1 / whole
+            over = ow1 * oh1 / (W * H)   # (never raised past the own size pixels over the monitor pixels)
+            if (k > 1 && k * k > over * 1.000001) k = (over > 1) ? sqrt(over) : 1
         }
         if (w * h * k * k > 5120 * 2880) k = sqrt(5120 * 2880 / (w * h))
         ow = int(w * k / 8) * 8; oh = int(h * k / 8) * 8

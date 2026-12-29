@@ -258,6 +258,9 @@ def shape_env(cl, dpi=96, own=(0, 0), screen=(0, 0)):
             whole = min(float(screen[0]), float(screen[1]) * own[0] / own[1])   # (its width on the whole monitor)
             if own[0] > whole:
                 k = own[0] / whole
+            over = float(own[0]) * own[1] / (float(screen[0]) * screen[1])   # (never past the own size's pixels over the monitor's)
+            if k * k > over * 1.000001:
+                k = max(1.0, math.sqrt(over))
     if w * h * k * k > 5120.0 * 2880:
         k = math.sqrt(5120.0 * 2880 / (w * h))
     ow = int(math.floor(w * k / 8) * 8)

@@ -169,7 +169,8 @@ changes in game wins, also one that is the size saved before (from 0.15.3).
 
 From 0.15.3 the saved Output resolution counts on Longshot 4 at every local co-op start: up to the monitor's size a
 window draws its own pixels (a size smaller than its picture lowers it), and a size larger than the monitor draws each
-picture that much larger and scales it down, as in a game started alone. Before, it was not read and every start used the
+picture that much larger and scales it down, as in a game started alone
+(never more pixels, over the monitor's, than the saved size has). Before, it was not read and every start used the
 window's size. With the Handheld profile (the Minimum preset sets it) the game draws 1536x864 whatever the row says, and
 the row's text says so. A window dragged or resized by hand comes back in the place the kit gave it.
 

@@ -87,12 +87,16 @@ class Rects(unittest.TestCase):   # local_coop_test.ps1 "--- The windows ---"
         self.assertEqual(lp.shape_env(full, 96, (1280, 720), full)['HOS_OUTPUT_RES'], '1280x720')
         self.assertEqual(lp.shape_env((952, 1009), 96, (3840, 2160), full)['HOS_OUTPUT_RES'], '1904x2016')
         self.assertEqual(lp.shape_env((1898, 2032), 144, (3840, 2160), (3840, 2160))['HOS_OUTPUT_RES'], '1896x2032')
+        # (Longshot's own default on a portrait and a 32:9 monitor: at most its pixels)
+        self.assertEqual(lp.shape_env((1064, 920), 96, (2560, 1440), (1080, 1920))['HOS_OUTPUT_RES'], '1416x1224')
+        self.assertEqual(lp.shape_env((1904, 1040), 96, (2560, 1440), (3840, 1080))['HOS_OUTPUT_RES'], '1904x1040')
         self.assertEqual(lp.shape_env((952, 1009), 96, (3840, 2160))['HOS_OUTPUT_RES'], '952x1008')
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual((lp.own_size(''), lp.own_size(d)), ((0, 0), (0, 0)))
             os.makedirs(os.path.join(d, 'settings'))
             for line, want in (('output_res = "2560x1440"', (2560, 1440)), ('output_res = "0x0"', (2048, 1152)),
-                               ('vsync = "on"', (0, 0)), ('output_res = "x"', (0, 0))):
+                               ('vsync = "on"', (0, 0)), ('output_res = "x"', (0, 0)),
+                               ('output_res = "99999999999x2"', (0, 0))):
                 with open(os.path.join(d, 'settings', 'settings.toml'), 'w') as f:
                     f.write('["system/other"]\noutput_res = "640x360"\n["system/graphics"]\n%s\n' % line)
                 self.assertEqual(lp.own_size(d), want, line)

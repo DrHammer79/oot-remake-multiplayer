@@ -805,7 +805,7 @@ function Get-KitLocalOutputSize([string]$Folder, [string]$Profile = '') {
     try { $text = [System.IO.File]::ReadAllText($file) } catch { return , @(0, 0) }
     $v = if ($Profile) { (Get-KitV4SettingsValue $text 'system/graphics' 'output_res').Trim('"') } else { Get-KitLocalIniValue $text 'output_res' }
     if ($Profile -and $v -match '^\s*0+\s*[xX]\s*0+\s*$') { return , @(2048, 1152) }
-    if ($v -match '^\s*(\d+)\s*[xX]\s*(\d+)\s*$') { return , @([int]$Matches[1], [int]$Matches[2]) }
+    if ($v -match '^\s*(\d{1,5})\s*[xX]\s*(\d{1,5})\s*$') { return , @([int]$Matches[1], [int]$Matches[2]) }
     $h = 0
     switch ("$v".Trim()) { '1' { $h = 1440 } '2' { $h = 2160 } '3' { $h = 1080 } '4' { $h = 1440 } '5' { $h = 2880 } }
     if ($h -le 0) { return , @(0, 0) }
@@ -826,7 +826,9 @@ function Get-KitLocalOutputHeight([string]$Folder) { return (Get-KitLocalOutputS
 # at 150 % with output_res 1920x1080: a 1898 x 2032 half had a 1898-wide 16:9 band, 1920 >= 1898: the full 1896x2032
 # (it was 1008x1080, the own HEIGHT kept, a picture stretched 1.9x); output_res 1280x720 there: two thirds each way.
 # $Screen (the monitor's width and height, a v4 start; @(0, 0) none): an own size larger than the monitor raises the size
-# as much as it does in a game started alone (3840x2160 on a 1080p monitor: twice each way, scaled down to the window).
+# as much as it does in a game started alone (3840x2160 on a 1080p monitor: twice each way, scaled down to the window),
+# and never past the own size's pixels over the monitor's: the size Longshot saves by itself (2560x1440) on a portrait or
+# a 32:9 monitor is no player's choice of a picture several times larger.
 function Get-KitLocalShapeEnv([int[]]$Client, [int]$Dpi, [int[]]$Own = @(0, 0), [int[]]$Screen = @(0, 0)) {
     if (-not $Client -or $Client[0] -le 0 -or $Client[1] -le 0) { return @{} }
     $w = [double]$Client[0]; $h = [double]$Client[1]
@@ -837,6 +839,8 @@ function Get-KitLocalShapeEnv([int[]]$Client, [int]$Dpi, [int[]]$Own = @(0, 0), 
         elseif ($Screen -and $Screen.Count -ge 2 -and $Screen[0] -gt 0 -and $Screen[1] -gt 0) {
             $whole = [math]::Min([double]$Screen[0], [double]$Screen[1] * $Own[0] / $Own[1])   # (its width on the whole monitor)
             if ($Own[0] -gt $whole) { $k = $Own[0] / $whole }
+            $over = [double]$Own[0] * $Own[1] / ([double]$Screen[0] * $Screen[1])
+            if ($k * $k -gt $over * 1.000001) { $k = [math]::Max(1.0, [math]::Sqrt($over)) }
         }
     }
     if ($w * $h * $k * $k -gt 5120.0 * 2880) { $k = [math]::Sqrt(5120.0 * 2880 / ($w * $h)) }

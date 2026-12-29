@@ -615,11 +615,13 @@ try {
     Check (($o -join ',') -eq '3840x2160,2560x1440,1280x720,1920x1080') "own size: full screen on a 1080p monitor: the player's choice ($($o -join ','))"
     $o = @((Get-KitLocalShapeEnv @(952, 1009) 96 @(3840, 2160) $full).HOS_OUTPUT_RES, (Get-KitLocalShapeEnv @(1898, 2032) 144 @(3840, 2160) @(3840, 2160)).HOS_OUTPUT_RES)
     Check (($o -join ',') -eq '1904x2016,1896x2032') "own size: a half: raised past the monitor's size only ($($o -join ','))"
-    $o = foreach ($l in 'output_res = "2560x1440"', 'output_res = "0x0"', 'vsync = "on"') {
+    $o = @((Get-KitLocalShapeEnv @(1064, 920) 96 @(2560, 1440) @(1080, 1920)).HOS_OUTPUT_RES, (Get-KitLocalShapeEnv @(1904, 1040) 96 @(2560, 1440) @(3840, 1080)).HOS_OUTPUT_RES)
+    Check (($o -join ',') -eq '1416x1224,1904x1040') "own size: Longshot's own default on a portrait and a 32:9 monitor: at most its pixels ($($o -join ','))"
+    $o = foreach ($l in 'output_res = "2560x1440"', 'output_res = "0x0"', 'vsync = "on"', 'output_res = "99999999999x2"') {
         Write-File (Join-Path $root 'ownprof\settings\settings.toml') "[`"system/other`"]`noutput_res = `"640x360`"`n[`"system/graphics`"]`n$l`n"
         (Get-KitLocalOutputSize (Join-Path $root 'none') (Join-Path $root 'ownprof')) -join 'x'
     }
-    Check (($o -join ',') -eq '2560x1440,2048x1152,0x0') "own size: read from the profile's settings.toml ($($o -join ','))"
+    Check (($o -join ',') -eq '2560x1440,2048x1152,0x0,0x0') "own size: read from the profile's settings.toml ($($o -join ','))"
     Write-File (Join-Path $root 'ownprof\settings\settings.toml') "[`"system/graphics`"]`noutput_res = `"2560x1440`"`n"
     $lay = @{ Clients = @(, $full); Dpi = 96; Plan = @{ Slots = @(@{ Screen = @(0, 0, 1920, 1080) }) } }
     $o = @((Get-KitLocalPlayerShape $lay 1 (Join-Path $root 'none') (Join-Path $root 'ownprof')).OutputSet, (Get-KitLocalPlayerShape $lay 1 (Join-Path $root 'none')).OutputSet)
