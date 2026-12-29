@@ -139,6 +139,46 @@ function Get-PlayerReportLines([string[]]$Lines, $Mask, [string]$UserName, [stri
     }
 }
 
+# The report's Display line (fix-output-resolution-stuck-0153): the Output resolution saved now in the settings of the game
+# that wrote the log, and what that game's last start said (patch-v4 0111, 'coop: picture:'): its output_res, the size it
+# draws and the main screen's. Numbers only, whatever the files hold. That line is written once a start, so the whole log is read.
+$script:PlayerPictureLine = "coop: picture: output_res (\d{1,5}x\d{1,5})( \(this run's\))?, drawn (\d{1,5}x\d{1,5}), main screen (\d{1,5}x\d{1,5}), (docked|handheld)"
+function Get-PlayerDisplayText($Log) {
+    $saved = '?'; $run = '?'
+    if ($Log -and $Log.File) {
+        if ((Split-Path -Leaf $Log.File) -match '^squadala-run(\.1)?\.log$') {   # (<profile>\squadala-run.log)
+            try {
+                $at = Join-Path (Split-Path -Parent $Log.File) 'settings\settings.toml'
+                if ((Get-Item -LiteralPath $at -ErrorAction Stop).Length -le 1MB) {
+                    $saved = 'none'
+                    $in = $false
+                    foreach ($l in [System.IO.File]::ReadAllLines($at)) {
+                        if ($l -match '^\s*\[') { $in = $l -match '^\s*\[\s*"?system/graphics"?\s*\]'; continue }
+                        if ($in -and $l -match '^\s*"?output_res"?\s*=') { $saved = if ($l -match '=\s*"?(\d{1,5}x\d{1,5})"?\s*(#.*)?$') { $Matches[1] } else { '?' } }
+                    }
+                }
+            } catch { }
+        }
+        try {
+            $s = Open-ProblemLog $Log.File
+            try {
+                $r = New-Object System.IO.StreamReader($s, (New-Object System.Text.UTF8Encoding $false), $true)
+                $buf = New-Object char[] $script:PlayerLogWindow
+                $tail = ''
+                while (($n = $r.ReadBlock($buf, 0, $buf.Length)) -gt 0) {
+                    $have = $tail + (New-Object string($buf, 0, $n))
+                    foreach ($m in [regex]::Matches($have, $script:PlayerPictureLine)) {
+                        $g = $m.Groups
+                        $run = "$($g[1].Value)$(if ($g[2].Success) { ' set by the start' }), drawn $($g[3].Value), main screen $($g[4].Value), $($g[5].Value)"
+                    }
+                    $tail = $have.Substring([math]::Max(0, $have.Length - 300))   # (the line may lie across two blocks)
+                }
+            } finally { $s.Dispose() }
+        } catch { }
+    }
+    "Display: output_res $saved saved, this run $run"
+}
+
 # problem-report.txt of a request ($Report: report.json read), without its picture's own check. Every value of the file is
 # made to its form here (a number, a word of a list, a short plain name), then masked like the rest.
 function Get-PlayerReportText($Report, [string]$Version, [string]$Picture, $Log, [string]$UserName, [string]$PcName, $Names) {
@@ -163,6 +203,7 @@ function Get-PlayerReportText($Report, [string]$Version, [string]$Picture, $Log,
     $lines.Add("Kind: $(& $of $Report.kind $script:PlayerKinds 'other')${gap}Picture: $Picture${gap}About: $about")
     $lines.Add("Where: $(& $word $Report.scene 64), room $(& $num $Report.room), at $where, $(& $of $Report.age @('child', 'adult') '?'), form $(& $word $Report.form 40), paused $(& $yes $Report.paused)")
     $lines.Add("Session: $(& $of $Report.role @('solo', 'host', 'guest') '?'), $(& $num $Report.players) players, slot $(& $num $Report.slot), seed $(& $yes $Report.seed)")
+    $lines.Add((Get-PlayerDisplayText $Log))
     $said = @(Protect-ProblemNoteText (Protect-PlayerCodes "$($Report.text)") $Names $UserName $PcName | ForEach-Object { $_ -replace '^Note: ', 'Said: ' } |
         ForEach-Object { if ((Protect-LogText $_ (New-MaskState) $UserName $PcName) -cne $_ -or (Test-ProblemHasAddress $_)) { 'Said: (a part with an address was left out)' } else { $_ } })
     if ($said.Count) { $lines.AddRange([string[]]$said) } else { $lines.Add('Said: (nothing typed)') }

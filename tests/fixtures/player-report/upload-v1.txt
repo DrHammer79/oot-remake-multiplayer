@@ -4,8 +4,10 @@ Addresses, names, codes and passwords are masked (as collect-logs masks them). S
 Kind: door      Picture: yes      About: -
 Where: Deku Tree, room 3, at 120 -40 2210, child, form none, paused no
 Session: guest, 2 players, slot 1, seed no
+Display: output_res ? saved, this run 2560x1440, drawn 2560x1440, main screen 1920x1080, docked
 Said: I was in the boss hall with <name>. The door shut and did not open again! It should have opened after the fight. My address is <lan-1> by the way.
-Log: the last 5 lines before the report (masked):
+Log: the last 6 lines before the report (masked):
+[hos host] coop: picture: output_res 2560x1440, drawn 2560x1440, main screen 1920x1080, docked
 [hos host] coop: build v0.15.3, protocol 47
 [hos sead::MainThread] coop: on, server <lan-1>:27510, name '<name>', join password set
 [hos host] coop: player 2 '<name>' joined

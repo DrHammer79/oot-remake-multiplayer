@@ -2578,7 +2578,42 @@ def player_log_lines(lines, mask, user, pc, names):
     return out
 
 
-def player_text(report, version, picture, lines, user="", pc="", names=None):
+PLAYER_PICTURE = re.compile(rb"coop: picture: output_res (\d{1,5}x\d{1,5})( \(this run's\))?, drawn (\d{1,5}x\d{1,5}), "
+                            rb"main screen (\d{1,5}x\d{1,5}), (docked|handheld)")
+
+
+def player_display(log=None, settings=None):
+    """The report's Display line (player-report.ps1 Get-PlayerDisplayText): the Output resolution saved now (settings:
+    the profile's settings.toml), and what the log's last start said (patch-v4 0111, 'coop: picture:'): its output_res, the
+    size it draws and the main screen's. Numbers only, whatever the files hold. Written once a start: the whole log is read."""
+    saved = run = "?"
+    try:
+        if settings and Path(settings).stat().st_size <= 1024 * 1024:
+            saved, inside = "none", False
+            for l in Path(settings).read_text(encoding="utf-8", errors="replace").splitlines():
+                if re.match(r"\s*\[", l):
+                    inside = bool(re.match(r'\s*\[\s*"?system/graphics"?\s*\]', l))
+                elif inside and re.match(r'\s*"?output_res"?\s*=', l):
+                    m = re.search(r'=\s*"?([0-9]{1,5}x[0-9]{1,5})"?\s*(#.*)?$', l)
+                    saved = m.group(1) if m else "?"
+    except OSError:
+        pass
+    try:
+        if log:
+            with open(log, "rb") as f:
+                tail = b""
+                while block := f.read(PLAYER_LOG_WINDOW):
+                    have = tail + block
+                    for m in PLAYER_PICTURE.finditer(have):
+                        size, ours, drawn, screen, profile = (g.decode() if g else "" for g in m.groups())
+                        run = f"{size}{' set by the start' if ours else ''}, drawn {drawn}, main screen {screen}, {profile}"
+                    tail = have[-300:]   # (the line may lie across two blocks)
+    except OSError:
+        pass
+    return f"Display: output_res {saved} saved, this run {run}"
+
+
+def player_text(report, version, picture, lines, user="", pc="", names=None, display=None):
     """problem-report.txt of a request (report: report.json read; lines: those before the marker, None without a log).
     Every value is made to its form here (a number, a word of a list, a short plain name), then masked like the rest."""
     names = set() if names is None else names
@@ -2612,7 +2647,8 @@ def player_text(report, version, picture, lines, user="", pc="", names=None):
            f"Where: {word(report.get('scene'), 64)}, room {num(report.get('room'))}, at {where}, "
            f"{of(report.get('age'), ('child', 'adult'), '?')}, form {word(report.get('form'), 40)}, paused {yes(report.get('paused'))}",
            f"Session: {of(report.get('role'), ('solo', 'host', 'guest'), '?')}, {num(report.get('players'))} players, "
-           f"slot {num(report.get('slot'))}, seed {yes(report.get('seed'))}"]
+           f"slot {num(report.get('slot'))}, seed {yes(report.get('seed'))}",
+           display or player_display()]
     text = report.get("text")
     note = mask_note(protect_codes(text if isinstance(text, str) else ""), user, pc, names)
     said = ["Said: " + l for l in textwrap.wrap(note, NOTE_LINE - len("Said: "), break_on_hyphens=False)]
@@ -2635,7 +2671,7 @@ def player_text(report, version, picture, lines, user="", pc="", names=None):
     return "\r\n".join(out) + "\r\n"
 
 
-def new_player_zip(folder, out, version="", logs=(), user="", pc="", wait=False):
+def new_player_zip(folder, out, version="", logs=(), user="", pc="", wait=False, settings=None):
     """The zip of one request folder: ("zip", path), ("held", why) when the request cannot be one, or ("wait", "") when the
     log's marker is not there yet and the request is only seconds old (never with wait False)."""
     js = folder / "report.json"
@@ -2671,7 +2707,8 @@ def new_player_zip(folder, out, version="", logs=(), user="", pc="", wait=False)
         except OSError:
             data = None
     lines = log[1] if log else None
-    files = {"problem-report.txt": player_text(report, version, picture, lines, user, pc, names)}
+    files = {"problem-report.txt": player_text(report, version, picture, lines, user, pc, names,
+                                                     player_display(log[0] if log else None, settings))}
     if data:
         files["picture.png"] = data
     write_zip(files, out)
@@ -2760,7 +2797,8 @@ def player_reports(kit, version="", game_dirs=None, pending=False, logs=None, se
                     logs = player_logs(kit)
                 name = f"{time.strftime('%Y%m%d-%H%M%S')}-{f.name}.zip"
                 part = kit.send_dir / (name + ".new")
-                state, why = new_player_zip(f, part, version, logs, user, pc, wait=not pending)
+                state, why = new_player_zip(f, part, version, logs, user, pc, wait=not pending,
+                                            settings=kit.squadala_dir / "profile" / "settings" / "settings.toml" if kit.squadala_dir else None)
                 if state == "wait":
                     continue
                 if state == "held":

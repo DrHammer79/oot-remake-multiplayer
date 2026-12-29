@@ -312,17 +312,26 @@ local_coop_screen() {
         END { if (found) print primary; else if (first) print first; exit !(found || first) }' <<<"$out"
 }
 
-# local_coop_shape W H COUNT PLAYER: the switches for one game's window (Get-KitLocalShapeEnv over the tile of
+# local_coop_shape W H COUNT PLAYER [OWNW OWNH]: the switches for one game's window (Get-KitLocalShapeEnv over the tile of
 # Get-KitLocalRects 'tile': 2 side by side, each the whole height; 3-4 in quarters), as KEY=VALUE lines: HOS_ASPECT,
 # HOS_OUTPUT_RES + OUTPUT_SET (system/graphics:output_res, the picture's pixels: a multiple of 8 each way, at most 5120 x
 # 2880's), HOS_WINDOW_SIZE (the window at that size). The client is the tile without a title bar and a panel's share
 # (80 px: the window manager's frames are not known before phase 2 places the windows). None under 320 x 360.
+# OWNW OWNH (none: 0): the player's own output size (local_place.py own_size): lowers or raises the size as shape_env does.
 local_coop_shape() {
-    awk -v W="$1" -v H="$2" -v n="$3" -v p="$4" 'BEGIN {
+    awk -v W="$1" -v H="$2" -v n="$3" -v p="$4" -v ow1="${5:-0}" -v oh1="${6:-0}" 'BEGIN {
         cols = 2; rows = (n <= 2) ? 1 : 2
         w = int(W / cols); h = int(H / rows) - 80
         if (w < 320 || h < 360) exit
-        k = 1.0; if (w * h > 5120 * 2880) k = sqrt(5120 * 2880 / (w * h))
+        k = 1.0
+        if (ow1 > 0 && oh1 > 0) {
+            band = h * ow1 / oh1; if (w < band) band = w
+            whole = H * ow1 / oh1; if (W < whole) whole = W
+            if (ow1 < band) k = ow1 / band; else if (ow1 > whole) k = ow1 / whole
+            over = ow1 * oh1 / (W * H)   # (never raised past the own size pixels over the monitor pixels)
+            if (k > 1 && k * k > over * 1.000001) k = (over > 1) ? sqrt(over) : 1
+        }
+        if (w * h * k * k > 5120 * 2880) k = sqrt(5120 * 2880 / (w * h))
         ow = int(w * k / 8) * 8; oh = int(h * k / 8) * 8
         print "HOS_ASPECT=" w ":" h
         if (ow >= 320 && oh >= 360) { print "HOS_OUTPUT_RES=" ow "x" oh; print "OUTPUT_SET=system/graphics:output_res=" ow "x" oh }
@@ -466,7 +475,7 @@ local_coop_launch() {
 # and local_coop_add, each with its own; py, planf and framef are theirs too). Window memory: the CALLER's own[p] = the
 # profile of each seat about to start (its window-now.txt folded, its own place looked up; none: a seat that runs).
 local_coop_plan_seats() {
-    local n=$1 line p screen profs=
+    local n=$1 line p screen size profs=
     for ((p = 1; p <= n; p++)); do profs+=${own[p]-}$'\n'; done
     if [[ -f $LOCAL_COOP_PLACE ]]; then
         pcode=
@@ -489,7 +498,11 @@ local_coop_plan_seats() {
         screen=$(local_coop_screen) || screen=
         if [[ -n $screen ]]; then
             local_coop_log "Local co-op: screen ${screen/ /x}: each window opens at its part of it; your desktop places them (move them where you want)."
-            for ((p = 1; p <= n; p++)); do shapes[p]=$(local_coop_shape ${screen% *} ${screen#* } "$n" "$p"); done
+            for ((p = 1; p <= n; p++)); do
+                size=
+                [[ -n ${own[p]-} && -f $LOCAL_COOP_PLACE ]] && size=$("$py" -I -B "$LOCAL_COOP_PLACE" own-size --profile "${own[p]}" 2>/dev/null) || size=
+                shapes[p]=$(local_coop_shape ${screen% *} ${screen#* } "$n" "$p" ${size% *} ${size#* })
+            done
         elif [[ $pcode != 3 ]]; then   # (3: local_place.py said why)
             local_coop_log 'Local co-op: the screen size is not known (no xrandr): each game opens at its own size; your desktop places the windows.'
         fi

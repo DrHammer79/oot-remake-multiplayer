@@ -19,6 +19,9 @@ Forms the golden file does not show:
   (the file broke a rule above).
 - `Said: (nothing typed)`. More than one `Said: ` line when the words are longer than 194 characters.
 - `Log: not found` in place of the `Log: the last N lines ...` line and its lines.
+- `Display: output_res <saved now> saved, this run <asked>[ set by the start], drawn <size>, main screen <size>, docked|handheld`:
+  the first from the profile's `settings.toml` (`none`: no such line; `?`: not known), the rest from the log's last
+  `coop: picture:` line (patches-v4 0111; `this run ?` without one). Numbers only.
 - `Session: solo, 1 players, slot 1, seed no`. `Kit at send: ` and `Module: ` are `?` when unknown.
 - `About: <32 hex>`: the report of another player this one belongs to (phase 2), else `-`.
 - `result.txt`, written by the kit in the request's folder, one line: `sent <number>` (`sent` alone when the bot named none) |
