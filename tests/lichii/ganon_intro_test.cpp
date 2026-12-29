@@ -24,7 +24,7 @@ struct Count {
 };
 Count Run(Watch& w, const Look& l, std::uint64_t from, std::uint64_t to) {
     Count c;
-    for (std::uint64_t t = from; t < to; t += 100) {
+    for (std::uint64_t t = from; t < to; t += Watch::kFrameMs) {
         const Did d = w.Step(l, t);
         if (d.equip && c.equips++ == 0) c.first_equip = t;
         if (d.skip && c.skips++ == 0) c.first_skip = t;
@@ -97,4 +97,23 @@ TEST_CASE("ganon intro: each run of it starts over") {
     Run(w, Intro("", ""), 0, 59'000);
     w.Step({}, 59'000);
     CHECK(Run(w, Intro("", ""), 59'100, 100'000).skips == 0);
+}
+
+TEST_CASE("ganon intro: only its own time counts: a paused game, a menu and a slow PC are no stuck intro") {
+    Watch w;
+    CHECK(Run(w, Intro("", ""), 0, 5'000).skips == 0);
+    // The whole game stood still for ten minutes (no frames), then goes on.
+    CHECK(Run(w, Intro("", ""), 605'000, 650'000).skips == 0);
+    // A menu that holds the world, frames going on.
+    Look menu = Intro("", "");
+    menu.still = true;
+    CHECK(Run(w, menu, 650'000, 900'000).skips == 0);
+    CHECK(Run(w, Intro("", ""), 900'000, 920'000).skips == 1);
+    // 10 frames a second: twice the time.
+    Watch slow;
+    std::uint64_t first = 0;
+    for (std::uint64_t t = 0; t < 200'000 && first == 0; t += 100) {
+        if (slow.Step(Intro("", ""), t).skip) first = t;
+    }
+    CHECK(first == 2 * Watch::kOutMs);
 }

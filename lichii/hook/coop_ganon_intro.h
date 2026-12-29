@@ -7,6 +7,7 @@
 // Pure: the hook reads, equips and skips (CoopHook, FollowGanonIntro). One thread.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -20,6 +21,7 @@ struct Look {
     bool runs = false;       // our own intro of his runs in our game
     bool walk_read = false;  // our actors were read just now: `here` says something
     bool here = false;       // Ganon stands in our game
+    bool still = false;      // a menu holds the world: its time does not count
     std::optional<std::string_view> flag;  // PlayerStatus.EquipWeapon
     std::optional<std::string_view> body;  // the sword on our Link's body (equipment slot 0)
 };
@@ -32,25 +34,30 @@ struct Did {
 
 class Watch {
 public:
+    // The intro's own time, not the wall's: a frame counts for at most this, so a pause of the whole game or a long load
+    // is one frame, and a PC under 20 fps gets longer.
+    static constexpr std::uint64_t kFrameMs = 50;
     static constexpr std::uint64_t kSwordMs = 2'000;        // the wrong sword this long: no swap on its way
     static constexpr std::uint64_t kSwordAgainMs = 4'000;   // the equip is asked again
     static constexpr std::uint64_t kOutMs = 60'000;         // no Ganon this long: skipped (a slow load is far shorter)
     static constexpr std::uint64_t kOutAgainMs = 10'000;
     static constexpr unsigned kOuts = 3;
 
-    Did Step(const Look& look, std::uint64_t now_ms) {
+    Did Step(const Look& look, std::uint64_t wall_ms) {
         Did did;
         if (!look.runs) {
             *this = {};
             return did;
         }
-        if (!runs_) {
-            runs_ = true;
-            since_ = now_ms;
+        if (runs_ && !look.still && wall_ms > wall_ms_) {
+            clock_ms_ += std::min(wall_ms - wall_ms_, kFrameMs);
         }
+        runs_ = true;
+        wall_ms_ = wall_ms;
+        const std::uint64_t now_ms = clock_ms_;  // since our intro began
         if (look.here || made_) {
             if (!made_ && said_) {
-                did.line = "he stands in our game now, " + Seconds(now_ms - since_) + " after our intro began";
+                did.line = "he stands in our game now, " + Seconds(now_ms) + " after our intro began";
             }
             made_ = true;  // (his own cutscene from here on: never touched)
             return did;
@@ -73,10 +80,10 @@ public:
             }
         }
         // Never while it asks for the sword: that loop has no end a skip could run to.
-        if (now_ms - since_ < kOutMs || !look.walk_read || !look.flag || (look.flag == kMaster && look.body != kMaster)) {
-            if (now_ms - since_ >= kOutMs && !stuck_said_) {
+        if (now_ms < kOutMs || !look.walk_read || !look.flag || (look.flag == kMaster && look.body != kMaster)) {
+            if (now_ms >= kOutMs && !stuck_said_) {
                 stuck_said_ = said_ = true;
-                did.line = "no Ganon " + Seconds(now_ms - since_) + " after our intro began, not skipped: " +
+                did.line = "no Ganon " + Seconds(now_ms) + " after our intro began, not skipped: " +
                            (!look.walk_read ? "our actors are not read"
                             : !look.flag    ? "our sword is not read"
                                             : "it still waits for the Master Sword") + Sword(look);
@@ -88,7 +95,7 @@ public:
             out_ms_ = now_ms;
             did.skip = true;
             said_ = true;
-            did.line = "no Ganon " + Seconds(now_ms - since_) + " after our intro began, past the sword: it waits for " +
+            did.line = "no Ganon " + Seconds(now_ms) + " after our intro began, past the sword: it waits for " +
                        "Zelda, Navi, the sky or Ganon himself; the game's own skip is asked (" + std::to_string(outs_) +
                        " of " + std::to_string(kOuts) + ")" + Sword(look);
         }
@@ -105,7 +112,8 @@ private:
     bool made_ = false;
     bool said_ = false;
     bool stuck_said_ = false;
-    std::uint64_t since_ = 0;
+    std::uint64_t wall_ms_ = 0;   // the last step
+    std::uint64_t clock_ms_ = 0;  // kFrameMs
     std::optional<std::uint64_t> wrong_since_;
     std::optional<std::uint64_t> asked_;
     unsigned outs_ = 0;

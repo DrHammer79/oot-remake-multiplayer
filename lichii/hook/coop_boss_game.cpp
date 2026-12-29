@@ -490,6 +490,9 @@ struct Glue {
             CoopObjects::SetDyingBosses({});
             max_life_cap.reset();
         }
+        if (step == CoopSessionGate::Step::forget || step == CoopSessionGate::Step::idle) {
+            ganon_intro = {};  // (kept, it would have its watch skip an event of the game played alone)
+        }
         if (step != CoopSessionGate::Step::join && step != CoopSessionGate::Step::run) {
             return;
         }

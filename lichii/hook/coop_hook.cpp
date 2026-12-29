@@ -6556,6 +6556,7 @@ private:
         look.runs = intro.runs;
         look.walk_read = intro.walk_read;
         look.here = intro.here;
+        look.still = reading != nullptr && reading->in_menu.value_or(false) && !reading->menu_world_runs;
         std::optional<std::string> flag, body;
         if (intro.runs) {
             flag = coop::host::GameFlags(memory).get_string64(coop::host::sword::kEquip);
@@ -6565,7 +6566,9 @@ private:
         }
         const auto did = ganon_intro_.Step(look, SteadyMs());
         if (did.equip) ganon_sword_equip_.want(CoopGanonIntro::kMaster);
-        ganon_sword_equip_.arm(look.flag, intro.runs && !intro.here && CoopObjects::OurLinkActor().has_value(), false);
+        // (only while the body still has another one: an ask left over from an intro that ended does nothing in the next)
+        const bool wrong = look.body && *look.body != CoopGanonIntro::kMaster;
+        ganon_sword_equip_.arm(wrong ? look.flag : std::nullopt, intro.runs && !intro.here && CoopObjects::OurLinkActor().has_value(), false);
         if (did.skip) CoopBoss::ForceSkip(base_);
         if (!did.line.empty()) {
             LOG_WARNING(Core, "coop: ganon intro: {}; quest step {:#x}", did.line,
