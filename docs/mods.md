@@ -340,6 +340,6 @@ A whole sample is in `hookshot/samples/label-mod` (`mod.json` + `label_mod.c`, `
 
 The mod never sees an address: the module finds the game's functions itself (the button's decide, the save list's read, the screens' classes). The same entries are meant to carry over to the add-on interface of co-op 1.0, where only the runtime under them changes. On Hookshot the screens come through patch 0030's menu screen hook; no other game patch is needed.
 
-A whole sample is in `hookshot/samples/hello-mod` (`mod.json` + `hello_mod.c`; the tests build it as `hello_mod.dll`): copy both files into `mods\hello-mod`, start the game, and F7 shows its message in the corner.
+A whole sample is in `hookshot/samples/hello-mod` (`mod.json` + `hello_mod.c`; the tests build it as `hello_mod.dll`): copy both files into `mods\hello-mod`, start the game, and F12 shows its message in the corner.
 
 The interface is ours, modelled on NX2navi's plugin interface, and does not depend on Longshot: the same mod is meant to load on any game our module runs on.

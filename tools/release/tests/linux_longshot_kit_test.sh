@@ -1288,6 +1288,15 @@ check 'a silent server: --status is ended by its limit' [ "$(silent 'kit_ask_upd
 check 'a silent server: the question comes, as it always was' \
     [ "$(silent 'kit_update_question v0.1.0-beta3 && echo yes')" = 'Co-op v0.1.0-beta3 is out (this kit: v0.1.0-beta2). Every player needs the same version.|yes|' ]
 check 'a silent server: neither waits for it' [ "$SECONDS" -lt 20 ]
+# The release list is asked compressed, only of a curl that can unpack it (libz in 'curl -V').
+mkdir -p "$tmp/zcurl"
+printf '#!/usr/bin/env bash\n[[ $1 == -V ]] && { printf "curl 8\\nFeatures: SSL %%s UnixSockets\\n" "$ZFEATURE"; exit 0; }\nprintf "%%s\\n" "$*" >"$ZARGS"\n' >"$tmp/zcurl/curl"
+chmod +x "$tmp/zcurl/curl"
+zasked() { ZFEATURE=$1 ZARGS=$tmp/zcurl/args PATH=$tmp/zcurl:$PATH bash -c '. "$1/scripts/lib.sh"; KIT_FETCH_SMALLER=$2 fetch http://127.0.0.1:9/ /dev/null' _ "$kit" "$2"; grep -c -- --compressed "$tmp/zcurl/args"; }
+check 'the release list: compressed where curl has libz' [ "$(zasked libz 1)" = 1 ]
+check 'the release list: a curl without libz is asked as ever' [ "$(zasked brotli 1)" = 0 ]
+check 'a download is not asked compressed' [ "$(zasked libz '')" = 0 ]
+check 'update.sh asks the list that way' grep -q 'KIT_FETCH_SMALLER=1 fetch "$API"' "$kit/scripts/update.sh"
 check 'start.sh asks with that limit' grep -q '^    status=$(kit_ask_updater --status) ||' "$kit/scripts/start.sh"
 printf 'half\n' >"$kit/update-in-progress.txt"
 check 'update --notice: an update that did not finish' bash -c 'case $1 in "state=unfinished|"*) ;; *) false ;; esac' _ "$(kit_notice says)"

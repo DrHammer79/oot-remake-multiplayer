@@ -115,7 +115,7 @@ function Get-KitOneDriveRoots {
 }
 
 # Why this folder is a bad place for the game build, or '':
-#   'onedrive' inside OneDrive (it would upload the 60 GB the build writes, and its online-only files break it)
+#   'onedrive' inside OneDrive (it would upload the 30 GB the build writes, and its online-only files break it)
 #   'unicode'  letters outside plain ASCII in the path (Hookshot's build tools cannot take them)
 #   'long'     a path so long the build's deep folders pass Windows' 260-letter limit (over 80 letters; set for a 0.13
 #              kit that builds the game in itself. start.ps1 passes the top, the folder the player picked, for every layout)
@@ -134,7 +134,7 @@ function Get-KitPathProblem([string]$Kit, [string[]]$OneDriveRoots = @(Get-KitOn
 
 function Get-KitPathProblemText([string]$Problem) {
     switch ($Problem) {
-        'onedrive' { 'This folder is in OneDrive. The game build writes about 60 GB, which OneDrive would try to upload, and OneDrive''s online-only files break the build.' }
+        'onedrive' { 'This folder is in OneDrive. The game build writes about 30 GB, which OneDrive would try to upload, and OneDrive''s online-only files break the build.' }
         'unicode' { 'This folder''s path has letters the game build cannot handle (only plain A-Z letters, digits and spaces work).' }
         'long' { 'This folder''s path is too long for the game build (Windows allows 260 letters, and the build goes many folders deep).' }
         'readonly' { 'This folder cannot be written to without administrator rights (for example under Program Files).' }

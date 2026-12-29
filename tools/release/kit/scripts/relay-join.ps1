@@ -205,7 +205,7 @@ function Get-ServerHostingArgs($Access, [string]$Password, [string]$Allow) {
     if ($Access.Upnp) {
         if (-not $Password) {
             $notes += 'The router forward (UPnP) is NOT used: it opens your PC to the whole internet while the server'
-            $notes += 'runs, so it needs the join password, and none was given (Host.bat always makes one).'
+            $notes += 'runs, so it needs the join password, and none was given (hosting always makes one).'
         }
         else {
             $list += '--upnp'
@@ -215,7 +215,7 @@ function Get-ServerHostingArgs($Access, [string]$Password, [string]$Allow) {
     }
     if ($Access.Invite) {
         if (-not $Password) {
-            $notes += 'No invite code: it carries the join password, and none was given (Host.bat always makes one).'
+            $notes += 'No invite code: it carries the join password, and none was given (hosting always makes one).'
         }
         else {
             $list += '--invite'
@@ -224,8 +224,8 @@ function Get-ServerHostingArgs($Access, [string]$Password, [string]$Allow) {
                 else { $notes += "stun_servers: '$s' is not a name:port; not used." }
             }
             $notes += 'INVITE CODE: shows below in a few seconds and is copied to the clipboard. Share it in DMs only'
-            $notes += '(never in a public channel: it holds your internet address and the join password); friends paste it into'
-            $notes += 'Join.bat. It stops working when this window closes. If a friend''s Join.bat shows an ANSWER CODE,'
+            $notes += '(never in a public channel: it holds your internet address and the join password); friends paste it in'
+            $notes += 'Join a game. It stops working when this window closes. If a friend''s game shows an ANSWER CODE,'
             $notes += 'paste it into this window and press Enter.'
         }
     }
@@ -236,7 +236,7 @@ function Get-ServerHostingArgs($Access, [string]$Password, [string]$Allow) {
         elseif (-not $Password) {
             # server_allow is not enough: every guest through the relay comes from 127.0.0.1.
             $notes += 'relay = ... is NOT used: the join code only finds your server, the join password keeps'
-            $notes += 'strangers out, and none was given (Host.bat always makes one; server_allow is not enough).'
+            $notes += 'strangers out, and none was given (hosting always makes one; server_allow is not enough).'
         }
         else {
             $list += @('--relay-via', $Access.Relay)
@@ -249,11 +249,11 @@ function Get-ServerHostingArgs($Access, [string]$Password, [string]$Allow) {
             if ($room) {
                 $list += @('--relay-room', $room)
                 $notes += "Relay (relay = $($Access.Relay)), room '$room': once the relay says the room is yours, your friends"
-                $notes += "type $room@$($Access.Relay) into Join.bat (copied to the clipboard). The join code works too."
+                $notes += "type $room@$($Access.Relay) in Join a game (copied to the clipboard). The join code works too."
             }
             else {
                 $notes += "Relay (relay = $($Access.Relay)): your join code shows below in a few seconds and is copied to"
-                $notes += 'the clipboard. Your friends paste all of it (CODE@relay) into Join.bat; the code changes each time.'
+                $notes += 'the clipboard. Your friends paste all of it (CODE@relay) in Join a game; the code changes each time.'
             }
         }
     }
@@ -265,7 +265,7 @@ function Get-ServerHostingArgs($Access, [string]$Password, [string]$Allow) {
     if ($Access.ApproveJoins) {
         $list += '--approve-joins'
         $notes += 'approve_joins = on: each new player waits until you type /allow or /deny in your game''s chat'
-        $notes += '(60 seconds, then they are turned away). Add "always" to remember the answer until the server stops.'
+        $notes += '(10 minutes with no answer turns them away). Add "always" to remember the answer until the server stops.'
     }
     return @{ Args = $list; Notes = $notes }
 }

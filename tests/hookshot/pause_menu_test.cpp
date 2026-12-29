@@ -2969,7 +2969,7 @@ TEST_CASE("pause tab: the title's Join opens on one list of both kinds, Enter a 
 
 TEST_CASE("pause tab: hosting, the Join pages' dim rows say why and how to join instead (fix-join-rows-blocked)") {
     // The player's report (12-10): Paste a code and Type an address dim, and A on them said "Not now." with the row's
-    // own help ("Your friend sees the code on their Host screen..."), which read as the rows being broken.
+    // own help ("Your friend sends you the code from..."), which read as the rows being broken.
     Menu m;
     CoopTitleMenu::Options o;
     m.Show(o);

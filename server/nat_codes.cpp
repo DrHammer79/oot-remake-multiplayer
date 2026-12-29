@@ -275,7 +275,7 @@ std::string explain(CodeError error) {
     case CodeError::kOk: return "the code is fine";
     case CodeError::kNotACode: return "this is not a code (letters A-Z and 2-9 in groups of five; paste all of it)";
     case CodeError::kBadChecksum: return "a letter of the code is wrong or missing; copy and paste it again";
-    case CodeError::kWrongKind: return "this is the other kind of code (an invite code goes into Join.bat, an answer code into the host's server window)";
+    case CodeError::kWrongKind: return "this is the other kind of code (an invite code goes into Join a game, an answer code into the host's server window)";
     case CodeError::kNewerCode: return "the code is from a newer co-op version; everyone runs Update.bat";
     case CodeError::kMalformed: return "the code does not make sense; ask for a new one";
     case CodeError::kBadSignature: return "the answer code was not made with this server's invite code (an old invite, or another server's)";

@@ -76,7 +76,7 @@ url_ok() {
 newest_release() {
     local list
     list=$(mktemp)
-    KIT_QUIET_FETCH=1 fetch "$API" "$list" 2>/dev/null || { rm -f "$list"; return 2; }
+    KIT_QUIET_FETCH=1 KIT_FETCH_SMALLER=1 fetch "$API" "$list" 2>/dev/null || { rm -f "$list"; return 2; }
     [[ -n ${NOTICE_LIST-} ]] && cat "$list" >"$NOTICE_LIST"
     grep -o '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*"' "$list" | sed 's/.*:[[:space:]]*"//; s/"$//' >"$list.urls"
     rm -f "$list"

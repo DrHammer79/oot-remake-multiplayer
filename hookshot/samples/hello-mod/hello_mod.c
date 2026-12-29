@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
    hello-mod: the smallest code mod (docs/mods.md "Writing a code mod"). It says hello in the log, counts frames,
-   shows its "message" setting in the corner while F7 has it on, and says goodbye at exit. The unit tests load the
+   shows its "message" setting in the corner while F12 has it on, and says goodbye at exit. The unit tests load the
    built library through the real loader; the integrator drops it into mods\hello-mod\ to check code mods in game. */
 #include <stdio.h>
 #include <string.h>
@@ -28,7 +28,7 @@ static void overlay(void *user, const CoopModDraw *d) {
 
 static int key(void *user, uint32_t vk, int down, int repeat) {
     (void)user;
-    if (vk != 0x76 || !down || repeat) return 0; /* F7 */
+    if (vk != 0x7B || !down || repeat) return 0; /* F12 */
     shown = !shown;
     api->log(api, shown ? "shown" : "hidden");
     return 1;
