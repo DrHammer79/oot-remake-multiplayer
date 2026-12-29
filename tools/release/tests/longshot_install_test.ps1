@@ -12,6 +12,9 @@ $scripts = Join-Path $release 'kit\scripts'
 . (Join-Path $scripts 'kit-paths.ps1')   # (the v4 layout set, as start.ps1 has it)
 . (Join-Path $scripts 'longshot-find.ps1')
 . (Join-Path $scripts 'longshot-install.ps1')
+# (no hidden report window beside the fake games: it reads install.json and asks the fake Longshot.exe while the next checks
+# replace both, and its "info" call lands in calls.log; player_report_test.ps1 tests it)
+$script:KitPlayerWatchRun = { }
 
 $failed = 0
 $fakeNup = "NUP$([char]1)fake"   # (a .nup starts with NUP 01: Test-SquadalaNupFile)
@@ -59,6 +62,25 @@ function Get-TreeState([string]$Dir) {
     if (-not (Test-Path -LiteralPath $Dir)) { return '' }
     return ((Get-ChildItem -LiteralPath $Dir -Recurse -Force | Sort-Object FullName | ForEach-Object {
         if ($_.PSIsContainer) { "$($_.FullName)|d" } else { "$($_.FullName)|$($_.Length)|$($_.LastWriteTimeUtc.Ticks)" } }) -join "`n")
+}
+
+# --- 0. install.json written while another process reads the old one: waits for it, nothing lost ---
+$jr = Join-Path ([System.IO.Path]::GetTempPath()) ("squadala-ij-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Force -Path $jr | Out-Null
+$held = $null; $rs = $null
+try {
+    Write-SquadalaInstallJson $jr @{ n = 1 }
+    $held = [System.IO.File]::Open((Join-Path $jr 'install.json'), 'Open', 'Read', 'Read')
+    $rs = [powershell]::Create().AddScript({ param($f) Start-Sleep -Milliseconds 700; $f.Dispose() }).AddArgument($held)
+    $wait = $rs.BeginInvoke()
+    $err = ''
+    try { Write-SquadalaInstallJson $jr @{ n = 2 } } catch { $err = "$_" }
+    [void]$rs.EndInvoke($wait)
+    Check (-not $err -and (Read-SquadalaInstallJson $jr).n -eq 2 -and -not (Test-Path (Join-Path $jr 'install.json.new'))) "install.json in use for a moment: written after it [$err]"
+} finally {
+    if ($held) { $held.Dispose() }
+    if ($rs) { $rs.Dispose() }
+    Remove-Item -LiteralPath $jr -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 $root = Join-Path ([System.IO.Path]::GetTempPath()) ("squadala-l4-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
