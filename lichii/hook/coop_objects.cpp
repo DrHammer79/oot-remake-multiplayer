@@ -3321,7 +3321,7 @@ std::atomic<u64>& TheLinkGuardWords() {
 constexpr u64 kGuardPartPlayer = 0x358;   // component table -> the player part (coop_native_player.h kPartPlayer)
 constexpr u64 kGuardPartByte = 0x32;      // its guard byte (U5 read: bit 4 = guards to the front)
 constexpr u64 kGuardEuWord = 0x13a0;      // EquipmentUser (table + kPartsEquipmentUser) -> the word (U5 read: bit 5)
-// Native puppets phase 4, gap 7 of reports/pvp-study.md: each live _Pvp copy's Life component (both bodies of
+// Native puppets phase 4, gap 7 of reports/pvp-notes.md: each live _Pvp copy's Life component (both bodies of
 // a player, so each stays held over every show/hide swap) goes into CoopPvpNative::TheCopyLives each frame, where the
 // game's Life step (hookshot's HOS_COOP_WORLD_LIFE_STEP) lets it take a hit and its reaction but never die. No game
 // call: the copy's Life is no longer made invincible (that list hid the hit reaction on the attacker's screen).

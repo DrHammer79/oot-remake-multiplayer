@@ -1171,7 +1171,7 @@ TEST_CASE("row 149: the hand-over goes before the boss table's caller") {
     CHECK(Table::kCallerOrder == CoopCallerOrders::kBrainState);
 }
 
-// boss-copy-sync (rows 222, 286, 287; ideas-study item 4): a copy never runs ahead of its owner's move state.
+// boss-copy-sync (rows 222, 286, 287; player-ideas item 4): a copy never runs ahead of its owner's move state.
 TEST_CASE("boss-copy-sync: the copy plan puts back only s32 and bool keys that differed kCopyBackFrames frames") {
     const std::vector<Key> keys = KeysOf(kKing);
     std::map<std::uint32_t, std::uint64_t> differ;
