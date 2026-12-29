@@ -100,6 +100,12 @@ check 'kit_steam_input_hint: started by Steam (any of its four names), Steam not
         [[ -z $(env "$n=1" bash -c ". \"\$1\"; kit_steam_input_hint true" _ "$1") ]] || exit 1
     done
     [[ -z $(kit_steam_input_hint false) ]] && kit_steam_input_hint false && kit_steam_input_hint true >/dev/null' _ "$lib"
+check 'kit_steam_start_line: Steam or not, the switches by name, a plain number with its value, no folder and no id' bash -c '. "$1"
+    out=$(env -i PATH="$PATH" HOME="$HOME" bash -c ". \"\$1\"; kit_steam_start_line" _ "$1")
+    [[ $out == *"Started from Steam: no. Shader cache and Vulkan layer switches: none." ]] || exit 1
+    out=$(env -i PATH="$PATH" HOME="$HOME" SteamGameId=987654321 SteamDeck=1 MESA_SHADER_CACHE_DIR=/home/someone/x RADV_FORCE_VRS_CONFIG_FILE=/tmp/y \
+        MESA_GLSL_CACHE_DIR=" " bash -c ". \"\$1\"; kit_steam_start_line" _ "$1")
+    [[ $out == *"Started from Steam: yes. Shader cache and Vulkan layer switches: MESA_SHADER_CACHE_DIR, RADV_FORCE_VRS_CONFIG_FILE, SteamDeck=1." ]]' _ "$lib"
 
 # --- A kit, as make_kit_linux.sh lays it out ----------------------------------------------------
 # The stand-in builder: what --appimage-extract unpacks.

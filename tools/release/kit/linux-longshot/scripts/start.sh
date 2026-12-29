@@ -428,6 +428,7 @@ kit_run_game() {
     fi
     kit_window_env
     kit_steam_input_hint
+    kit_steam_start_line
     # Your own Link's tunic files in the profile's co-op pack (as the 0.13 start did, and the Windows v4 start's
     # Set-SquadalaSelfTunic): without the own tile the game's start merge leaves a mod's Link models on the game's
     # shared tunic and your colour never shows on your own Link (owner5c symptom 2).

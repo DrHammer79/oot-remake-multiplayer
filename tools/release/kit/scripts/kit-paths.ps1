@@ -567,6 +567,25 @@ function Get-KitSteamInputHint([hashtable]$Env = $null, [scriptblock]$SteamRunni
         '  To play with it: start Start Squadala.bat from Steam (add it as a non-Steam game) with a gamepad controller layout, or turn Steam Input off for that pad (SETUP.md, "If something goes wrong").')
 }
 
+# One line for the start log: whether Steam started this start, and which switches for the driver's shader cache and for
+# Vulkan layers its environment has (fix-steam-shortcut-shaders-0153: shaders prepared at every start from Steam alone).
+# Steam sets its own for what it starts (a cache folder and name for AMD's, NVIDIA's and Mesa's drivers, its layers); the
+# game's log says whether the caches answered, this line what differs from a start without Steam. Names only, sorted, and
+# a value only when it is a plain number: a folder or a name never. $Env: the environment (tests).
+function Get-KitSteamStartLine([hashtable]$Env = $null) {
+    if ($null -eq $Env) {
+        $Env = @{}
+        foreach ($e in [Environment]::GetEnvironmentVariables().GetEnumerator()) { $Env["$($e.Key)"] = "$($e.Value)" }
+    }
+    $steam = $false
+    foreach ($n in 'SteamGameId', 'SteamAppId', 'SteamClientLaunch', 'SteamOverlayGameId') { if ("$($Env[$n])".Trim()) { $steam = $true } }
+    $names = [string[]]@($Env.Keys | Where-Object {
+        $_ -match '^(AMD_VK_\w+|__GL_SHADER_DISK_CACHE\w*|MESA_\w*CACHE\w*|RADV_\w+|(EN|DIS)ABLE_VK_LAYER_\w+|VK_(LOADER_LAYERS|INSTANCE_LAYERS)\w*|Steam(Deck|Tenfoot|GamepadUI))$' -and "$($Env[$_])".Trim() })
+    [Array]::Sort($names, [StringComparer]::Ordinal)
+    $said = @($names | ForEach-Object { if ("$($Env[$_])" -match '^\d{1,3}$') { "$_=$($Env[$_])" } else { $_ } })
+    return "Started from Steam: $(if ($steam) { 'yes' } else { 'no' }). Shader cache and Vulkan layer switches: $(if ($said) { $said -join ', ' } else { 'none' })."
+}
+
 # The pack tool's own hash, as tools\puppet_pack\build.py (tool_hash) writes it into
 # coop_puppet.json: SHA-256 over "<name>:<sha256 of the file>`n" for each *.py and *.json in the
 # folder (not tests\; the *.json is voice_table.json, row 489), names in ordinal order. Nothing when the folder is not there.

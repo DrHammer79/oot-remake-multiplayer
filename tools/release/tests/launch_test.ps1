@@ -108,6 +108,13 @@ Check ([bool](Get-KitSteamInputHint @{ SteamGameId = '  ' } $steamOn)) 'a blank 
 Check (-not (Get-KitSteamInputHint @{} $steamOff)) 'Steam not running: no warning'
 Check (-not (Get-KitSteamInputHint @{} { throw 'no process list' })) 'a failing check: no warning'
 
+# --- The start log's Steam line (kit-paths.ps1 Get-KitSteamStartLine, fix-steam-shortcut-shaders-0153): names, never a folder
+Check ((Get-KitSteamStartLine @{ PATH = 'C:\x'; SteamPath = 'C:\s' }) -ceq 'Started from Steam: no. Shader cache and Vulkan layer switches: none.') 'no Steam: the line says so'
+$l = Get-KitSteamStartLine @{ SteamGameId = '987654321'; AMD_VK_USE_PIPELINE_CACHE = '1'; AMD_VK_PIPELINE_CACHE_PATH = 'C:\Users\someone\shadercache'
+    ENABLE_VK_LAYER_VALVE_steam_overlay_1 = '1'; __GL_SHADER_DISK_CACHE_APP_NAME = 'steamapp_shader_cache'; MESA_SHADER_CACHE_DIR = ' ' }
+Check ($l -ceq ('Started from Steam: yes. Shader cache and Vulkan layer switches: AMD_VK_PIPELINE_CACHE_PATH, AMD_VK_USE_PIPELINE_CACHE=1, ' +
+    'ENABLE_VK_LAYER_VALVE_steam_overlay_1=1, __GL_SHADER_DISK_CACHE_APP_NAME.')) "started from Steam: names, a plain number's value, no folder, no id [$l]"
+
 $opt = Join-Path ([System.IO.Path]::GetTempPath()) ('oot-coop-options-' + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.ini')
 try {
     [System.IO.File]::WriteAllText($opt, "auto_update = ask`r`nLICHII_COOP_PUPPET=1`r`n# EDEN_NX2_GPL=1`r`nEDEN_NX2_GPL = 1`r`nEDEN_OTHER=1`r`n")

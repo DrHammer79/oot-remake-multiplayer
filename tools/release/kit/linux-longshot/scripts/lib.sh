@@ -888,6 +888,26 @@ kit_steam_input_hint() {
     return 0
 }
 
+# One line for the start log: whether Steam started this start, and which switches for the driver's shader cache and for
+# Vulkan layers its environment has (the Windows kit's Get-KitSteamStartLine): names only, a value only when it is a plain
+# number, never a folder or a name.
+kit_steam_start_line() {
+    local n v from=no said=
+    for n in SteamGameId SteamAppId SteamClientLaunch SteamOverlayGameId; do
+        v=${!n-}
+        [[ -z ${v//[[:space:]]/} ]] || from=yes
+    done
+    while IFS= read -r n; do
+        [[ $n =~ ^(AMD_VK_[A-Za-z0-9_]+|__GL_SHADER_DISK_CACHE[A-Za-z0-9_]*|MESA_[A-Za-z0-9_]*CACHE[A-Za-z0-9_]*|RADV_[A-Za-z0-9_]+|(EN|DIS)ABLE_VK_LAYER_[A-Za-z0-9_]+|VK_(LOADER_LAYERS|INSTANCE_LAYERS)[A-Za-z0-9_]*|Steam(Deck|Tenfoot|GamepadUI))$ ]] || continue
+        v=${!n-}
+        [[ -n ${v//[[:space:]]/} ]] || continue
+        if [[ $v =~ ^[0-9]{1,3}$ ]]; then n=$n=$v; fi
+        said+=${said:+, }$n
+    done < <(compgen -e | LC_ALL=C sort)
+    say "Started from Steam: $from. Shader cache and Vulkan layer switches: ${said:-none}."
+    return 0
+}
+
 # Is this kit's game running? (a process whose program is data/game/longshot, or Squadala's game on Longshot 4:
 # longshot-game in the folder install.json names)
 kit_game_running() {
