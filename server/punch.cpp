@@ -265,7 +265,7 @@ CodeError HostRendezvous::add_answer(std::string_view text, std::uint64_t now_ms
     say("punch: a room guest's answer code accepted; punching toward them for 10 seconds");
   } else {
     say("punch: answer code accepted; sending punches to " + show(read.answer.guest) +
-        " for 10 seconds. Your friend's Join.bat window says when the game connects.");
+        " for 10 seconds. Your friend's game says when it connects.");
   }
   return CodeError::kOk;
 }

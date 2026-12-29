@@ -495,7 +495,7 @@ bool HostService::start(std::string& error) {
       c.on_code = [this, relay_text](const std::string& code) {
         const std::string shown = relay::show_code(code);
         say("relay: join code " + shown + ". Give your friends " + shown + "@" + relay_text +
-            " (Join.bat takes it as the server address)");
+            " (Join a game takes it as the server address)");
         std::lock_guard lock(status_mutex_);
         status_.relay_code = shown + "@" + relay_text;
       };
@@ -566,9 +566,9 @@ void HostService::finish_invite() {
   if (config_.log_invite) {
     say("invite code: " + *code);
     say("invite: share the invite code in DMs only (never in a public channel): it holds your internet "
-        "address and the join password. Your friends paste it into Join.bat. It stops working when this window closes, "
+        "address and the join password. Your friends paste it in Join a game. It stops working when this window closes, "
         "and changes each time.");
-    say("invite: if a friend's Join.bat window shows an ANSWER CODE, paste it here (right-click) and press Enter.");
+    say("invite: if a friend's game shows an ANSWER CODE, paste it here (right-click) and press Enter.");
   } else {
     say("invite: the invite code is made (not written here: it holds the join password)");
   }

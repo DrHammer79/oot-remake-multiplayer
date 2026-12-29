@@ -4,26 +4,22 @@ Public coordination state for anyone working on this repository, including the m
 only: what is done, what is open, and what we wait on. The handoff for the maintainer's agent is in
 [agent-handoff.md](agent-handoff.md). Its address list is in [addresses.md](addresses.md).
 
-Last updated: 2026-11-22.
+Last updated: 2026-12-29 (release 0.15.2).
 
-## Integration and pull request #315
+## Where it stands (0.15.2)
 
-- Pull request [#315](https://github.com/daurosk/oot-remake-multiplayer/pull/315) (the play-test kit, the agent
-  handoff, the address index and a build fix for the llvm-mingw toolchain) is reviewed and merged into the 0.11.12
-  integration branch as authored; our fixes sit on top. Its branch `test-kit-0117` is no longer the integration branch.
-- The play-test kit has two layers: the live kit ([playtest.md](playtest.md)) and the play-test bridge with one MCP
-  server per game ("Playing through the bridge" there). The rules for an agent tester are in
-  [playtest-agents.md](playtest-agents.md); this page does not repeat them.
+- The newest release is 0.15.2: protocol 33 (it plays with no earlier release), on Longshot 4.3.1, for Windows and,
+  experimentally, Linux and Steam Deck.
+- Most of what 0.15.2 added was checked in the code and the tests only, **not yet seen in a game**.
+- What is open for players: [known-issues.md](known-issues.md). Who works on what: the pinned
+  [issue #483](https://github.com/daurosk/oot-remake-multiplayer/issues/483).
+- The plan and the two stages: [plan.md](plan.md). Releases are Longshot only since 0.10.1.
 - Nothing is merged to main without the maintainer's go.
+- The play-test kit: [playtest.md](playtest.md); rules for an agent tester: [playtest-agents.md](playtest-agents.md).
 
-## Work in progress: Gold Skulltulas shared or not
+## Older notes (2026-11-22, not checked again since)
 
-Branch `token-share` (worker token-share). A host setting, `coop-options.ini` `gold_skulltulas = own`, sent as
-`MOD_SETTINGS` mod `coop` key `gold_skulltula`. Shared: the owed token (`WorldSync::OweToken`). Not shared:
-`FlagWatcher::keep_local`. Unit tests done; the lane run (a kill in A, the pickup in B, both modes) is open.
-See [world.md](world.md), "Gold Skulltulas: shared or not".
-
-## Character Select pick per age
+### Character Select pick per age
 
 Built: the logic in `lichii/hook/coop_char_ages.h` (tests in `tests/lichii/char_ages_test.cpp`), the frame glue in
 `coop_hook.cpp`, the save-load write, the Settings rows ("Character by age", "As a child", "As an adult") and the
@@ -33,7 +29,7 @@ character list from the mod's `characters.json`. What was played and what was no
 - Wish: the picks belong on the Characters screen. Today the picker sets the current age's pick; the Settings rows
   set either age.
 
-## Character Select v0.2.2 in the kit
+### Character Select v0.2.2 in the kit
 
 - The mod author released v0.2.2. It has the same characters as v0.2.1, but it ships as a zip that builds the mod on
   the player's own PC from the player's own game files. Its tool needs the game's romfs and four Python packages.
@@ -41,7 +37,7 @@ character list from the mod's `characters.json`. What was played and what was no
   (`CHARACTER-SELECT.txt`) changes with it. Tested on the kit's romfs: 2287 files in 155 s, no errors.
 - The kit's script runs the mod's tool on the player's own game files; the NPC and default parts depend on it.
 
-## Open report: Zelda's hair after a spin attack
+### Open report: Zelda's hair after a spin attack
 
 - Report: an adult Zelda's back hair flips in front of her face after a spin attack.
 - Not reproduced in game yet: charged, quick and running spins, with the Master and Kokiri swords, on flat ground.
@@ -50,7 +46,7 @@ character list from the mod's `characters.json`. What was played and what was no
 - The fix belongs to the mod author: add the guard or lower the range. We wait for exact repro steps before we
   report it.
 
-## Mod author material (models and voices)
+### Mod author material (models and voices)
 
 Material for a submission to the mod author and to the Squadala community. Nothing is posted publicly yet.
 
@@ -63,7 +59,7 @@ Material for a submission to the mod author and to the Squadala community. Nothi
 - D. Direct enemy voices (for example Dark Link, Stalfos and Iron Knuckle) that skip the voice conversion step.
 - Possible co-op issue: puppets may speak with the viewer's character voice. To check.
 
-## Open reports for co-op
+### Open reports for co-op
 
 - Customize colours do not reach Character Select characters on the player's own model. Cause: co-op dressed only
   Link's own eyes and hair (`LinkOnly` in `lichii/hook/coop_char_colours.h`, called from `DressCharacters` in
@@ -94,12 +90,12 @@ Material for a submission to the mod author and to the Squadala community. Nothi
     stack buffer instead of the heap) stays as it is and is not extended to other paths; it is already on the
     integration branch.
 
-## Deferred engine items
+### Deferred engine items
 
 Listed in [boss-multiplayer.md](boss-multiplayer.md), section "Whole-game survey". They are: the Redead freeze, the
 Meg decoys, the Dead Hand hands, presence-gated placements, and the Volvagia rocks.
 
-## Waiting on
+### Waiting on
 
 - Exact repro steps for the Zelda hair report.
 - The maintainer's go before any public post or any change to main.

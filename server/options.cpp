@@ -530,7 +530,7 @@ const char* usage() {
          "                   it in the game with /dbno\n"
          "  --approve-joins  each new player waits until the host lets them in\n"
          "                   (/allow or /deny in the game chat; no answer in\n"
-         "                   60 s: turned away). The first player in hosts\n"
+         "                   10 minutes: turned away). The first player in hosts\n"
          "  --open-joins     a --public game lets new players in at once; without\n"
          "                   it each one waits for the host's answer\n"
          "  --no-ask-new-players  after a ban, players the host has not played\n"

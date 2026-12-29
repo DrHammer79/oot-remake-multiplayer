@@ -332,6 +332,8 @@ pin_get() {
 # fetch URL OUT: a download with curl or wget (OOT_COOP_FETCH_LOCAL=1, for tests: URL may be a local file).
 # KIT_FETCH_ONCE=1: one try only (fetch_verified's own 3 tries and waits; curl's --retry inside each made 12 tries
 # and 21 s per host that cannot be reached, a dead DNS name included: ci-speed-parallel).
+# KIT_FETCH_SMALLER=1: ask curl for a compressed answer (the release list is 672 KB plain and has 20 s at the start), only
+# where this curl can unpack it (libz; wget, and a curl without it: asked as ever).
 fetch() {
     # (OOT_COOP_TEST_BLOCK_HOST, tests only: a host matching that regex fails as if blocked)
     if [[ -n ${OOT_COOP_TEST_BLOCK_HOST-} ]]; then
@@ -341,7 +343,9 @@ fetch() {
     case $1 in
         http://* | https://*)
             if command -v curl >/dev/null 2>&1; then
-                curl -fL --retry "$( [[ -n ${KIT_FETCH_ONCE-} ]] && echo 0 || echo 3 )" --connect-timeout 30 ${KIT_QUIET_FETCH:+-s} -o "$2" "$1"
+                local -a smaller=()
+                [[ -n ${KIT_FETCH_SMALLER-} && $(curl -V 2>/dev/null) =~ [[:space:]]libz([[:space:]]|$) ]] && smaller=(--compressed)
+                curl -fL ${smaller[@]+"${smaller[@]}"} --retry "$( [[ -n ${KIT_FETCH_ONCE-} ]] && echo 0 || echo 3 )" --connect-timeout 30 ${KIT_QUIET_FETCH:+-s} -o "$2" "$1"
             else
                 wget ${KIT_QUIET_FETCH:+-q} -t "$( [[ -n ${KIT_FETCH_ONCE-} ]] && echo 1 || echo 3 )" -T 60 -O "$2" "$1"
             fi ;;

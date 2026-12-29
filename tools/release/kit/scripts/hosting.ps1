@@ -105,7 +105,7 @@ function Get-BestJoinAddress($Addresses, [int]$Port) {
 function Format-JoinBlock($Addresses, [int]$Port, [bool]$PublicFailed, [string]$Allow, [string]$Copied, [string]$Bind = '') {
     $list = @($Addresses | Where-Object { $_ })
     $lines = @('', '=====================================================================')
-    $lines += 'Give your friends ONE of these (they type it in Join.bat):'
+    $lines += 'Give your friends ONE of these (they type it in Join a game):'
     $lines += ''
     foreach ($a in $list) { $lines += ('  {0,-21} {1}' -f (Format-JoinAddress $a.Address $Port), $a.Label) }
     if (-not $list.Count) { $lines += '  (no network address found: start your VPN program, or run ipconfig)' }
@@ -281,7 +281,7 @@ function Get-HostingFindings([string]$ServerExe, [int]$Port, $Rules, $Listen, $L
     $listen = @($Listen | Where-Object { $_ })
     if (-not $listen.Count) {
         Add-Finding 'problem' @("The server is not running on UDP port $Port.",
-            '  Start Host.bat first, keep the server window open, then run check-hosting.cmd again.')
+            '  Start hosting first (Host a game in the game, or start-server.cmd), then run check-hosting.cmd again.')
     }
     else {
         $where = @($listen | ForEach-Object { "$($_.LocalAddress)" } | Sort-Object -Unique)
@@ -298,12 +298,12 @@ function Get-HostingFindings([string]$ServerExe, [int]$Port, $Rules, $Listen, $L
     else {
         Add-Finding 'note' @('Anyone who can reach the port may join (server_allow is not set).',
             '  To let in only your friends: in coop-options.ini remove the # in front of server_allow, put in',
-            '  their addresses (their VPN addresses, or their public ones with port forwarding), restart Host.bat.')
+            '  their addresses (their VPN addresses, or their public ones with port forwarding), start hosting again.')
     }
     # Every session has a join password, and the traffic is encrypted with it.
     if ($Access.Password) { Add-Finding 'ok' @('A join password is set (server_password): players need it to join, and it encrypts the traffic.') }
     else {
-        Add-Finding 'ok' @('Join password: Host.bat makes a new random one each session, or one it keeps for your room name (server_password is not set).',
+        Add-Finding 'ok' @('Join password: hosting makes a new random one each session, or one it keeps for your room name (server_password is not set).',
             '  It is inside the invite code, and the server window shows it for friends who join by address.',
             '  The traffic is encrypted with it.')
     }

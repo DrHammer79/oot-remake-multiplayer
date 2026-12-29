@@ -495,7 +495,7 @@ TEST_CASE("mod plugins: the sample mod (hookshot/samples/hello-mod) through the 
         host.Frame();
         host.Frame();
         CHECK(host.WantsOverlay());
-        CHECK(host.Key(0x76, true, false));  // F7: taken
+        CHECK(host.Key(0x7B, true, false));  // F12: taken
         CHECK_FALSE(host.Key(0x41, true, false));
         CHECK(loader.Set("hello-mod", "message", "hi there"));
         host.Stop();

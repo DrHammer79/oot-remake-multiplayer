@@ -2011,7 +2011,7 @@ std::vector<Menu::Line> Menu::Lines() const {
         }
         take({Act::kPartyWait, Act::kPauseWorld});
         out.push_back({PageRow("Shared items", ""), Act::kOpenSharedItems,
-                       "What the players share: Gold Skulltulas and floor switches."});
+                       "What the players share: Gold Skulltulas, floor switches and item pickups."});
         break;
     }
     case Page::kQuestion: {
@@ -2273,13 +2273,13 @@ void Menu::TitleCodeLines(std::vector<Line>& out, bool off) const {
         const std::string asks = " asks for a password";
         out.push_back({NamedNote("", TitleGameName(picked_, picked_host_, asks.size()), asks), Act::kNone, {}});
         out.push_back({Action("Password", password, off), Act::kJoinPassword,
-                       "The host sees it on their Hosting screen. Type it with the on-screen keys, or on the keyboard."});
+                       "The host sees it on their Your game page. Type it with the on-screen keys, or on the keyboard."});
         out.push_back({Action("Join", "", off), Act::kJoinNow, "Joins the game with this password."});
         return;
     }
     const bool code_in = join_ip_.empty() && !Trim(join_).empty();
     out.push_back({Action("Paste a code", code_in ? ShownCode(std::string(Trim(join_))) : std::string(), off),
-                   Act::kCode, "Your friend sees the code on their Host screen. Copy it, then press A here."});
+                   Act::kCode, "Your friend sends you the code from Invite a friend. Copy it, then press A here."});
     out.push_back({Action("Type an address", typing_ip ? join_ip_ + "_" : join_ip_, off), Act::kJoinIp,
                    "A room name, an IP address or a PC name, typed with the on-screen keys or on the keyboard."});
     if (!join_ip_.empty()) {

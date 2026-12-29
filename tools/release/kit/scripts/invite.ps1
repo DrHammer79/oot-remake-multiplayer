@@ -64,7 +64,7 @@ function ConvertFrom-InviteCode([string]$Text) {
     }
     if ($n -lt 12) { return & $fail 'a letter of the invite code is wrong or missing; ask the host to copy it again' }
     $body = $n - 4
-    if (($bytes[0] -shr 4) -eq 2) { return & $fail 'this is an ANSWER code: it goes into the host''s server window, not into Join.bat' }
+    if (($bytes[0] -shr 4) -eq 2) { return & $fail 'this is an ANSWER code: it goes into the host''s server window, not into Join a game' }
     $sha = [System.Security.Cryptography.SHA256]::Create()
     try { $digest = $sha.ComputeHash($bytes, 0, $body) } finally { $sha.Dispose() }
     for ($i = 0; $i -lt 4; $i++) {
