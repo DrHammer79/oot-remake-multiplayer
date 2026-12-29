@@ -345,12 +345,16 @@ or downloaded whole: scripts/squadala-builders.json), which builds the game on y
 
 If a link stops working, open an issue on the co-op repo and the source will be sent to you.
 EOF
+# (the co-op protocol of this checkout, which update.ps1 -Notice compares with a newer release's: kit_text.ps1 Get-KitSourceProtocol)
+protocol=$(sed -n 's/^inline constexpr std::uint16_t kProtocolVersion = \([0-9][0-9]*\);.*/\1/p' "$repo/coop/protocol/include/coop/protocol/messages/session.hpp")
+[[ $protocol =~ ^[0-9]+$ ]] || die 'no kProtocolVersion in session.hpp'
 sha16() { sha256sum "$1" | cut -c1-16; }
 cat >"$kit/VERSION.txt" <<EOF
 kit: $name${release:+ (release $release)}
 kind: longshot-linux
 built: $(date '+%Y-%m-%d %H:%M:%S %z')
 co-op repo: $commit ($branch)$dirty
+protocol: $protocol
 longshot pin: $ls_commit ($ls_tag)
 hookshot_coop.so: $(sha16 "$kit/data/longshot/hookshot_coop.so") (sha256, first 16)
 coop_server: $(sha16 "$kit/data/server/coop_server") (sha256, first 16)

@@ -52,6 +52,8 @@ Check ($r0120 -and $r0120.Tag -eq 'v0.12.0') 'the newest release of v0.11.12, v0
 
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('oot-coop-update-test-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+# (the updater waits for a game of the Squadala home: a fake one, so a game played on this PC meanwhile never counts)
+$env:SQUADALA_HOME = Join-Path $tmp 'squadala home'
 try {
     # --- VERSION.txt
     $vdir = Join-Path $tmp 'v'
@@ -655,6 +657,144 @@ try {
         Check (-not $emuP.HasExited) 'emulator running: it is not stopped'
         Check ((Get-KitVersion $k9) -eq 'v0.1.0-beta2') 'emulator running: nothing changed'
     } finally { Stop-Process -Id $emuP.Id -Force -ErrorAction SilentlyContinue; $emuP.WaitForExit(5000) | Out-Null }
+    # --- The game runs from the Squadala home since 0.14, not from the kit: it is seen there (build-launcher-update-popup).
+    $k10 = Join-Path $e2e 'kit-game-running'
+    New-OldKit $k10
+    $gameP = @()
+    function Start-FakeGame([string]$Rel) {
+        $exe = Join-Path $tmp $Rel
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $exe) | Out-Null
+        Copy-Item -LiteralPath "$env:SystemRoot\System32\PING.EXE" -Destination $exe
+        $p = Start-Process -FilePath $exe -ArgumentList '-n', '120', '127.0.0.1' -WindowStyle Hidden -PassThru
+        foreach ($i in 1..50) { if ((Get-Process -Id $p.Id).Path -ieq $exe) { break }; Start-Sleep -Milliseconds 100 }
+        return $p
+    }
+    try {
+        $gameP += Start-FakeGame 'squadala home\longshot-v9\work\b\build\prepare\longshot-game.exe'
+        $gameP += Start-FakeGame 'another longshot\longshot-game.exe'
+        Check (@(Get-KitRunning $k10).Count -eq 0) 'game running: a shader preparation and a Longshot of another folder do not count'
+        $hadSq = $env:SQUADALA_HOME
+        try {
+            $env:SQUADALA_HOME = "$k10\home"
+            $inKit = $k10.Substring($tmp.Length).TrimStart('\') + '\home\longshot-v9\work\b\build\prepare\longshot-game.exe'
+            $gameP += Start-FakeGame $inKit
+            Check (@(Get-KitRunning $k10).Count -eq 0) 'game running: a shader preparation of a Squadala home inside the kit folder does not count'
+        } finally { $env:SQUADALA_HOME = $hadSq }
+        $gameP += Start-FakeGame 'squadala home\longshot-v9\builds\b\longshot-game.exe'
+        $seen = @(Get-KitRunning $k10)
+        Check ($seen.Count -eq 1 -and $seen[0].Id -eq $gameP[-1].Id) "game running: the Squadala home's game is seen [$($seen.Path -join ', ')]"
+        $out = & $ps -NoProfile -ExecutionPolicy Bypass -File $updater -Yes -Kit $k10 -Api $good 2>&1
+        Check ($LASTEXITCODE -eq 1 -and ($out -join ' ') -match 'Close these first .*longshot-game\.exe' -and ($out -join ' ') -match 'still running') "game running: the update stops and says what to do [$(($out | Select-Object -First 4) -join ' / ')]"
+        Check (-not $gameP[-1].HasExited -and (Get-KitVersion $k10) -eq 'v0.1.0-beta2' -and (Read-File "$k10\Host.bat") -eq 'old host') 'game running: it is not stopped, nothing changed'
+    } finally { foreach ($p in $gameP) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; $p.WaitForExit(5000) | Out-Null } }
+
+    # --- -Notice: what Squadala.exe's "a new version is out" box shows (design-launcher-update-popup-0153 3.1, 3.2)
+    $nk = Join-Path $tmp 'notice\kit'
+    New-OldKit $nk
+    Copy-Item -LiteralPath (Join-Path $release 'kit\coop-options.ini') -Destination (Join-Path (New-Item -ItemType Directory -Force -Path "$nk\scripts").FullName 'coop-options.default.ini')
+    Write-File "$nk\coop-options.ini" "auto_update = no`r`n"
+    Write-File "$nk\Start Squadala.bat" 'start'
+    function Set-NoticeKit([string]$Ver, [string]$Protocol) {
+        Write-File "$nk\VERSION.txt" ("kit: Squadala-$Ver$(if ($Ver -like 'v*') { " (release $Ver)" })`r`nbuilt: x`r`n" + $(if ($Protocol) { "protocol: $Protocol`r`n" }))
+    }
+    # A release list: one release per @(tag, text of the release, has its zip).
+    function Write-NoticeList([object[]]$Rels) {
+        $f = Join-Path $tmp "notice\list-$([Guid]::NewGuid().ToString('N').Substring(0, 8)).json"
+        $l = @(foreach ($r in $Rels) {
+            $names = @('Update.bat') + @(if ($r[2]) { "Squadala-$($r[0])-windows.zip", "Squadala-$($r[0])-windows.sha256" })
+            @{ tag_name = $r[0]; draft = $false; html_url = 'local'; body = $r[1]; assets = @($names | ForEach-Object { @{ name = $_; browser_download_url = "none/$_"; size = 1 } }) }
+        })
+        [System.IO.File]::WriteAllText($f, (ConvertTo-Json -Depth 5 $l))
+        return $f
+    }
+    function Get-Notice([string]$List) {
+        $out = @(& $ps -NoProfile -ExecutionPolicy Bypass -File $updater -Notice -Kit $nk -Api $List 2>&1 | ForEach-Object { "$_" })
+        $h = @{ Code = $LASTEXITCODE; Text = $out -join '|'; Odd = @($out | Where-Object { $_ -notmatch '^(state|mine|tag|plays|new|auto|why)=' }).Count }
+        foreach ($l in $out) { if ($l -match '^([a-z]+)=(.*)$') { $h[$Matches[1]] = $Matches[2] } }
+        return $h
+    }
+    function Get-Tree([string]$Dir) {
+        return (Get-ChildItem -LiteralPath $Dir -Recurse -Force | Sort-Object FullName | ForEach-Object {
+            # (a folder's own time is left out: Windows may write it a moment after its last new file)
+            if ($_.PSIsContainer) { $_.FullName } else { "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $((Get-FileHash -LiteralPath $_.FullName).Hash)" } }) -join "`n"
+    }
+    $desk = Join-Path $tmp 'notice\desk'
+    New-Item -ItemType Directory -Force -Path $desk | Out-Null
+    $wsh = New-Object -ComObject WScript.Shell
+    $lnk = $wsh.CreateShortcut("$desk\Play.lnk"); $lnk.TargetPath = "$nk\Start OoT Co-op.bat"; $lnk.Save()
+    $hadDirs = $env:OOT_COOP_SHORTCUT_DIRS; $hadSteam = $env:OOT_COOP_STEAM_DIR
+    $env:OOT_COOP_SHORTCUT_DIRS = $desk; $env:OOT_COOP_STEAM_DIR = Join-Path $tmp 'no steam'
+    try {
+        Set-NoticeKit 'v0.15.3' '34'
+        $line = "## Squadala! v0.15.4`r`nThis release is protocol 99.`r`n<!-- squadala-notice protocol=34; new=Bosses keep their health; new=words stay. -->`r`n"
+        $l4 = Write-NoticeList @(, @('v0.15.4', $line, $true))
+        $before = (Get-Tree $nk) + (Get-Tree $desk)
+        $n = Get-Notice $l4
+        Check ($n.Code -eq 0 -and $n.Odd -eq 0 -and $n.state -eq 'newer' -and $n.mine -eq 'v0.15.3' -and $n.tag -eq 'v0.15.4' -and $n.plays -eq 'yes' -and
+            $n.new -eq 'Bosses keep their health; new=words stay.' -and $n.auto -eq 'no') "-Notice: newer, same protocol [$($n.Text)]"
+        $held = New-Object System.IO.FileStream "$nk\coop-options.ini", 'Open', 'ReadWrite', 'None'
+        try { $n = Get-Notice $l4 } finally { $held.Dispose() }
+        Check ($n.state -eq 'newer' -and $n.mine -eq 'v0.15.3' -and $n.auto -eq 'ask') "-Notice: coop-options.ini held by another program: still told, auto=ask [$($n.Text)]"
+        $n = Get-Notice (Write-NoticeList @(, @('v0.15.4', "<!-- squadala-notice protocol=$([char]0x0663)$([char]0x0664); new=Odd digits. -->", $true)))
+        Check ($n.state -eq 'newer' -and $n.plays -eq 'unknown' -and $n.new -eq 'Odd digits.') "-Notice: a protocol in other digits: newer and unknown, never failed [$($n.Text)]"
+        Set-NoticeKit 'v0.15.3' '33'; $n = Get-Notice $l4
+        Check ($n.state -eq 'newer' -and $n.plays -eq 'no') "-Notice: another protocol does not play together [$($n.Text)]"
+        Set-NoticeKit 'v0.15.3' ''; $n = Get-Notice $l4
+        Check ($n.plays -eq 'unknown' -and $n.new) '-Notice: a kit with no protocol line: unknown'
+        Set-NoticeKit 'v0.15.3' '34'; $n = Get-Notice (Write-NoticeList @(, @('v0.15.4', 'This is protocol 34.', $true)))
+        Check ($n.state -eq 'newer' -and $n.plays -eq 'unknown' -and $n.new -eq '') '-Notice: a release with no line: unknown, never from its prose'
+        $n = Get-Notice (Write-NoticeList @(@('v0.15.4', $line, $true), @('v0.15.5', $line, $false)))
+        Check ($n.state -eq 'newer' -and $n.tag -eq 'v0.15.4') '-Notice: a release whose zip is not up yet is not told'
+        $n = Get-Notice (Write-NoticeList @(, @('v0.15.3', $line, $true)))
+        Check ($n.state -eq 'current' -and $n.tag -eq 'v0.15.3' -and $n.plays -eq 'unknown' -and $n.new -eq '') "-Notice: the newest already: current [$($n.Text)]"
+        $n = Get-Notice (Join-Path $tmp 'missing.json')
+        Check ($n.Code -eq 0 -and $n.Odd -eq 0 -and $n.state -eq 'failed' -and $n.tag -eq '' -and $n.mine -eq 'v0.15.3' -and $n.why) "-Notice: no answer: failed and why [$($n.Text)]"
+        Write-File "$nk\stay-on-version.txt" "stay=v0.15.3`r`nleft=v0.15.4`r`n"
+        $n = Get-Notice $l4
+        Check ($n.state -eq 'current' -and $n.tag -eq 'v0.15.4') '-Notice: went back on purpose: the release left is not told'
+        $n = Get-Notice (Write-NoticeList @(@('v0.15.4', $line, $true), @('v0.15.5', $line, $true)))
+        Check ($n.state -eq 'newer' -and $n.tag -eq 'v0.15.5') '-Notice: went back on purpose: a release newer than the one left is'
+        Remove-Item -LiteralPath "$nk\stay-on-version.txt"
+        Set-NoticeKit '20261229-1500' '34'; $n = Get-Notice $l4
+        Check ($n.state -eq 'current' -and $n.mine -eq '') '-Notice: a test kit is told nothing'
+        Set-NoticeKit 'v0.15.3' '34'
+        Write-File "$nk\update-in-progress.txt" 'Update.bat was updating this kit from v0.15.2 to v0.15.3. Run it again.'
+        $n = Get-Notice (Join-Path $tmp 'missing.json')
+        Check ($n.Code -eq 0 -and $n.state -eq 'unfinished' -and $n.tag -eq '') "-Notice: an unfinished update, without asking the net [$($n.Text)]"
+        Remove-Item -LiteralPath "$nk\update-in-progress.txt"
+        $n = @(& $ps -NoProfile -ExecutionPolicy Bypass -File $updater -Notice -Kit (Join-Path $tmp 'no-kit') -Api $l4 2>&1)
+        Check ($LASTEXITCODE -eq 0 -and $n[0] -eq 'state=failed' -and $n[-1] -match '^why=.*not in a kit folder') "-Notice: not a kit: failed [$($n -join '|')]"
+        # Read only: the options and shortcuts -Status brings up to date stay as they are (then -Status does its jobs: the check can see it).
+        $ini = Read-File "$nk\coop-options.ini"
+        Set-NoticeKit 'v0.15.3' '34'
+        $skip = '(?m)^.*VERSION\.txt \d+ .*$'   # (this test writes it)
+        $was = @(($before -replace $skip, '') -split "`n"); $now = @((((Get-Tree $nk) + (Get-Tree $desk)) -replace $skip, '') -split "`n")
+        foreach ($d in @(Compare-Object $was $now)) { Write-Host "     | $($d.SideIndicator) $($d.InputObject)" }
+        Check (((Get-Tree $nk) + (Get-Tree $desk) -replace $skip, '') -ceq ($before -replace $skip, '') -and $ini -eq "auto_update = no`r`n") '-Notice: nothing in the kit or its shortcuts changed'
+        $null = & $ps -NoProfile -ExecutionPolicy Bypass -File $updater -Status -Kit $nk -Api $l4 2>&1
+        Check ((Read-File "$nk\coop-options.ini") -ne $ini -and $wsh.CreateShortcut("$desk\Play.lnk").TargetPath -ieq "$nk\Start Squadala.bat") '-Status does both jobs on the same kit'
+    } finally { $env:OOT_COOP_SHORTCUT_DIRS = $hadDirs; $env:OOT_COOP_STEAM_DIR = $hadSteam }
+    # The release's line itself.
+    function Get-NoticeOf([string]$Facts) { $x = Get-KitReleaseNotice "text`n<!-- squadala-notice $Facts -->`nmore"; return "$($x.Protocol)|$($x.New)" }
+    Check ((Get-NoticeOf 'protocol=34; new=Hello.') -ceq '34|Hello.') 'notice line: both facts'
+    Check ((Get-NoticeOf ('protocol=34; new=' + ('a' * 160))) -ceq ('34|' + ('a' * 160)) -and (Get-NoticeOf ('protocol=34; new=' + ('a' * 161))) -ceq ('34|' + ('a' * 157) + '...')) 'notice line: new= is cut at 160 characters'
+    Check ((Get-NoticeOf "protocol=34; new=a$([char]27)[2J`r`nb$([char]0x202E)c") -ceq '34|a [2J b c') 'notice line: control and other characters are taken out, one line'
+    Check ((Get-NoticeOf 'new=protocol=34; x') -ceq '|protocol=34; x') 'notice line: a protocol= inside new= is no protocol'
+    foreach ($bad in 'protocol=; new=x', 'protocol=3 4; new=x', 'protocol=-1; new=x', 'protocol=123456; new=x', 'xprotocol=34; new=x', "protocol=$([char]0x0663)$([char]0x0664); new=x") { Check ((Get-NoticeOf $bad) -ceq '|x') "notice line: an odd protocol is not known: '$bad'" }
+    $two = Get-KitReleaseNotice '<!-- squadala-notice protocol=34; new=a --><!-- squadala-notice protocol=35; new=b -->'
+    Check ($two.Protocol -eq '' -and $two.New -eq '') 'notice line: two lines: neither counts'
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $many = Get-KitReleaseNotice ('<!-- squadala-notice ' * 5900)
+    Check ($many.Protocol -eq '' -and $many.New -eq '' -and $sw.Elapsed.TotalSeconds -lt 2) "notice line: thousands of openings with no end are answered at once [$([int]$sw.ElapsedMilliseconds) ms]"
+    Write-File "$tmp\odd-protocol\VERSION.txt" "kit: x`r`nprotocol: $([char]0x0663)$([char]0x0664)`r`n"
+    Check ((Get-KitProtocol "$tmp\odd-protocol") -eq '') 'VERSION.txt: a protocol in other digits is not known'
+    # The kit's side: both kit makers write "protocol:" from session.hpp.
+    . (Join-Path $release 'kit_text.ps1')
+    $repoDir = Split-Path -Parent (Split-Path -Parent $release)
+    Check ((Get-KitSourceProtocol $repoDir) -ge 33) "VERSION.txt: the protocol of session.hpp is read [$(Get-KitSourceProtocol $repoDir)]"
+    Write-File "$tmp\src-none\coop\protocol\include\coop\protocol\messages\session.hpp" 'no number'
+    Check ($(try { Get-KitSourceProtocol "$tmp\src-none"; $false } catch { $true })) 'VERSION.txt: no number in session.hpp stops the kit maker'
+    Check ([System.IO.File]::ReadAllText((Join-Path $release 'make_kit_hookshot.ps1')).Contains('"protocol: $(Get-KitSourceProtocol $repo)"')) 'VERSION.txt: make_kit_hookshot.ps1 writes the protocol line'
     # --- An emulator kit updated to a Hookshot-only kit (make_kit_hookshot.ps1): the emulator and its .bat files go
     # (to the backup), the player's emulator\user stays and is named, the desktop shortcut follows the new launcher.
     $hsSrc = Join-Path $tmp 'hsrc\oot-coop-v0.1.0-beta4'

@@ -1092,6 +1092,9 @@ jobs:
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/local_page_test.ps1
       - name: Kit launch-update tests
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/launch_test.ps1
+      - name: Launcher update box tests
+        timeout-minutes: 10
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/launcher_notice_test.ps1
       - name: Kit test-mode game start (no window activation) tests
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/release/tests/kit_test_start_test.ps1
       - name: Kit mod check tests

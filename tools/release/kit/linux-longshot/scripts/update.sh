@@ -4,6 +4,7 @@
 #   bash scripts/update.sh --check    only say whether a newer release is out
 #   bash scripts/update.sh --status   one line for start.sh: "newer <version>", "unfinished",
 #                                     "failed <why>", or nothing
+#   bash scripts/update.sh --notice   what start.sh's question says about it: key=value lines (notice_lines)
 #   bash scripts/update.sh --launch   update without asking, for start.sh (exit 3: updated)
 #   bash scripts/update.sh --version v0.11.0   install that release instead of the newest (older ones too)
 #   bash scripts/update.sh --revert   go back to the version this kit had before (revert.sh)
@@ -40,6 +41,7 @@ while (($#)); do
         --yes | -y) yes=1 ;;
         --check) action=check ;;
         --status) action=status ;;
+        --notice) action=notice ;;
         --launch) action=launch; yes=1 ;;
         --revert) action=revert ;;
         --tidy) action=tidy ;;
@@ -69,11 +71,13 @@ url_ok() {
     [[ $1 == "https://github.com/$REPO/releases/download/"* ]]
 }
 
-# The newest release with a Linux zip: prints "tag zip_url sha_url". Exit 2: no release list.
+# The newest release with a Linux zip: prints "tag zip_url sha_url". Exit 2: no release list. NOTICE_LIST: a file that
+# gets the list itself (--notice).
 newest_release() {
     local list
     list=$(mktemp)
     KIT_QUIET_FETCH=1 fetch "$API" "$list" 2>/dev/null || { rm -f "$list"; return 2; }
+    [[ -n ${NOTICE_LIST-} ]] && cat "$list" >"$NOTICE_LIST"
     grep -o '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*"' "$list" | sed 's/.*:[[:space:]]*"//; s/"$//' >"$list.urls"
     rm -f "$list"
     local url name tag sha cmp new_name best='' best_zip='' best_sha='' best_new=0
@@ -370,6 +374,60 @@ tidy_start_links() {
 
 if [[ $action == tidy ]]; then
     [[ -f $MARKERF ]] || { native_on_once || true; tidy_start_links; }
+    exit 0
+fi
+
+# What release $2 says about itself, from the one hidden line of its text in the release list $1 (docs/workflow.md; as
+# update.ps1 Get-KitReleaseNotice): <!-- squadala-notice protocol=34; new=At most 160 plain characters. -->
+# Sets notice_protocol and notice_new, each '' when it is missing or odd (two such lines: neither counts). The text comes
+# from the net and goes into a terminal: one line of plain ASCII, cut at 160 characters.
+release_notice() {
+    local line tag='' body='' facts before found
+    notice_protocol='' notice_new=''
+    # (GitHub's order: a release's "tag_name", then its "body". A quote inside a JSON text is \", so neither name is ever
+    # found inside a release's text.)
+    while IFS= read -r line; do
+        if [[ $line == '"tag_name"'* ]]; then
+            tag=${line%\"} tag=${tag##*\"}
+        elif [[ -n $tag && ${tag,,} == "${2,,}" ]]; then
+            body=$line
+            break
+        fi
+    done < <(LC_ALL=C grep -aoE '"(tag_name|body)"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"' "$1")
+    [[ $body == *squadala-notice* ]] || return 0
+    # The JSON text as plain words: \\ first (kept aside as \001), then < > & ' and the other escapes; what is not plain is a space.
+    body=$(printf '%s' "$body" | LC_ALL=C sed -e 's/\\\\/\x01/g' -e 's/\\u003[cC]/</g' -e 's/\\u003[eE]/>/g' -e 's/\\u0026/\&/g' \
+        -e "s/\\\\u0027/'/g" -e 's/\\u[0-9a-fA-F]\{4\}/ /g' -e 's/\\[bfnrt]/ /g' -e 's/\\\(["/]\)/\1/g' -e 's/\x01/\\/g' | LC_ALL=C tr -cs '\041-\176' ' ')
+    before=${body%%squadala-notice*} facts=${body#*squadala-notice}
+    [[ $facts != *squadala-notice* && ${before% } == *'<!--' && $facts == ' '*'-->'* ]] || return 0
+    facts=${facts%%-->*}
+    if [[ $facts =~ (^|[\ \;])new=(.*)$ ]]; then
+        found=${BASH_REMATCH[0]} notice_new=${BASH_REMATCH[2]}
+        notice_new=${notice_new# } notice_new=${notice_new% }
+        if ((${#notice_new} > 160)); then notice_new=${notice_new:0:157} notice_new=${notice_new% }...; fi
+        facts=${facts:0:${#facts}-${#found}}
+    fi
+    if [[ $facts =~ (^|[\ \;])protocol=([0-9]{1,5})\ *(\;|$) ]]; then notice_protocol=$((10#${BASH_REMATCH[2]})); fi
+}
+# --notice's answer, the same lines as update.ps1 -Notice (Get-KitNoticeLines):
+#   state=newer|unfinished|current|failed, mine=, tag=, plays=yes|no|unknown, new=, auto=ask|yes|no (failed: why=)
+notice_lines() {   # STATE TAG WHY
+    local mine plays=unknown
+    mine=$(sed -n 's/^protocol: \([0-9]\{1,5\}\)[[:space:]]*$/\1/p' "$KIT/VERSION.txt" 2>/dev/null | head -n1)
+    [[ -n $mine && -n $notice_protocol ]] && { ((10#$mine == notice_protocol)) && plays=yes || plays=no; }
+    printf '%s\n' "state=$1" "mine=$current" "tag=${2-}" "plays=$plays" "new=$notice_new" "auto=$(kit_auto_update)"
+    [[ $1 == failed ]] && printf 'why=%s\n' "${3-}"
+    return 0
+}
+if [[ $action == notice ]]; then
+    notice_protocol='' notice_new=''
+    [[ -f $MARKERF ]] && { notice_lines unfinished; exit 0; }
+    list=$(mktemp)
+    trap 'rm -f "$list"' EXIT
+    found=$(NOTICE_LIST=$list newest_release)
+    (($? == 2)) && { notice_lines failed '' 'GitHub did not answer (no network, or GitHub turned the check away)'; exit 0; }
+    read -r tag _ <<<"$found"
+    if wanted "${tag-}"; then release_notice "$list" "$tag"; notice_lines newer "$tag"; else notice_lines current "${tag-}"; fi
     exit 0
 fi
 

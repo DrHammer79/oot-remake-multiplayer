@@ -40,6 +40,8 @@ $own = -not $Work
 if ($own) { $Work = Join-Path ([System.IO.Path]::GetTempPath()) ('oot-coop-oldkit-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)) }
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
 $savedApi = $env:OOT_COOP_UPDATE_API
+$savedHome = $env:SQUADALA_HOME
+$env:SQUADALA_HOME = Join-Path $Work 'squadala home'   # (the updater waits for a game of it: never the PC's own)
 $kitPy = ''
 try {
     # --- The old kit, unzipped as a player has it, with a player's things in it
@@ -333,6 +335,7 @@ $ms.Write([System.Text.Encoding]::ASCII.GetBytes('EEOF'), 0, 4)
     }
 } finally {
     $env:OOT_COOP_UPDATE_API = $savedApi
+    $env:SQUADALA_HOME = $savedHome
     if ($kitPy -and (Test-Path -LiteralPath $kitPy)) { [System.IO.Directory]::Delete($kitPy) }   # (the junction, not the Python behind it)
     if ($own) { Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue }
 }

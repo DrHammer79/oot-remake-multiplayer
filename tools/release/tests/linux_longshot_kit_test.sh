@@ -1232,6 +1232,42 @@ options_migrated_native = 0130
 ' >>"$D/coop-options.ini"
 export OOT_COOP_UPDATE_API=$tmp/rel/releases.json
 check 'update --status: the newer Linux zip is seen' [ "$(bash "$kit/scripts/update.sh" --status)" = 'newer v0.1.0-beta3' ]
+# --notice (design-launcher-update-popup-0153 phase 3): what the release says about itself, and the start's question with it.
+notice_list() {   # NAME BODY (as JSON has it): the same release with that text, after another one's, as GitHub's list has them
+    "$py" - "$tmp/rel/releases.json" "$tmp/rel/$1.json" "$2" <<'EOF'
+import json, sys
+kit = json.load(open(sys.argv[1]))[0]
+body = json.loads('"' + sys.argv[3] + '"')
+other = {"tag_name": "v0.0.9", "assets": [], "body": "<!-- squadala-notice protocol=1; new=Not this one. -->"}
+json.dump([other, dict(kit, body=body), dict(other, tag_name="v0.0.8")], open(sys.argv[2], "w"), indent=1)
+EOF
+}
+kit_notice() { OOT_COOP_UPDATE_API=$tmp/rel/$1.json bash "$kit/scripts/update.sh" --notice | tr '\n' '|'; }
+question() {   # LIST ANSWER: what the start's question says, then its yes or no
+    OOT_COOP_UPDATE_API=$tmp/rel/$1.json bash -c '. "$1/scripts/lib.sh"; if kit_update_question v0.1.0-beta3; then echo yes; else echo no; fi' _ "$kit" <<<"$2" 2>/dev/null | tr '\n' '|'
+}
+cp "$kit/VERSION.txt" "$tmp/version.kept"
+printf 'protocol: 33\n' >>"$kit/VERSION.txt"
+notice_list says '## Beta 3\r\nSay \"tag_name\": \"v9\" and \"body\".\r\n<!-- squadala-notice protocol=34; new=Bosses keep \u001b[31mtheir health; a \\ too. -->\r\n'
+notice_list same '<!-- squadala-notice protocol=33; new=Small fixes. -->'
+notice_list twice '<!-- squadala-notice protocol=34; new=One. --> <!-- squadala-notice protocol=33; new=Two. -->'
+notice_list long "<!-- squadala-notice protocol=34; new=$(printf 'word %.0s' {1..60})-->"
+check 'update --notice: newer, does not play together, what is new (plain characters only)' \
+    [ "$(kit_notice says)" = 'state=newer|mine=v0.1.0-beta2|tag=v0.1.0-beta3|plays=no|new=Bosses keep [31mtheir health; a \ too.|auto=yes|' ]
+check 'update --notice: the same protocol plays together' [ "$(kit_notice same)" = 'state=newer|mine=v0.1.0-beta2|tag=v0.1.0-beta3|plays=yes|new=Small fixes.|auto=yes|' ]
+check 'update --notice: no such line, or two of them: not known' bash -c '[ "$1" = "$2" ] && [ "$1" = "state=newer|mine=v0.1.0-beta2|tag=v0.1.0-beta3|plays=unknown|new=|auto=yes|" ]' _ "$(kit_notice releases)" "$(kit_notice twice)"
+check 'update --notice: what is new is cut at 160 characters' bash -c 'n=${1#*new=}; n=${n%%|*}; [ ${#n} -le 160 ] && [ ${#n} -ge 155 ] && [ "${n%...}" != "$n" ]' _ "$(kit_notice long)"
+check 'update --notice: no release list: failed, with why' bash -c 'case $1 in "state=failed|"*"|why=GitHub did not answer"*) ;; *) false ;; esac' _ "$(kit_notice missing)"
+check 'the question says what is new and that it does not play together' \
+    [ "$(question says n)" = 'Co-op v0.1.0-beta3 is out (this kit: v0.1.0-beta2). It does not play with v0.1.0-beta2: everyone in your game needs to update.|New: Bosses keep [31mtheir health; a \ too.|no|' ]
+check 'the question: the same protocol, friends can update later' \
+    [ "$(question same '')" = 'Co-op v0.1.0-beta3 is out (this kit: v0.1.0-beta2). It also plays with v0.1.0-beta2, so your friends can update later.|New: Small fixes.|yes|' ]
+check 'the question about a release that does not say, or with no answer from GitHub: as it always was' bash -c \
+    '[ "$1" = "$2" ] && [ "$1" = "Co-op v0.1.0-beta3 is out (this kit: v0.1.0-beta2). Every player needs the same version.|yes|" ]' _ "$(question releases y)" "$(question missing y)"
+printf 'half\n' >"$kit/update-in-progress.txt"
+check 'update --notice: an update that did not finish' bash -c 'case $1 in "state=unfinished|"*) ;; *) false ;; esac' _ "$(kit_notice says)"
+rm -f "$kit/update-in-progress.txt"
+cp "$tmp/version.kept" "$kit/VERSION.txt"
 bash "$kit/scripts/update.sh" --launch </dev/null >"$tmp/update.txt" 2>&1
 check 'update --launch: done, exit 3 (start the new kit)' [ $? -eq 3 ]
 check 'update: the new module and VERSION.txt are in' bash -c '[ "$(cat "$1/data/longshot/hookshot_coop.so")" = "module v12" ] && grep -q beta3 "$1/VERSION.txt"' _ "$kit"
@@ -1512,6 +1548,8 @@ if [[ $(uname -s) == Linux && -z ${KIT_TEST_NO_MAKE_KIT-} ]]; then
              for f in scripts/build.sh scripts/apply_patch.py scripts/game-core-files.txt scripts/discord_status.py data/longshot/PIN data/longshot/patches; do [ ! -e "$1/$f" ] || exit 1; done' _ "$mkit"
         check "make_kit_linux.sh $lay: SOURCE.txt names patches-v4 and PIN-v4's commit" bash -c \
             'grep -q "hookshot/patches-v4" "$1/data/licenses/SOURCE.txt" && grep -qF "$(sed -n "s/^commit=//p" "$2/hookshot/PIN-v4")" "$1/data/licenses/SOURCE.txt"' _ "$mkit" "$repo"
+        check "make_kit_linux.sh $lay: VERSION.txt names the protocol of session.hpp" bash -c \
+            'n=$(sed -n "s/^protocol: //p" "$1/VERSION.txt") && [ -n "$n" ] && grep -q "kProtocolVersion = $n;" "$2/coop/protocol/include/coop/protocol/messages/session.hpp"' _ "$mkit" "$repo"
         if [[ $lay == clean ]]; then
             check 'make_kit_linux.sh clean: the top is start-squadala.sh, start-squadala-local-coop.sh, collect-logs.sh, Tools, "Squadala files"' \
                 [ "$(cd "$mtop" && ls -A | LC_ALL=C sort | tr '\n' '|')" = 'Squadala files|Tools|collect-logs.sh|start-squadala-local-coop.sh|start-squadala.sh|' ]

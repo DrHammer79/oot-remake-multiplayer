@@ -193,9 +193,7 @@ else
             if [[ $status == unfinished ]]; then go=1
             elif [[ $mode == yes ]]; then go=1
             elif kit_tty; then
-                say "Co-op $to is out (this kit: $(kit_version)). Every player needs the same version."
-                read -r -t 60 -p 'Update now? Your saves and settings are kept. [Y/n] (type Y or N, then Enter; no answer in 60 s: yes) ' a || a=y
-                [[ $a =~ ^[nN] ]] || go=1
+                if kit_update_question "$to"; then go=1; fi
                 ((go)) || kit_update_line "update: skipped: $to is out; the player said no"
             else
                 # (no terminal, Steam's Game Mode or a desktop shortcut: as no answer in a terminal, yes. Up to 0.15.1 it
