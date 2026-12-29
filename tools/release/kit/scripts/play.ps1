@@ -123,6 +123,17 @@ function Write-KitUpdateLine([string]$Kit, [string]$Line) {
     } catch { }
 }
 
+# True while a game of the Squadala home runs (never its shader preparation): the updater waits for it (update.ps1
+# Get-KitRunning), so an update asked now could only fail. Reached by a restart from the game's menu in local co-op,
+# where the others' games go on, and by a second start beside a game.
+function Test-KitGameRuns {
+    try {
+        $sq = [System.IO.Path]::GetFullPath((Get-KitV4Home)).TrimEnd('\') + '\'
+        return [bool]@(Get-Process -Name longshot-game -ErrorAction SilentlyContinue | Where-Object {
+            $_.Path -and $_.Path.StartsWith($sq, [StringComparison]::OrdinalIgnoreCase) -and (Test-KitV4GameProgram $_.Path '') }).Count
+    } catch { return $false }
+}
+
 # A newer co-op release? One short question to GitHub (update.ps1 -Status), given 15 s at
 # most: a slow name lookup or proxy search is not bounded by the request's own timeout, so it
 # is stopped when it takes longer. No answer, or an update that fails, is said in one line
@@ -182,15 +193,16 @@ if (-not $NoUpdate -and (Test-Path $updater)) {
         foreach ($line in @(Get-Content -LiteralPath (Join-Path $kit 'coop-options.ini') -ErrorAction SilentlyContinue)) {
             if ($line -match '^\s*auto_update\s*=\s*(ask|yes|no)\s*$') { $when = $Matches[1].ToLowerInvariant() }
         }
-        $go = switch ($when) {
+        $busy = $when -ne 'no' -and (Test-KitGameRuns)
+        $go = if ($busy) { Write-Host "$what A game is running, so this start does not update: close every game, then start again."; $false } else { switch ($when) {
             'yes' { Write-Host "$what Updating (auto_update = yes in coop-options.ini)."; $true }
             'no' { Write-Host "$what Close the games and run Update.bat to update (auto_update = no)."; $false }
             default { Read-YesNo "$what Update now? Your saves, keys and settings are kept." 10 }
-        }
+        } }
         $to = 'the unfinished update'
         if ($status -eq 'unfinished') { $to = 'the unfinished update' } elseif ($status -match '^newer (\S+)$') { $to = $Matches[1] }
         if (-not $go) {
-            Write-KitUpdateLine $kit $(if ($when -eq 'no') { "update: skipped: $to is out; auto_update = no in coop-options.ini" } else { "update: skipped: $to is out; the player said no" })
+            Write-KitUpdateLine $kit $(if ($busy) { "update: skipped: a game is running ($to waits)" } elseif ($when -eq 'no') { "update: skipped: $to is out; auto_update = no in coop-options.ini" } else { "update: skipped: $to is out; the player said no" })
         }
         if ($go) {
             # The update replaces this script, so it runs from a copy, and the new kit's own

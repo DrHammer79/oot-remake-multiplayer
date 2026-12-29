@@ -305,7 +305,7 @@ function Get-KitProtocol([string]$KitDir) {
         $file = Join-Path $d 'VERSION.txt'
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
         foreach ($line in [System.IO.File]::ReadAllLines($file)) {
-            if ($line -match '^protocol: (\d{1,5})\s*$') { return [string][int]$Matches[1] }
+            if ($line -match '^protocol: ([0-9]{1,5})\s*$') { return [string][int]$Matches[1] }
         }
         return ''
     }
@@ -452,6 +452,9 @@ function Select-KitRelease($Releases) {
 # goes into a window: one line of plain ASCII, cut at 160 characters.
 function Get-KitReleaseNotice([string]$Body) {
     $r = @{ Protocol = ''; New = '' }
+    # (counted first: thousands of such openings with no end would take the pattern below longer than the window waits)
+    $first = $Body.IndexOf('squadala-notice', [StringComparison]::Ordinal)
+    if ($first -lt 0 -or $Body.IndexOf('squadala-notice', $first + 1, [StringComparison]::Ordinal) -ge 0) { return $r }
     $found = [regex]::Matches($Body, '(?s)<!--\s*squadala-notice\s(.*?)-->')
     if ($found.Count -ne 1) { return $r }
     $facts = $found[0].Groups[1].Value
@@ -462,7 +465,7 @@ function Get-KitReleaseNotice([string]$Body) {
         $r.New = $new
         $facts = $facts.Substring(0, $at.Index)
     }
-    if ($facts -match '(?:^|[\s;])protocol=(\d{1,5})\s*(?:;|$)') { $r.Protocol = [string][int]$Matches[1] }
+    if ($facts -match '(?:^|[\s;])protocol=([0-9]{1,5})\s*(?:;|$)') { $r.Protocol = [string][int]$Matches[1] }
     return $r
 }
 
@@ -730,7 +733,12 @@ function Get-KitOptionNames([string[]]$Lines) {
 function Get-KitAutoUpdate([string]$KitDir) {
     $file = Join-Path (Get-KitHomeDir $KitDir) 'coop-options.ini'
     if (Test-Path -LiteralPath $file) {
-        foreach ($line in [System.IO.File]::ReadAllLines($file)) {
+        # (the window or an editor may be saving it at this moment: tried again for a moment, then 'ask')
+        $lines = @()
+        for ($try = 1; $try -le 4; $try++) {
+            try { $lines = [System.IO.File]::ReadAllLines($file); break } catch { Start-Sleep -Milliseconds 100 }
+        }
+        foreach ($line in $lines) {
             if ($line -match '^\s*auto_update\s*=\s*(ask|yes|no)\s*$') { return $Matches[1].ToLowerInvariant() }
         }
     }
@@ -1209,15 +1217,15 @@ function Test-KitEmulatorChanged([string]$OldExe, [string]$NewExe) {
 
 # The programs an update must wait for: what runs from the kit folder, and the game itself, which since 0.14 runs from the
 # Squadala home (<home>\longshot-<tag>\builds\<hash>\longshot-game.exe). Never the builder's shader preparation, the same
-# program in a folder named prepare (kit-paths.ps1 Test-KitV4GameProgram), nor a Longshot of the player's own elsewhere.
+# program in a folder named prepare (kit-paths.ps1 Test-KitV4GameProgram; the home may be inside the kit folder), nor a Longshot of the player's own elsewhere.
 function Get-KitRunning([string]$KitDir) {
     $root = [System.IO.Path]::GetFullPath($KitDir).TrimEnd('\') + '\'
     $sq = Get-KitSquadalaHome
     try { if ($sq) { $sq = [System.IO.Path]::GetFullPath($sq).TrimEnd('\') + '\' } } catch { $sq = '' }
     return @(Get-Process -Name lichii, coop_server, longshot, hookshot, longshot-game -ErrorAction SilentlyContinue | Where-Object {
-        $_.Path -and ($_.Path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) -or
-            ($sq -and $_.Name -ieq 'longshot-game' -and $_.Path.StartsWith($sq, [StringComparison]::OrdinalIgnoreCase) -and
-                (Split-Path -Leaf (Split-Path -Parent $_.Path)) -ine 'prepare'))
+        $_.Path -and -not ($_.Name -ieq 'longshot-game' -and (Split-Path -Leaf (Split-Path -Parent $_.Path)) -ieq 'prepare') -and
+            ($_.Path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) -or
+                ($sq -and $_.Name -ieq 'longshot-game' -and $_.Path.StartsWith($sq, [StringComparison]::OrdinalIgnoreCase)))
     })
 }
 

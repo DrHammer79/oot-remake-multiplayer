@@ -686,6 +686,25 @@ try {
     Test-Started $kit 'declined'
     Test-UpdateLine $kit 'update: skipped: v0\.1\.0-beta4 is out; the player said no$' 'declined'
 
+    # A game of the Squadala home runs (local co-op, one player restarts from the game's menu): no question, no update, one
+    # line, and the game starts at once; also with auto_update = yes. Its shader preparation is no game: asked as always.
+    $sqHad = $env:SQUADALA_HOME
+    $env:SQUADALA_HOME = Join-Path $tmp 'sq home'
+    foreach ($c in @(@('ask', 'builds\b'), @('yes', 'builds\b'), @('ask', 'work\b\build\prepare'))) {
+        $asks = $c[1] -like '*prepare'
+        $run = "$(if ($asks) { 'its shader preparation' } else { 'a game' }) runs, auto_update = $($c[0])"
+        $kit = Join-Path $tmp "kit runs $($c[0]) $asks"; New-Kit $kit 'v0.1.0-beta3' 'old'
+        $o = "$kit\coop-options.ini"; [System.IO.File]::WriteAllText($o, ([System.IO.File]::ReadAllText($o) -replace 'auto_update = ask', "auto_update = $($c[0])"))
+        $gx = Join-Path $env:SQUADALA_HOME "longshot-v9\$($c[1])\longshot-game.exe"
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $gx) | Out-Null
+        Copy-Item -LiteralPath "$env:SystemRoot\System32\PING.EXE" -Destination $gx -Force
+        $gp = Start-Process -FilePath $gx -ArgumentList '-n', '300', '127.0.0.1' -WindowStyle Hidden -PassThru
+        try { Start-Play $kit 'n' $good } finally { Stop-Process -Id $gp.Id -Force -ErrorAction SilentlyContinue; [void]$gp.WaitForExit(5000) }
+        Check ((($out -join ' ') -match 'Update now\?') -eq $asks -and ((Get-Played $kit) -join '|') -eq 'old' -and (Get-Content "$kit\VERSION.txt" -TotalCount 1) -match 'beta3') "${run}: $(if ($asks) { 'asked as always' } else { 'no question, this version starts' })"
+        Test-UpdateLine $kit $(if ($asks) { 'the player said no$' } else { 'update: skipped: a game is running \(v0\.1\.0-beta4 waits\)$' }) $run
+    }
+    $env:SQUADALA_HOME = $sqHad
+
     # auto_update = yes: no question.
     $kit = Join-Path $tmp 'kit auto yes'; New-Kit $kit 'v0.1.0-beta3' 'old'
     $o = "$kit\coop-options.ini"; [System.IO.File]::WriteAllText($o, ([System.IO.File]::ReadAllText($o) -replace 'auto_update = ask', 'auto_update = yes'))

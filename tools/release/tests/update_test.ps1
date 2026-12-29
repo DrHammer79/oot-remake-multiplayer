@@ -673,12 +673,19 @@ try {
         $gameP += Start-FakeGame 'squadala home\longshot-v9\work\b\build\prepare\longshot-game.exe'
         $gameP += Start-FakeGame 'another longshot\longshot-game.exe'
         Check (@(Get-KitRunning $k10).Count -eq 0) 'game running: a shader preparation and a Longshot of another folder do not count'
+        $hadSq = $env:SQUADALA_HOME
+        try {
+            $env:SQUADALA_HOME = "$k10\home"
+            $inKit = $k10.Substring($tmp.Length).TrimStart('\') + '\home\longshot-v9\work\b\build\prepare\longshot-game.exe'
+            $gameP += Start-FakeGame $inKit
+            Check (@(Get-KitRunning $k10).Count -eq 0) 'game running: a shader preparation of a Squadala home inside the kit folder does not count'
+        } finally { $env:SQUADALA_HOME = $hadSq }
         $gameP += Start-FakeGame 'squadala home\longshot-v9\builds\b\longshot-game.exe'
         $seen = @(Get-KitRunning $k10)
-        Check ($seen.Count -eq 1 -and $seen[0].Id -eq $gameP[2].Id) "game running: the Squadala home's game is seen [$($seen.Path -join ', ')]"
+        Check ($seen.Count -eq 1 -and $seen[0].Id -eq $gameP[-1].Id) "game running: the Squadala home's game is seen [$($seen.Path -join ', ')]"
         $out = & $ps -NoProfile -ExecutionPolicy Bypass -File $updater -Yes -Kit $k10 -Api $good 2>&1
         Check ($LASTEXITCODE -eq 1 -and ($out -join ' ') -match 'Close these first .*longshot-game\.exe' -and ($out -join ' ') -match 'still running') "game running: the update stops and says what to do [$(($out | Select-Object -First 4) -join ' / ')]"
-        Check (-not $gameP[2].HasExited -and (Get-KitVersion $k10) -eq 'v0.1.0-beta2' -and (Read-File "$k10\Host.bat") -eq 'old host') 'game running: it is not stopped, nothing changed'
+        Check (-not $gameP[-1].HasExited -and (Get-KitVersion $k10) -eq 'v0.1.0-beta2' -and (Read-File "$k10\Host.bat") -eq 'old host') 'game running: it is not stopped, nothing changed'
     } finally { foreach ($p in $gameP) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; $p.WaitForExit(5000) | Out-Null } }
 
     # --- -Notice: what Squadala.exe's "a new version is out" box shows (design-launcher-update-popup-0153 3.1, 3.2)
@@ -725,6 +732,11 @@ try {
         $n = Get-Notice $l4
         Check ($n.Code -eq 0 -and $n.Odd -eq 0 -and $n.state -eq 'newer' -and $n.mine -eq 'v0.15.3' -and $n.tag -eq 'v0.15.4' -and $n.plays -eq 'yes' -and
             $n.new -eq 'Bosses keep their health; new=words stay.' -and $n.auto -eq 'no') "-Notice: newer, same protocol [$($n.Text)]"
+        $held = New-Object System.IO.FileStream "$nk\coop-options.ini", 'Open', 'ReadWrite', 'None'
+        try { $n = Get-Notice $l4 } finally { $held.Dispose() }
+        Check ($n.state -eq 'newer' -and $n.mine -eq 'v0.15.3' -and $n.auto -eq 'ask') "-Notice: coop-options.ini held by another program: still told, auto=ask [$($n.Text)]"
+        $n = Get-Notice (Write-NoticeList @(, @('v0.15.4', "<!-- squadala-notice protocol=$([char]0x0663)$([char]0x0664); new=Odd digits. -->", $true)))
+        Check ($n.state -eq 'newer' -and $n.plays -eq 'unknown' -and $n.new -eq 'Odd digits.') "-Notice: a protocol in other digits: newer and unknown, never failed [$($n.Text)]"
         Set-NoticeKit 'v0.15.3' '33'; $n = Get-Notice $l4
         Check ($n.state -eq 'newer' -and $n.plays -eq 'no') "-Notice: another protocol does not play together [$($n.Text)]"
         Set-NoticeKit 'v0.15.3' ''; $n = Get-Notice $l4
@@ -768,9 +780,14 @@ try {
     Check ((Get-NoticeOf ('protocol=34; new=' + ('a' * 160))) -ceq ('34|' + ('a' * 160)) -and (Get-NoticeOf ('protocol=34; new=' + ('a' * 161))) -ceq ('34|' + ('a' * 157) + '...')) 'notice line: new= is cut at 160 characters'
     Check ((Get-NoticeOf "protocol=34; new=a$([char]27)[2J`r`nb$([char]0x202E)c") -ceq '34|a [2J b c') 'notice line: control and other characters are taken out, one line'
     Check ((Get-NoticeOf 'new=protocol=34; x') -ceq '|protocol=34; x') 'notice line: a protocol= inside new= is no protocol'
-    foreach ($bad in 'protocol=; new=x', 'protocol=3 4; new=x', 'protocol=-1; new=x', 'protocol=123456; new=x', 'xprotocol=34; new=x') { Check ((Get-NoticeOf $bad) -ceq '|x') "notice line: an odd protocol is not known: '$bad'" }
+    foreach ($bad in 'protocol=; new=x', 'protocol=3 4; new=x', 'protocol=-1; new=x', 'protocol=123456; new=x', 'xprotocol=34; new=x', "protocol=$([char]0x0663)$([char]0x0664); new=x") { Check ((Get-NoticeOf $bad) -ceq '|x') "notice line: an odd protocol is not known: '$bad'" }
     $two = Get-KitReleaseNotice '<!-- squadala-notice protocol=34; new=a --><!-- squadala-notice protocol=35; new=b -->'
     Check ($two.Protocol -eq '' -and $two.New -eq '') 'notice line: two lines: neither counts'
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $many = Get-KitReleaseNotice ('<!-- squadala-notice ' * 5900)
+    Check ($many.Protocol -eq '' -and $many.New -eq '' -and $sw.Elapsed.TotalSeconds -lt 2) "notice line: thousands of openings with no end are answered at once [$([int]$sw.ElapsedMilliseconds) ms]"
+    Write-File "$tmp\odd-protocol\VERSION.txt" "kit: x`r`nprotocol: $([char]0x0663)$([char]0x0664)`r`n"
+    Check ((Get-KitProtocol "$tmp\odd-protocol") -eq '') 'VERSION.txt: a protocol in other digits is not known'
     # The kit's side: both kit makers write "protocol:" from session.hpp.
     . (Join-Path $release 'kit_text.ps1')
     $repoDir = Split-Path -Parent (Split-Path -Parent $release)
