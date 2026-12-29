@@ -22,7 +22,7 @@ New-Item -ItemType Directory -Path $tmp | Out-Null
 $envWas = @{}
 $envNow = @{ SQUADALA_HOME = "$tmp\home"; OOT_COOP_SHORTCUT_DIRS = "$tmp\links"; OOT_COOP_STEAM_DIR = "$tmp\no steam"; OOT_COOP_DESKTOP = "$tmp\links"
     OOT_COOP_LAUNCHER_UNSEEN = '1'; OOT_COOP_LAUNCHER_GAME = '0'; OOT_COOP_LAUNCHER_GAME_AFTER = '0'; OOT_COOP_LAUNCHER_SCALE = '100'; OOT_COOP_LAUNCHER_PLAIN = $null
-    OOT_COOP_UPDATE_API = $null; OOT_COOP_VERIFY_NO_AUTH_CHECK = '1'; OOT_COOP_UPDATE_LATER = $null }
+    OOT_COOP_LAUNCHER_ASKS = $null; OOT_COOP_UPDATE_API = $null; OOT_COOP_VERIFY_NO_AUTH_CHECK = '1'; OOT_COOP_UPDATE_LATER = $null }
 foreach ($n in $envNow.Keys) { $envWas[$n] = [Environment]::GetEnvironmentVariable($n); [Environment]::SetEnvironmentVariable($n, $envNow[$n]) }
 New-Item -ItemType Directory -Force -Path "$tmp\home", "$tmp\links", "$tmp\shots", "$tmp\assets" | Out-Null
 
@@ -81,6 +81,23 @@ function Invoke-Window([string]$Arguments, [string]$Want, [int]$Seconds = 60) {
     if ($alive) { $p.Kill(); [void]$p.WaitForExit(5000) }
     return @{ Text = ($lines -join ' | '); Alive = $alive }
 }
+# A program whose start hangs, as with an antivirus that holds it: Windows gives this test the file first (an oplock), and
+# whoever starts it waits until the hold is disposed.
+Add-Type -TypeDefinition @'
+using System; using System.IO; using System.Runtime.InteropServices; using Microsoft.Win32.SafeHandles;
+public static class NoticeHold {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern SafeFileHandle CreateFileW(string f, uint access, uint share, IntPtr sec, uint how, uint flags, IntPtr t);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool DeviceIoControl(SafeFileHandle h, uint code, IntPtr i, uint il, IntPtr o, uint ol, out uint got, IntPtr overlapped);
+    public static SafeFileHandle On(string f) {
+        SafeFileHandle h = CreateFileW(f, 0x80000000, 7, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
+        IntPtr o = Marshal.AllocHGlobal(64);
+        for (int i = 0; i < 64; i++) Marshal.WriteByte(o, i, 0);
+        uint got;
+        if (h.IsInvalid || DeviceIoControl(h, 0x00090008, IntPtr.Zero, 0, IntPtr.Zero, 0, out got, o) || Marshal.GetLastWin32Error() != 997) throw new IOException("no hold");
+        return h;
+    }
+}
+'@
 function Get-Shows { $r = Invoke-Exe '--notice'; if ($r[1] -match '(?m)^shows=(\S+)') { return $Matches[1] }; return "? $($r[1])" }
 function Set-Later([string]$Tag, [double]$HoursAgo) {
     $f = "$kit\$H\launcher-ok.txt"
@@ -135,7 +152,7 @@ try {
 
     # --- The pictures: every state at each scale and in high contrast, nothing cut, no row over the buttons.
     Add-Type -AssemblyName System.Drawing
-    $pages = 'notice', 'noticeplays', 'noticeunknown', 'noticelong', 'noticegame', 'noticeunfinished', 'noticefailed', 'noticefolder', 'noticeupdating', 'noticeupdated', 'noticemark', 'noticeplay'
+    $pages = 'notice', 'noticeplays', 'noticeunknown', 'noticelong', 'noticegame', 'noticestart', 'noticeunfinished', 'noticefailed', 'noticefolder', 'noticeupdating', 'noticeupdated', 'noticemark', 'noticeplay'
     $bad = @(); $noDesk = ''
     foreach ($scale in 100, 125, 150, 175, 200) {
         $env:OOT_COOP_LAUNCHER_SCALE = "$scale"
@@ -166,6 +183,10 @@ try {
         $r = Invoke-Exe '--notice-page update'
         $env:OOT_COOP_LAUNCHER_GAME = '0'
         Check ($r[1] -match 'note=A game is running\. Save and close it, then press Update\.' -and (Read-File "$kit\$H\VERSION.txt") -match 'v0\.15\.3') "a game runs: Update is off and says why [$($r[1] -replace '\r?\n', ' | ')]"
+        Check ($r[1] -match 'about=A new Squadala is out: v0\.15\.4\. You have v0\.15\.3\. New: Bosses keep their health\. It also plays with v0\.15\.3, .* A game is running\.') 'a screen reader gets the whole box, with why Update is off'
+        $m = New-Object System.Threading.Mutex $false, 'Local\Squadala-launcher-start'
+        try { $r = Invoke-Exe '--notice-page update' } finally { $m.Dispose() }
+        Check ($r[1] -match 'note=Squadala is starting or updating\. Try again in a moment\.') "another window starts or updates: said as that, not as a game [$($r[1] -replace '\r?\n', ' | ')]"
         $r = Invoke-Exe '--notice-page later'
         $ok = Read-File "$kit\$H\launcher-ok.txt"
         Check ($r[1] -match 'later: page=0' -and $ok -match '(?m)^later: v0\.15\.4 \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\r?$' -and $ok -match '(?m)^pc: [0-9a-f]{16}\r?$') "Later: back to Play, kept in launcher-ok.txt beside this PC's line [$($r[1] -replace '\r?\n', ' | ')]"
@@ -190,9 +211,38 @@ try {
         Check ($a -ceq 'nothing' -and $sec -gt 14 -and $sec -lt 25 -and (Test-Path -LiteralPath "$tmp\asked.txt")) ("a check that hangs is ended after 15 s: nothing shown [{0:N1} s]" -f $sec)
         Write-File "$kit\$H\scripts\update.ps1" $real
 
-        # The Update now card.
+        # The start of the check itself hangs: Play and closing do not wait for it, and the card goes on to Tools\Update.bat.
         $bat = "@echo %*> ""%~dp0..\$H\updated.txt""`r`n@exit /b "
         Write-File "$kit\Tools\Update.bat" ($bat + '0')
+        Copy-Item -LiteralPath "$env:SystemRoot\System32\where.exe" -Destination "$tmp\asks.exe"
+        Write-File "$kit\$H\scripts\local-page.ps1" 'exit 0'
+        $env:OOT_COOP_LAUNCHER_ASKS = "$tmp\asks.exe"
+        foreach ($c in @(@('held', 'Play'), @('heldclose', 'closing'), @('heldpages', 'opening Local co-op, Randomizer and Join'))) {
+            Remove-Item -LiteralPath "$kit\$H\played.txt" -Force -ErrorAction SilentlyContinue
+            $si = New-Object System.Diagnostics.ProcessStartInfo "$kit\Squadala.exe", "--notice-page $($c[0])"
+            $si.UseShellExecute = $false; $si.RedirectStandardOutput = $true; $si.CreateNoWindow = $true
+            $hold = [NoticeHold]::On("$tmp\asks.exe")
+            try {
+                $p = [System.Diagnostics.Process]::Start($si)
+                $next = $p.StandardOutput.ReadLineAsync()
+                $said = if ($next.Wait(12000)) { "$($next.Result)" } else { 'nothing in 12 s' }
+                if ($c[0] -eq 'heldpages') { $slow = $said; $next = $p.StandardOutput.ReadLineAsync(); $said = if ($next.Wait(12000)) { "$($next.Result)" } else { 'nothing in 12 s' }; if ($slow -notlike 'Windows is slow to start programs now.*') { $said = "$slow | $said" } }
+                foreach ($i in 1..20) { if ($c[0] -ne 'held' -or (Test-Path -LiteralPath "$kit\$H\played.txt")) { break }; Start-Sleep -Milliseconds 250 }
+                $played = Test-Path -LiteralPath "$kit\$H\played.txt"
+            } finally { $hold.Dispose() }
+            # (Windows lets a program go only when the start it is in is let go: its window is closed by then)
+            $ended = $p.WaitForExit(15000)
+            if (-not $ended) { $p.Kill(); [void]$p.WaitForExit(5000) }
+            $ms = if ($said -match '^held: asking=True started=(\w+) ms=(\d+)$') { [int]$Matches[2] } else { -1 }
+            Check ($ended -and $ms -ge 0 -and $ms -lt $(if ($c[0] -eq 'heldpages') { 3000 } else { 1500 }) -and $played -eq ($c[0] -eq 'held')) "the check's start hangs: $($c[1]) goes on at once [$said; ended $ended]"
+        }
+        $hold = [NoticeHold]::On("$tmp\asks.exe")
+        try { $w = Invoke-Window '--notice-page card' 'You still have' } finally { $hold.Dispose() }
+        Check ($w.Alive -and $w.Text -match 'You still have v0\.15\.3\.$' -and (Test-Path -LiteralPath "$kit\$H\updated.txt")) "the check's start hangs: the card gives up by itself and runs Tools\Update.bat [$($w.Text)]"
+        $env:OOT_COOP_LAUNCHER_ASKS = $null
+        Remove-Item -LiteralPath "$kit\$H\updated.txt" -Force -ErrorAction SilentlyContinue
+
+        # The Update now card.
         $env:OOT_COOP_UPDATE_API = $l3
         $w = Invoke-Window '--notice-page card' 'newest version'
         Check ($w.Alive -and $w.Text -match 'You have the newest version \(v0\.15\.3\)\.$' -and -not (Test-Path -LiteralPath "$kit\$H\updated.txt")) "card, nothing newer: says so, nothing is started [$($w.Text)]"
@@ -207,8 +257,41 @@ try {
 
         # Update that ends without a new version: the window stays and says how it went.
         $env:OOT_COOP_UPDATE_API = $l4
-        $w = Invoke-Window '--notice-page update' 'newest version'
-        Check ($w.Alive -and $w.Text -match 'You have the newest version \(v0\.15\.3\)\.$' -and (Read-File "$kit\$H\updated.txt") -match '^-Yes') "Update that finds nothing newer: says so, the window stays [$($w.Text)]"
+        $w = Invoke-Window '--notice-page update' 'did not finish|newest version'
+        Check ($w.Alive -and $w.Text -match 'The update did not finish\.' -and (Read-File "$kit\$H\updated.txt") -match '^-Yes') "Update that ends 0 and changed nothing, with v0.15.4 out: not told as the newest version [$($w.Text)]"
+        # Half installed: the new VERSION.txt, and the updater's own marker still there.
+        $half = "@echo kit: Squadala-v0.15.4-windows (release v0.15.4)> ""%~dp0..\$H\VERSION.txt""`r`n"
+        $was = Read-File "$kit\$H\VERSION.txt"
+        Write-File "$kit\Tools\Update.bat" ($half + "@echo Update.bat was updating this kit> ""%~dp0..\update-in-progress.txt""`r`n@exit /b 0`r`n")
+        $w = Invoke-Window '--notice-page update' 'did not finish|Updated to'
+        Check ($w.Alive -and $w.Text -match 'The update did not finish\.' -and $w.Text -notmatch 'Updated to') "Update that ends 0 with update-in-progress.txt left: not told as done [$($w.Text)]"
+        $w = Invoke-Window '--updated' 'Updated to' 8
+        Check ($w.Alive -and $w.Text -notmatch 'Updated to') "--updated with update-in-progress.txt left: does not say Updated [$($w.Text)]"
+        Write-File "$kit\Tools\Update.bat" "@exit /b 0`r`n"
+        $w = Invoke-Window '--notice-page update' 'did not finish\. |Updated to'
+        Check ($w.Alive -and $w.Text -match 'The update did not finish\. Press Finish it to try again' -and $w.Text -notmatch 'Updated to') "Finish it that ends 0 and leaves the marker: not told as done [$($w.Text)]"
+        Remove-Item -LiteralPath "$kit\update-in-progress.txt" -Force
+        Write-File "$kit\$H\VERSION.txt" $was
+        # An antivirus took the new Squadala.exe.
+        Write-File "$kit\Tools\Update.bat" ($half + "@move /y ""%~dp0..\Squadala.exe"" ""%~dp0..\taken.exe"" >nul`r`n@exit /b 0`r`n")
+        $w = Invoke-Window '--notice-page update' 'did not open'
+        Check ($w.Alive -and $w.Text -match 'Updated to v0\.15\.4, but Windows did not open Squadala\.exe\. Double-click "Start Squadala\.bat"\.$') "updated, and Squadala.exe is gone: says what to open [$($w.Text)]"
+        Move-Item -LiteralPath "$kit\taken.exe" -Destination "$kit\Squadala.exe" -Force
+        Write-File "$kit\$H\VERSION.txt" $was
+        # A going back that was finished is no update.
+        Write-File "$kit\$H\stay-on-version.txt" "stay=v0.15.3`r`nleft=v0.15.4`r`n"
+        $w = Invoke-Window '--updated' 'v0\.15\.3'
+        Check ($w.Text -match '^Squadala is now v0\.15\.3\.') "gone back: not called an update [$($w.Text)]"
+        Remove-Item -LiteralPath "$kit\$H\stay-on-version.txt"
+        # The real first lines of Update.bat over a script that fails, crashes or ends well: what the window's cmd gets.
+        $head = [System.IO.File]::ReadAllText("$release\kit\update-bat-head.cmd").Replace("`r`n", "`n").TrimEnd("`n")
+        $codes = @(foreach ($end in '[Environment]::Exit(-5)', 'exit 1', 'exit 0') {
+            Write-File "$tmp\codes\Update.bat" "$head`n#UPDATE-PS1#`nparam([string]`$Kit, [switch]`$Yes)`n$end`n".Replace("`n", "`r`n")
+            $si = New-Object System.Diagnostics.ProcessStartInfo "$env:SystemRoot\System32\cmd.exe", "/d /c """"$tmp\codes\Update.bat"" -Yes"""
+            $si.UseShellExecute = $false; $si.RedirectStandardInput = $true; $si.RedirectStandardOutput = $true; $si.CreateNoWindow = $true
+            $p = [System.Diagnostics.Process]::Start($si); $p.StandardInput.Close(); [void]$p.StandardOutput.ReadToEnd(); $p.WaitForExit(); $p.ExitCode
+        }) -join ' '
+        Check ($codes -ceq '1 1 0') "Update.bat: a code below 0 and a failure end 1, a good end 0 [$codes]"
         Write-File "$kit\Tools\Update.bat" ($bat + '1')
         $w = Invoke-Window '--notice-page update' 'did not finish'
         Check ($w.Alive -and $w.Text -match 'The update did not finish\. Press Update to try again, or see "Updating by hand" in the setup guide\.$') "Update that fails: the window stays and says so [$($w.Text)]"

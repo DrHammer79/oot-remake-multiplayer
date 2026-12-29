@@ -172,6 +172,17 @@ namespace Squadala
             finally { Environment.SetEnvironmentVariable("OOT_COOP_CONSOLE_HIDDEN", null); Environment.SetEnvironmentVariable("OOT_COOP_LOCAL_LAUNCHER", null); }
         }
 
+        // Start for a program asked on a thread of its own. An antivirus may hold it for long, and .NET starts one such program at
+        // a time: while Starting, the window's own thread starts none (it would hang with it). Run is not one: Windows' shell does that.
+        public static Process StartAside(ProcessStartInfo si)
+        {
+            System.Threading.Interlocked.Increment(ref aside);
+            try { return Process.Start(si); }
+            finally { System.Threading.Interlocked.Decrement(ref aside); }
+        }
+        private static int aside;
+        public static bool Starting { get { return System.Threading.Thread.VolatileRead(ref aside) > 0; } }
+
         // The buttons whose start runs hidden and is watched by this window.
         public static bool Watched(string button)
         {
@@ -1181,6 +1192,9 @@ namespace Squadala
                 si.RedirectStandardInput = true;
                 si.RedirectStandardOutput = true;
                 si.WorkingDirectory = top;
+                // (a start on another thread is held: this one would hang with it, and the window too)
+                for (int i = 0; i < 20 && Kit.Starting; i++) System.Threading.Thread.Sleep(50);
+                if (Kit.Starting) return "Windows is slow to start programs now. Open this page again in a moment.";
                 worker = new Process();
                 worker.StartInfo = si;
                 worker.OutputDataReceived += delegate(object o, DataReceivedEventArgs e) { if (e.Data != null) lock (lines) lines.Enqueue(e.Data); };
@@ -1698,11 +1712,13 @@ namespace Squadala
                 si.RedirectStandardOutput = true;
                 si.RedirectStandardError = true;
                 si.WorkingDirectory = Path.GetDirectoryName(exe);
+                lock (gate) { if (turn != stops) { a.State = Silent; return a; } }      // (a start or the window's end came first)
+                // (never under the lock: an antivirus may hold a program's start, and the window's thread takes it in Stop)
+                uint had = SetErrorMode(0x8003);    // (a kit with a file missing: an exit code, never Windows' own message box)
+                try { p = Kit.StartAside(si); } finally { SetErrorMode(had); }
                 lock (gate)
                 {
-                    if (turn != stops) { a.State = Silent; return a; }      // (a start or the window's end came first)
-                    uint had = SetErrorMode(0x8003);    // (a kit with a file missing: an exit code, never Windows' own message box)
-                    try { p = Process.Start(si); } finally { SetErrorMode(had); }
+                    if (turn != stops) { try { p.Kill(); p.WaitForExit(1000); } catch (Exception) { } a.State = Silent; return a; }
                     now = p;
                 }
                 p.BeginErrorReadLine();                 // (read so it never waits for room; its text is not needed)
@@ -1767,7 +1783,7 @@ namespace Squadala
             return tag.Length <= 40 && System.Text.RegularExpressions.Regex.IsMatch(tag, "^v[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}(-[0-9A-Za-z.]+)?\\z");
         }
 
-        // Is release a newer than b, by their three numbers (what comes after them is the updater's to compare).
+        // Is release a newer than b: by their three numbers, then v0.15.4 > v0.15.4-rc10 > v0.15.4-rc2.
         public static bool Newer(string a, string b)
         {
             if (!TagOk(a) || !TagOk(b)) return false;
@@ -1777,7 +1793,13 @@ namespace Squadala
                 int d = Int32.Parse(x[i], System.Globalization.CultureInfo.InvariantCulture) - Int32.Parse(y[i], System.Globalization.CultureInfo.InvariantCulture);
                 if (d != 0) return d > 0;
             }
-            return false;
+            int i1 = a.IndexOf('-'), i2 = b.IndexOf('-');
+            if (i1 < 0 || i2 < 0) return i1 < 0 && i2 >= 0;
+            string s = a.Substring(i1 + 1), t = b.Substring(i2 + 1);
+            string s1 = s.TrimEnd("0123456789".ToCharArray()), t1 = t.TrimEnd("0123456789".ToCharArray());
+            if (s1 != t1) return String.CompareOrdinal(s1, t1) > 0;
+            s = s.Substring(s1.Length).TrimStart('0'); t = t.Substring(t1.Length).TrimStart('0');
+            return s.Length != t.Length ? s.Length > t.Length : String.CompareOrdinal(s, t) > 0;
         }
 
         // The script's key=value lines. Anything odd is "failed": then the window is as it always was.
@@ -1814,6 +1836,8 @@ namespace Squadala
         {
             string script = Path.Combine(top, Kit.HomeName + "\\scripts\\update.ps1");
             string ps = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell\\v1.0\\powershell.exe");
+            string stand = Environment.GetEnvironmentVariable("OOT_COOP_LAUNCHER_ASKS");     // (tests: a stand-in whose start hangs)
+            if (!String.IsNullOrEmpty(stand) && Environment.GetEnvironmentVariable("OOT_COOP_LAUNCHER_UNSEEN") == "1") ps = stand;
             if (!File.Exists(script) || !File.Exists(ps)) return new Answer();
             Process p = null;
             try
@@ -1826,10 +1850,12 @@ namespace Squadala
                 si.RedirectStandardError = true;
                 si.WorkingDirectory = Environment.SystemDirectory;      // (never the kit's: an update moves its folders)
                 si.EnvironmentVariables.Remove("PSModulePath");         // (as Update.bat: not a PowerShell 7 parent's list)
+                lock (gate) { if (turn != stops) return new Answer(); }     // (a start or the window's end came first)
+                // (never under the lock: an antivirus may hold PowerShell's start, and the window's thread takes it in Stop)
+                p = Kit.StartAside(si);
                 lock (gate)
                 {
-                    if (turn != stops) return new Answer();     // (a start or the window's end came first)
-                    p = Process.Start(si);
+                    if (turn != stops) { try { p.Kill(); } catch (Exception) { } return new Answer(); }     // (stopped meanwhile)
                     now = p;
                 }
                 p.BeginErrorReadLine();                 // (read so it never waits for room; its text is not needed)
@@ -1918,6 +1944,7 @@ namespace Squadala
         // ---- the words ----
         public const string Always = "Update does it all here: no download by hand, no files to overwrite. Your saves and settings are kept, and Tools\\Revert.bat goes back.";
         public const string GameRuns = "A game is running. Save and close it, then press Update.";
+        public const string StartRuns = "Squadala is starting or updating. Try again in a moment.";
         public const string Failed = "The update did not finish. Press Update to try again, or see \"Updating by hand\" in the setup guide.";
         public const string Locked = "Windows does not let Squadala change its folder. Move the whole folder to one of your own, such as C:\\Squadala, and update there.";
         public static string Title(Answer a) { return a.State == "unfinished" ? "The last update did not finish" : "A new Squadala is out: " + a.Tag; }
@@ -1931,7 +1958,23 @@ namespace Squadala
                 : "Everyone in a game should have the same version.";
         }
         public static string Newest(string mine) { return "You have the newest version (" + mine + ")."; }
-        public static string Updated(string mine) { return "Updated to " + mine + ". The next Play may take a few minutes to get the game ready."; }
+        // (back: this version was gone back to, so it is no update)
+        private static string Now(string mine, bool back) { return (back ? "Squadala is now " : "Updated to ") + mine; }
+        public static string Updated(string mine, bool back) { return Now(mine, back) + ". The next Play may take a few minutes to get the game ready."; }
+        public static string NotOpened(string mine, bool back) { return Now(mine, back) + ", but Windows did not open Squadala.exe. Double-click \"Start Squadala.bat\"."; }
+
+        // An update or a going back of this kit has started and is not done (update.ps1's marker, at the top of the kit).
+        public static bool Stopped(string top)
+        {
+            return File.Exists(Path.Combine(top, "update-in-progress.txt")) || File.Exists(Path.Combine(top, Kit.HomeName + "\\update-in-progress.txt"));
+        }
+
+        // This version was gone back to on purpose (the updater's stay-on-version.txt names it).
+        public static bool WentBack(string top, string mine)
+        {
+            try { return Array.IndexOf(File.ReadAllLines(Path.Combine(top, Kit.HomeName + "\\stay-on-version.txt")), "stay=" + mine) >= 0; }
+            catch (Exception) { return false; }
+        }
 
         // Does the box open by itself: not for a player who asked not to be asked (auto_update = no), nor after Later.
         public static bool Opens(Answer a, string later)
@@ -2209,6 +2252,9 @@ namespace Squadala
             if (need.Width > Width || need.Height > Height || Right > Parent.ClientSize.Width || Bottom > Parent.ClientSize.Height) cut.Add(Text);
         }
 
+        // It has just come up and matters now: a screen reader is told.
+        public void Alert() { if (IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.SystemAlert, -1); }
+
         // (as a label: its access key goes to the thing after it)
         protected override bool ProcessMnemonic(char c)
         {
@@ -2240,6 +2286,13 @@ namespace Squadala
         public bool Mark { get { return marked; } set { if (marked != value) { marked = value; Invalidate(); } } }
         public DialogResult DialogResult { get { return result; } set { result = value; } }
         public void NotifyDefault(bool value) { }
+        // What a screen reader says after its name; a change is told to it.
+        public void Describe(string text)
+        {
+            if (AccessibleDescription == text) return;
+            AccessibleDescription = text;
+            if (IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.DescriptionChange, -1);
+        }
         public void PerformClick() { if (Visible && Enabled) OnClick(EventArgs.Empty); }
         protected override void Mnemonic() { if (CanSelect) Focus(); PerformClick(); }
         protected override void OnKeyDown(KeyEventArgs e)
@@ -3361,13 +3414,15 @@ namespace Squadala
         private readonly Timer noticeTimer = new Timer();
         private Notice.Answer notice = new Notice.Answer();     // the last answer that said something
         private bool noticeAsking;                  // the updater is being asked
+        private int noticeAsk;                      // which ask: the answer of one given up is dropped
+        private readonly Timer noticeLimit = new Timer();       // ... given up here, whatever holds it (Notice ends its own script after 15 s)
         private bool cardAsked;                     // ... because the card was pressed: what comes is said there
         private bool noticePending;                 // the box opens when the player is on the Play page
         private string laterHere = "";              // Later was pressed in this window (also when it could not be saved)
         private string noticeSaid = "";             // why the last press did not update, in the box
-        private bool noticeBusy;                    // a game or a start runs: Update is off
-        private DateTime noticeSince;
-        private static readonly TimeSpan NoticeGuard = TimeSpan.FromMilliseconds(600);
+        private string noticeBusy = "";             // a game or a start runs: Update is off, and why
+        private Stopwatch noticeSince = Stopwatch.StartNew();       // (not the clock, which may be set back)
+        private const int NoticeGuardMs = 600;
         private bool updating, finishing;           // the start that runs is the update; of an unfinished one
         private string versionWas = "";
         public bool Updated;                        // (--updated)
@@ -3881,6 +3936,8 @@ namespace Squadala
             noticeLater.Click += delegate { PressLater(); };
             noticeTimer.Interval = 2000;
             noticeTimer.Tick += delegate { if (page == NoticePage && start == null) ShowNotice(); else noticeTimer.Stop(); };
+            noticeLimit.Interval = 16500;
+            noticeLimit.Tick += delegate { Notice.Stop(); NoticeCame(new Notice.Answer()); };
 
             // ---- under every page: what happens now ----
             meter = Put(new Meter(this), -1, 0, 544, WideAt100, 4, 0);
@@ -3907,7 +3964,7 @@ namespace Squadala
             glide.Interval = 16;
             glide.Tick += delegate { GlideStep(); };
             Activated += delegate { if (start == null && !waiting) { LoadSettings(); if (page == RandoPage || page == SeedMorePage) LookAtSeed(); } };
-            FormClosed += delegate { Rooms.Stop(); Notice.Stop(); EndSite(); CloseLocal(); if (looking != null) looking.Drop(); if (making != null) making.Drop(); };
+            FormClosed += delegate { noticeLimit.Stop(); Rooms.Stop(); Notice.Stop(); EndSite(); CloseLocal(); if (looking != null) looking.Drop(); if (making != null) making.Drop(); };
             FormClosing += delegate
             {
                 if (making != null) making.Stop();      // (a seed half made: ended, and the one before it stays)
@@ -3925,7 +3982,10 @@ namespace Squadala
             {
                 Shown += delegate
                 {
-                    if (Updated) { SayUpdate(Notice.Updated(Kit.Version(this.top))); return; }     // (just updated: nothing newer to look for)
+                    // (just updated: nothing newer to look for; not done after all: asked, and the box says so)
+                    string mine = Kit.Version(this.top);
+                    if (Updated && mine.Length > 0 && !Notice.Stopped(this.top)) { SayUpdate(Notice.Updated(mine, Notice.WentBack(this.top, mine))); return; }
+                    if (NoticeTest == "held" || NoticeTest == "heldclose" || NoticeTest == "heldpages") TestHeld();
                     Timer once = new Timer();
                     once.Interval = 300;
                     once.Tick += delegate { once.Dispose(); if (start == null) AskNotice(); };
@@ -4479,11 +4539,12 @@ namespace Squadala
         {
             if (shot || noticeAsking || start != null || waiting) return;
             noticeAsking = true;
-            int turn = Notice.Turn;
+            int turn = Notice.Turn, ask = ++noticeAsk;
+            noticeLimit.Start();
             System.Threading.Thread t = new System.Threading.Thread(delegate()
             {
                 Notice.Answer a = Notice.Ask(top, turn);
-                try { BeginInvoke((MethodInvoker)delegate { NoticeCame(a); }); } catch (InvalidOperationException) { }     // (the window has closed)
+                try { BeginInvoke((MethodInvoker)delegate { if (ask == noticeAsk) NoticeCame(a); }); } catch (InvalidOperationException) { }     // (the window has closed)
             });
             t.IsBackground = true;
             t.Start();
@@ -4492,6 +4553,8 @@ namespace Squadala
         private void NoticeCame(Notice.Answer a)
         {
             bool card = cardAsked;
+            noticeLimit.Stop();
+            noticeAsk++;
             noticeAsking = false;
             cardAsked = false;
             if (start != null || waiting) return;       // (a start ended the ask)
@@ -4523,7 +4586,7 @@ namespace Squadala
         {
             noticePending = false;
             noticeSaid = "";
-            noticeSince = DateTime.UtcNow;
+            noticeSince = Stopwatch.StartNew();
             SelectPage(NoticePage, true);
             noticeTimer.Start();
             if (NoticeTest != null) TestNotice("box");
@@ -4534,13 +4597,15 @@ namespace Squadala
         {
             Notice.Answer a = notice;
             bool running = start != null || waiting;
-            if (!shot) noticeBusy = !running && page == NoticePage && Settings.Busy() != null;
+            if (!shot) noticeBusy = running || page != NoticePage ? "" : Settings.GameRunning() ? Notice.GameRuns : Settings.StartRunning() ? Notice.StartRuns : "";
+            string note = running ? "" : noticeBusy.Length > 0 ? noticeBusy : noticeSaid;
+            bool news = note.Length > 0 && note != noticeNote.Text;
             SetText(noticeTitle, Notice.Title(a));
             SetText(noticeHave, Notice.Have(a));
             SetText(noticeWhat, Notice.What(a));
             SetText(noticeTogether, Notice.Together(a));
             SetText(noticeAlways, Notice.Always);
-            SetText(noticeNote, running ? "" : noticeBusy ? Notice.GameRuns : noticeSaid);
+            SetText(noticeNote, note);
             int y = S(150);
             foreach (Txt t in new Txt[] { noticeTitle, noticeHave, noticeWhat, noticeTogether, noticeAlways, noticeNote })
             {
@@ -4552,9 +4617,13 @@ namespace Squadala
             }
             string update = a.State == "unfinished" ? "&Finish it" : "&Update";
             if (noticeUpdate.Text != update) noticeUpdate.Text = update;
-            noticeUpdate.AccessibleDescription = noticeTitle.Text + ". " + noticeHave.Text;
+            string about = noticeTitle.Text + ".";
+            foreach (Txt t in new Txt[] { noticeHave, noticeWhat, noticeTogether, noticeNote }) if (t.Text.Length > 0) about += " " + t.Text;
+            noticeUpdate.Describe(about);
+            noticeLater.Describe(about);
+            if (news && page == NoticePage) noticeNote.Alert();
             // (going off with the focus on it, Later takes it: the keyboard stays in the box)
-            bool on = !running && !noticeBusy, had = noticeUpdate.Focused;
+            bool on = !running && noticeBusy.Length == 0, had = noticeUpdate.Focused;
             noticeUpdate.Enabled = on;
             noticeLater.Enabled = !running;
             if (had && !on && page == NoticePage && noticeLater.CanFocus) noticeLater.Focus();
@@ -4570,14 +4639,14 @@ namespace Squadala
         }
 
         // Someone pressing Enter for Play as the box opens must not start an update.
-        private bool TooSoon { get { return DateTime.UtcNow - noticeSince < NoticeGuard; } }
+        private bool TooSoon { get { return noticeSince.ElapsedMilliseconds < NoticeGuardMs; } }
 
         private void PressUpdate()
         {
             if (TooSoon || start != null || waiting) return;
             noticeSaid = "";
             ShowNotice();
-            if (noticeBusy) return;
+            if (noticeBusy.Length > 0) return;
             if (!Notice.CanWrite(top)) { noticeSaid = Notice.Locked; ShowNotice(); return; }
             Begin("update", " -Yes");
         }
@@ -4617,25 +4686,47 @@ namespace Squadala
             Show(runNote, false);
             Show(meter, false);
             string mine = Kit.Version(top);
-            string say = exit != 0 ? Notice.Failed : "You still have " + (mine.Length > 0 ? mine : "this version") + ".";
-            if (exit == 0 && (finishing || mine != versionWas))
+            // (Update.bat may end 0 all the same when its PowerShell was ended from outside: the kit itself says whether it is done)
+            bool done = exit == 0 && !Notice.Stopped(top) &&
+                (finishing || notice.State != "newer" || mine == notice.Tag || (mine != versionWas && !Notice.Newer(notice.Tag, mine)));
+            string say = !done ? (notice.State == "unfinished" ? Notice.Failed.Replace("Press Update", "Press Finish it") : Notice.Failed) : "You still have " + (mine.Length > 0 ? mine : "this version") + ".";
+            if (done && mine.Length > 0 && (finishing || mine != versionWas))
             {
                 try
                 {
                     string exe = Path.Combine(top, "Squadala.exe");
-                    ProcessStartInfo si = new ProcessStartInfo(File.Exists(exe) ? exe : Application.ExecutablePath, "--updated" + extra);
+                    if (!File.Exists(exe)) throw new FileNotFoundException();       // (an antivirus took it)
+                    // (gone back to a version up to v0.15.2: its window would hand --updated on to the start)
+                    ProcessStartInfo si = new ProcessStartInfo(exe, (Notice.Newer(mine, "v0.15.2") ? "--updated" : "") + extra);
                     si.UseShellExecute = true;
                     si.WorkingDirectory = top;
                     using (Process p = Process.Start(si)) { }
                     Close();
                     return;
                 }
-                catch (Exception e) { say = "Updated to " + mine + ". Open Squadala.exe again: it did not open by itself (" + e.Message + ")."; notice = new Notice.Answer(); boxed = false; SelectPage(KitPage, false); }
+                catch (Exception) { say = Notice.NotOpened(mine, Notice.WentBack(top, mine)); notice = new Notice.Answer(); boxed = false; SelectPage(KitPage, false); }
             }
-            else if (exit == 0 && boxed) { say = Notice.Newest(mine); notice = new Notice.Answer(); boxed = false; SelectPage(Home, true); }     // (the updater found nothing newer)
+            else if (done && boxed) { say = Notice.Newest(mine); notice = new Notice.Answer(); boxed = false; SelectPage(Home, true); }     // (the updater found nothing newer)
             LoadSettings();
             if (boxed) { noticeSaid = say; ShowNotice(); noticeTimer.Start(); noticeUpdate.Focus(); }
             SayUpdate(say);
+        }
+
+        // (--notice-page held, heldclose, heldpages: Play, the window's X, or the pages that start a program, while the start of the asked script hangs)
+        private void TestHeld()
+        {
+            Timer once = new Timer();
+            once.Interval = 1500;
+            once.Tick += delegate
+            {
+                once.Dispose();
+                Stopwatch took = Stopwatch.StartNew();
+                bool asking = noticeAsking;
+                if (NoticeTest == "heldpages") { SelectPage(LocalPage, true); SelectPage(RandoPage, true); SelectPage(JoinPage, true); Program.Say(localFailed); }
+                if (NoticeTest == "held") playButton.PerformClick(); else Close();
+                Program.Say("held: asking=" + asking + " started=" + (start != null) + " ms=" + took.ElapsedMilliseconds);
+            };
+            once.Start();
         }
 
         // (--notice-page: "shown" is "box", or "" when only the mark or nothing shows; then the asked press, printed)
@@ -4652,7 +4743,7 @@ namespace Squadala
                 once.Dispose();
                 if (what == "later" || what == "play") { noticeLater.PerformClick(); Program.Say("later: page=" + page); }
                 if (what == "play") { playButton.PerformClick(); return; }
-                if (what == "update") { noticeUpdate.PerformClick(); if (start != null) return; Program.Say("note=" + noticeNote.Text); }
+                if (what == "update") { noticeUpdate.PerformClick(); if (start != null) return; Program.Say("note=" + noticeNote.Text); Program.Say("about=" + noticeLater.AccessibleDescription); }
                 Close();
             };
             once.Start();
@@ -4939,6 +5030,7 @@ namespace Squadala
         private void LookAtSeed()
         {
             if (shot || looking != null || making != null) return;
+            if (Kit.Starting) { seedWaits = true; seedTimer.Start(); return; }      // (SeedStep looks again)
             SeedDesk d = new SeedDesk();
             if (d.Start(top, "show", "", "", "") != null) return;
             looking = d;
@@ -4955,6 +5047,7 @@ namespace Squadala
         {
             if (making != null || start != null || waiting) return;
             string busy = Settings.Busy();
+            if (busy == null && Kit.Starting) busy = SeedDesk.StartRuns;
             SeedDesk d = new SeedDesk();
             string preset = presetChooser.Index < presets.Count ? presets[presetChooser.Index].Key : "default";
             string why = busy != null ? busy : d.Start(top, action, action == "make" ? seedField.Box.Text : "", preset, action == "make" ? draftString : "");
@@ -5004,7 +5097,7 @@ namespace Squadala
             if (!seedWaits || (page != RandoPage && page != SeedMorePage)) { seedTimer.Stop(); return; }
             if (Environment.TickCount - seedLooked < 1000) return;      // (a game or a start: the page is back when it ended)
             seedLooked = Environment.TickCount;
-            if (Settings.Busy() == null) { seedWaits = false; LoadSettings(); LookAtSeed(); }
+            if (Settings.Busy() == null && !Kit.Starting) { seedWaits = false; LoadSettings(); LookAtSeed(); }
         }
         private bool seedWaits;     // the page is grey because a game or a start runs
         private int seedLooked;
@@ -5054,7 +5147,7 @@ namespace Squadala
                 bool game = Settings.GameRunning();
                 string busy = Settings.Busy();
                 bool idle = making == null && start == null && !waiting && busy == null;
-                seedWaits = busy != null && making == null && !shot;
+                seedWaits = (busy != null || (Kit.Starting && looking == null)) && making == null && !shot;
                 if (seedWaits && (page == RandoPage || page == SeedMorePage)) seedTimer.Start();
                 bool own = draftString.Length > 0;
                 string id = presetChooser.Index < presets.Count ? presets[presetChooser.Index].Key : "";
@@ -5149,6 +5242,7 @@ namespace Squadala
         // OOTRR's own page, served on this PC only by the kit's OOTRR, until this window closes or a game starts.
         private void OpenSite()
         {
+            if (Kit.Starting) { status.Text = SeedDesk.StartRuns; return; }
             try
             {
                 EndSite();
@@ -5487,6 +5581,7 @@ namespace Squadala
             Process p;
             string later = commanded || what == "update" ? "" : Later();
             versionWas = Kit.Version(top);
+            bool stopped = Notice.Stopped(top);
             try
             {
                 // (Later was pressed for it: this start does not ask again)
@@ -5502,7 +5597,7 @@ namespace Squadala
             if (!watched) { status.Text = what == "tools" ? "" : "Started (its window opens)."; return true; }
             start = p;
             updating = what == "update";
-            finishing = updating && notice.State == "unfinished";
+            finishing = updating && (notice.State == "unfinished" || stopped);
             try { starting = new System.Threading.Mutex(false, Settings.StartName); } catch (Exception) { }
             ShowRunning(what);
             stillSince = DateTime.UtcNow;
@@ -5576,7 +5671,7 @@ namespace Squadala
                     (which == "noticeunknown" ? "" : "\nnew=" + (which == "noticelong" ? "MMMM MMMMM WWWWW MMMMMM WWWW MMMMM WWWWWW MMMM MMMMM WWWWW MMMMMM WWWW MMMMM WWWWWW MMMM MMMMM WWWWW MMMMMM WWWW MMMMM WWWWWW MMMM MMMMM WWWWW MMMMMM WWWW MMMMM WWWWWW"
                         : "Bosses keep their health when a friend joins, and the public list shows more games."));
             notice = Notice.Read(facts);
-            noticeBusy = which == "noticegame";
+            noticeBusy = which == "noticegame" ? Notice.GameRuns : which == "noticestart" ? Notice.StartRuns : "";
             noticeSaid = which == "noticefailed" ? Notice.Failed : which == "noticefolder" || which == "noticelong" ? Notice.Locked : "";
         }
 
@@ -5593,7 +5688,7 @@ namespace Squadala
                 case "kit": SelectPage(KitPage, false); break;
                 case "rando": case "randomaking": case "randoready": case "randofailed": case "randooff": case "randoblocked": SampleSeed(which); SelectPage(RandoPage, false); break;
                 case "seedmore": SampleSeed("randoready"); SelectPage(SeedMorePage, false); break;
-                case "notice": case "noticeplays": case "noticeunknown": case "noticelong": case "noticegame": case "noticeunfinished": case "noticefailed": case "noticefolder": case "noticeupdating": SampleNotice(which); SelectPage(NoticePage, false); break;
+                case "notice": case "noticeplays": case "noticeunknown": case "noticelong": case "noticegame": case "noticestart": case "noticeunfinished": case "noticefailed": case "noticefolder": case "noticeupdating": SampleNotice(which); SelectPage(NoticePage, false); break;
                 case "noticemark": SampleNotice(which); SelectPage(KitPage, false); break;
                 case "noticeplay": SampleNotice(which); SelectPage(Home, false); break;
                 default: SelectPage(Home, false); break;
@@ -5606,7 +5701,7 @@ namespace Squadala
                 meter.At = 0.45F;
                 start = null;
             }
-            if (which == "noticeupdated") status.Text = Notice.Updated("v0.15.4");
+            if (which == "noticeupdated") status.Text = Notice.Updated("v0.15.4", false);
             if (which == "join" || which == "joinwild" || which == "joinstarting") SampleRooms(which);
             if (which == "joinwild") gameList.ShowRing = true;
             if (which == "joinasking") { gameList.Say(Rooms.Asking); refreshButton.Text = "Looking..."; }
@@ -5790,7 +5885,7 @@ namespace Squadala
                     Out(problem == null ? "saved" : problem);
                     return problem == null ? 0 : 1;
                 }
-                if (value.Length == 0 || Array.IndexOf(new string[] { "play", "host", "hostpublic", "hosthv", "hosttrial", "hostcode", "hoststarting", "join", "joinasking", "joinnone", "joinsilent", "joinold", "joinwild", "joinstarting", "local", "localfour", "localloading", "localfailed", "locallive", "player", "kit", "rando", "randomaking", "randoready", "randofailed", "randooff", "randoblocked", "seedmore", "starting", "focus", "hover", "notice", "noticeplays", "noticeunknown", "noticelong", "noticegame", "noticeunfinished", "noticefailed", "noticefolder", "noticeupdating", "noticeupdated", "noticemark", "noticeplay" }, what) < 0) { Out("usage: --shot <play|host|hostpublic|hosthv|hosttrial|hostcode|hoststarting|join|joinasking|joinnone|joinsilent|joinold|joinwild|joinstarting|local|localfour|localloading|localfailed|locallive|player|kit|rando|randomaking|randoready|randofailed|randooff|randoblocked|seedmore|starting|focus|hover|notice|noticeplays|noticeunknown|noticelong|noticegame|noticeunfinished|noticefailed|noticefolder|noticeupdating|noticeupdated|noticemark|noticeplay> <file.png>"); return 2; }
+                if (value.Length == 0 || Array.IndexOf(new string[] { "play", "host", "hostpublic", "hosthv", "hosttrial", "hostcode", "hoststarting", "join", "joinasking", "joinnone", "joinsilent", "joinold", "joinwild", "joinstarting", "local", "localfour", "localloading", "localfailed", "locallive", "player", "kit", "rando", "randomaking", "randoready", "randofailed", "randooff", "randoblocked", "seedmore", "starting", "focus", "hover", "notice", "noticeplays", "noticeunknown", "noticelong", "noticegame", "noticestart", "noticeunfinished", "noticefailed", "noticefolder", "noticeupdating", "noticeupdated", "noticemark", "noticeplay" }, what) < 0) { Out("usage: --shot <play|host|hostpublic|hosthv|hosttrial|hostcode|hoststarting|join|joinasking|joinnone|joinsilent|joinold|joinwild|joinstarting|local|localfour|localloading|localfailed|locallive|player|kit|rando|randomaking|randoready|randofailed|randooff|randoblocked|seedmore|starting|focus|hover|notice|noticeplays|noticeunknown|noticelong|noticegame|noticestart|noticeunfinished|noticefailed|noticefolder|noticeupdating|noticeupdated|noticemark|noticeplay> <file.png>"); return 2; }
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);   // (never a message box a test waits for)
