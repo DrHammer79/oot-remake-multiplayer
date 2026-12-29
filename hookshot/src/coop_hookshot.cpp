@@ -89,9 +89,11 @@
 #include "coop_rogue_items_game.h"
 #include "coop_actor_events.h"
 #include "coop_boss_down.h"
+#include "coop_boss_tail.h"
 #include "coop_boss_sisters_hold.h"
 #include "coop_boss_group.h"
 #include "coop_boss_native.h"
+#include "coop_boss_pieces.h"  // Ganon's attack speed: TheFastGanons
 #include "coop_boss_guard.h"
 #include "coop_boss_fields.h"
 #include "coop_boss_look.h"
@@ -190,6 +192,7 @@
 #include "coop_native_guard.h"
 #include "coop_wolfos_pack.h"
 #include "coop_friend_frees.h"
+#include "coop_ganon_helpers.h"
 #include "coop_native_player_game.h"
 #include "coop_native_look.h"
 #include "coop_local_layer.h"
@@ -627,6 +630,23 @@ void AimStickExtraSite(std::uint64_t component, CoopPlayerInput::Vregs v) {
     if (seat == 0 || CoopAimStick::Seats::Of(seat) == CoopAimStick::Mode::kOff) return;
     static std::atomic<bool> active[CoopAimStick::kSeats]{};
     AimStickSeat(seat, actor, active[seat], v);
+}
+// The game's AS play request at `request` (coop_boss_pieces.h): one of Ganon's attacks in a multiplayer fight plays at the
+// fight's speed. A copy's play of its owner's animation already has the owner's rate and is left alone (GanonRate).
+void GanonAttackSpeed(std::uint64_t request) {
+    std::uint64_t actor = 0;
+    std::uint64_t text = 0;
+    if (!CoopRuntime::Read(request, &actor, sizeof actor)) return;
+    const std::uint16_t speed = CoopBossPieces::TheFastGanons().Of(actor);
+    char name[48] = {};  // (his longest attack name has 36 letters)
+    float rate = 0.0f;
+    if (speed == 0 || !CoopRuntime::Read(request + 8, &text, sizeof text) || text == 0 ||
+        !CoopRuntime::Read(text, name, sizeof name - 1) || !CoopRuntime::Read(request + 0x14, &rate, sizeof rate)) {
+        return;
+    }
+    if (const auto faster = CoopBossPieces::GanonRate(name, rate, speed)) {
+        CoopRuntime::Write(request + 0x14, &*faster, sizeof *faster);
+    }
 }
 struct OwnCall {
     explicit OwnCall(bool copy_game) {
@@ -5325,6 +5345,61 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                                                      CoopHitReplay::ResolveAttacker(rec, CoopRuntimeRead), *sum, kind);
             }
         }
+        // ganon-tail (coop_boss_tail.h): while his tail is closed, a hit on it takes nothing here, before it is told to
+        // anyone, and the game's own guard type on him makes the hitter's game bounce the blade off (recoil, spark,
+        // clang), as off a shield. Held in every step while closed, so the order of the two Lives' steps does not
+        // matter; what was found is put back once it is open.
+        bool tail_closed_ours = false;
+        {
+            static CoopPvpNative::HeldWord tail_word;  // (the game's thread only)
+            const std::uint64_t now_ms = CoopEvery::NowUs() / 1000;
+            const CoopBossTail::Tail::Bodies seen = CoopBossTail::TheTail().Seen(now_ms);
+            std::uint64_t parts_table = 0, his_life = 0;
+            const bool his = seen.boss != 0 && a != 0 &&
+                             CoopRuntime::Read(seen.boss + CoopBossNative::addr::kActorComponents, &parts_table,
+                                               sizeof parts_table) &&
+                             parts_table != 0 &&
+                             CoopRuntime::Read(parts_table + CoopBossNative::addr::kComponentLife, &his_life,
+                                               sizeof his_life) &&
+                             his_life == a;
+            const CoopBossTail::State state = his ? CoopBossTail::TheTail().Now(now_ms) : CoopBossTail::State::game;
+            if (state == CoopBossTail::State::closed) {
+                tail_closed_ours = seen.ours;
+                if (CoopPvpNative::GuardWord found; read_guard_word(&found)) {
+                    const bool first = tail_word.Life() != a;
+                    const CoopPvpNative::GuardWord ours =
+                        tail_word.Hold(a, found, CoopPvpNative::kGuardSuccessRepelAttacker);
+                    const bool wrote = found == ours || write_guard_word(ours);
+                    static std::atomic<std::uint32_t> rewrites{0};
+                    if (first || (found != ours && rewrites.fetch_add(1, std::memory_order_relaxed) < 4)) {
+                        LOG_INFO(Core, "coop: boss tail: guard type on Ganon {} -> {}{}{}", found.type, ours.type,
+                                 first ? "" : " (the game had changed it)", wrote ? "" : " (not written)");
+                    }
+                    const std::uint32_t none = 0;
+                    CoopRuntime::Write(a + CoopBossTail::kLifeGuardTaken, &none, sizeof none);
+                }
+            } else if (tail_word.Held() && tail_word.Life() == a) {
+                if (CoopPvpNative::GuardWord found; read_guard_word(&found)) {
+                    const bool still_ours = found.type == CoopPvpNative::kGuardSuccessRepelAttacker;
+                    const auto saved = tail_word.Release(found);
+                    if (saved && still_ours && write_guard_word(*saved)) {
+                        LOG_INFO(Core, "coop: boss tail: guard type on Ganon {} -> {} (put back)", found.type,
+                                 saved->type);
+                    }
+                }
+            }
+            if (state != CoopBossTail::State::game && *sum > 0) {
+                std::uint32_t parts = 0;
+                CoopRuntime::Read(a + CoopHitReplay::kHitRecord + 4 * CoopHitReplay::kRecPart, &parts, sizeof parts);
+                const std::int32_t taken = CoopBossTail::Taken(state, parts, *sum);
+                static std::atomic<std::uint32_t> hits_said{0};
+                if (hits_said.fetch_add(1, std::memory_order_relaxed) < 64) {
+                    LOG_INFO(Core, "coop: boss tail: a hit on Ganon (parts {:#x}, tail {}): {} -> {}", parts & 0xffffu,
+                             state == CoopBossTail::State::closed ? "closed" : "open", *sum, taken);
+                }
+                *sum = taken;
+            }
+        }
         // Difficulty (coop_difficulty.h): what the game takes of the frame's own damage. What another
         // game's hit gives (the life table) was scaled where that hit was dealt.
         // Trial of Courage P0a (coop_rogue_effects_game.h): after it, a hit of the Effect Runner's own bomb (the
@@ -5497,6 +5572,12 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                     *sum = *held;
                 }
             }
+        }
+        // ganon-tail: the owner decides. Another game's hit that left it while its tail was still open takes nothing here.
+        if (tail_closed_ours && !finishing && *sum > std::max(own, 0)) {
+            LOG_INFO(Core, "coop: boss tail: another player's hit came after the tail closed: {} -> {}", *sum,
+                     std::max(own, 0));
+            *sum = std::max(own, 0);
         }
         // boss-down-limit: one down of a rally boss of ours takes at most its share of his life, whoever hits him
         // (CoopBossDown::Budget). A test kill (`finishing`) goes through.
@@ -6877,6 +6958,9 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // lift-anim-0131 (coop_carried_pose.h): the same for a third game's carriers' real Players held in their carry
         // (TheCarriers, only while one is held). Our own carried Link is no longer held in a pose here
         // (design-carry-free-actions P3: it plays the game's own Wait and items in the hands).
+        // Ganon in a multiplayer fight: his attacks play faster (coop_boss_pieces.h GanonRate: only the request's rate,
+        // +0x14, is changed, so his hits, steps and shots come with the animation). One load while he is not here.
+        if (CoopBossPieces::TheFastGanons().Any()) GanonAttackSpeed(x[0]);
         const std::uint64_t held = CoopDbno::Body::TheCrawl().HeldActor();
         const bool carriers = CoopCarriedPose::TheCarriers().Any();
         std::uint64_t actor = 0;
@@ -7251,6 +7335,17 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                     }
                     x[2] = 1;
                 }
+            }
+        }
+        // Ganon's Keese do not all dive at one player at once (coop_ganon_helpers.h Dives): it asks again.
+        if (!t_own_call && CoopGanonHelpers::TheDives().Any()) {
+            const auto dive = CoopBossNative::ActionFromRequest(r);
+            std::int32_t running = 0;
+            if (dive && dive->slot == 0 && dive->verb == CoopGanonHelpers::Dives::kDive &&
+                CoopRuntime::Read(CoopBossNative::addr::ActionVerbAt(x[0], 0), &running, sizeof running) &&
+                CoopGanonHelpers::TheDives().Holds(x[0], dive->verb, running, FreesNowMs())) {
+                x[0] = CoopBossNative::addr::kActionSlotBusy;
+                return 1;
             }
         }
         // Row 222 part 2: the plug's name, the move's variation ('Ice', a feint, ...), kept by an owner to send.

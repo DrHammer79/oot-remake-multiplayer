@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Ganon's helpers (docs/boss-multiplayer.md, "Ganon's helpers"): in a multiplayer fight with two or more players the
+// game that runs him makes Stalfos, ReDeads and Fire Keese, one after the other, away from everyone. They are ordinary
+// shared enemies with a mark in their id (Sync::kExtraBit), so any game that runs one later still knows it for his.
+//
+// Every game keeps the same clock by his downs and the helpers it sees, so a new owner makes no wave twice. Every number
+// of the design is in kTable or kNumbers.
+//
+// Pure. Tests: tests/lichii/ganon_helpers_test.cpp. The game's side: PlanGanonHelpers in coop_objects.cpp.
+#pragma once
+
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace CoopGanonHelpers {
+
+using Point = std::array<float, 3>;
+
+inline constexpr std::string_view kScene = "FinalBattleField";
+inline constexpr std::string_view kGanon = "Enemy_DungeonBoss_Ganon";
+inline constexpr std::string_view kGanonSecond = "Enemy_DungeonBoss_Ganon_SecondHalfBattle";
+constexpr bool IsGanon(std::string_view name) { return name == kGanon || name == kGanonSecond; }
+
+enum class Kind : std::uint8_t { stalfos, redead, keese };
+inline constexpr std::array<std::string_view, 3> kNames{"Enemy_Stalfos", "Enemy_ReDead", "Enemy_Keese_Fire"};
+constexpr std::string_view NameOf(Kind k) { return kNames[static_cast<std::size_t>(k)]; }
+std::optional<Kind> KindOf(std::string_view name);
+
+// How many of each at once, by the players in the fight. The most alive too: a wave only fills up what is missing.
+struct Amounts {
+    unsigned stalfos = 0;
+    unsigned redead = 0;
+    unsigned keese = 0;
+    unsigned Of(Kind k) const { return k == Kind::stalfos ? stalfos : k == Kind::redead ? redead : keese; }
+    bool operator==(const Amounts&) const = default;
+};
+inline constexpr std::array<Amounts, 15> kTable{{  // 2 players to 16
+    {1, 1, 3}, {2, 1, 4}, {2, 2, 5}, {3, 2, 6}, {4, 2, 7}, {4, 3, 8}, {5, 3, 9}, {6, 3, 10},
+    {7, 3, 10}, {7, 4, 10}, {8, 4, 10}, {9, 4, 10}, {10, 4, 10}, {11, 4, 10}, {12, 4, 10}}};
+inline constexpr unsigned kMostAlive = 26;  // the last row's sum: the director's slots for them (kHelperSlots)
+Amounts For(bool on, unsigned players);
+
+struct Numbers {
+    std::uint64_t mob_gap_ms = 70'000;      // from one wave of Stalfos and ReDeads to the next
+    std::uint64_t keese_first_ms = 35'000;  // from the first wave to the first Keese
+    std::uint64_t keese_gap_ms = 45'000;
+    std::uint64_t apart_before_ms = 10'000; // no Keese this long before a wave ...
+    std::uint64_t apart_after_ms = 20'000;  // ... nor this long after its last one came
+    std::uint64_t step_ms = 1'500;          // one enemy at a time
+    std::uint64_t step_many_ms = 750;       // from `many` players on
+    unsigned many = 8;
+    std::uint64_t after_down_ms = 2'000;    // none this soon after he is up again
+    std::uint64_t second_half_ms = 10'000;  // none this soon after his second half begins
+    std::uint64_t spot_wait_ms = 10'000;    // no place found for this long: the rest of the wave is dropped
+    std::uint64_t bind_wait_ms = 4'000;     // one the game did not make by then is given up
+    std::uint64_t again_ms = 2'000;         // one told to go that is still there is told again
+    std::uint64_t absent_ms = 2'000;        // he is not in the walk for this long: gone
+    std::uint64_t few_ms = 3'000;           // fewer than two players for this long: the helpers go
+    std::uint64_t dive_gap_ms = 1'000;      // from the start of a dive at a player to the next Keese's at the same one
+    unsigned keese_a_player = 3;            // at most, of the players who are up
+    // The leash.
+    float leash_m = 12.0f;                  // a Keese further than this from everyone who is up ...
+    float reach_m = 2.5f;                   // ... or not this near to anyone (an attack) ...
+    std::uint64_t leash_ms = 8'000;         // ... for this long: its player is chosen anew
+    std::uint64_t leash_go_ms = 10'000;     // still nothing after this long more: it goes
+    std::uint64_t mob_leash_ms = 15'000;    // a Stalfos or ReDead that far off, or a Stalfos that is stuck: made anew
+    float stuck_m = 0.5f;
+    std::uint64_t mark_ms = 1'000;          // another game's is known to go this long before it is due (Told)
+    // The place.
+    float clear_m = 8.0f;                   // from every player and from him
+    float clear_least_m = 5.0f;             // when no place is that clear
+    float ring_m = 5.5f;                    // from a ring's middle
+    float apart_m = 2.5f;                   // from another helper
+    float redead_apart_m = 6.0f;            // a ReDead from another
+    float height_m = 3.0f;                  // a place's height off his
+    float keese_up_m = 2.0f;                // a Keese comes this far over the ground
+    // Their life when they come (a Keese has 1 in the game).
+    std::int32_t stalfos_life = 8;          // the game's own: 18
+    std::int32_t redead_life = 8;           // the game's own: 12
+};
+inline constexpr Numbers kNumbers{};
+// An effect of the kind's own, played once where it comes (its own ELink user's key).
+constexpr std::string_view ArrivalKey(Kind k) {
+    return k == Kind::stalfos ? "Appear" : k == Kind::redead ? "EyeLight_Omen" : "Fire_AttackEnd";
+}
+std::int32_t LifeOf(Kind k);  // 0: as the game made it
+
+// Where a player stood in this fight is ground one can walk on: the places a helper may come at. No question to the game.
+class Trail {
+public:
+    static constexpr float kCellM = 1.5f;
+    static constexpr std::size_t kMost = 4000;
+    void See(const Point& at);  // (the lowest of a cell is kept: a jump is higher)
+    const std::map<std::pair<int, int>, Point>& All() const { return cells_; }
+    void Reset() { cells_.clear(); }
+
+private:
+    std::map<std::pair<int, int>, Point> cells_;
+};
+
+struct Look {
+    bool on = false;        // multiplayer fights are on for him
+    bool ours = false;      // this game runs him
+    bool here = false;      // he is in the walk, alive
+    bool dead = false;      // he is in the walk, with no life
+    bool closed = true;     // helpers may come now: he is not down and his tail is not open
+    std::uint64_t body = 0; // his actor
+    bool fresh = false;     // his first half at full life: a new try when the actor is another
+    Point at{};
+    unsigned players = 0;            // in the fight, the downed too
+    std::vector<Point> up;           // who stands
+    std::vector<Point> all;          // everyone's place
+    std::vector<Point> rings;        // the middles of the rings there
+};
+
+class Helpers {
+public:
+    struct Seen {
+        std::uint64_t address = 0;
+        Kind kind = Kind::stalfos;
+        Point at{};
+        bool dead = false;
+        bool ours = false;  // this game runs it
+    };
+    struct Made {
+        std::uint64_t key = 0;
+        Kind kind = Kind::stalfos;
+        Point at{};
+        bool drops = false;  // the one of its wave that may leave something
+        std::uint64_t asked_ms = 0;
+        std::uint64_t address = 0;  // once the director made it
+        bool gone = false;
+    };
+    struct Did {
+        unsigned wave = 0;                  // this many are to come from now on
+        bool keese = false;                 // ... Keese
+        std::vector<std::uint64_t> go;      // ours that are to go now
+        std::vector<std::uint64_t> anew;    // Keese of ours whose player is to be chosen anew
+        const char* why = "";               // for `go`
+        bool dropped = false;               // no place was found: the rest of the wave is off
+    };
+
+    // One walk, in every game of the fight. `roll`: any number, for the order and ties.
+    Did Walk(const Look& look, const std::vector<Seen>& seen, std::uint64_t roll, std::uint64_t now_ms);
+    // The director's actors, key to actor: answers those bound just now.
+    std::vector<Made> Bind(const std::map<std::uint64_t, std::uint64_t>& live);
+    void Keep(const std::vector<std::uint64_t>& actors);  // the whole walk: one of ours not in it is gone
+    bool Waiting(std::string_view name) const;            // one of this name is asked and not bound yet
+    // Co-op takes it away, here or in the game that runs it (every game knows the same rules): it leaves nothing.
+    bool Told(std::uint64_t address) const { return told_.contains(address) || lost_.contains(address); }
+    const std::vector<Made>& All() const { return made_; }
+    bool Over() const { return over_; }
+    void Reset() { *this = {}; }
+
+private:
+    struct Track {
+        std::uint64_t near_ms = 0;     // last within the leash
+        std::uint64_t reach_ms = 0;    // last within reach
+        std::uint64_t anew_ms = 0;     // its player was chosen anew then
+        Point stood{};
+        std::uint64_t stood_ms = 0;    // since when it has not moved
+    };
+    struct Next {
+        Kind kind = Kind::stalfos;
+        bool drops = false;
+    };
+    void Restart(std::uint64_t now_ms);
+    void Came(Kind kind, std::uint64_t now_ms);
+    std::optional<Point> Place(const Look& look, Kind kind, const std::vector<Seen>& there, std::uint64_t roll) const;
+    void Leash(const Look& look, const std::vector<Seen>& seen, std::uint64_t now_ms, Did& did);
+
+    Trail trail_;
+    std::vector<Made> made_;
+    std::vector<Next> queue_;
+    std::set<std::uint64_t> known_;
+    std::map<std::uint64_t, Track> tracks_;
+    std::map<std::uint64_t, std::uint64_t> told_;  // told to go: when last
+    std::set<std::uint64_t> lost_;                 // another game's, about to be told to go there (or gone so)
+    std::uint64_t next_key_ = 1;
+    std::uint64_t body_ = 0;
+    std::uint64_t here_ms_ = 0;
+    std::uint64_t enough_ms_ = 0;   // last with two players or more
+    bool over_ = false;
+    bool was_open_ = false;
+    bool started_ = false;          // his first down is over
+    std::uint64_t closed_ms_ = 0;   // since when helpers may come
+    std::uint64_t mob_next_ = 0;
+    std::uint64_t mob_last_ = 0;    // the last Stalfos or ReDead came
+    std::uint64_t keese_next_ = 0;  // 0: not set yet
+    std::uint64_t step_next_ = 0;
+    std::uint64_t spot_since_ = 0;
+};
+
+// The players a ReDead holds, by its attack: bit n for the n-th of `players`. (One it froze says so itself:
+// CoopPuppet::FightStanceOf.) Its catch is run in the held player's game; the others see its animation and place.
+inline constexpr float kHeldM = 2.5f;
+std::uint32_t Held(const std::vector<Point>& grabbing, const std::vector<std::pair<std::uint8_t, Point>>& players);
+
+// Not all at once: a Keese's dive at a player another one began to dive at less than dive_gap_ms ago waits. Its AI's ask for
+// the dive (verb BasicAttack, the wrap of the action request) is answered "slot busy", so it flies on and asks again; a
+// dive that runs is never touched. The dives of the Keese other games run count by their copies here.
+// Threads: the objects walk (Walk) and the wrap (Holds, any game thread) take one lock.
+class Dives {
+public:
+    static constexpr std::int32_t kDive = 112;  // BasicAttack
+    struct Keese {
+        std::uint64_t address = 0;
+        std::uint64_t bsa = 0;
+        std::optional<std::uint8_t> player;  // whom it goes at: their number
+        bool ours = false;                   // this game runs it
+        bool diving = false;
+    };
+    void Walk(const std::vector<Keese>& keese, std::uint64_t now_ms);  // none: no fight, nothing is held
+    bool Holds(std::uint64_t bsa, std::int32_t verb, std::int32_t running, std::uint64_t now_ms);
+    bool Any() const { return any_.load(std::memory_order_acquire); }
+    std::uint64_t Held() const;  // asks held back since the start (log)
+
+private:
+    struct Dive {
+        std::uint64_t keese = 0;
+        std::uint64_t ms = 0;
+    };
+    mutable std::mutex mutex_;
+    std::atomic<bool> any_{false};
+    std::vector<Keese> keese_;
+    std::map<std::uint8_t, Dive> last_;  // by player: the newest dive's start
+    std::uint64_t held_ = 0;
+};
+Dives& TheDives();
+
+}  // namespace CoopGanonHelpers

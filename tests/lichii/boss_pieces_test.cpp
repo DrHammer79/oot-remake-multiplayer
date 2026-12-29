@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "coop_boss_pieces.h"
+#include "coop_enhance.h"
 
 using namespace CoopBossPieces;
 
@@ -149,4 +150,103 @@ TEST_CASE("boss pieces: the Like Like's hold alone is put back when the session 
     CHECK(t.RestoreAll(g.read, g.write) == 1);
     CHECK(g.F(Game::kValues) == 330.0f);
     CHECK_FALSE(t.Any());
+}
+
+TEST_CASE("boss pieces: Ganon's fight is asked open, told its first lost life, and over when he is gone") {
+    std::vector<std::string> calls;
+    bool on = false;
+    const FightCalls fight{[&](std::uint64_t id) { calls.push_back("on " + std::to_string(id)); return on; },
+                           [&](std::uint64_t id) { calls.push_back("hurt " + std::to_string(id)); },
+                           [&](std::uint64_t id) { calls.push_back("over " + std::to_string(id)); }};
+    OpenFights f;
+    CHECK_FALSE(f.Step(7, false, fight));  // alone so far: nothing fixes it
+    f.Keep({7}, fight);
+    on = true;                             // the second game is in before the first damage
+    CHECK(f.Step(7, false, fight));
+    CHECK(f.Step(7, true, fight));
+    CHECK(calls == std::vector<std::string>{"on 7", "on 7", "on 7", "hurt 7"});
+    calls.clear();
+    f.Keep({}, fight);                     // dead or gone
+    f.Keep({}, fight);
+    CHECK(calls == std::vector<std::string>{"over 7"});
+}
+
+TEST_CASE("boss pieces: after a load Ganon's hurt fight is over and asked anew") {
+    CoopEnhance::Fights fights;
+    const auto key = [](std::uint64_t id) { return CoopEnhance::Key{CoopEnhance::Kind::enemy, id}; };
+    const FightCalls calls{[&](std::uint64_t id) { return fights.Ask(key(id), 16, true).on; },
+                           [&](std::uint64_t id) { fights.Hurt(key(id)); },
+                           [&](std::uint64_t id) { fights.End(key(id)); }};
+    OpenFights f;
+    f.Step(7, true, calls);  // hurt: fixed
+    fights.TakeOut();
+    fights.Scene(std::nullopt);  // one frame without a scene is no load: the fight goes on
+    f.Step(7, true, calls);
+    CHECK(fights.TakeOut().empty());
+    for (int i = 0; i < CoopEnhance::Fights::kNoSceneFrames; ++i) fights.Scene(std::nullopt);  // the load
+    f.Step(7, false, calls);
+    const auto out = fights.TakeOut();
+    REQUIRE(out.size() == 2);
+    CHECK(out[0].state == coop::protocol::EnhanceState::over);
+    CHECK(out[1].state == coop::protocol::EnhanceState::start);
+}
+
+TEST_CASE("boss pieces: Ganon's attack speed goes by the players in his fight, and never over its cap") {
+    CHECK(GanonStepFor(0).speed_pct == 100);
+    CHECK(GanonStepFor(1).speed_pct == 100);
+    CHECK(GanonStepFor(2).speed_pct == 120);
+    CHECK(GanonStepFor(3).speed_pct == 125);
+    CHECK(GanonStepFor(4).speed_pct == 130);
+    CHECK(GanonStepFor(16).speed_pct == 130);
+    for (const GanonStep& step : kGanonSteps) CHECK(step.speed_pct <= kGanonMostSpeed);
+}
+
+TEST_CASE("boss pieces: only Ganon's attacks play faster, once") {
+    for (const char* attack : {"RightHandWeaponAttack", "LeftAreaAttack", "RushAttack", "JumpAttack_End",
+                               "DoubleChargeWeaponAttack_St_afterDemo"}) {
+        CHECK(GanonRate(attack, 1.0f, 120) == 1.2f);
+    }
+    CHECK(GanonRate("RushAttack", 1.0f, 200) == 1.3f);  // the cap holds here too
+    CHECK_FALSE(GanonRate("RushAttack", 1.2f, 120));    // the owner's rate on a copy: not raised again
+    CHECK_FALSE(GanonRate("RushAttack", 1.0f, 100));
+    // stuns, falls, downs, walking, the middle scene, and the jump's flight (it would land short)
+    for (const char* other : {"Down_Start", "SmallDamage", "LightArrowDamage_Start", "Walk_Start", "Run_Start", "Turn",
+                              "Provoke", "Die", "DoubleChargeWeaponAttack_Demo_St", "JumpAttack_Start",
+                              "JumpAttack_Loop", ""}) {
+        CHECK_FALSE(GanonRate(other, 1.0f, 130));
+    }
+}
+
+TEST_CASE("boss pieces: the bodies that play faster are the last walk's, the others are the game's own") {
+    FastGanons fast;
+    CHECK_FALSE(fast.Any());
+    CHECK(fast.Of(0) == 0);
+    CHECK(fast.Set({{0x7f0012345678, 120}, {0x7f00aaaa0000, 120}}));
+    CHECK(fast.Any());
+    CHECK(fast.Of(0x7f0012345678) == 120);
+    CHECK(fast.Of(0x7f00aaaa0000) == 120);
+    CHECK(fast.Of(0x7f0012345679) == 0);
+    CHECK_FALSE(fast.Set({{0x7f0012345678, 120}, {0x7f00aaaa0000, 120}}));  // the same: nothing to say
+    CHECK(fast.Set({{0x7f0012345678, 130}}));
+    CHECK(fast.Of(0x7f0012345678) == 130);
+    CHECK(fast.Of(0x7f00aaaa0000) == 0);
+    CHECK(fast.Set({}));  // dead, gone, option off, no session
+    CHECK_FALSE(fast.Any());
+    CHECK(fast.Of(0x7f0012345678) == 0);
+}
+
+TEST_CASE("boss pieces: Ganon's damage goes by the players in his fight, and by the first row without scaling") {
+    CHECK(GanonDamagePct(1, true) == 100);
+    CHECK(GanonDamagePct(2, true) == 125);
+    CHECK(GanonDamagePct(3, true) == 140);
+    CHECK(GanonDamagePct(4, true) == 150);
+    CHECK(GanonDamagePct(16, true) == 150);
+    CHECK(GanonDamagePct(0, false) == 100);
+    CHECK(GanonDamagePct(1, false) == 100);
+    CHECK(GanonDamagePct(4, false) == 125);
+    CHECK(IsGanonShot("DungeonBossGanon_Bullet_ShockWave"));
+    CHECK(IsGanonShot("Ganon_Bullet_ShockSquirt_Weak"));
+    CHECK_FALSE(IsGanonShot("Ganondorf_Bullet_LightBall"));
+    CHECK_FALSE(IsGanonShot("CoopFx_FireRing"));  // the boss rings: their own quarters
+    CHECK_FALSE(IsGanonShot("Enemy_DungeonBoss_Ganon"));
 }

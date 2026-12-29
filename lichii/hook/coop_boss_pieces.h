@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Small things that fights played together get while the host's Enhancement option is on (docs/boss-multiplayer.md):
+// - Ganon's attacks play faster and hurt more, by how many players are in his fight (kGanonSteps).
 // - A Like Like holds its catch up to 8 seconds instead of 5.5 while a friend is near to free them.
 // Solo, with the option off or with one player there, nothing is written: the game's own values.
 //
@@ -8,10 +9,12 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string_view>
 #include <vector>
 
@@ -21,6 +24,75 @@ namespace CoopBossPieces {
 
 using Read = CoopPivot::ReadFn;
 using Write = std::function<bool(std::uint64_t address, float value)>;
+
+// ---- Ganon ----
+inline constexpr std::array<std::string_view, 2> kGanon{"Enemy_DungeonBoss_Ganon",
+                                                        "Enemy_DungeonBoss_Ganon_SecondHalfBattle"};
+bool IsGanon(std::string_view actor);
+
+// How much harder his attacks are, by the players in his fight: the one table to tune (percent of the game's own).
+// The count is the fight's, fixed by the server for every game alike, as his life is: a player who joins, leaves or
+// goes down in the middle does not change his speed under the others.
+struct GanonStep {
+    unsigned players;  // this many or more
+    std::uint16_t speed_pct;
+    std::uint16_t damage_pct;  // on top of what Difficulty makes of his hits (coop_difficulty.h Kinds::Mark `extra_pct`)
+};
+inline constexpr std::array<GanonStep, 3> kGanonSteps{{{2, 120, 125}, {3, 125, 140}, {4, 130, 150}}};
+inline constexpr std::uint16_t kGanonMostSpeed = 130;  // never faster, whatever the table says: he stays avoidable
+// The row for `players`; under two players the game's own (100).
+GanonStep GanonStepFor(unsigned players);
+// The percent for his damage: the row's; with the host's "Scale with players" off, the first row's for any group.
+std::uint16_t GanonDamagePct(unsigned players, bool scales);
+// What he throws (his shockwave and ground shot), not one a Mirror Shield sent back. The boss rings are no hit of his:
+// they take their own quarters (coop_boss_rings.h QuartersOf), without this.
+bool IsGanonShot(std::string_view actor);
+// The percent on his hits now (100: the game's own); the object walk writes it.
+std::atomic<std::uint16_t>& TheGanonDamage();
+// An AS command of his that is an attack and may play faster (both bodies run the same AI). Not his jump up and
+// through the air (JumpAttack_Start, _Loop): the AI sets that move's speed by the animation's frames left, so played
+// faster he would land short; his landing (JumpAttack_End) is. Not DoubleChargeWeaponAttack_Demo_*, the middle scene.
+bool IsGanonAttack(std::string_view command);
+// The rate to play `command` at when the game asks for `rate`: only the game's own 1 is changed, so an owner's rate
+// played on a copy (already faster) is never raised twice. None: leave it.
+std::optional<float> GanonRate(std::string_view command, float rate, std::uint16_t speed_pct);
+
+// Which of his bodies play their attacks faster now. The object walk writes it, the game's threads read it at each
+// play request; nothing in the game is changed but the request itself, so without an entry he is the game's own.
+class FastGanons {
+public:
+    static constexpr std::size_t kMost = 4;
+    // This walk's bodies and percents (the ones not given are the game's own again). True: something changed.
+    bool Set(const std::map<std::uint64_t, std::uint16_t>& now);
+    std::uint16_t Of(std::uint64_t actor) const noexcept;  // 0: not one of them
+    bool Any() const noexcept { return any_.load(std::memory_order_relaxed); }
+
+private:
+    // actor << 16 | percent (an address has 48 bits), so a reader never sees one body's percent on another.
+    std::array<std::atomic<std::uint64_t>, kMost> rows_{};
+    std::atomic<bool> any_{false};
+};
+FastGanons& TheFastGanons();
+
+// Ganon's fight under Multiplayer fights, per body (by its shared id). Asked as an open fight: a game that loads his
+// scene first counts one player, and the next one in before his first lost life turns it on for both. Over when he is
+// dead or gone, so a retry asks anew.
+struct FightCalls {
+    std::function<bool(std::uint64_t id)> on;    // CoopEnhance::ForFight, open
+    std::function<void(std::uint64_t id)> hurt;  // CoopEnhance::Hurt
+    std::function<void(std::uint64_t id)> over;  // CoopEnhance::End
+};
+class OpenFights {
+public:
+    // One live body this walk; `lost_life`: under its full life. Whether the fight's changes are on.
+    bool Step(std::uint64_t id, bool lost_life, const FightCalls& calls);
+    // The bodies alive this walk: every other fight asked for is over.
+    void Keep(const std::set<std::uint64_t>& alive, const FightCalls& calls);
+    void Forget() { asked_.clear(); }
+
+private:
+    std::set<std::uint64_t> asked_;
+};
 
 // ---- Like Like ----
 inline constexpr std::string_view kLikeLike = "Enemy_LikeLike";

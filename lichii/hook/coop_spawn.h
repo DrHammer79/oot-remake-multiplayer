@@ -192,6 +192,8 @@ struct Copy {
     // fix-trial-prop-base-run-faults-0152: a Trial of Courage prop (coop_rogue_prop_game.h), ours or another game's: made
     // in the props' own slots (Director::kPropSlots), never waiting for the wave's enemies to leave theirs.
     bool prop = false;
+    // One of Ganon's helpers (coop_ganon_helpers.h): in slots of its own (kHelperSlots).
+    bool helper = false;
     // A336: with act remove: once its actor is gone its key counts as never made, so a later show makes it again
     // (a maker's child made by name whose place the maker's own took: that one may go first).
     bool forget = false;
@@ -664,6 +666,8 @@ private:
         std::string actor;  // its stand-in (CoopFx_DinFire)
         Vec3 position{};
         std::uint64_t until_us = 0;
+        std::uint32_t ring = 0;  // a boss ring's id (FieldCast)
+        bool quiet = false;
     };
     std::vector<Field> fields_;
     std::size_t fields_made_ = 0;
@@ -818,12 +822,15 @@ bool BossRingsHere(bool ice);
 // it did within the last kFieldSeenUs (any thread). By the key, not the stand-in: a ring's warning runs on the same one.
 inline constexpr std::uint64_t kFieldSeenUs = 500'000;
 inline constexpr int kFieldEmits = 10;  // emits for one copy at most: were a running effect not found, they would pile up
-void NoteFieldSeen(const std::string& key, std::uint64_t now_us);
-bool FieldSeen(std::string_view key, std::uint64_t now_us);
+void NoteFieldSeen(const std::string& key, std::uint64_t now_us,
+                   const std::optional<std::array<float, 3>>& at = std::nullopt);
+bool FieldSeen(std::string_view key, std::uint64_t now_us,
+               const std::optional<std::array<float, 3>>& at = std::nullopt);
 // The ring's burn is seen (its warning is not enough): a fire nobody sees must hurt nobody.
-bool RingBurnSeen(bool ice, std::uint64_t now_us);
+bool RingBurnSeen(bool ice, std::uint64_t now_us, const std::optional<std::array<float, 3>>& at = std::nullopt);
 inline constexpr std::uint64_t kFieldLifeUs = 5'000'000;  // a lost end (DinFireParam: 20 + 20 + 30 frames)
 inline constexpr std::size_t kMaxFields = 4;
+inline constexpr std::size_t kMaxRingFields = 12;  // boss rings', apart: three rings, each started anew over its old one
 inline constexpr float kFieldAtLinkM = 3.0f;  // ours when first seen this near our Link (made at its maker)
 // The puppet director's side (any thread): another player's cast key received for their puppet shown at `at`.
 struct FieldCast {
@@ -831,6 +838,8 @@ struct FieldCast {
     std::string key;
     bool end = false;
     Vec3 at{};
+    std::uint32_t ring = 0;  // a boss ring's id: each of several rings is its own
+    bool quiet = false;      // a ring started anew: the old start stays till it lapses, and no start sound
 };
 void PushFieldCast(FieldCast cast);
 std::vector<FieldCast> TakeFieldCasts();
@@ -863,10 +872,14 @@ public:
     static constexpr std::size_t kRunnerSlots = 16;
     static constexpr std::size_t kBodySlots = 16;
     static constexpr std::size_t kDropSlots = 16;
-    static constexpr std::size_t kSlots = kCopySlots + kPropSlots + kRunnerSlots + kBodySlots + kDropSlots;
-    enum class Lane : std::uint8_t { shot, enemy, prop, runner, body, drop };
-    static constexpr Lane LaneOf(std::uint64_t key, bool prop) {
+    //   kHelperSlots: Ganon's helpers (Copy::helper), as many as 16 players get at once (coop_ganon_helpers.h kMostAlive).
+    static constexpr std::size_t kHelperSlots = 26;
+    static constexpr std::size_t kSlots =
+        kCopySlots + kPropSlots + kRunnerSlots + kBodySlots + kDropSlots + kHelperSlots;
+    enum class Lane : std::uint8_t { shot, enemy, prop, runner, body, drop, helper };
+    static constexpr Lane LaneOf(std::uint64_t key, bool prop, bool helper = false) {
         return prop                     ? Lane::prop
+               : helper                 ? Lane::helper
                : ShotLane(key)          ? Lane::shot
                : (key >> 63 & 1u) != 0  ? Lane::enemy
                : (key >> 62 & 1u) != 0  ? Lane::drop
@@ -879,6 +892,7 @@ public:
                : lane == Lane::runner ? kRunnerSlots
                : lane == Lane::body   ? kBodySlots
                : lane == Lane::drop   ? kDropSlots
+               : lane == Lane::helper ? kHelperSlots
                                       : 0;
     }
     // The shot lane: the spawn sync's copies (shots, thrown bombs, lures, Farore's point, cast fields, hit carriers),
@@ -1062,6 +1076,7 @@ private:
         std::string copy_of;  // the shared actor's name (Copy::actor)
         std::uint32_t as_said = 0;  // issue 85: bit n: its AS slot n's first play was logged, bit 16 + n: that it took
         bool prop = false;    // Copy::prop: in the props' share
+        bool helper = false;  // Copy::helper: in the helpers'
         bool reflected = false;  // row 177: our Link sent this shot copy back (said once)
         int hits_noted = 0;      // row 177: its hit lists logged (at most 3 times, when not empty)
         bool launched = false;  // Copy::launch was given (or could not be) once

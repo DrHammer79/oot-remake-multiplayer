@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #include <utility>
 
 namespace CoopBossAim {
@@ -645,6 +646,44 @@ bool SharedHelper(std::string_view actor) {
     return std::find(std::begin(kSharedHelpers), std::end(kSharedHelpers), actor) != std::end(kSharedHelpers);
 }
 
+namespace {
+std::mutex g_anew_mutex;
+std::vector<std::uint64_t> g_anew;
+// Any order, the same for the same helper and player.
+std::uint64_t Draw(std::uint64_t key, std::uint8_t player) {
+    std::uint64_t x = (key + player + 1) * 0x9e3779b97f4a7c15;
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9;
+    return x ^ (x >> 31);
+}
+}  // namespace
+
+void SpareHelpless(std::span<Candidate> candidates, const proto::Vec3& at, std::uint32_t helpless) {
+    const auto out = [helpless](const Candidate& c) { return c.player < 32 && (helpless >> c.player & 1u) != 0; };
+    if (helpless == 0 || std::none_of(candidates.begin(), candidates.end(), [&](const Candidate& c) {
+            return c.ok && !out(c) && Distance(c.at, at) <= kAreaM;
+        })) {
+        return;
+    }
+    for (Candidate& c : candidates) {
+        if (out(c)) c.ok = false;
+    }
+}
+
+std::atomic<std::uint32_t>& HeldPlayers() {
+    static std::atomic<std::uint32_t> held{0};
+    return held;
+}
+
+void AskAnew(std::uint64_t key) {
+    std::lock_guard lock(g_anew_mutex);
+    if (g_anew.size() < 64) g_anew.push_back(key);
+}
+
+std::vector<std::uint64_t> TakeAnew() {
+    std::lock_guard lock(g_anew_mutex);
+    return std::exchange(g_anew, {});
+}
+
 std::vector<std::optional<Pick>> HelperShare::Choose(std::span<const Helper> helpers) {
     const auto metres = [](const Helper& h, std::uint8_t player) -> std::optional<float> {
         for (const Candidate& c : h.candidates) {
@@ -668,7 +707,7 @@ std::vector<std::optional<Pick>> HelperShare::Choose(std::span<const Helper> hel
     for (std::size_t i = 0; i < helpers.size(); ++i) {
         const Helper& h = helpers[i];
         const auto was = last_.find(h.key);
-        if (h.hitter && metres(h, *h.hitter)) {
+        if (h.hitter && !h.steady && metres(h, *h.hitter)) {
             give(i, *h.hitter, Why::hitter, Moved::hit);
         } else if (was != last_.end() && metres(h, was->second)) {
             give(i, was->second, Why::nearest, Moved::none);
@@ -681,7 +720,9 @@ std::vector<std::optional<Pick>> HelperShare::Choose(std::span<const Helper> hel
         for (const Candidate& c : helpers[i].candidates) {
             const auto d = metres(helpers[i], c.player);
             if (!d) continue;
-            if (!best || load[c.player] < load[*best] || (load[c.player] == load[*best] && *d < best_m)) {
+            const bool first = best && (helpers[i].steady ? Draw(helpers[i].key, c.player) < Draw(helpers[i].key, *best)
+                                                          : *d < best_m);
+            if (!best || load[c.player] < load[*best] || (load[c.player] == load[*best] && first)) {
                 best = c.player;
                 best_m = *d;
             }
@@ -699,7 +740,7 @@ std::vector<std::optional<Pick>> HelperShare::Choose(std::span<const Helper> hel
     int widest = 1;
     float nearest = 0.0f;
     for (std::size_t i = 0; i < helpers.size(); ++i) {
-        if (!picks[i] || picks[i]->why == Why::hitter) continue;
+        if (!picks[i] || picks[i]->why == Why::hitter || helpers[i].steady) continue;
         for (const Candidate& c : helpers[i].candidates) {
             const auto d = metres(helpers[i], c.player);
             const int more = load[picks[i]->player] - load[c.player];
@@ -905,6 +946,14 @@ std::uint8_t Board::Self() const {
 void Board::Own(std::uint64_t boss, std::optional<std::uint8_t> player) {
     std::lock_guard lock(mutex_);
     owned_[boss].player = player;
+}
+
+std::optional<std::uint8_t> Board::OwnedAt(std::uint64_t boss) const {
+    const std::uint8_t self = Self();
+    std::lock_guard lock(mutex_);
+    const auto it = owned_.find(boss);
+    if (it == owned_.end() || !it->second.player) return std::nullopt;
+    return *it->second.player == 0 ? self : *it->second.player;
 }
 
 std::uint32_t Board::Hit(std::uint64_t boss, std::uint8_t player, std::int32_t quarters, const proto::Vec3& at,

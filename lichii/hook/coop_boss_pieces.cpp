@@ -20,6 +20,84 @@ std::optional<T> Get(const Read& read, std::uint64_t at) {
 
 }  // namespace
 
+bool IsGanon(std::string_view actor) {
+    return std::find(kGanon.begin(), kGanon.end(), actor) != kGanon.end();
+}
+
+GanonStep GanonStepFor(unsigned players) {
+    GanonStep out{players, 100, 100};
+    for (const GanonStep& step : kGanonSteps) {
+        if (players >= step.players) {
+            out = step;
+        }
+    }
+    out.speed_pct = std::min(out.speed_pct, kGanonMostSpeed);
+    return out;
+}
+
+std::uint16_t GanonDamagePct(unsigned players, bool scales) {
+    return GanonStepFor(scales ? players : std::min(players, kGanonSteps.front().players)).damage_pct;
+}
+
+bool IsGanonShot(std::string_view actor) {
+    return (actor.starts_with("Ganon_Bullet_") || actor.starts_with("DungeonBossGanon_Bullet_")) &&
+           !actor.ends_with("_MirrorShieldReflect");
+}
+
+std::atomic<std::uint16_t>& TheGanonDamage() {
+    static std::atomic<std::uint16_t> pct{100};
+    return pct;
+}
+
+bool IsGanonAttack(std::string_view command) {
+    static constexpr std::array<std::string_view, 18> kAttacks{
+        "RightHandWeaponAttack",          "LeftHandWeaponAttack",          "LeftHandWeaponCutBackAttack",
+        "RightHandWeaponAttack_Weak",     "RightAreaAttack",
+        "LeftAreaAttack",                 "RushAttack",                    "JumpAttack_End",
+        "RightHandChargeWeaponAttack_St", "RightHandChargeWeaponAttack_Lp", "RightHandChargeWeaponAttack_Ed",
+        "LeftHandChargeWeaponAttack_St",  "LeftHandChargeWeaponAttack_Lp", "LeftHandChargeWeaponAttack_Ed",
+        "DoubleChargeWeaponAttack_St",    "DoubleChargeWeaponAttack_Lp",   "DoubleChargeWeaponAttack_Ed",
+        "DoubleChargeWeaponAttack_St_afterDemo"};
+    return std::find(kAttacks.begin(), kAttacks.end(), command) != kAttacks.end();
+}
+
+std::optional<float> GanonRate(std::string_view command, float rate, std::uint16_t speed_pct) {
+    if (rate != 1.0f || speed_pct <= 100 || !IsGanonAttack(command)) {
+        return std::nullopt;
+    }
+    return static_cast<float>(std::min(speed_pct, kGanonMostSpeed)) / 100.0f;
+}
+
+bool FastGanons::Set(const std::map<std::uint64_t, std::uint16_t>& now) {
+    bool changed = false;
+    auto next = now.begin();
+    for (auto& row : rows_) {
+        std::uint64_t value = 0;
+        if (next != now.end()) {
+            value = next->first << 16 | next->second;
+            ++next;
+        }
+        changed = row.exchange(value, std::memory_order_relaxed) != value || changed;
+    }
+    any_.store(!now.empty(), std::memory_order_relaxed);
+    return changed;
+}
+
+std::uint16_t FastGanons::Of(std::uint64_t actor) const noexcept {
+    for (const auto& row : rows_) {
+        const std::uint64_t value = row.load(std::memory_order_relaxed);
+        if (value != 0 && value >> 16 == actor) {
+            return static_cast<std::uint16_t>(value);
+        }
+    }
+    return 0;
+}
+
+FastGanons& TheFastGanons() {
+    static FastGanons fast;
+    return fast;
+}
+
 std::optional<std::uint64_t> FloatAt(const Read& read, std::uint64_t in, std::string_view name) {
     if (in == 0 || name.empty()) {
         return std::nullopt;
@@ -139,6 +217,26 @@ std::vector<std::uint64_t> Tuner::Actors() const {
         out.push_back(address);
     }
     return out;
+}
+
+bool OpenFights::Step(std::uint64_t id, bool lost_life, const FightCalls& calls) {
+    asked_.insert(id);
+    const bool on = calls.on(id);
+    if (lost_life) {
+        calls.hurt(id);
+    }
+    return on;
+}
+
+void OpenFights::Keep(const std::set<std::uint64_t>& alive, const FightCalls& calls) {
+    for (auto it = asked_.begin(); it != asked_.end();) {
+        if (alive.contains(*it)) {
+            ++it;
+        } else {
+            calls.over(*it);
+            it = asked_.erase(it);
+        }
+    }
 }
 
 }  // namespace CoopBossPieces

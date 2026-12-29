@@ -26,6 +26,7 @@ CASE = r'''
 extern "C" int hos_coop_fs_save_remount(const char* root);
 extern "C" int hos_coop_fs_save_root(char* out, size_t cap);
 extern "C" void hos_coop_close(void) {}   // (hos_close_finish's call into the module, host/coop_bridge.c: none here)
+extern "C" void hos_close_turn(void) {}   // (its first call on Linux, patches-v4 0110: the harness has a cut of hos_close.c)
 static std::string coop_root() {
   char b[4096];
   REQUIRE(hos_coop_fs_save_root(b, sizeof b) == 1);

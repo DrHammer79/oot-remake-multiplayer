@@ -402,8 +402,62 @@ off: the game's own fight. Not proven in game yet.
 ### Ganon (final battle)
 - **Stage 1:** he faces one player; the tail is the weak spot. With turns the player he faces is the bait and the
   others go for the tail: the most Four-Swords fight in the game as it is.
+- **Closed tail (Multiplayer fights on, another player up near him; not yet seen in a game):** stage 1 only
+  (`coop_boss_tail.h`, every number in its `Numbers`). The game itself lets the tail take every hit at any time in stage 1.
+  With the change it is closed until his light-arrow down: a hit on it takes nothing (blades, arrows, bombs, hammer) and
+  a blade bounces off, by the game's own guard type on his Life (the one a shield gives: recoil, spark, clang), in the
+  hitter's own game. The down opens it for 6 s or 10 life, whichever is first; then it closes and his owner's game asks
+  one jump attack of his when he is up. 60 s without an opening: it opens by itself once for the same 6 s, so no light
+  arrows is no dead end. A game that came in later counts those 60 s from another moment than his owner: its tail opens too
+  with the first life he loses there, and whoever owns him next goes on with its own count. The lock-on point on the tail (`Tail_Attention`) is there only while it is open, by the game's
+  own valid switch. Every game works open or closed out from his animation and life; what a hit takes is the owner's
+  answer. Alone, everyone else down, or the option off: the game's own tail. His hands and third eye are weak points in
+  stage 2 only and do nothing for the tail; in stage 2 the game itself keeps the tail shut until the end.
+  While closed, a blade also bounces off his legs and body, which take no damage in stage 1 anyway.
+  Log: `coop: boss tail:`. Test: `tests/lichii/boss_tail_test.cpp`.
 - **Stage 2 (sword lost):** same.
 - Who he goes at, both stages: "Ganon's target" below.
+- **Attacks faster (Multiplayer fights on; not yet seen in a game):** with two or more players there (an open fight: a game
+  that loads first is alone until the next is in, up to his first lost life) his attack animations play at 120 / 125 / 130% with
+  2 / 3 / 4 or more players in his fight, never faster (`kGanonSteps`, `kGanonMostSpeed` in `coop_boss_pieces.h`: the one
+  table to tune). Only the rate in the game's own play request is changed as an attack starts (main+0x2022a0 and
+  main+0xace1b0, +0x14; `IsGanonAttack` has the names), in both stages; an attack already running keeps its rate. A copy
+  plays its owner's rate. Stuns, falls, downs, turns, walking, running and the middle scene keep the game's speed, and
+  so do `JumpAttack_Start` and `_Loop`: his AI sets the jump's speed by the frames left, so he would land short (his
+  landing plays faster). His hits do not grow with the speed; they have their own step, next. The count is the server's at his first lost life (as his life), before it the one the changes
+  came on with; players who leave or come later change nothing.
+- **Hits harder (Multiplayer fights on; not yet seen in a game):** what his two bodies and his shots
+  (`Ganon_Bullet_*`, `DungeonBossGanon_Bullet_*`) take from a player is 125 / 140 / 150% with 2 / 3 / 4 or more players
+  (`kGanonSteps`, the same table and count), on top of the difficulty's boss damage (a shot: enemy damage), never over
+  400% in all. His bodies in all with 2 / 3 / 4 / 6 players: Normal 131 / 154 / 172 / 187%, Hard 196 / 231 / 258 / 280%.
+  With the host's "Scale with players" off: 125% for any group. A hit counts once: in the hit player's own game
+  (`Kinds::Step`), or, when the owner's Ganon hits a player's copy, in the owner's game before the hit is sent
+  (`coop_boss_game.cpp`; the hit player's game scales nothing there). Life goes in quarter hearts and the parts are kept
+  for the next hit: at 125% a first hit of 1 to 3 quarters costs no more, 4 costs 5, 8 costs 10, 16 costs 20, and four
+  hits of 1 cost 5. The boss rings keep their own quarters.
+
+### Ganon's helpers (multiplayer fights)
+
+Not run in a game yet. With "Multiplayer fights" on and two or more players in Ganon's last fight, Stalfos, ReDeads and Fire Keese come to help him, for every player, the one he faces too. All numbers are in one place: `kTable` and `kNumbers` in `lichii/hook/coop_ganon_helpers.h`.
+
+| Players | Stalfos | ReDeads | Fire Keese |
+|---|---|---|---|
+| 2 | 1 | 1 | 3 |
+| 3 | 2 | 1 | 4 |
+| 4 | 2 | 2 | 5 |
+| 8 | 5 | 3 | 9 |
+| 16 | 12 | 4 | 10 |
+
+- **When**: that many are the most alive too; a wave only fills up what is missing. The first Stalfos and ReDeads come once his first down is over, then a wave each 70 s. The first Keese come 35 s after the first wave, then each 45 s, never from 10 s before to 20 s after the others. One enemy at a time, 1.5 s apart (0.75 s from 8 players). None comes while he is down; a wave due then comes when he is up. The place where the opening of his tail is to be asked is `GanonTailOpen` in `coop_objects.cpp`; it says "he is down, or his tail is open".
+- **Where**: on ground a player has stood on in this fight, 8 m from every player and from him (5 m if there is no such place), not in a fire ring, ReDeads 6 m apart. Each comes with an effect of its own kind.
+- **Life**: 8 for a Stalfos (18 in the game) and a ReDead (12), taken off through the game's own Life step. A Keese has 1.
+- **Who they go at**: a Stalfos or Keese takes the player with the fewest helpers, any one on a tie, and keeps them until they are down or gone (`CoopBossAim::HelperShare`, `steady`). Each game shares out the helpers it runs. At most three Keese for each player who is up, and 1 s from the start of one Keese's dive at a player to the next one's: until then the ask for the dive is answered "slot busy" (`Dives`), a dive that runs is never cut. A player who is frozen (`FightStanceOf`), or at a ReDead that plays its attack (within 2.5 m: held), is spared while another one can be chosen (`CoopBossAim::SpareHelpless`); the Keese then stays with its new player. A ReDead takes whoever is near, as in the game.
+- **The leash**: a Keese 12 m from everyone, or with nobody in reach for 8 s, is given a player anew; 10 s later it goes and leaves nothing. A Stalfos or ReDead that far off for 15 s, or a Stalfos that does not move for as long, goes and another one comes.
+- **Drops**: one enemy of a wave may leave what the game rolls for it, the others leave nothing. One co-op takes away leaves nothing in any game: every game follows the same leash and end rules for the others' helpers too (`Helpers::Told`).
+- **The end**: when he dies, his fight ends, the option goes off or fewer than two players are left, each game takes off those it runs. When the session ends or the connection is lost with a Link still in the fight, that game takes off every helper it has (`GanonHelpersEnd`); one that was just being made then (under 1 s) may still come.
+- **How it is shared**: the game that runs him makes them (key bit 51 under a rogue key, 26 slots of their own); they are ordinary shared enemies with the mark `kExtraBit` in their id, `kDropsBit` for the one that may leave something. No message of their own. Every game keeps the same clock by his downs and the helpers it sees, so a new owner goes on with it. The server lets one game have 32 made enemies alive outside a Trial for this (24 before).
+
+Test: `tests/lichii/ganon_helpers_test.cpp`.
 
 ### Wolfos: howl and flank (multiplayer fights)
 
@@ -1107,8 +1161,27 @@ held. Read from the code and unit tests; not yet seen in a game.
 
 A multiplayer change of the fights (`ENHANCE_FIGHT`): only with the option on and two or more players in the fight; solo
 and off are the game's own. A burning circle at a player's feet: 1.5 s warning that hurts nobody, 4.5 s of fire, then out.
-A player who touches the fire hurts the whole group, once a ring: King Dodongo 1 heart, Volvagia 2, Twinrova 3, Ganon 4.
-No other fight has one. Code: `lichii/hook/coop_boss_rings.{h,cpp}` (rules), `coop_boss_rings_game.{h,cpp}` (hook side).
+A player who touches the fire loses hearts, and every other player who is up loses half a heart: King Dodongo 1 heart,
+Volvagia 2, Twinrova 3, Ganon 4 for the one who touched. Two players who stand in the fire when it is counted both pay the
+full amount. A player loses hearts to rings at most once in 3 s, all rings together: one who paid the half heart and walks
+into a fire within 3 s pays nothing for it until the 3 s are over. No other fight has rings.
+
+| Fight | Burns | At once | Next ring | Who touched | The others | Again |
+|---|---|---|---|---|---|---|
+| King Dodongo | 4.5 s | 1 | 15 s after one is out | 1 heart | 1/2 heart | no, once a ring |
+| Volvagia | 4.5 s | 1 | 15 s after one is out | 2 hearts | 1/2 heart | no, once a ring |
+| Twinrova | 4.5 s | 1 | 15 s after one is out | 3 hearts | 1/2 heart | no, once a ring |
+| Ganon | 30 s | 3 | 5 s plus up to 5 s at random after one is placed | 4 hearts | 1/2 heart | yes, every 3 s in the fire |
+
+- **Ganon's places:** the game that owns him picks a random player who is up and a place up to 6 m from them, 8 m or more
+  from every other ring that warns or burns. No clear place: it looks again the next frame. The others are told the place
+  (`BOSS_RING` place) and keep the same 5 s, so a new owner does too.
+- **A player who comes in later:** the game that leads tells each of Ganon's rings again every 5 s, not in its last 5 s. A game
+  that has it does nothing; one that has not shows it with its warning first and pays for it as everyone does. It ends for
+  all with the leading game's (`BOSS_RING` cancelled). Not the short rings of the other fights.
+- **Long flames:** a burning ring's flames are started anew every 4 s, the old start lapsing after 5 s. Not seen in a game:
+  whether the floor flickers, and whether the game has effects and copy slots enough for three rings.
+ Code: `lichii/hook/coop_boss_rings.{h,cpp}` (rules), `coop_boss_rings_game.{h,cpp}` (hook side).
 
 - **What is shown:** the game's own burning floor of Twinrova (`Twinrova_Bullet_FireField`: effects `FireField_Omen`,
   `FireField_Start`, `FireField_End`, with the last two's sounds) on the pack's stand-in `CoopFx_FireRing`, which has its
@@ -1136,7 +1209,8 @@ No other fight has one. Code: `lichii/hook/coop_boss_rings.{h,cpp}` (rules), `co
 - **When:** the game that owns the body which sends the ring's kind places it; the one that owns the first living body
   leads: it calls a ring off and says whether a touch counts. Every living body must have been in a known quiet animation
   (`MoodOf`: waiting, walking, flying about) for 0.5 s, not attacking, in no event. An animation not listed is not
-  quiet. First ring 12 s into the fight, then 15 s between two (5 s after one that was called off), one at a time.
+  quiet. First ring 12 s into the fight, then the table above (none sooner than 5 s after one was called off). The calm rule holds for Ganon too, so his rings may
+  come less often than every 5 to 10 s: not measured.
 - **He attacks (changed 2026-12-25):** a ring that is up stays for its whole time and a touch costs the same as in a quiet
   moment. Before, it was free while he attacked and for 1 s after, so most rings cost nothing.
 - **An opening starts:** a touch costs nobody anything until 1 s after it, so nobody pays for running in to hit him.
@@ -1159,6 +1233,12 @@ No other fight has one. Code: `lichii/hook/coop_boss_rings.{h,cpp}` (rules), `co
   (`BOSS_RING` ask); the game that owns the first living body has the last word by its own view of the boss (touched). Every
   game then hurts its own Link through the game's own hit; one the game refuses (his invincible frames just after another
   hit) is dropped, as any enemy's. Down, gone or in a cutscene: not hurt, not waited for.
+- **Who touched:** the `touched` message carries its sender, the game that leads, not the player in the fire. So each game
+  says it itself: its Link is in the fire when the touch is told, or it asked in the last second. That one pays the boss's
+  hearts. A game that shows late or no flames: with no flames it pays nothing, also not the half heart; with late flames it
+  pays when they burn, the amount fixed when the touch was told.
+- **A touch told early (not yet seen in game):** a game whose own ring does not burn yet keeps the touch and loses its
+  hearts when it does. A ring it never sees burn costs it nothing.
 - **Hand-over, joiner, wipe:** the ring runs by itself in every game, so a new owner changes nothing; one who comes in
   later has no part in it; leaving the fight forgets it.
 - **Try Again:** a wipe ends the option's fight in that game (`Attempt`): with our Link's visit to the boss room, and for

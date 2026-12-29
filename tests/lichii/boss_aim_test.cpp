@@ -1619,11 +1619,65 @@ TEST_CASE("boss helpers: Gohma's larvae and Dodongo's babies are shared out, no 
     CHECK(CoopBossAim::SharedHelper("Enemy_Gohma_Larva"));
     CHECK(CoopBossAim::SharedHelper("Enemy_BabyDodongo"));
     CHECK(CoopBossAim::SharedHelper("Enemy_DungeonBoss_Dodongo_SpawnBabyDodongo"));  // (his fight's: run NEXT2-193)
-    for (const char* no : {"Enemy_DungeonBoss_Gohma", "Enemy_Gohma_Egg", "Enemy_DungeonBoss_Barinade_Jellyfish",
+    CHECK(CoopBossAim::SharedHelper("Enemy_Stalfos"));  // (Ganon's: coop_ganon_helpers.h)
+    CHECK(CoopBossAim::SharedHelper("Enemy_Keese_Fire"));
+    for (const char* no : {"Enemy_DungeonBoss_Gohma", "Enemy_Gohma_Egg", "Enemy_ReDead", "Enemy_DungeonBoss_Barinade_Jellyfish",
                            "Enemy_Shabom_BigOctoChild", "Enemy_MiddleBoss_Poe_Meg_Dummy", "Enemy_Peahat_Larva"}) {
         CHECK_FALSE(CoopBossAim::SharedHelper(no));
     }
     CHECK_FALSE(CoopBossAim::Steered("Enemy_Gohma_Larva", true));  // no boss: no keeper, no refill, no fight place
+}
+
+TEST_CASE("boss helpers: Ganon's keep their player whoever hits them, until that one is out or it is asked anew") {
+    HelperShare share;
+    std::vector<Candidate> players{At(0, 1.0f), At(2, 12.0f)};
+    std::vector<HelperShare::Helper> keese;
+    for (std::uint64_t k = 1; k <= 4; ++k) {
+        keese.push_back(Small(k, 0.0f, players));
+        keese.back().steady = true;
+    }
+    const auto first = share.Choose(keese);
+    CHECK(Loads(first) == std::map<std::uint8_t, int>{{0, 2}, {2, 2}});
+    for (std::size_t i = 0; i < keese.size(); ++i) keese[i].hitter = first[i]->player == 0 ? std::uint8_t{2} : std::uint8_t{0};
+    const auto hit = share.Choose(keese);
+    for (std::size_t i = 0; i < keese.size(); ++i) CHECK(hit[i]->player == first[i]->player);
+    for (auto& k : keese) {
+        for (auto& c : k.candidates) c.ok = c.player == 2;  // our Link is down
+    }
+    CHECK(Loads(share.Choose(keese)) == std::map<std::uint8_t, int>{{2, 4}});
+    for (auto& k : keese) {
+        for (auto& c : k.candidates) c.ok = true;  // up again: they stay, but one that reaches nobody
+    }
+    CHECK(Loads(share.Choose(keese)) == std::map<std::uint8_t, int>{{2, 4}});
+    CoopBossAim::AskAnew(3);
+    for (const auto key : CoopBossAim::TakeAnew()) share.Anew(key);
+    CHECK(CoopBossAim::TakeAnew().empty());
+    CHECK(share.Choose(keese)[2]->player == 0);
+}
+
+TEST_CASE("boss helpers: Ganon's spare a player who is held or frozen while another one can fight") {
+    const coop::protocol::Vec3 at{};
+    std::vector<Candidate> c{At(0, 1.0f), At(2, 12.0f)};
+    CoopBossAim::SpareHelpless(c, at, 0);
+    CHECK((c[0].ok && c[1].ok));
+    CoopBossAim::SpareHelpless(c, at, 1u << 2 | 1u);  // everyone: as before
+    CHECK((c[0].ok && c[1].ok));
+    CoopBossAim::SpareHelpless(c, at, 1u);
+    CHECK((!c[0].ok && c[1].ok));
+    std::vector<Candidate> far{At(0, 1.0f), At(2, 90.0f)};  // nobody else is near enough to be chosen
+    CoopBossAim::SpareHelpless(far, at, 1u);
+    CHECK(far[0].ok);
+
+    // A Keese leaves the one who is held, and keeps its new player when they are free again.
+    HelperShare share;
+    std::vector<HelperShare::Helper> keese{Small(1, 0.0f, {At(0, 1.0f), At(2, 12.0f)})};
+    keese[0].steady = true;
+    const auto first = share.Choose(keese)[0]->player;
+    CoopBossAim::SpareHelpless(keese[0].candidates, at, 1u << first);
+    const auto then = share.Choose(keese)[0]->player;
+    CHECK(then != first);
+    for (auto& k : keese[0].candidates) k.ok = true;
+    CHECK(share.Choose(keese)[0]->player == then);
 }
 
 TEST_CASE("boss helpers: a hit by the player it goes at already is told once too") {  // run NEXT2-204: no "hit it" line

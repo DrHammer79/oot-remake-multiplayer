@@ -73,6 +73,11 @@ bool SetNextLobby(const Choice& choice);
 // Any thread: the values in force now (the game as it is while not in a
 // session or before the server said them).
 Values Now();
+// The players the server counted in our boss room at the boss's first hit (its life and damage are for them), fixed for
+// the fight; 0: no boss fight counted here (yet).
+unsigned BossPlayers();
+// The host's "Scale with players", as the server last said it.
+bool ScalesWithPlayers();
 // The enemy count this scene's extra enemies are planned with (SceneEnemies::Count of what the server told us).
 std::uint16_t SceneCount(std::string_view scene);
 // Whether the server tells the scenes' counts (SceneEnemies::Told): not one older than SCENE_ENEMIES.
@@ -212,6 +217,12 @@ constexpr std::uint16_t RogueDamagePct(std::uint64_t fold_key) { return static_c
 // An attacker whose hit on Link is the enemies' damage: an enemy or a boss
 // (Enemy_*), or an enemy's shot (`enemy_shot`: coop_enemy_shots.h).
 bool IsEnemy(std::string_view actor_name, bool enemy_shot);
+// A damage percent with an attacker's own extra on top: never over the most a boss may do (kMaxBossDamagePct).
+constexpr std::uint16_t WithExtra(std::uint16_t pct, std::uint16_t extra_pct) {
+    if (extra_pct == 100) return pct;
+    const std::uint32_t both = std::uint32_t{pct} * extra_pct / 100;
+    return static_cast<std::uint16_t>(both < coop::protocol::kMaxBossDamagePct ? both : coop::protocol::kMaxBossDamagePct);
+}
 // The incoming hit's attacker actor is the one the game's Life step takes
 // from its record's handle (CoopHitReplay::ResolveLifeAttacker; the Life
 // component's +0x240 word is a handle, never the actor itself).
@@ -241,8 +252,9 @@ public:
     static constexpr std::uint64_t kPassMs = 1000;
 
     // False when the table has no room for it. `fold_key`: for the folded
-    // kinds, FoldCount's key (0: the whole count).
-    bool Mark(std::uint64_t address, Kind kind, std::uint64_t fold_key = 0) noexcept;
+    // kinds, FoldCount's key (0: the whole count). `extra_pct`: an attacker's hits on our Link take this percent on
+    // top (WithExtra; Ganon in a multiplayer fight, coop_boss_pieces.h kGanonSteps).
+    bool Mark(std::uint64_t address, Kind kind, std::uint64_t fold_key = 0, std::uint16_t extra_pct = 100) noexcept;
     // `address` holds no enemy (actor or Life component) now: marked none if
     // it was marked an enemy one (a reused address), else nothing.
     void Forget(std::uint64_t address) noexcept;
@@ -288,12 +300,13 @@ public:
             const Slot* a = Find(attacker());
             const Kind by = a == nullptr ? Kind::none : static_cast<Kind>(a->kind.load(std::memory_order_acquire));
             if (HitsAsEnemy(by)) {
-                const std::uint16_t pct =
+                const std::uint16_t base =
                     by == Kind::enemy         ? values.damage_pct
                     : by == Kind::boss        ? values.boss_damage_pct
                     : by == Kind::rogue_enemy ? RogueDamagePct(a->fold_key.load(std::memory_order_acquire))
                                               : Folded(values.damage_pct,
                                                        FoldCount(a->fold_key.load(std::memory_order_acquire), values.count_pct));
+                const std::uint16_t pct = WithExtra(base, a->extra.load(std::memory_order_acquire));
                 const auto own = static_cast<std::uint16_t>(pct * damage_taken / 100);   // (our "Damage taken")
                 return Scaled(*s, sum, own, &LinkTakes, 0, link_hits_);  // (100: unchanged)
             }
@@ -326,6 +339,7 @@ private:
         std::atomic<std::uint64_t> key{0};
         std::atomic<std::uint8_t> kind{0};
         std::atomic<std::uint64_t> fold_key{0};  // FoldCount's key (folded kinds)
+        std::atomic<std::uint16_t> extra{100};   // Mark's extra_pct
         // The carry and the percent it was made at (pct << 16 | carry): a
         // carry from other values is dropped.
         std::atomic<std::uint32_t> carry{0};

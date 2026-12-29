@@ -33,7 +33,9 @@
 #include "coop_boss_aim.h"  // design-boss-target-steer-0142 phase 1
 #include "coop_weak_point.h"  // fix-king-dodongo-bomb-eaten-0152: his bomb slot
 #include "coop_boss_down.h"
+#include "coop_boss_tail.h"
 #include "coop_boss_down_game.h"
+#include "coop_ganon_helpers.h"
 #include "coop_boss_fights.h"
 #include "coop_boss_group.h"
 #include "coop_boss_sisters_hold.h"
@@ -45,6 +47,8 @@
 #include "coop_dbno_game.h"  // design-boss-twinrova-ganondorf-0144 G1: OurState
 #include "coop_core_switches.h"  // design-boss-owner-model-0144 phase 1b: BossSteerAll
 #include "coop_boss_ask.h"  // design-boss-event-flag-0142 phase 1
+#include "coop_boss_pieces.h"  // Ganon's damage step: TheGanonDamage
+#include "coop_difficulty.h"
 #include "coop_boss_shield.h"  // build-twinrova-sisters-idle-0144: Held
 #include "coop_boss_sisters.h"  // build-twinrova-sisters-idle-0144 P2
 #include <map>
@@ -2304,13 +2308,20 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                 if (c.player == 0) c.ok = false;  // (the others' downed Links are no candidates: UnfightablePlayers)
             }
         }
+        std::uint32_t helpless = CoopBossAim::HeldPlayers().load(std::memory_order_relaxed);
+        for (const auto& c : candidates) {
+            if (c.player < 32 && CoopPuppet::FightStanceOf(c.player).helpless) helpless |= 1u << c.player;
+        }
         for (const auto& r : helper_reads) {
             const auto at = PlaceOf(guest, r.key);
             if (!at) continue;
             steered.push_back(r.key);
-            helpers.push_back({r.key, *at, candidates, CoopBossAim::TheBoard().MoodOf(r.key, now_us).hitter});
+            const bool ganons = CoopGanonHelpers::KindOf(r.actor).has_value();
+            helpers.push_back({r.key, *at, candidates, CoopBossAim::TheBoard().MoodOf(r.key, now_us).hitter, ganons});
+            if (ganons) CoopBossAim::SpareHelpless(helpers.back().candidates, *at, helpless);
             of.push_back(&r);
         }
+        for (const std::uint64_t key : CoopBossAim::TakeAnew()) TheHelperShare().Anew(key);
         const auto picks = TheHelperShare().Choose(helpers);
         for (std::size_t i = 0; i < picks.size(); ++i) {
             const auto& pick = picks[i];
@@ -2364,13 +2375,23 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
             }
             continue;
         }
-        const std::uint32_t seq = CoopBossAim::TheBoard().Hit(c.boss, c.player, c.sum, at, now_us, c.kind);
+        // Ganon in a multiplayer fight: that player's game takes the hit as we say it (its replay names no attacker, so
+        // its own Life step scales nothing): the difficulty's percent and his own on top go on here, once.
+        std::int32_t sum = c.sum;
+        if (const auto extra = CoopBossPieces::TheGanonDamage().load();
+            extra != 100 && from != reads.end() && CoopBossPieces::IsGanon(from->actor)) {
+            static std::map<std::uint8_t, std::int32_t> parts;  // the parts of a quarter heart, per player hit
+            sum = CoopDifficulty::LinkTakes(
+                sum, CoopDifficulty::WithExtra(CoopDifficulty::Now().boss_damage_pct, extra), parts[c.player]);
+            if (sum <= 0) continue;
+        }
+        const std::uint32_t seq = CoopBossAim::TheBoard().Hit(c.boss, c.player, sum, at, now_us, c.kind);
         std::string words;
         if (c.kind) {
             for (std::size_t i = 0; i < c.kind->size(); ++i) words += fmt::format("{}{:08x}", i ? " " : "", (*c.kind)[i]);
         }
         LOG_INFO(Core, "coop: boss aim: our boss hit P{}'s real-Player copy: sent as hit {} ({} quarters, kind [{}]) to "
-                 "their game", c.player, seq, c.sum, words);
+                 "their game", c.player, seq, sum, words);
     }
     // A253, A261: an enemy of ours in a fight whose slot 0 names nobody it can fight (that player died or left).
     {
@@ -3040,6 +3061,7 @@ void ForgetFights(bool guest) {
         aim_forget.store(true, std::memory_order_release);  // the calc thread's own (Steer): policy, first pick, ...
         g_forget_refill.store(true);  // fix-crash-gohma-fight-update-0152: G1's ask of the old save's boss
         CoopBossRally::TheRally().Forget();  // design-boss-rally-0151 P-C
+        CoopBossTail::TheTail().Forget();
         CoopBossDown::TheBudget().Forget();   // the downs' starts are the old save's
         CoopBossFights::ForgetFights();
         CoopBossGroup::TheCounter().Forget();

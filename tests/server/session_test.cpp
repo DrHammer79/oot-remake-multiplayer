@@ -18607,14 +18607,14 @@ TEST_CASE("fix-spawn-grief-0144: a flood of made enemies is capped by rate and b
   CHECK(h.session.object_count() == 0);
   CHECK(h.session.stats().spawn_refused_fast == 4);
   CHECK(h.said("in Graveyard: Enemy_IronKnuckle_White: too fast") == 1);
-  // Spread out over time: at most 24 alive.
+  // Spread out over time: at most 32 alive.
   const std::uint64_t first_alive = n + 1;
-  for (int i = 0; i < 36; ++i) {
+  for (int i = 0; i < 44; ++i) {
     h.now += 1'000'000;
     h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, ++n}, "Enemy_IronKnuckle_White", 0, state_at(1, 1)},
               kChannelOwnership);
   }
-  CHECK(h.session.object_count() == 24);
+  CHECK(h.session.object_count() == 32);
   CHECK(h.session.stats().spawn_refused_many == 12);
   // One removed: one more may come.
   h.receive(3, ObjectRemove{0, ObjectId{ObjectKind::made, 3, first_alive}, 0, RemoveReason::dead, {}}, kChannelOwnership);
@@ -18632,11 +18632,12 @@ TEST_CASE("fix-spawn-grief-0144: the host's Trial run raises the enemy caps, a g
   GuardHarness h;
   h.receive(3, ModData{0, "coop", "trial_run", {1, 2, 3}}, kChannelSession);  // a guest's: not the host's
   std::uint64_t n = 0;
-  for (int i = 0; i < 28; ++i) {
+  for (int i = 0; i < 36; ++i) {
+    h.now += 125'000;  // (never faster than the rate: only the live count refuses)
     h.receive(3, ObjectSpawn{0, ObjectId{ObjectKind::made, 3, ++n}, "Enemy_Moblin", 0, state_at(1, 1)},
               kChannelOwnership);
   }
-  CHECK(h.session.object_count() == 24);
+  CHECK(h.session.object_count() == 32);
   CHECK(h.session.stats().spawn_refused_many == 4);
   h.receive(1, ModData{0, "coop", "trial_run", {1, 2, 3}}, kChannelSession);  // the host's run is on
   h.now += 10'000'000;
@@ -18646,7 +18647,7 @@ TEST_CASE("fix-spawn-grief-0144: the host's Trial run raises the enemy caps, a g
   }
   CHECK(h.session.stats().spawn_refused_fast == 0);
   CHECK(h.session.stats().spawn_refused_many == 4);
-  CHECK(h.session.object_count() == 56);
+  CHECK(h.session.object_count() == 64);
 }
 
 TEST_CASE("fix-stalchild-spawn-rate-0152: a running Link's night Stalchildren all reach the others") {
