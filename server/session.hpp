@@ -893,7 +893,7 @@ struct Stats {
   std::uint64_t boss_kept_mid_roll = 0;  // row 361: ticks a rolling boss stayed with an unfit owner whose game runs it
   std::uint64_t boss_kept_mid_stun = 0;  // fix-kd-down-stall-0144: ticks a stunned boss stayed with such an owner
   std::uint64_t boss_kept_mid_attack = 0;  // boss_one_owner: ticks an attacking boss stayed with such an owner
-  std::uint64_t boss_kept_from_unready = 0;  // row 189: ticks a ready, unfit owner's boss was not asked to an unready game
+  std::uint64_t boss_kept_from_unready = 0;  // row 189: ticks a ready, unfit owner's boss (or Ganon's helper) was not asked to an unready game
   std::uint64_t boss_finish_kept = 0;  // row 215: hand-overs of a boss in its finish not made (asked or answered)
   std::uint64_t kept_by_logic = 0;      // row 212: a hand-over to a game whose logic did not make it, refused
   std::uint64_t back_to_logic = 0;      // row 212: asked back to a game whose logic made it

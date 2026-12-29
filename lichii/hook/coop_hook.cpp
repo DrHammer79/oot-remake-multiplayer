@@ -68,6 +68,7 @@
 #include "coop/presence/presence.hpp"
 #include "coop/version.hpp"
 #include "coop_boss.h"
+#include "coop_ganon_intro.h"
 #include "coop_gold_mode.h"
 #include "coop_own_record.h"
 #include "coop_race_clock.h"
@@ -1249,14 +1250,20 @@ public:
         CoopSvc::AddCaller(CoopCallerOrders::kSwordEquip, [this](CoopPuppet::Guest& guest, bool after_call,
                                       std::uint64_t, std::uint64_t) -> std::optional<CoopPuppet::Call> {
             namespace oc = coop::host::ocarina;
-            const auto slot = sword_equip_.step(after_call);
+            // (at most one of the two is between its calls: the other's step then answers nothing)
+            auto* equip = &sword_equip_;
+            auto slot = equip->step(after_call);
+            if (!slot) {
+                equip = &ganon_sword_equip_;
+                slot = equip->step(after_call);
+            }
             if (!slot) return std::nullopt;
             const auto actor = CoopObjects::OurLiveLinkActor(guest);
             std::uint64_t holder = 0, equipment = 0;
             if (!actor || base_ == 0 || !guest.Read(*actor + oc::kActorEquipment, &holder, sizeof holder) ||
                 holder == 0 || !guest.Read(holder + oc::kHolderEquipment, &equipment, sizeof equipment) ||
                 equipment == 0) {
-                sword_equip_.not_now();
+                equip->not_now();
                 return std::nullopt;
             }
             CoopPuppet::Call c;
@@ -1778,6 +1785,7 @@ public:
                 }
             }
             if (sharing_) {
+                FollowGanonIntro(*memory, reading ? &*reading : nullptr);
                 // Issue 138: grants wait for a loaded save, and the capacities
                 // of held items are mended for a while after each load.
                 const bool mend = load_mend_.frame(reading.has_value());
@@ -6537,6 +6545,35 @@ private:
             LOG_WARNING(Core, "coop: items: could not equip the held sword '{}'", *want);
         }
     }
+    // fix-ganon-intro-guest-black-0152 (coop_ganon_intro.h): our own Ganon intro that waits, black, for the Master Sword on
+    // our Link's body gets it by the game's own equip, in the event; one with no Ganon after a minute is skipped.
+    void FollowGanonIntro(EmulatorMemory& memory, const coop::host::PlayerReading* reading) {
+        for (const auto& line : ganon_sword_equip_.take_notes()) {
+            LOG_INFO(Core, "coop: ganon intro: {}", line);
+        }
+        const auto intro = CoopBoss::OwnGanonIntro();
+        CoopGanonIntro::Look look;
+        look.runs = intro.runs;
+        look.walk_read = intro.walk_read;
+        look.here = intro.here;
+        std::optional<std::string> flag, body;
+        if (intro.runs) {
+            flag = coop::host::GameFlags(memory).get_string64(coop::host::sword::kEquip);
+            if (reading != nullptr && reading->equipment) body = reading->equipment->weapon_slot;
+            if (flag) look.flag = *flag;
+            if (body) look.body = *body;
+        }
+        const auto did = ganon_intro_.Step(look, SteadyMs());
+        if (did.equip) ganon_sword_equip_.want(CoopGanonIntro::kMaster);
+        ganon_sword_equip_.arm(look.flag, intro.runs && !intro.here && CoopObjects::OurLinkActor().has_value(), false);
+        if (did.skip) CoopBoss::ForceSkip(base_);
+        if (!did.line.empty()) {
+            LOG_WARNING(Core, "coop: ganon intro: {}; quest step {:#x}", did.line,
+                        coop::host::GameFlags(memory).get_enum(CoopQuests::kDefeatGanon).value_or(0));
+        }
+    }
+    CoopGanonIntro::Watch ganon_intro_;
+    coop::host::OcarinaEquip ganon_sword_equip_{std::vector<std::uint32_t>{coop::host::sword::kEquipSlot}, "sword"};
     coop::host::OcarinaEquip sword_equip_{std::vector<std::uint32_t>{coop::host::sword::kEquipSlot}, "sword"};
     bool sword_mended_ = false;  // once a session (a sword taken off by hand stays off)
     std::string horse_probe_scene_;  // U14: the area the horse manager was last read in

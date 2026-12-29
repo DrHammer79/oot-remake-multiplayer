@@ -605,6 +605,13 @@ std::optional<std::array<float, 9>> LinkRotation(Core::System& system, std::uint
 // game's calc thread): the boss intros' skip, shared with the shared story cutscenes (story-skip-together,
 // coop_shared_scenes.h SkipTogether). False when it cannot be asked (LICHII_COOP_BOSS=0: no cave caller; no main).
 bool ForceSkip(std::uint64_t main_base);
+// fix-ganon-intro-guest-black-0152: our own Ganon intro as of the last frame (coop_ganon_intro.h).
+struct GanonIntro {
+    bool runs = false;       // our game runs it
+    bool walk_read = false;  // our actors were read
+    bool here = false;       // he (either half) stands in our game
+};
+GanonIntro OwnGanonIntro();
 // The last force skip's outcome: `seq` rises once per outcome; `event` the event skipped (0: no event to skip);
 // `x0` what the game's skip returned.
 struct SkipResult {

@@ -3377,6 +3377,8 @@ TEST_CASE("design-final-intro-late-0153: Ganon's appear is each game's own: know
     CHECK((out.hold & (1u << kGanondorf)) != 0);  // (Ganondorf's: as before)
     out = a.Tick(OnField(1, Half::none, true), Took(kAppear2), 1'000'000);
     REQUIRE(out.send.size() == 1);
+    CHECK(a.OwnIntroPlaying());  // (coop_ganon_intro.h watches it)
+    CHECK_FALSE(b.OwnIntroPlaying());
     CHECK(out.send[0].boss == kGanon);
     CHECK(out.send[0].kind == proto::BossSceneKind::intro_start);
     CHECK(out.send[0].start_in_ms == 0);
@@ -3396,7 +3398,9 @@ TEST_CASE("design-final-intro-late-0153: Ganon's appear is each game's own: know
         CHECK_FALSE(out.skip);
         CHECK((out.hold & (1u << kGanon)) == 0);
     }
+    CHECK(b.OwnIntroPlaying());
     b.Tick(OnField(2, Half::first), {}, 9'000'000);
+    CHECK_FALSE(b.OwnIntroPlaying());
     CHECK(b.phase(kGanon) == Phase::fight);
     // Elsewhere: one chat line, nothing else.
     Director far;

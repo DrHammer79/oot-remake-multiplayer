@@ -455,6 +455,7 @@ struct Glue {
         return true;
     }
 
+    GanonIntro ganon_intro;  // (the hook's frame thread only: Scenes writes it, the hook's frame reads it)
     bool Scenes(Core::System& system, std::uint64_t main, const Local& local, bool event,
                 coop::host::Session* session, std::uint64_t now_us);
 
@@ -733,6 +734,7 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
     // design-rogue-bosses B3: in a Trial run nothing of a boss fight's story is shared or played (no intro, death
     // setting, door entry or beaten record): a run's boss (coop_rogue_boss.h) is a wave's enemy, never its room's.
     if (!scenes_on || !requests.Live() || CoopRogueDirector::RunOn()) {
+        ganon_intro = {};
         max_life_cap.reset();
         CoopBossNative::TheTable().SetDying({});
         CoopObjects::SetDyingBosses({});
@@ -891,6 +893,17 @@ bool Glue::Scenes(Core::System& system, std::uint64_t main, const Local& local, 
         });
     }
     CoopBossScenes::Actions a = scenes.Tick(here, ours, now_us);
+    {
+        GanonIntro intro;
+        intro.runs = event && scenes.OwnIntroPlaying();
+        if (intro.runs) {
+            static constexpr std::array<std::string_view, 2> kHim{CoopGanonHelpers::kGanon, CoopGanonHelpers::kGanonSecond};
+            const auto made = CoopObjects::LastBossMade(kHim);
+            intro.walk_read = made.has_value();
+            intro.here = made.value_or(false) || CoopObjects::LastBossOnWalk(kHim);
+        }
+        ganon_intro = intro;
+    }
     // (one death cutscene per game: the event request refuses a played death while we are in its area)
     CoopBossScenes::RefusedDeaths().store(a.refuse_deaths, std::memory_order_release);
     // build-boss-rally-pd: our own boss intro / death asks held for the area's shared start (before any ask below).
@@ -2957,6 +2970,10 @@ std::optional<std::array<float, 9>> LinkRotation(Core::System& system, std::uint
         return std::nullopt;
     }
     return rows;
+}
+
+GanonIntro OwnGanonIntro() {
+    return TheGlue().ganon_intro;
 }
 
 bool ForceSkip(std::uint64_t main_base) {

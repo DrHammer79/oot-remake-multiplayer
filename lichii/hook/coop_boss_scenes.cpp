@@ -504,6 +504,10 @@ bool Director::StageChangePlaying() const {
     return playing_ && kBosses[playing_->boss].outro.empty();
 }
 
+bool Director::OwnIntroPlaying() const {
+    return playing_ && playing_->kind == Kind::intro && kBosses[playing_->boss].own_intro;
+}
+
 void Director::Skip(const char* why, std::uint64_t now_us, Actions& out) {
     if (!playing_ || playing_->skip) {
         return;
