@@ -1672,6 +1672,11 @@ bool IsStunFor(std::string_view actor, std::string_view animation) {
                                : IsPlainStunAnimation(animation);
 }
 
+bool UpFromDown(std::string_view actor, std::string_view owner_animation) {
+    const std::string_view base = AnimationBase(owner_animation);
+    return actor == "Enemy_DungeonBoss_Dodongo" && (base == "Damage_End" || base.starts_with("Rolling_"));
+}
+
 proto::Quat QuatOf(const Mat3& m) {
     // m[3 * row + column], Shepperd's method. Rows that are not unit length
     // (a read of something else) give no turn.
@@ -4635,7 +4640,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                                              return IsStunFor(s.name, a);
                                          });
             if (owner != owners_.end() && owner->second.player != 0 &&
-                owner->second.player != self && !IsStunFor(s.name, owners)) {
+                owner->second.player != self && !IsStunFor(s.name, owners) &&
+                !UpFromDown(s.name, OwnerAnimationNow(o))) {
                 // (One rule for both sides: a plain enemy's owner in its own Down or Fall is in no stun, so our
                 // copy's own stun still asks; before, the boss rule read the owner's and kept the enemy there.)
                 if (!(o.animation && IsStunFor(s.name, o.animation->name))) {
@@ -9911,7 +9917,9 @@ void Sync::Plays(std::uint64_t now_us, std::vector<PlayWish>& out) const {
         out.back().keep_own_death = DeathReadFromAnimation(o.name, o.reacts, o.life.has_value());
         // Phase 6: a boss's own stun only until its bound (BossStunPasses: 500 ms after its DAMAGE 0, still a copy).
         out.back().boss = IsBossOrPart(o.name);
-        out.back().keep_own_stun = out.back().boss && BossStunPasses(o.stun_at, now_us);
+        // fix-king-dodongo-down-hit-one-screen-0152: never once its owner's gets up: he would lie in this game alone.
+        out.back().keep_own_stun = out.back().boss && BossStunPasses(o.stun_at, now_us) &&
+                                   !UpFromDown(o.name, OwnerAnimationNow(o));
         out.back().fall_is_move = coop::protocol::anim::FallIsOwnMove(CoopEnemyBase::Of(o.name));
         out.back().gate = GatesCopy(o.name, o.reacts, o.npc, o.guard, in_event_, out.back());
         // design-boss-copies-0152 P0: the place is shown at this owner's time (Poses: run on past the last sample at most

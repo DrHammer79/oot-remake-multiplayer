@@ -961,6 +961,11 @@ bool IsOwnFall(std::string_view actor, std::string_view animation);
 // IsPlainStunAnimation.
 bool IsStunFor(std::string_view actor, std::string_view animation);
 
+// fix-king-dodongo-down-hit-one-screen-0152: the owner's boss gets up from its down (or already rolls), so no hit downs
+// it: a stun its copy's own AI starts now is only the copy's down going on, never a new one. King Dodongo: 'Damage_End'
+// (his weak time is over there) and 'Rolling_*' (invincible). Other bosses: false (not read).
+bool UpFromDown(std::string_view actor, std::string_view owner_animation);
+
 // An animation name without its level-of-detail suffix ("Wait_ModelOnlyLOD"
 // is "Wait"), so a far copy's LOD variant is not another animation.
 std::string_view AnimationBase(std::string_view name);
