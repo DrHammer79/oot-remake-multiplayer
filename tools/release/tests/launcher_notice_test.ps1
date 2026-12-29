@@ -97,6 +97,31 @@ public static class NoticeHold {
         if (h.IsInvalid || DeviceIoControl(h, 0x00090008, IntPtr.Zero, 0, IntPtr.Zero, 0, out got, o) || Marshal.GetLastWin32Error() != 997) throw new IOException("no hold");
         return h;
     }
+    // Kit.Starting around Kit.OnThread and Kit.StartAside: as it returns (nothing started yet), after the start, and for an ask that starts nothing.
+    public static string Counts(Type kit) {
+        var starting = kit.GetProperty("Starting"); var run = kit.GetMethod("OnThread"); var aside = kit.GetMethod("StartAside");
+        string said = "";
+        foreach (bool starts in new bool[] { true, false }) {
+            var go = new System.Threading.ManualResetEvent(false); var started = new System.Threading.ManualResetEvent(false); var end = new System.Threading.ManualResetEvent(false);
+            bool one = starts;
+            System.Threading.ThreadStart ask = delegate {
+                go.WaitOne();
+                if (one) {
+                    var si = new System.Diagnostics.ProcessStartInfo(Environment.SystemDirectory + "\\where.exe", "/?"); si.UseShellExecute = false; si.CreateNoWindow = true; si.RedirectStandardOutput = true;
+                    using (var p = (System.Diagnostics.Process)aside.Invoke(null, new object[] { si })) { p.StandardOutput.ReadToEnd(); p.WaitForExit(); }
+                    started.Set(); end.WaitOne();
+                }
+            };
+            run.Invoke(null, new object[] { ask });
+            said += starting.GetValue(null, null) + " ";
+            go.Set();
+            if (one) started.WaitOne(20000);
+            else for (int i = 0; i < 100 && (bool)starting.GetValue(null, null); i++) System.Threading.Thread.Sleep(50);
+            said += starting.GetValue(null, null) + " ";
+            end.Set();
+        }
+        return said.Trim();
+    }
 }
 '@
 function Get-Shows { $r = Invoke-Exe '--notice'; if ($r[1] -match '(?m)^shows=(\S+)') { return $Matches[1] }; return "? $($r[1])" }
@@ -240,8 +265,44 @@ try {
         $hold = [NoticeHold]::On("$tmp\asks.exe")
         try { $w = Invoke-Window '--notice-page card' 'You still have' } finally { $hold.Dispose() }
         Check ($w.Alive -and $w.Text -match 'You still have v0\.15\.3\.$' -and (Test-Path -LiteralPath "$kit\$H\updated.txt")) "the check's start hangs: the card gives up by itself and runs Tools\Update.bat [$($w.Text)]"
-        $env:OOT_COOP_LAUNCHER_ASKS = $null
         Remove-Item -LiteralPath "$kit\$H\updated.txt" -Force -ErrorAction SilentlyContinue
+        # Two pages while a start hangs. Randomizer, opened then: read once the hold is gone. Join, when the hold is on its own
+        # program: Refresh is back by itself, and Play then gives the game the same Windows error mode as any other Play.
+        $env:OOT_COOP_UPDATE_API = $l3
+        $said = @()
+        function Invoke-Held([string]$What, [string]$File, [bool]$LetGo) {
+            $si = New-Object System.Diagnostics.ProcessStartInfo "$kit\Squadala.exe", "--notice-page $What"
+            $si.UseShellExecute = $false; $si.RedirectStandardOutput = $true; $si.CreateNoWindow = $true
+            $hold = [NoticeHold]::On($File); $p = $null; $out = @()
+            try {
+                $p = [System.Diagnostics.Process]::Start($si)
+                foreach ($i in 1, 2) {
+                    $next = $p.StandardOutput.ReadLineAsync()
+                    $out += if ($next.Wait(25000)) { "$($next.Result)" } else { 'nothing in 25 s'; break }
+                    if ($LetGo) { $hold.Dispose() }
+                }
+                if (-not $LetGo) { foreach ($i in 1..40) { if (Test-Path -LiteralPath "$kit\$H\played.txt") { break }; Start-Sleep -Milliseconds 250 } }
+            } finally { $hold.Dispose(); if ($p -and -not $p.WaitForExit(15000)) { $p.Kill(); [void]$p.WaitForExit(5000) } }
+            return $out -join ' | '
+        }
+        $a = Invoke-Held 'heldseed' "$tmp\asks.exe" $true
+        Check ($a -ceq 'opened: starting=True | seed: read=True') "Randomizer opened while a start hangs: read once it is let go [$a]"
+        $env:OOT_COOP_LAUNCHER_ASKS = $null
+        Add-Type -OutputType ConsoleApplication -OutputAssembly "$kit\$H\mode.exe" -TypeDefinition 'using System; using System.Runtime.InteropServices; static class M { [DllImport("kernel32.dll")] static extern uint GetErrorMode(); static void Main() { Console.WriteLine("mode " + GetErrorMode().ToString("x")); } }'
+        $start = Read-File "$kit\Start Squadala.bat"
+        Write-File "$kit\Start Squadala.bat" "@""%~dp0$H\mode.exe""> ""%~dp0$H\mode.txt""`r`n@move /y ""%~dp0$H\mode.txt"" ""%~dp0$H\played.txt"" >nul`r`n"
+        New-Item -ItemType Directory -Force -Path "$kit\$H\server" | Out-Null
+        Copy-Item -LiteralPath "$env:SystemRoot\System32\where.exe" -Destination "$kit\$H\server\coop_server.exe"
+        Remove-Item -LiteralPath "$kit\$H\played.txt" -Force -ErrorAction SilentlyContinue
+        [void](Invoke-Window '--play' ''); $plain = (Read-File "$kit\$H\played.txt").Trim()
+        Remove-Item -LiteralPath "$kit\$H\played.txt" -Force -ErrorAction SilentlyContinue
+        $a = Invoke-Held 'heldrooms' "$kit\$H\server\coop_server.exe" $false; $b = (Read-File "$kit\$H\played.txt").Trim()
+        Check ($a -ceq 'opened: asking=True | rooms: asking=False starting=True Refresh') "Join, its program's start hangs: Refresh is back by itself [$a]"
+        Check ($plain -match '^mode [0-9a-f]+$' -and $b -ceq $plain) "Play while that start hangs: the game gets the usual Windows error mode [$b, as a rule $plain]"
+        Remove-Item -LiteralPath "$kit\$H\server", "$kit\$H\mode.exe", "$kit\$H\played.txt" -Recurse -Force -ErrorAction SilentlyContinue
+        Write-File "$kit\Start Squadala.bat" $start
+        $a = [NoticeHold]::Counts([System.Reflection.Assembly]::Load([System.IO.File]::ReadAllBytes("$kit\Squadala.exe")).GetType('Squadala.Kit'))
+        Check ($a -ceq 'True False True False') "a start on another thread counts from the ask on, until it is done or was none [$a]"
 
         # The Update now card.
         $env:OOT_COOP_UPDATE_API = $l3
@@ -286,13 +347,14 @@ try {
         Remove-Item -LiteralPath "$kit\$H\stay-on-version.txt"
         # The real first lines of Update.bat over a script that fails, crashes or ends well: what the window's cmd gets.
         $head = [System.IO.File]::ReadAllText("$release\kit\update-bat-head.cmd").Replace("`r`n", "`n").TrimEnd("`n")
-        $codes = @(foreach ($end in '[Environment]::Exit(-5)', 'exit 1', 'exit 0') {
-            Write-File "$tmp\codes\Update.bat" "$head`n#UPDATE-PS1#`nparam([string]`$Kit, [switch]`$Yes)`n$end`n".Replace("`n", "`r`n")
-            $si = New-Object System.Diagnostics.ProcessStartInfo "$env:SystemRoot\System32\cmd.exe", "/d /c """"$tmp\codes\Update.bat"" -Yes"""
+        Write-File "$tmp\codes\Revert.bat" ([System.IO.File]::ReadAllText("$release\kit\Tools\Revert.bat").Replace("`r`n", "`n").Replace("`n", "`r`n"))
+        $codes = @(foreach ($bat1 in 'Update.bat', 'Revert.bat') { foreach ($end in '[Environment]::Exit(-5)', 'exit 1', 'exit 0') {
+            Write-File "$tmp\codes\Update.bat" "$head`n#UPDATE-PS1#`nparam([string]`$Kit, [switch]`$Yes, [switch]`$Revert)`n$end`n".Replace("`n", "`r`n")
+            $si = New-Object System.Diagnostics.ProcessStartInfo "$env:SystemRoot\System32\cmd.exe", "/d /c """"$tmp\codes\$bat1"" -Yes"""
             $si.UseShellExecute = $false; $si.RedirectStandardInput = $true; $si.RedirectStandardOutput = $true; $si.CreateNoWindow = $true
             $p = [System.Diagnostics.Process]::Start($si); $p.StandardInput.Close(); [void]$p.StandardOutput.ReadToEnd(); $p.WaitForExit(); $p.ExitCode
-        }) -join ' '
-        Check ($codes -ceq '1 1 0') "Update.bat: a code below 0 and a failure end 1, a good end 0 [$codes]"
+        } }) -join ' '
+        Check ($codes -ceq '1 1 0 1 1 0') "Update.bat and Revert.bat: a code below 0 and a failure end 1, a good end 0 [$codes]"
         Write-File "$kit\Tools\Update.bat" ($bat + '1')
         $w = Invoke-Window '--notice-page update' 'did not finish'
         Check ($w.Alive -and $w.Text -match 'The update did not finish\. Press Update to try again, or see "Updating by hand" in the setup guide\.$') "Update that fails: the window stays and says so [$($w.Text)]"

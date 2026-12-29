@@ -382,7 +382,7 @@ fi
 # Sets notice_protocol and notice_new, each '' when it is missing or odd (two such lines: neither counts). The text comes
 # from the net and goes into a terminal: one line of plain ASCII, cut at 160 characters.
 release_notice() {
-    local line tag='' body='' facts before found
+    local line tag='' body='' facts found
     notice_protocol='' notice_new=''
     # (GitHub's order: a release's "tag_name", then its "body". A quote inside a JSON text is \", so neither name is ever
     # found inside a release's text.)
@@ -398,9 +398,10 @@ release_notice() {
     # The JSON text as plain words: \\ first (kept aside as \001), then < > & ' and the other escapes; what is not plain is a space.
     body=$(printf '%s' "$body" | LC_ALL=C sed -e 's/\\\\/\x01/g' -e 's/\\u003[cC]/</g' -e 's/\\u003[eE]/>/g' -e 's/\\u0026/\&/g' \
         -e "s/\\\\u0027/'/g" -e 's/\\u[0-9a-fA-F]\{4\}/ /g' -e 's/\\[bfnrt]/ /g' -e 's/\\\(["/]\)/\1/g' -e 's/\x01/\\/g' | LC_ALL=C tr -cs '\041-\176' ' ')
-    before=${body%%squadala-notice*} facts=${body#*squadala-notice}
-    [[ $facts != *squadala-notice* && ${before% } == *'<!--' && $facts == ' '*'-->'* ]] || return 0
-    facts=${facts%%-->*}
+    # (grep and sed cut the line out: bash's own matching takes seconds on a very long text)
+    [[ $(grep -o 'squadala-notice' <<<"$body" | wc -l) -eq 1 ]] || return 0
+    facts=$(LC_ALL=C sed -n '/<!-- \{0,1\}squadala-notice .*-->/{s/^.*squadala-notice//;s/-->.*//;p;}' <<<"$body")
+    [[ -n $facts ]] || return 0
     if [[ $facts =~ (^|[\ \;])new=(.*)$ ]]; then
         found=${BASH_REMATCH[0]} notice_new=${BASH_REMATCH[2]}
         notice_new=${notice_new# } notice_new=${notice_new% }
