@@ -89,6 +89,11 @@ inline constexpr std::uint64_t kNoHitKeys = 0x20;
 inline constexpr std::uint64_t kNoHitValues = 0x28;
 inline constexpr std::uint64_t kNoHitSlots = 0x34;
 inline constexpr std::int32_t kNoHitMaxSlots = 1024;  // (a sanity bound for the read)
+// The rider part of an actor (main+0x11dc750 reads it for OneShotRiderGetOff): it sits on a mount while the s32 at +0x38
+// is 1 (main+0x2ea0420); s32 +0x30: the mount's id, -1: none.
+inline constexpr std::uint64_t kComponentRider = 0x3a8;
+inline constexpr std::uint64_t kRiderMount = 0x30;
+inline constexpr std::uint64_t kRiderState = 0x38;
 inline constexpr std::uint64_t kBsaBrainVerb = 0x28;      // s32, the current brain verb
 // Boss turns (0.11.8): the attributes of the BSA's current action verbs, as the game's own "has action verb
 // attribute" reads them (main+0x507be0, called by QueryBSAIsLastFrameActionVerbAttributeOn and the other action
@@ -482,6 +487,20 @@ constexpr std::uint64_t StunOpenMs(std::string_view name, std::int32_t verb) {
         return 3000;  // 105, 196
     }
     return 0;
+}
+// fix-phantom-ganon-paintings-0153: the same rule in his ride back into a painting. His Disappear (verb 96,
+// PhantomGanon.action.disappear [7]) counts 37 frames (30 a second) and only then hides him and ends his hits ([5]). A
+// copy whose own AI asked another move ran its first update only: he stayed in sight there, rode through the wall and on
+// to the next painting with his owner's place, while his owner's was hidden and took no hit (guest logs of
+// rc-selftest-0152, 66 rides that began in sight: 19 kept their hit bodies, gb2a-pgB A 18118-18675; 45 lost them only by
+// CoopBossGuard's hold, g173-pg A 19409-19508). So the owner's Disappear is asked on for kHideRunMs, and
+// his 'Run' (verb 40), which would end it, waits here until then: the owner's ends at 37 frames too, so it can come a
+// frame early. Only the plain one: its other variations ('First', 'BackwardsMove') are other modules with no such count.
+inline constexpr std::int32_t kDisappearVerb = 96;
+inline constexpr std::int32_t kPaintingRunVerb = 40;
+inline constexpr std::uint64_t kHideRunMs = 1400;
+constexpr bool HidesLate(std::string_view name, std::int32_t slot, std::int32_t verb, std::string_view variant) {
+    return ShownByAppear(name) && slot == 0 && verb == kDisappearVerb && variant.empty();
 }
 inline constexpr std::uint64_t kStunBeginMs = 6000;  // its down's first animation by then ('BombEat' comes before it)
 // fix-phantom-owner-floor-0152: Phantom Ganon fell through the floor in every fall, in a game that had held him as a copy
@@ -1009,6 +1028,8 @@ struct Counts {
     // fix-boss-hits-one-player-0153: a copy's stuns asked on as the owner's (StunOpenMs), and those asks the game took.
     std::uint64_t stuns_run_on = 0;
     std::uint64_t stun_asks = 0;
+    // fix-phantom-ganon-paintings-0153: a copy's Disappears asked on to his hide (HidesLate).
+    std::uint64_t hides_run_on = 0;
     std::uint64_t knock_taken = 0;
     std::uint64_t knock_lost = 0;
     // fix-phantom-return-fall-r2-0152: KnockDown's asks the game answered busy that wait for the next frame.
@@ -2115,9 +2136,13 @@ private:
         OwnAsk stun_ask{};  // the node (and variation) its start named
         std::optional<std::uint32_t> stun_kind = std::nullopt;  // ... and its places' kind
         bool stun_shown = false;
+        bool stun_hides = false;  // fix-phantom-ganon-paintings-0153: it is no stun but his Disappear (HidesLate)
         std::uint64_t stun_ms = 0;
         std::uint64_t stun_asks = 0;
         std::uint64_t stun_step = ~std::uint64_t{0};
+        // fix-phantom-ganon-paintings-0153 (NoteRide): whether the copy sat on his horse when last said, and the lines.
+        std::optional<bool> ride_said = std::nullopt;
+        int ride_lines = 0;
         std::optional<std::string> put_variant;  // row 222 part 2: the variation it was put in with
         // Row 222 (review-01112-h): that named ask's places (bsa's action has none for it), for its restart (row 178).
         std::array<std::optional<coop::protocol::Vec3>, 3> put_variant_places{};
@@ -2283,6 +2308,8 @@ private:
     bool StunStep(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::uint64_t main_base,
                   std::optional<CoopPuppet::Call>& call);
     void EndStun(Entry& e, std::string_view why);
+    // fix-phantom-ganon-paintings-0153: read only: whether our copy still sits on his horse once the paintings are over.
+    void NoteRide(CoopPuppet::Guest& guest, Entry& e, std::int32_t brain);
     // fix-enemy-move-not-taken-0141: the asked front move is put_action in its variation (no new start, or the state
     // now) and the copy's own AI asked it on this frame or the last (own_moves): the game runs it.
     bool OwnRunsDue(const Entry& e) const;
