@@ -141,6 +141,9 @@ struct Copy {
     // a Stalchild copy can sink into the ground by its own AI while the
     // decider's one still fights.
     std::uint8_t remakes = 0;
+    // Issue 619: with remakes 0 for now: one that goes by itself stays gone, and is made again once this same key asks
+    // for remakes (a horse nobody is on, then ridden again under the same key).
+    bool remakes_later = false;
     // Issue 169: held in its owner's hands. Made as the held stand-in
     // (HeldStandIn: the model, no physics, placed as the puppet is), so it
     // cannot fall out of the hands between two places. A copy that stops or
@@ -1036,6 +1039,12 @@ public:
     // A stand-in that failed this many times in a row (create failed, timed
     // out or dropped, or no actor taken) is not asked for again this session.
     static constexpr int kStandInTries = 3;
+    // Issue 619: but an actor that is only ever its stand-in (StandInOnly: another player's Epona, a lure) has nothing
+    // to fall back on, so it is never given up. After a failure no copy of that actor is asked for this long, whoever's
+    // it is (one wait per actor name; every other actor is asked for as before). Said at the first failure, then at
+    // most this often.
+    static constexpr std::uint64_t kStandInOnlyWaitMs = 5000;
+    static constexpr std::uint64_t kStandInOnlySayMs = 30000;
 
     // The calc thread, at each `svc #0xf4` the puppets did not take.
     std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, bool after_call,
@@ -1219,6 +1228,15 @@ private:
     // Shared actors whose stand-in failed kStandInTries times in a row:
     // copied as the game's own actor from then on.
     std::set<std::string> no_stand_in_;
+    // Issue 619: by shared actor (StandInOnly): not asked for again before until_ms; its failure last said at said_ms.
+    struct StandInOnlyWait {
+        std::uint64_t until_ms = 0;
+        std::optional<std::uint64_t> said_ms;
+        std::size_t unsaid = 0;  // failures since then
+    };
+    std::map<std::string, StandInOnlyWait> stand_in_only_wait_;
+    void StandInOnlyFailed(const Slot& slot, std::uint64_t now_ms);
+    bool StandInOnlyWaits(const Copy& copy, std::uint64_t now_ms) const;
     std::vector<Doomed> doomed_;                     // guarded
     std::vector<Doomed> blow_own_;                   // guarded
     std::vector<std::uint64_t> reflected_;           // guarded (row 177)
