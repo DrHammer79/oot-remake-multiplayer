@@ -192,6 +192,9 @@ public:
     // samples channel is unreliable).
     static constexpr std::uint64_t kStaleUs = 600'000;
     static constexpr std::uint64_t kKeyBit = 1ull << 61;  // CoopSpawn::Director::SetRides
+    // Issue 619: a ridden horse copy our game took away by itself is made again up to this many times per key, as the
+    // crawl anchor (CoopDbno::Body::kAnchorRemakes). Not one nobody is on, nor one whose rider left (no copy planned).
+    static constexpr std::uint8_t kRemakes = 8;
 
     // Network thread.
     void Receive(const coop::protocol::PlayerRide& ride, std::uint64_t now_us);

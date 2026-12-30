@@ -511,6 +511,10 @@ std::vector<CoopSpawn::Copy> Rides::Plan(const std::optional<std::string>& scene
         c.real = real;
         c.setter = real;
         if (native_ && !real) stand_in_keys_.insert(c.key);
+        // Issue 619: gone by itself under its rider, the key stayed spent and they rode on nothing.
+        const bool ridden = !unridden && !got_off;
+        c.remakes = ridden ? kRemakes : std::uint8_t{0};
+        c.remakes_later = !ridden;
         if (got_off) {
             c.position = last->second.position;
             c.rotation = last->second.rotation;
