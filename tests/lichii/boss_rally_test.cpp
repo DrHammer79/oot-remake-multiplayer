@@ -93,12 +93,11 @@ TEST_CASE("boss rally P-C: a close player keeps the pick from a random pick fart
     CHECK(pick->player == 0);
 }
 
-TEST_CASE("boss rally P-C: a flying ball locks slot 0, a return waits for its next pick, then the reflect may go") {
+TEST_CASE("boss rally P-C: a flying ball locks slot 0, a returned one gets its next pick") {
     Rally r;
     // Not locked yet: Steer's own pick is the target.
     CHECK_FALSE(r.See(kBoss, 1000).locked);
     r.Aimed(kBoss, 2, 1000);
-    CHECK(r.TakePicked().empty());
     // The ball flies (its maker is the boss's name or its start).
     const std::vector<std::string_view> makers{"Enemy_DungeonBoss_Ganondorf"};
     r.Balls(makers, 1100);
@@ -109,17 +108,15 @@ TEST_CASE("boss rally P-C: a flying ball locks slot 0, a return waits for its ne
     CHECK(*f.target == 2);
     CHECK_FALSE(f.returner);
     CHECK(r.Target(kBoss, 1100) == std::optional<std::uint8_t>(2));
-    // P2 returns it: waits for the next pick.
+    // P2 returns it: the next pick once it flies back.
     CHECK(r.Returned(kBoss, 2, 1500));
+    r.Flight(makers[0], true, 1505);
     f = r.See(kBoss, 1510);
     CHECK(f.locked);
     CHECK_FALSE(f.fresh);
     REQUIRE(f.returner);
     CHECK(*f.returner == 2);
     r.Aimed(kBoss, 3, 1510);  // Steer put P3 in slot 0
-    const auto picked = r.TakePicked();
-    REQUIRE(picked.size() == 1);
-    CHECK(picked[0] == kBoss);
     f = r.See(kBoss, 1520);
     CHECK_FALSE(f.returner);
     CHECK(*f.target == 3);
@@ -128,6 +125,72 @@ TEST_CASE("boss rally P-C: a flying ball locks slot 0, a return waits for its ne
     CHECK_FALSE(r.Target(kBoss, 1500 + CoopBossRally::kLockKeepMs));
     // A boss Steer does not steer: no next pick comes.
     CHECK_FALSE(r.Returned("Enemy_DungeonBoss_Other", 2, 1600));
+}
+
+// fix-ganondorf-ball-far-0153: slot 0 set to the next player while the ball still flew out cancelled his parry whenever
+// that player stood more than 15 degrees off the ball, so it flew on into him and stunned him.
+TEST_CASE("fix-ganondorf-ball-far-0153: slot 0 stays at the ball's player until the ball flies back") {
+    const std::string_view maker = "Enemy_DungeonBoss_Ganondorf";
+    const std::vector<std::string_view> makers{maker};
+    Rally r;
+    r.See(kBoss, 1000);
+    r.Aimed(kBoss, 2, 1000);
+    r.Balls(makers, 1100);
+    r.Flight(maker, false, 1100);
+    r.See(kBoss, 1100);
+    REQUIRE(r.Returned(kBoss, 2, 1500));
+    // The reflect is asked, the ball still flies out here.
+    auto f = r.See(kBoss, 1510);
+    CHECK(f.locked);
+    CHECK_FALSE(f.returner);
+    CHECK(f.target == std::optional<std::uint8_t>(2));
+    r.Balls(makers, 1540);
+    r.Flight(maker, false, 1540);
+    CHECK_FALSE(r.See(kBoss, 1541).returner);
+    SUBCASE("it flies back: the next pick may go") {
+        r.Balls(makers, 1570);
+        r.Flight(maker, true, 1570);
+        CHECK(r.See(kBoss, 1571).returner == std::optional<std::uint8_t>(2));
+        r.Aimed(kBoss, 3, 1571);
+        CHECK_FALSE(r.See(kBoss, 1580).returner);
+        CHECK(r.Target(kBoss, 1580) == std::optional<std::uint8_t>(3));
+        // His parry, then P3's return: again only once it flies back.
+        r.Balls(makers, 2000);
+        r.Flight(maker, false, 2000);
+        REQUIRE(r.Returned(kBoss, 3, 2500));
+        CHECK_FALSE(r.See(kBoss, 2510).returner);
+    }
+    SUBCASE("he shot it again before the pick: it flies at the same player, so nobody else is picked") {
+        r.Balls(makers, 1570);
+        r.Flight(maker, true, 1570);
+        r.Balls(makers, 1600);
+        r.Flight(maker, false, 1600);
+        const auto again = r.See(kBoss, 1601);
+        CHECK_FALSE(again.returner);
+        CHECK(again.target == std::optional<std::uint8_t>(2));
+    }
+    SUBCASE("the ball is gone: the next pick may go, there is no parry to cancel") {
+        CHECK(r.See(kBoss, 1541 + CoopBossRally::kBallGoneMs).returner == std::optional<std::uint8_t>(2));
+    }
+}
+
+TEST_CASE("fix-ganondorf-ball-far-0153: a rally ball that stays in one state is said once") {
+    using CoopBossRally::BallAge;
+    BallAge age;
+    const auto at = [](std::int32_t state, float x) { return std::vector<BallAge::Ball>{{0x10, {x, 0.0f, 0.0f}, state}}; };
+    CHECK(age.See(at(1, 0.0f), 1000).empty());
+    CHECK(age.See(at(2, 0.0f), 5000).empty());  // shot: a new state, counted anew
+    CHECK(age.See(at(2, 1.0f), 4999 + BallAge::kOldMs).empty());
+    const auto old = age.See(at(2, 3.0f), 5000 + BallAge::kOldMs);
+    REQUIRE(old.size() == 1);
+    CHECK(old[0].actor == 0x10);
+    CHECK(old[0].state == 2);
+    CHECK(old[0].ms == BallAge::kOldMs);
+    CHECK(old[0].moved == doctest::Approx(3.0f));
+    CHECK(age.See(at(2, 3.0f), 6000 + BallAge::kOldMs).empty());
+    // Asleep in the game's pool: never said.
+    CHECK(age.See(at(0, 3.0f), 20'000).empty());
+    CHECK(age.See(at(0, 3.0f), 90'000).empty());
 }
 
 TEST_CASE("boss rally: the final volley waits for every player, one goes down in it") {
@@ -439,6 +502,14 @@ TEST_CASE("boss rally: a body lets the ball pass only while a shot ball is near 
     CHECK(pass.Bodies(unread, known, 6000)[0] == std::pair<std::uint64_t, bool>{0x30, true});
     pass.Forget();
     CHECK_FALSE(CoopBossRally::PassHolds());
+    // fix-ganondorf-ball-far-0153: the ball's own player, it waits before them: not held, the other one near it is.
+    pass.Balls(shot(18.5f), 7000);
+    const std::vector<BallPass::Body> aimed{{0x10, std::array<float, 3>{20.0f, 0.0f, 0.0f}, true},
+                                            {0x20, std::array<float, 3>{20.0f, 0.0f, 1.0f}}};
+    CHECK(pass.Bodies(aimed, known, 7000) == Bodies{{0x10, false}, {0x20, true}});
+    // It is let go (their word came): held at once.
+    const std::vector<BallPass::Body> through{{0x10, std::array<float, 3>{20.0f, 0.0f, 0.0f}}};
+    CHECK(pass.Bodies(through, known, 7010) == Bodies{{0x10, true}, {0x20, false}});
 }
 
 // review-fix-phantom-ball-wrong-player-0152: slot 0 put back at a copy about to be deleted names nobody a moment later,
@@ -609,11 +680,15 @@ TEST_CASE("fix-rally-ball-waits-for-player-0152: the ball for another player wai
         for (int i = 0; i < 50; ++i) {  // a second late: still less than its flight
             REQUIRE(frame());
             CHECK(x == at);
+            CHECK(w.Spares(1, now));  // its player's body need not let it pass
         }
-        player = 3;  // the return was taken: the next pick is set before the ball turns, and P3 stands nowhere here
+        CHECK_FALSE(w.Spares(3, now));
+        player = 3;  // whoever is picked next: this leg stays P1's, and P3 stands nowhere here
         CHECK(frame());
         shot = false;  // sent back: nothing holds it
         CHECK_FALSE(frame());
+        CHECK(w.Spares(1, now));  // (the walk may still name it as shot)
+        CHECK_FALSE(w.Spares(1, now + BallWait::kSpareMs + 1));
         CHECK(w.TakeNotes().size() == 1);
         // His parry: a new leg, at P1 again.
         shot = true;
@@ -626,7 +701,24 @@ TEST_CASE("fix-rally-ball-waits-for-player-0152: the ball for another player wai
         CHECK(frame());
         w.Over(kBall);
         CHECK_FALSE(frame());
+        CHECK_FALSE(w.Spares(1, now));  // it flies through them: the body lets it pass
         CHECK_FALSE(frame());
+    }
+    SUBCASE("fix-ganondorf-ball-far-0153: they walk at the waiting ball: it goes back before them, never into them") {
+        fly();
+        for (int i = 0; i < 40; ++i) {
+            stands[0] += 0.1f;  // 5 m a second
+            REQUIRE(frame());
+            CHECK(x + 0.16f - stands[0] >= BallWait::kTouchM - 0.001f);
+            CHECK(w.Spares(1, now));
+        }
+        while (stands[0] < 11.0f) {  // (always less than kTouchM a frame: they push it on, never step past it)
+            stands[0] += 1.0f;
+            REQUIRE(frame());
+        }
+        stands[0] = 11.9f;  // at the place it was shot from: no way back
+        REQUIRE(frame());
+        CHECK_FALSE(w.Spares(1, now));
     }
     SUBCASE("over there before it is here: no wait") {
         CHECK_FALSE(frame());

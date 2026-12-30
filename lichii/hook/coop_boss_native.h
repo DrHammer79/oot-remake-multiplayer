@@ -89,6 +89,11 @@ inline constexpr std::uint64_t kNoHitKeys = 0x20;
 inline constexpr std::uint64_t kNoHitValues = 0x28;
 inline constexpr std::uint64_t kNoHitSlots = 0x34;
 inline constexpr std::int32_t kNoHitMaxSlots = 1024;  // (a sanity bound for the read)
+// The rider part of an actor (main+0x11dc750 reads it for OneShotRiderGetOff): it sits on a mount while the s32 at +0x38
+// is 1 (main+0x2ea0420); s32 +0x30: the mount's id, -1: none.
+inline constexpr std::uint64_t kComponentRider = 0x3a8;
+inline constexpr std::uint64_t kRiderMount = 0x30;
+inline constexpr std::uint64_t kRiderState = 0x38;
 inline constexpr std::uint64_t kBsaBrainVerb = 0x28;      // s32, the current brain verb
 // Boss turns (0.11.8): the attributes of the BSA's current action verbs, as the game's own "has action verb
 // attribute" reads them (main+0x507be0, called by QueryBSAIsLastFrameActionVerbAttributeOn and the other action
@@ -457,6 +462,47 @@ constexpr bool ShownByAppear(std::string_view name) { return name == "Enemy_Dung
 constexpr bool PaintingHalfMove(std::int32_t verb) {
     return verb == 4 || verb == kAppearVerb || verb == 96 || verb == 115 || verb == 134;
 }
+// fix-boss-hits-one-player-0153: a boss that opens in its own stun opened only in the game whose AI ran that stun. What
+// opens it is steps of the stun's module (King Dodongo: DungeonBossDodongo.action.interruptweakpointhit [85] [28] [23]
+// [48], at an event of 'BombEat' and as 'Down' starts; Volvagia: DungeonBossVolvagia.action.interruptsmallhit [61]..[74],
+// at an event of her stun; Bongo Bongo: Enemy_DungeonBoss_BongoBongo.action.smallDamage [59] -> [54], his eyebrow off
+// his eye after 50 frames), and the game updates a move only when its verb is asked again (as kAppearVerb's note). A
+// copy got the owner's stun once, its own AI, not stunned, asked other moves (skipped), and it lay there closed: its
+// player's sword struck the armour while the player who made the stun hit the weak point. So the owner's stun is asked on
+// here (changed 0), once a frame, until it was open for StunOpenMs or the owner's stun is over; a frame its own AI asks
+// it is left to that ask. It stops before the module's own chance time runs out (DungeonBossCommonParam
+// ChanceTimeParameters, the shorter of Before- and AfterFirstDamage, 30 a second, less half a second): the owner's may be longer, and a module at
+// its end would close the copy early. Not asked on, it stays as it is until the owner's next move ends it. The owner's
+// game judges every hit, so nothing counts on a boss that is closed there.
+// Not here: Gohma (stunned, every player hits her; her eye before it is no stun), Barinade and Morpha (nothing wrong
+// seen), Phantom Ganon and the others whose stuns move their body.
+constexpr std::uint64_t StunOpenMs(std::string_view name, std::int32_t verb) {
+    if (name == "Enemy_DungeonBoss_Dodongo" && verb == addr::kInterruptWeakPointHit) {
+        return 3800;  // 180, 130
+    }
+    if (name == "Enemy_DungeonBoss_Volvagia" && verb == addr::kVerbSmallHit) {
+        return 3500;  // 120, 130
+    }
+    if (name == "Enemy_DungeonBoss_BongoBongo" && verb == addr::kVerbSmallHit) {
+        return 3000;  // 105, 196
+    }
+    return 0;
+}
+// fix-phantom-ganon-paintings-0153: the same rule in his ride back into a painting. His Disappear (verb 96,
+// PhantomGanon.action.disappear [7]) counts 37 frames (30 a second) and only then hides him and ends his hits ([5]). A
+// copy whose own AI asked another move ran its first update only: he stayed in sight there, rode through the wall and on
+// to the next painting with his owner's place, while his owner's was hidden and took no hit (guest logs of
+// rc-selftest-0152, 66 rides that began in sight: 19 kept their hit bodies, gb2a-pgB A 18118-18675; 45 lost them only by
+// CoopBossGuard's hold, g173-pg A 19409-19508). So the owner's Disappear is asked on for kHideRunMs, and
+// his 'Run' (verb 40), which would end it, waits here until then: the owner's ends at 37 frames too, so it can come a
+// frame early. Only the plain one: its other variations ('First', 'BackwardsMove') are other modules with no such count.
+inline constexpr std::int32_t kDisappearVerb = 96;
+inline constexpr std::int32_t kPaintingRunVerb = 40;
+inline constexpr std::uint64_t kHideRunMs = 1400;
+constexpr bool HidesLate(std::string_view name, std::int32_t slot, std::int32_t verb, std::string_view variant) {
+    return ShownByAppear(name) && slot == 0 && verb == kDisappearVerb && variant.empty();
+}
+inline constexpr std::uint64_t kStunBeginMs = 6000;  // its down's first animation by then ('BombEat' comes before it)
 // fix-phantom-owner-floor-0152: Phantom Ganon fell through the floor in every fall, in a game that had held him as a copy
 // when he left the paintings (rc-selftest-0152 gb2a-pgB: A 4 of 4 falls, B, whose own game ran that move, 0 of 3). His
 // controller's own rigid body had its contact off. His hurt move (134) turns it off at its start and in its Disappear
@@ -981,6 +1027,11 @@ struct Counts {
     std::uint64_t shows_owners = 0;
     std::uint64_t shows_ours = 0;
     std::uint64_t shows_lost = 0;
+    // fix-boss-hits-one-player-0153: a copy's stuns asked on as the owner's (StunOpenMs), and those asks the game took.
+    std::uint64_t stuns_run_on = 0;
+    std::uint64_t stun_asks = 0;
+    // fix-phantom-ganon-paintings-0153: a copy's Disappears asked on to his hide (HidesLate).
+    std::uint64_t hides_run_on = 0;
     std::uint64_t knock_taken = 0;
     std::uint64_t knock_lost = 0;
     // fix-phantom-return-fall-r2-0152: KnockDown's asks the game answered busy that wait for the next frame.
@@ -2084,6 +2135,19 @@ private:
         int show_fails = 0;
         std::uint64_t show_step = ~std::uint64_t{0};  // the step of its last ask: one a frame
         OwnAsk show_ask{};
+        // fix-boss-hits-one-player-0153 (StunOpenMs): the owner's stun put in here is asked on; its down was seen here;
+        // how long since the start or that; the asks taken; the step of the last ask (one a frame).
+        std::optional<BossAction> stun_on;
+        OwnAsk stun_ask{};  // the node (and variation) its start named
+        std::optional<std::uint32_t> stun_kind = std::nullopt;  // ... and its places' kind
+        bool stun_shown = false;
+        bool stun_hides = false;  // fix-phantom-ganon-paintings-0153: it is no stun but his Disappear (HidesLate)
+        std::uint64_t stun_ms = 0;
+        std::uint64_t stun_asks = 0;
+        std::uint64_t stun_step = ~std::uint64_t{0};
+        // fix-phantom-ganon-paintings-0153 (NoteRide): whether the copy sat on his horse when last said, and the lines.
+        std::optional<bool> ride_said = std::nullopt;
+        int ride_lines = 0;
         std::optional<std::string> put_variant;  // row 222 part 2: the variation it was put in with
         // Row 222 (review-01112-h): that named ask's places (bsa's action has none for it), for its restart (row 178).
         std::array<std::optional<coop::protocol::Vec3>, 3> put_variant_places{};
@@ -2245,6 +2309,12 @@ private:
                   std::optional<CoopPuppet::Call>& call);
     void ShowAnswer(Entry& e, std::uint64_t result);
     void EndShow(Entry& e, bool shown);  // (the owner's move goes in again after a show of ours)
+    // fix-boss-hits-one-player-0153 (StunOpenMs): the owner's stun asked on in our copy, one ask a frame.
+    bool StunStep(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::uint64_t main_base,
+                  std::optional<CoopPuppet::Call>& call);
+    void EndStun(Entry& e, std::string_view why);
+    // fix-phantom-ganon-paintings-0153: read only: whether our copy still sits on his horse once the paintings are over.
+    void NoteRide(CoopPuppet::Guest& guest, Entry& e, std::int32_t brain);
     // fix-enemy-move-not-taken-0141: the asked front move is put_action in its variation (no new start, or the state
     // now) and the copy's own AI asked it on this frame or the last (own_moves): the game runs it.
     bool OwnRunsDue(const Entry& e) const;
@@ -2406,7 +2476,7 @@ private:
     std::uint64_t block_ = 0;      // our request in guest memory (kRequestSize)
     std::uint64_t main_base_ = 0;  // the game the block belongs to
     bool allocating_ = false;
-    enum class Pending : std::uint8_t { none, malloc, pool, brain, action, late, rechoose, restart, after_attack, show, given } pending_ = Pending::none;
+    enum class Pending : std::uint8_t { none, malloc, pool, brain, action, late, rechoose, restart, after_attack, show, given, stun } pending_ = Pending::none;
     // Row 190: the game's answer to an action request of ours (counted; the first few said).
     void NoteAnswer(const char* what, std::uint64_t result, bool is_action, const std::string& facts = {});
     std::uint64_t pending_bsa_ = 0;  // the copy whose change pending_ is (brain, action, late)

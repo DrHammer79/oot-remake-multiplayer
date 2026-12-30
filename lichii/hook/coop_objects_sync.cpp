@@ -4,6 +4,7 @@
 #include "coop_hit_window.h"  // P7
 #include "coop_boss_rally.h"  // fix-phantom-ganon-rally-0152: HasRally
 #include "coop_ganon_helpers.h"
+#include "coop_ganon_parts.h"  // fix-ganon-tail-arm-phase-0153
 #include "coop_boss_fights.h"  // boss-group-hits: whether the boss's fight has the multiplayer changes
 #include "coop_boss_group.h"  // boss-group-hits: who hit our boss
 #include "coop_boss_sisters_hold.h"
@@ -3002,6 +3003,29 @@ bool Sync::SendAreaCond(std::uint64_t address, int type) {
     }
     it->second.area_out |= static_cast<std::uint8_t>(1u << type);
     return true;
+}
+
+void Sync::SetBrokenParts(std::uint64_t address, std::uint32_t parts) {
+    if (const auto it = objects_.find(address); it != objects_.end()) {
+        it->second.broken_parts = parts;
+    }
+}
+
+void Sync::ReplayPart(const PartIn& in, std::uint64_t now_us) {
+    const auto it = objects_.find(in.address);
+    if (it == objects_.end() || !it->second.reacts || !it->second.life) {
+        return;
+    }
+    Object& o = it->second;
+    o.stun_in_at = now_us > kStunReplayUs ? now_us - kStunReplayUs : 1;  // (no wait: nobody is handed him for it)
+    o.stun_in_record = CoopGanonParts::Claim(in.part);
+    o.stun_in_from = in.player;
+    o.stun_in_cause = 0;
+    o.stun_in_place.reset();
+    o.stun_in_ball = false;
+    o.stun_in_hook = false;
+    // The same hit comes as a stun of its own too: one hit, not two (the DAMAGE 0 branch drops it).
+    o.judged_at[in.player] = std::max<std::uint64_t>(now_us, 1);
 }
 
 std::vector<std::pair<std::uint64_t, proto::BossShooterCalls>> Sync::BossShooterIn(std::uint64_t now_us) const {
@@ -6071,6 +6095,27 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 send.emplace_back(d);
             }
         }
+        // fix-ganon-tail-arm-phase-0153: an arm or the eye of our copy broke here: its owner's game breaks it for everyone.
+        if (const std::uint32_t parts = std::exchange(o.broken_parts, 0);
+            parts != 0 && known && owner->second.player != self && now_us >= o.handed_until) {
+            for (const std::uint32_t part : CoopGanonParts::kParts) {
+                std::uint64_t& said = o.part_said_at[part];
+                if ((parts & part) == 0 || (said != 0 && now_us - said < kPartAgainUs)) {
+                    continue;
+                }
+                notes_.emplace_back((said == 0 ? "his " : "still whole in his owner's game, said again: his ") +
+                                    std::string(CoopGanonParts::NameOf(part)) + " broke here, said to P" +
+                                    std::to_string(owner->second.player) + ", his owner: " + o.name);
+                said = std::max<std::uint64_t>(now_us, 1);
+                proto::Damage d;
+                d.id = o.id;
+                d.epoch = owner->second.epoch;
+                d.amount = 0;
+                d.position = o.position;
+                d.hit_record = CoopGanonParts::Claim(part);
+                send.emplace_back(d);
+            }
+        }
         // design-cool-abilities-owner-request-0152: our area ability's conditions on our copy (SendAreaCond) are asked of
         // its owner's game (not between a HANDOVER_STATE and its owner news: it is ours already).
         for (int type = 0; o.area_out != 0 && type < 8; ++type) {
@@ -8349,6 +8394,15 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     o->stun_in_place.reset();
                 }
                 continue;
+            }
+            if (damage->amount == 0 && damage->hit_record) {
+                // fix-ganon-tail-arm-phase-0153: no hit of its own (that hit came, or comes, as a stun).
+                if (const std::uint32_t part = CoopGanonParts::ClaimOf(o->name, *damage->hit_record); part != 0) {
+                    if (damage->player_number != self && parts_in_.size() < 16) {
+                        parts_in_.push_back({o->address, part, damage->player_number});
+                    }
+                    continue;
+                }
             }
             if (damage->player_number != self) {  // boss-group-hits: that player has hit our boss
                 CoopBossGroup::TheCounter().Hit(o->name, damage->player_number, damage->amount > 0,

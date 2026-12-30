@@ -65,6 +65,7 @@
 #include "coop_strike.h"
 #include "coop_enhance_game.h"
 #include "coop_ganon_helpers.h"
+#include "coop_ganon_parts.h"
 #include "coop_boss_rings_game.h"
 #include "coop_bongo_hands.h"
 #include "coop_gohma_brood.h"
@@ -279,7 +280,8 @@
 
 namespace CoopObjects {
 void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, std::string>>& owned,
-                const std::string& scene, const std::optional<coop::protocol::Vec3>& link);  // issue 109, below
+                const std::string& scene, const std::optional<coop::protocol::Vec3>& link,
+                const std::map<std::uint8_t, coop::protocol::Vec3>& others);  // issue 109, below
 void NoteBossDeleted(std::uint64_t address);  // below: the game's delete request (row 114)
 void ForgetBosses();  // below: a new session, the title or a new game run
 void LiftGateStep(CoopPuppet::Guest& guest);  // row 419: our Link's Liftable bit 2 only during a co-op carry
@@ -4594,7 +4596,11 @@ public:
         // fix-527-boss K2: our room (coop_fairy publishes it), stamped on the same clock as the walk's deletes.
         sync_.SetOurRoom(TheOurRoom().load(), server_now_us);
         const auto owned_now = sync_.Owned();
-        NoteBosses(seen, owned_now, *scene, player_);
+        // (the others' sent places: read only in the fused Twinrova's fight)
+        const bool fused = std::any_of(seen.begin(), seen.end(),
+                                       [](const Seen& s) { return s.name == CoopBossGroup::kTwinrova; });
+        NoteBosses(seen, owned_now, *scene, player_,
+                   fused ? sync_.OtherPlacesHere(server_now_us) : std::map<std::uint8_t, coop::protocol::Vec3>{});
         {  // design-trial-cool-abilities-0152 P1: published for IsAnothersEnemy (the Runner's area condition, any thread)
             std::set<u64> copies = sync_.Copies(server_now_us);
             AnothersEnemies& ae = TheAnothersEnemies();
@@ -5434,6 +5440,15 @@ public:
                 for (const auto& [address, state] : sync_.BrainStateIn()) {
                     board.Receive(address, CoopBrainState::FromKeyed(state));
                 }
+                // fix-ganon-tail-arm-phase-0153: his arms and eye broken by any player are broken for everyone.
+                for (const auto& [address, parts] : board.Broken()) {
+                    sync_.SetBrokenParts(address, parts);
+                }
+                for (const Sync::PartIn& in : sync_.TakePartsIn()) {
+                    if (board.TakeBroken(in.address, in.part, in.player)) {
+                        sync_.ReplayPart(in, server_now_us);
+                    }
+                }
                 for (const std::string& note : board.TakeNotes()) {
                     LOG_INFO(Core, "coop: {}{}", note.starts_with("test ") ? "" : "bosses: ", note);
                 }
@@ -5546,7 +5561,7 @@ public:
                 // P-A: other games' rally returns on our bosses (the table decides: one per shot, near the aimed
                 // player), and our own Link's returns on our copies, to their owners.
                 // design-boss-rally-0151 P-C: the player the ball flies at (PA-6's too_far) and, on an applied
-                // return, the next pick (Steer) before the reflect call (R2: Picked).
+                // return, the next pick (Steer) once the ball flies back (Rally::Flight).
                 CoopBossRally::Rally& rally = CoopBossRally::TheRally();
                 const auto name_of = [&list](std::uint64_t address) {
                     for (const CoopBossNative::Boss& b : list) {
@@ -5554,11 +5569,6 @@ public:
                     }
                     return std::string_view();
                 };
-                for (const std::string& name : rally.TakePicked()) {
-                    for (const CoopBossNative::Boss& b : list) {
-                        if (b.name == name) shooter.Picked(b.actor);
-                    }
-                }
                 // A held return the game did not let us end: its ball flies on, so it does not count.
                 for (const CoopBossShooter::Table::Unheld& u : shooter.TakeUnheld()) {
                     if (const auto boss = name_of(u.actor); !boss.empty()) rally.NotHeld(boss, u.from);
@@ -5602,9 +5612,8 @@ public:
                              hold && verdict == CoopBossShooter::Table::Verdict::applied
                                  ? ", counted, held: the final volley waits for the others"
                                  : "");
-                    if (verdict == CoopBossShooter::Table::Verdict::applied &&
-                        (boss.empty() || !rally.Returned(boss, in.from, SteadyNowMs()))) {
-                        shooter.Picked(in.address);  // not steered: no next pick comes, the reflect goes now
+                    if (verdict == CoopBossShooter::Table::Verdict::applied && !boss.empty()) {
+                        rally.Returned(boss, in.from, SteadyNowMs());
                     }
                     if (verdict == CoopBossShooter::Table::Verdict::applied && !hold &&
                         CoopBossRally::HasRally(boss)) {  // fix-rally-ball-dies-on-copy-0152
@@ -9886,6 +9895,9 @@ private:
         // player it is for must stay his target until the shot) and not one sent back to him.
         {
             std::vector<std::array<float, 3>> shot;
+            std::vector<CoopBossRally::BallAge::Ball> aged;
+            bool back = false;
+            bool out = false;
             for (const auto& ball : rally_at) {
                 const u64 parts = r.Get<u64>(ball.actor + CoopShotReflect::addr::kActorComponents).value_or(0);
                 const u64 shootable =
@@ -9895,8 +9907,24 @@ private:
                 if (state != kRallyBallCharged && state != CoopShotReflect::addr::kStateReflected) {
                     shot.push_back(ball.at);  // (not read: as shot)
                 }
+                back = back || state == CoopShotReflect::addr::kStateReflected;
+                out = out || state == CoopShotReflect::addr::kRecordStateShot;
+                aged.push_back({ball.actor, ball.at, state});
             }
             ball_pass_.Balls(shot, SteadyNowMs());
+            // fix-ganondorf-ball-far-0153: the next pick waits until the ball flies back to him.
+            if (back || out) {
+                for (const std::string_view maker : rally_makers) {
+                    CoopBossRally::TheRally().Flight(maker, back, SteadyNowMs());
+                }
+            }
+            // The same, log only: orbs left on both screens after Ganondorf's charge attack.
+            for (const auto& old : ball_age_.See(aged, SteadyNowMs())) {
+                const auto name = names_.find(old.actor);
+                LOG_INFO(Core, "coop: bosses: rally: ball {:#x} ({}) stays: state {} for {} ms, moved {:.1f} m in it, {} "
+                         "rally balls here", old.actor, name != names_.end() ? name->second.first : std::string("?"),
+                         old.state, old.ms, old.moved, aged.size());
+            }
         }
         // fix-rally-ball-waits-for-player-0152: this walk's balls and their boss, for Place.
         rally_wait_.clear();
@@ -11529,6 +11557,7 @@ private:
                 ganon_lowered_.clear();
                 ganon_there_.clear();
                 ganon_said_ = {};
+                ganon_idle_ = {};
             }
             return;
         }
@@ -11538,6 +11567,7 @@ private:
         std::vector<G::Dives::Keese> dives;
         std::vector<G::Point> grabbing;  // his ReDeads that play their attack
         std::map<u64, s32> life;
+        const Seen* first = nullptr;  // his first half's body, alive and ours
         for (const Seen& s : seen) {
             const G::Point at{s.position[0], s.position[1], s.position[2]};
             const bool dead = s.life && s.life->life <= 0;
@@ -11555,6 +11585,7 @@ private:
                 look.body = s.address;
                 look.fresh = s.name == G::kGanon && s.life && s.life->life >= s.life->max;
                 look.at = at;
+                first = look.ours && s.name == G::kGanon ? &s : nullptr;
                 continue;
             }
             const auto kind = G::KindOf(s.name);
@@ -11606,6 +11637,19 @@ private:
             LOG_INFO(Core, "coop: ganon: helpers {}: {} players: at most {} Stalfos, {} ReDeads, {} Fire Keese",
                      amounts == G::Amounts{} ? "off" : "on", look.players, amounts.stalfos, amounts.redead, amounts.keese);
             ganon_said_ = amounts;
+        }
+        // fix-ganon-tail-arm-phase-0153 (log only): "in the tail phase he just stood there and never attacked".
+        {
+            const std::string move = first != nullptr && first->animation ? first->animation->name : std::string();
+            const auto idle = ganon_idle_.Walk(first != nullptr && look.players > 1,
+                                               move.find("Attack") != std::string::npos, SteadyNowMs());
+            if (idle) {
+                const auto at = CoopBossAim::TheBoard().OwnedAt(first->address);
+                LOG_INFO(Core, "coop: ganon: first half, ours: no attack for {} s: plays '{}', goes at P{} (we are P{}), "
+                               "life {}, tail {}, {} players up",
+                         *idle / 1000, move, at ? static_cast<int>(*at) : 0, self,
+                         first->life ? first->life->life : -1, static_cast<int>(CoopBossTail::TailNow()), look.up.size());
+            }
         }
         const auto did = ganon_helpers_.Walk(look, helpers, server_now_us, SteadyNowMs());
         if (did.wave != 0) {
@@ -14001,12 +14045,17 @@ private:
             std::vector<CoopBossRally::BallPass::Body> others;
             const auto& director = CoopPuppet::TheDirector();
             Reader body_reader(system.ApplicationMemory());
+            // fix-ganondorf-ball-far-0153: our boss's ball waits before its player's figure (WaitBalls): that body is not
+            // held, or the game would take them out of his target slot 0 and cancel his parry.
+            const u8 ball_owner = rally_wait_boss_ != 0 ? sync_.OwnerAt(rally_wait_boss_) : u8{0};
+            const bool our_ball = ball_owner != 0 && ball_owner == sync_.Self();
             for (u8 n = 1; n <= coop::protocol::kMaxPlayers; ++n) {
                 if (n == sync_.Self()) continue;
                 for (const u64 body : {director.NativeDressedActor(n), director.LivePvpActor(n),
                                        director.LivePvpParkedActor(n), director.LiveSeenActor(n)}) {
                     if (body != 0 && names_.contains(body)) {
-                        others.push_back({body, body_reader.Get<std::array<float, 3>>(body + kActorPosition)});
+                        others.push_back({body, body_reader.Get<std::array<float, 3>>(body + kActorPosition),
+                                          our_ball && ball_wait_.Spares(n, SteadyNowMs())});
                     }
                 }
             }
@@ -15037,6 +15086,7 @@ private:
     CoopGanonHelpers::Amounts ganon_said_;      // (log only)
     bool ganon_scene_ = false;
     bool ganon_held_said_ = false;              // (log only: the first dive held back)
+    CoopGanonParts::IdleWatch ganon_idle_;      // (log only)
     bool hands_seen_boss_ = false;
     bool hands_fight_ = false;              // the fight has them
     bool hands_over_ = false;               // he is dead or gone: those left go, while we are in his scene
@@ -15086,6 +15136,7 @@ private:
     CoopBossRally::OurReturns our_returns_;  // fix-phantom-ganon-rally-0152
     CoopBossRally::BallPass ball_pass_;      // fix-rally-ball-dies-on-copy-0152
     CoopBossRally::ReturnWatch return_watch_;
+    CoopBossRally::BallAge ball_age_;        // fix-ganondorf-ball-far-0153 (log only)
     CoopBossRally::BallWait ball_wait_;      // fix-rally-ball-waits-for-player-0152
     std::vector<u64> rally_wait_;            // the last walk's rally balls, and their boss (0: none)
     u64 rally_wait_boss_ = 0;
@@ -16179,7 +16230,8 @@ constexpr std::uint64_t kBossesFreshUs = 1'500'000;
 } // namespace
 
 void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, std::string>>& owned,
-                const std::string& scene, const std::optional<coop::protocol::Vec3>& link) {
+                const std::string& scene, const std::optional<coop::protocol::Vec3>& link,
+                const std::map<std::uint8_t, coop::protocol::Vec3>& others) {
     std::vector<Seen> bosses;
     std::vector<std::uint64_t> ours;
     for (const Seen& s : seen) {
@@ -16224,8 +16276,14 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
             look.down = s.animation && IsStunFor(s.name, s.animation->name);  // (Twinrova's own 'Fall' is no opening)
             look.ours = std::find(g_bosses_ours.begin(), g_bosses_ours.end(), s.address) != g_bosses_ours.end();
             look.reaction = s.animation && CoopBossDown::IsHitReaction(s.animation->name);
+            bool another_up = CoopBossDown::AnotherUpNear(s.position);
+            if (s.name == CoopBossGroup::kTwinrova) {  // (not steered: Steer says nothing of who is up near her)
+                const std::uint16_t up = CoopBossDown::PlayersUpNear(s.position, link, &others);
+                CoopBossGroup::TheCounter().Fit(s.name, up, now_ms);
+                another_up = another_up || CoopBossDown::PlayersUpNear(s.position, std::nullopt, &others) != 0;
+            }
             look.too_few = !CoopBossGroup::TheCounter().Enough(s.name, now_ms);
-            look.others = changes && CoopBossDown::AnotherUpNear(s.position);
+            look.others = changes && another_up;
             // boss-group-hits: a down after one that too few players hit in is the same one again.
             look.again = CoopBossGroup::TheCounter().See(
                 s.name,

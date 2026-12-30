@@ -2664,6 +2664,7 @@ struct SkyGame {
     bool seen = false;
     bool took = false;    // the slot took a request this frame
     int busy_frames = 0;  // frames another holder has the slot
+    int hide_updates = 1;  // the update of his Disappear that hides him
     explicit SkyGame(const char* name = "Enemy_DungeonBoss_PhantomGanon", Role role = Role::copy) {
         t.SetOn(true, true);
         t.Publish({Boss{kActor, kBsa, role, name, 2}});
@@ -2684,7 +2685,7 @@ struct SkyGame {
         }
         if (verb == 95 && updates >= 2) {
             seen = true;
-        } else if (verb == 96 || verb == 134) {
+        } else if ((verb == 96 && updates >= hide_updates) || verb == 134) {
             seen = false;
         }
         return addr::kActionTaken;
@@ -2844,6 +2845,206 @@ TEST_CASE("native boss: fix-phantom-guest-invisible-0152: a slot that never free
     dorf.Run(30, 4);
     CHECK(dorf.verb == 7);
     CHECK(dorf.appears == 0);
+}
+
+// fix-boss-hits-one-player-0153: what opens these bosses is a later step of their stun's module; the copy's own AI, not
+// stunned, asks another move every frame (skipped).
+TEST_CASE("native boss: fix-boss-hits-one-player-0153: the owner's stun runs on in a copy whose own AI is not stunned") {
+    struct Case {
+        const char* name;
+        std::int32_t verb;
+        const char* before;  // the animation before its down
+        const char* down;
+        const char* hurt;  // hit while it is down
+        std::uint64_t open_ms;
+    };
+    for (const Case& k : {Case{"Enemy_DungeonBoss_Dodongo", 139, "BombEat", "Down", "Down", 3800},
+                          Case{"Enemy_DungeonBoss_Volvagia", 134, "Hover", "ChanceTimeDamageStart", "SmallDamage", 3500},
+                          Case{"Enemy_DungeonBoss_BongoBongo", 134, "Float", "Down", "Damage", 3000}}) {
+        CAPTURE(k.name);
+        CHECK(StunOpenMs(k.name, k.verb) == k.open_ms);
+        SkyGame s(k.name);
+        std::uint64_t now = 1000;
+        s.t.SetClock([&now] { return now; });
+        const auto shows = [&](const char* ours, const char* owners) {
+            Boss b{kActor, kBsa, Role::copy, k.name, 2};
+            b.animation = ours;
+            b.owner_animation = owners;
+            s.t.Publish({b});
+        };
+        const auto frames = [&](int n, std::int32_t own) {
+            for (int i = 0; i < n; ++i) {
+                now += 33;
+                s.Run(1, own);
+            }
+        };
+        shows(k.before, k.before);
+        s.Owner(1, 112);
+        frames(10, 4);
+        CHECK(s.verb == 112);
+        CHECK(s.updates == 1);  // (any other move of the owner's: put in once, as before)
+        s.Owner(2, k.verb);
+        frames(60, 4);
+        CHECK(s.verb == k.verb);
+        CHECK(s.updates >= 50);
+        shows(k.down, k.down);
+        frames(20, 4);
+        const int opened = s.updates;
+        shows(k.hurt, k.hurt);
+        frames(20, 4);
+        CHECK(s.updates >= opened + 19);
+        // It stops before the module's own chance time is over, and the copy stays as it is: open.
+        frames(static_cast<int>(k.open_ms / 33) + 5, 4);
+        const int last = s.updates;
+        frames(60, 4);
+        CHECK(s.updates == last);
+        CHECK(s.verb == k.verb);
+        CHECK(s.t.Totals().stuns_run_on == 1);
+        // The owner's next move ends it; a new stun runs on again, until the owner's boss gets up.
+        s.Owner(3, 7);
+        frames(10, 4);
+        CHECK(s.verb == 7);
+        CHECK(s.updates == 1);
+        shows(k.before, k.before);
+        s.Owner(4, k.verb);
+        frames(30, 4);
+        shows(k.down, k.down);
+        frames(10, 4);
+        CHECK(s.updates >= 35);
+        shows(k.down, "Damage_End");
+        frames(2, 4);
+        const int up = s.updates;
+        frames(30, 4);
+        CHECK(s.updates == up);
+        CHECK(s.t.Totals().stuns_run_on == 2);
+        // Its own AI is stunned here too: its own asks run the move, ours stay out.
+        s.Owner(5, 7);
+        shows(k.before, k.before);
+        frames(5, 4);
+        const std::uint64_t asks = s.t.Totals().stun_asks;
+        s.Owner(6, k.verb);
+        frames(30, k.verb);
+        CHECK(s.updates >= 28);
+        CHECK(s.t.Totals().stun_asks == asks);
+        // Another owner's copy: nothing of the old owner's stun is asked on.
+        s.Owner(7, 7);
+        frames(5, 4);
+        s.Owner(8, k.verb);
+        frames(5, 4);
+        s.t.Publish({Boss{kActor, kBsa, Role::copy, k.name, 3}});
+        const std::uint64_t before = s.t.Totals().stun_asks;
+        frames(10, 4);
+        CHECK(s.t.Totals().stun_asks == before);
+    }
+    CHECK(StunOpenMs("Enemy_DungeonBoss_Dodongo", 134) == 0);  // (a small hit: no opening)
+    // The others keep the owner's stun as it was put in.
+    for (const char* name : {"Enemy_DungeonBoss_Gohma", "Enemy_DungeonBoss_PhantomGanon", "Enemy_DungeonBoss_Ganondorf"}) {
+        CAPTURE(name);
+        CHECK(StunOpenMs(name, 139) == 0);
+        SkyGame s(name);
+        s.Owner(1, 139);
+        s.Run(30, 4);
+        CHECK(s.verb == 139);
+        CHECK(s.updates == 1);
+    }
+}
+
+// fix-phantom-ganon-paintings-0153: his Disappear hides him after 37 frames; the copy's own AI asks another move (4).
+TEST_CASE("native boss: fix-phantom-ganon-paintings-0153: a copy hides at the end of his ride into a painting") {
+    SkyGame s;
+    s.hide_updates = 38;
+    std::uint64_t now = 1000;
+    s.t.SetClock([&now] { return now; });
+    const auto frames = [&](int n, std::int32_t own) {
+        for (int i = 0; i < n; ++i) {
+            now += 33;
+            s.Run(1, own);
+        }
+    };
+    s.Owner(1, 95);
+    frames(10, 4);
+    REQUIRE(s.seen);
+    SUBCASE("the owner's next move comes a frame early: it waits for the hide") {
+        s.Owner(2, 96);
+        frames(36, 4);
+        CHECK(s.verb == 96);
+        CHECK(s.seen);
+        s.Owner(3, 40);  // (with no changes before it: a resync, as after lost messages)
+        frames(12, 4);
+        CHECK_FALSE(s.seen);
+        CHECK(s.verb == 40);
+        CHECK(s.t.Totals().hides_run_on == 1);
+        CHECK(s.t.Totals().stuns_run_on == 0);
+        s.Owner(4, 95);  // out of the next painting: seen again
+        frames(10, 4);
+        CHECK(s.seen);
+    }
+    SUBCASE("the owner's next move comes late: the asks stop after the hide") {
+        s.Owner(2, 96);
+        frames(60, 4);
+        CHECK_FALSE(s.seen);
+        const int last = s.updates;
+        CHECK(last < 50);
+        frames(30, 4);
+        CHECK(s.updates == last);
+        s.Owner(3, 40);
+        frames(2, 4);
+        CHECK(s.verb == 40);
+    }
+    SUBCASE("a hit on the way in is not held up") {
+        s.Owner(2, 96);
+        frames(10, 4);
+        s.Owner(3, 134);
+        frames(2, 4);
+        CHECK(s.verb == 134);
+    }
+    SUBCASE("its own AI rides in too: its own asks run the move, ours stay out") {
+        const std::uint64_t asks = s.t.Totals().stun_asks;
+        s.Owner(2, 96);
+        frames(45, 96);
+        CHECK_FALSE(s.seen);
+        CHECK(s.t.Totals().stun_asks == asks);
+    }
+    SUBCASE("made ours on the way: nothing more is asked on") {
+        s.Owner(2, 96);
+        frames(5, 4);
+        const std::uint64_t asks = s.t.Totals().stun_asks;
+        s.t.Publish({Boss{kActor, kBsa, Role::owner, "Enemy_DungeonBoss_PhantomGanon", 1}});
+        frames(10, 4);
+        CHECK(s.t.Totals().stun_asks == asks);
+    }
+    CHECK(HidesLate("Enemy_DungeonBoss_PhantomGanon", 0, 96, ""));
+    CHECK_FALSE(HidesLate("Enemy_DungeonBoss_PhantomGanon", 0, 96, "BackwardsMove"));
+    CHECK_FALSE(HidesLate("Enemy_DungeonBoss_PhantomGanon", 0, 40, ""));
+    CHECK_FALSE(HidesLate("Enemy_DungeonBoss_Ganondorf", 0, 96, ""));
+}
+
+TEST_CASE("native boss: fix-phantom-ganon-paintings-0153: a copy on his horse after the paintings is said once a change") {
+    static constexpr std::uint64_t kTable = 0x7100000, kRider = 0x7200000;
+    SkyGame s;
+    const auto ride = [&s](std::int32_t state, std::int32_t mount, std::int32_t brain) {
+        s.g.Write(kActor + addr::kActorComponents, &kTable, sizeof kTable);
+        s.g.Write(kTable + addr::kComponentRider, &kRider, sizeof kRider);
+        s.g.Write(kRider + addr::kRiderState, &state, sizeof state);
+        s.g.Write(kRider + addr::kRiderMount, &mount, sizeof mount);
+        s.g.Write(kBsa + addr::kBsaBrainVerb, &brain, sizeof brain);
+    };
+    const auto said = [&s](std::string_view what) {
+        s.Run(3, 4);
+        int n = 0;
+        for (const std::string& line : s.t.TakeNotes()) {
+            n += line.find(what) != std::string::npos ? 1 : 0;
+        }
+        return n;
+    };
+    s.Owner(1, 7);
+    ride(1, 5, 2);  // he rides in the painting half: nothing to say
+    CHECK(said(": ride: ") == 0);
+    ride(1, 5, kSkyBrainVerb);
+    CHECK(said("still SITS on his horse (mount 5") == 1);
+    CHECK(said(": ride: ") == 0);
+    ride(0, -1, kSkyBrainVerb);
+    CHECK(said("is off his horse (mount none") == 1);
 }
 
 TEST_CASE("native boss: row 177, the node for a move its own AI never asked: the slot's, else its last") {

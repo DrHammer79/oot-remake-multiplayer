@@ -299,6 +299,96 @@ TEST_CASE("boss group: who joined between two downs and takes him over keeps the
     CHECK(f.counter.Enough(kGohma, f.now));
 }
 
+// Phantom Ganon (the ball sent back is no hit) and the fused Twinrova: the last opening waits as the others' does.
+TEST_CASE("boss group: Phantom Ganon's and Twinrova's last opening waits for everyone") {
+    for (const char* boss : {"Enemy_DungeonBoss_PhantomGanon", "Enemy_DungeonBoss_Twinrova"}) {
+        CAPTURE(boss);
+        const auto last_down = [boss](Fight& f, std::uint16_t up) {
+            f.boss = boss;
+            f.up = up;
+            f.life = 14;
+            f.max = 48;
+            f.Down();
+            for (int i = 0; i < 6; ++i) f.See();  // (past kSettleMs)
+        };
+        const auto next_down = [](Fight& f) {
+            f.Up();
+            f.Down();
+            for (int i = 0; i < 6; ++i) f.See();
+        };
+        Fight f;
+        last_down(f, 0x0007);
+        REQUIRE(f.counter.Out(boss));
+        CHECK(f.counter.Out(boss)->last());
+        f.Hit(1, 30);
+        f.Hit(2, 30);
+        CHECK(f.life == 1);
+        f.Up();
+        f.Hit(1, 30);  // a stray hit between two downs
+        CHECK(f.life == 1);
+        next_down(f);
+        f.Hit(1, 30);
+        CHECK(f.life == 1);
+        f.Hit(3, 30);  // only who missed has to
+        CHECK(f.life <= 0);
+
+        Fight off_tries;  // player 2 is up and never hits
+        last_down(off_tries, 0x0003);
+        for (int tries = 0; tries < CoopBossGroup::kLetOffTries; ++tries) {
+            off_tries.Hit(1, 30);
+            CHECK(off_tries.life == 1);
+            next_down(off_tries);
+        }
+        off_tries.Hit(1, 30);
+        CHECK(off_tries.life <= 0);
+
+        Fight left;  // player 2 goes down, leaves or opens a menu
+        last_down(left, 0x0003);
+        left.Hit(1, 30);
+        CHECK(left.life == 1);
+        left.up = 0x0001;
+        left.See();
+        left.Hit(1, 30);
+        CHECK(left.life <= 0);
+
+        Fight alone;
+        last_down(alone, 0x0001);
+        alone.Hit(1, 30);
+        CHECK(alone.life <= 0);
+        CHECK_FALSE(alone.counter.Out(boss));
+
+        Fight off;  // the host's option
+        off.on = false;
+        last_down(off, 0x0003);
+        off.Hit(1, 30);
+        CHECK(off.life <= 0);
+        CHECK_FALSE(off.counter.Out(boss));
+    }
+}
+
+TEST_CASE("boss group: Phantom Ganon's ball sent back is no hit of his opening, Twinrova's blast is one of hers") {
+    for (const bool phantom : {true, false}) {
+        CAPTURE(phantom);
+        Fight f;
+        f.boss = phantom ? "Enemy_DungeonBoss_PhantomGanon" : "Enemy_DungeonBoss_Twinrova";
+        f.up = 0x0003;
+        f.life = 14;
+        f.max = 48;
+        f.See();
+        f.counter.Hit(f.boss, 2, false, f.now);  // what brings the boss down
+        f.Down();
+        REQUIRE(f.counter.Out(f.boss));
+        CHECK(f.counter.Out(f.boss)->done == (phantom ? 0x0000 : 0x0002));
+        for (int i = 0; i < 6; ++i) f.See();
+        f.Hit(1, 30);
+        CHECK((f.life == 1) == phantom);  // (she has had both players' hits)
+        if (phantom) {
+            f.Hit(2, 30);
+            CHECK(f.life <= 0);
+        }
+    }
+}
+
 TEST_CASE("boss group: the banner says how many have hit") {
     Fight f;
     f.life = 7;

@@ -2004,6 +2004,18 @@ public:
     // fix-ganon-intro-guest-black-0152: whether a living Ganon is in our game. While not, his helpers are listed unready:
     // the server gives them to a game that is in his fight.
     void SetGanonHere(bool here) { ganon_here_ = here; }
+    // fix-ganon-tail-arm-phase-0153 (coop_ganon_parts.h): the parts of our copy of Ganon's second half that broke here and
+    // not in his owner's game, as this walk read them: said to his owner, again every kPartAgainUs while it is so.
+    void SetBrokenParts(std::uint64_t address, std::uint32_t parts);
+    // ... another player's of ours, taken once; and, when our game's part was broken for it: that hit replayed here now.
+    struct PartIn {
+        std::uint64_t address = 0;
+        std::uint32_t part = 0;
+        std::uint8_t player = 0;
+    };
+    std::vector<PartIn> TakePartsIn() { return std::exchange(parts_in_, {}); }
+    void ReplayPart(const PartIn& in, std::uint64_t now_us);
+    static constexpr std::uint64_t kPartAgainUs = 1'000'000;
     // Their hits reach every game's manager as a WORLD_HIT (coop_scrubs; off with LICHII_COOP_SCRUBS=0). Then another
     // game's stun (DAMAGE 0) on our brother is not replayed here: that hit was given to our manager already, and a
     // replay would count it twice (a wrong order for the manager).
@@ -2923,6 +2935,9 @@ private:
         std::uint8_t stun_cause = 0;
         std::uint8_t stun_in_cause = 0;
         std::uint64_t stun_started_at = 0;
+        // fix-ganon-tail-arm-phase-0153: SetBrokenParts of this walk, and when each part was last said to the owner.
+        std::uint32_t broken_parts = 0;
+        std::map<std::uint32_t, std::uint64_t> part_said_at{};
         std::uint64_t asked_at = 0;
         // fix-boss-stun-0152 (3.7, 3.8): the cause-guess lines (StunGuessNotes). Owner side: a stun replayed here,
         // watched until stun_watch_until for our boss's own stun animation (from: the stunner). Copy side: when our
@@ -3791,6 +3806,7 @@ private:
     BlastNear blast_near_;
     BlastNear shot_hit_near_;
     std::vector<CoopWeakPoint::ShotEnd> shot_ends_;  // SetShotEnds
+    std::vector<PartIn> parts_in_;  // TakePartsIn
     std::size_t shots_judged_ = 0;
     ShotRecord shot_record_ = &CoopWeakPoint::RecordOf;
     std::size_t blast_drops_ = 0;

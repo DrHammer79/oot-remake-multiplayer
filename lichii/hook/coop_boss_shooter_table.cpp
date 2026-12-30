@@ -1424,8 +1424,6 @@ Table::Verdict Table::ApplyReturn(std::uint64_t actor, const coop::protocol::Ral
         t.from = from;
         t.since_ms = now_ms;
         ++counts_.returns_held;
-    } else {
-        t.wait_until = now_ms + kPickWaitMs;  // R2: the next pick first (Picked)
     }
     // Before our own later calls (the ball is in flight now), but after a call already issued and not answered.
     const bool front_in_flight = pending_ == Pending::call && pending_actor_ == actor && !e.queue.empty();
@@ -1441,17 +1439,6 @@ std::optional<std::uint8_t> Table::NotFlying(CoopPuppet::Guest& guest, std::uint
                                              std::int32_t index) {
     const auto state = CoopShotReflect::RecordState(guest, shooter, key, index);
     return state && *state < CoopShotReflect::addr::kRecordStateShot ? state : std::nullopt;
-}
-
-void Table::Picked(std::uint64_t actor) {
-    std::lock_guard lock(mutex_);
-    const auto it = entries_.find(actor);
-    if (it == entries_.end()) {
-        return;
-    }
-    for (Todo& t : it->second.queue) {
-        t.wait_until = 0;
-    }
 }
 
 bool Table::OurReturn(CoopPuppet::Guest& guest, std::uint64_t ball, float link_distance, std::uint64_t now_ms,
@@ -1951,9 +1938,6 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             c.x[2] = static_cast<std::uint64_t>(static_cast<std::int64_t>(t.local));
         } else if (kind == Kind::reflect && e.member.role == Role::owner) {
             // design-boss-rally-0151 P-A: another player's return of our ball (ApplyReturn).
-            if (t.wait_until != 0 && now_ms < t.wait_until) {
-                continue;  // P-C R2: the next pick is not in its slot 0 yet
-            }
             if (const auto rest = NotFlying(guest, shooter, t.shot.key, t.local)) {
                 // fix-phantom-only-flies-r4-0152: our ball is not in flight any more: no reflect is asked of its
                 // record. The return stands (his fall is asked by the rally) and is listed for the copies as before:

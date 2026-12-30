@@ -29,6 +29,7 @@
 #include "coop_deeds.h"
 #include "coop_enemy_shots.h"
 #include "coop_form_drive.h"
+#include "coop_ganon_parts.h"
 #include "coop_every.h"
 #include "coop_boss.h"
 #include "coop_boss_aim.h"
@@ -20895,4 +20896,79 @@ TEST_CASE("fix-dead-copy-made-again-0152: our own actor is ours once no copy of 
     SUBCASE("being made, but far from it") { x = 9.0f; }
     Tick(guest, 10'000 * kMs, {Enemy(0x400, 0, 2, x, kind)}, 2);
     CHECK(guest.IdOf(0x400));
+}
+
+// fix-ganon-tail-arm-phase-0153: an arm of Ganon's broken in one player's game is said to his owner, which breaks it for
+// everyone and plays that hit; the owner's game asked (TakePartsIn) decides.
+TEST_CASE("objects: Ganon's arm broken on a copy is said to his owner, again each second until it is broken there") {
+    namespace P = CoopGanonParts;
+    Sync copy;
+    copy.SetHurt(true);
+    const Seen c = Enemy(0x200, 0x11, 2, 0.0f, std::string(P::kBody));
+    Tick(copy, 0, {c}, 1);
+    const proto::ObjectId id = *copy.IdOf(0x200);
+    Own(copy, id, 2, 4);
+    Tick(copy, 50 * kMs, {c}, 1);  // (the owner news is applied after this walk)
+    CHECK(All<proto::Damage>(Tick(copy, 100 * kMs, {c})).empty());
+    copy.SetBrokenParts(0x200, P::kRightHand);
+    const auto said = All<proto::Damage>(Tick(copy, 150 * kMs, {c}));
+    REQUIRE(said.size() == 1);
+    CHECK(said[0].id == id);
+    CHECK(said[0].epoch == 4);
+    CHECK(said[0].amount == 0);
+    REQUIRE(said[0].hit_record);
+    CHECK(P::ClaimOf(P::kBody, *said[0].hit_record) == P::kRightHand);
+    CHECK(Said(copy, "his right arm broke here, said to P2"));
+    // Not every walk; the other arm at once; the first again after a second.
+    copy.SetBrokenParts(0x200, P::kRightHand | P::kLeftHand);
+    const auto other = All<proto::Damage>(Tick(copy, 200 * kMs, {c}));
+    REQUIRE(other.size() == 1);
+    CHECK(P::ClaimOf(P::kBody, *other[0].hit_record) == P::kLeftHand);
+    copy.SetBrokenParts(0x200, P::kRightHand);
+    CHECK(All<proto::Damage>(Tick(copy, 1160 * kMs, {c})).size() == 1);
+    CHECK(All<proto::Damage>(Tick(copy, 2500 * kMs, {c})).empty());  // (broken there by now: nothing set)
+    // Our own Ganon: nobody to say it to.
+    Own(copy, id, 1, 5);
+    Tick(copy, 2600 * kMs, {c}, 1);
+    copy.SetBrokenParts(0x200, P::kLeftHand);
+    CHECK(All<proto::Damage>(Tick(copy, 4000 * kMs, {c})).empty());
+}
+
+TEST_CASE("objects: another player's broken arm on our Ganon is handed over once, and its hit played once") {
+    namespace P = CoopGanonParts;
+    Sync owner;
+    owner.SetHurt(true);
+    const Seen e = Enemy(0x100, 0x11, 2, 0.0f, std::string(P::kBody));
+    Tick(owner, 0, {e}, 1);
+    const proto::ObjectId id = *owner.IdOf(0x100);
+    Own(owner, id, 1, 4);
+    Tick(owner, 50 * kMs, {e});
+    proto::Damage d;
+    d.id = id;
+    d.epoch = 4;
+    d.amount = 0;
+    d.player_number = 2;
+    d.hit_record = P::Claim(P::kLeftHand);
+    owner.Receive(d);
+    CHECK(StunWrites(Tick(owner, 100 * kMs, {e})).empty());
+    const std::vector<Sync::PartIn> in = owner.TakePartsIn();
+    REQUIRE(in.size() == 1);
+    CHECK(in[0].address == 0x100);
+    CHECK(in[0].part == P::kLeftHand);
+    CHECK(in[0].player == 2);
+    CHECK(owner.TakePartsIn().empty());
+    // Refused there (another phase, broken already): no hit of it.
+    CHECK(StunWrites(Tick(owner, 600 * kMs, {e})).empty());
+    // Taken: the hit goes on at the next walk, and the same hit's own stun after it is dropped.
+    owner.ReplayPart(in[0], 650 * kMs);
+    proto::Damage stun = d;
+    stun.hit_record = StunRecord();
+    owner.Receive(stun);
+    const auto writes = StunWrites(Tick(owner, 700 * kMs, {e}));
+    REQUIRE(writes.size() == 1);
+    CHECK(writes[0].hitter == 2);
+    CHECK(writes[0].hurt == 0);
+    REQUIRE(writes[0].record);
+    CHECK(*writes[0].record == P::Claim(P::kLeftHand));
+    CHECK(StunWrites(Tick(owner, 1100 * kMs, {e})).empty());
 }

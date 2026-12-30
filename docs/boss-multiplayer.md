@@ -218,7 +218,8 @@ off: the game's own fight. Not proven in game yet.
 - **Half of the group hits** (`coop_boss_group.h`). At every opening half of the players up in the room (rounded up)
   must hit the boss, at the last one everyone: Gohma, Barinade, Volvagia, Morpha, Bongo Bongo, Ganon (any hit while he
   is down), King Dodongo (the bomb he ate; one that ends within 8 m of him counts for its thrower) and Ganondorf (any
-  hit from 0.5 s after he went down). Phantom Ganon and the fused Twinrova have the limit only. Too few: the next down
+  hit from 0.5 s after he went down), Phantom Ganon (the same: the ball sent back does not count, the sword in his down
+  does) and the fused Twinrova (any hit while she is down, and the blast that made her fall). Too few: the next down
   is the same opening again, the hits stay counted, and at the last opening the boss stays at 1 life at least.
   Ganondorf's and Ganon's last opening is all in one down: one miss and all go again; the first Ganon has no last
   opening. The banner says "King Dodongo: 1/2".
@@ -226,7 +227,9 @@ off: the game's own fight. Not proven in game yet.
   no boss can become unkillable that way. There is no idle rule: the host kicks. But an opening that came again three
   times with too few waits for nobody any more, so one player's missing hits never keep a boss alive for good: a
   standing host, or a guest's split-screen player, whose hits come as that guest's. The owner sends the count in
-  component 52, so a new owner goes on with it.
+  component 52, so a new owner goes on with it. At the fused Twinrova the others are counted by the places they send,
+  not by a body she could aim at: she is not steered, so a player whose shield is up has no such body. Not seen in a
+  game yet for her or Phantom Ganon.
 - **Koume and Kotake** (`coop_boss_sisters_hold.h`): no sister falls before half of the players up (rounded up) have
   each sent a beam back; until then she keeps 1 life and goes on attacking, and the server hands her on after each
   attack to a player who has not done it (`group_wait`). After the first falls the count starts again for the other.
@@ -256,6 +259,13 @@ off: the game's own fight. Not proven in game yet.
     (fix-phantom-ball-wrong-player-0152). Held from the charge on, the game took that player out of his target slot at
     once and every ball flew at the boss owner's Link. While the ball flies, slot 0 is put back to the ball's player
     whenever no body is held and that player still fits (up, here, their copy not leaving), so his parry goes at them too.
+    The ball's own player is not held at all while the ball waits before their figure (`BallWait::Spares`), and the next
+    player goes in slot 0 only once the ball flies back (fix-ganondorf-ball-far-0153, Ganondorf the same): his parry
+    (`action.parry.module`) is cancelled by the game when slot 0's target stands more than `ParryCancelAngle` (15 degrees,
+    seen from him) off a ball that has flown out for more than 10 frames. Players side by side never saw it; with players
+    apart the returned ball flew into him and stunned him.
+  - **A rally ball that stays:** `coop: bosses: rally: ball <actor> (<name>) stays: state <s> for <ms> ms`, once for each
+    ball and state after 10 s, in every game (orbs left after Ganondorf's charge attack; the cause is not known yet).
   - **A returned ball that is gone in the owner's game:** his knock-down move is asked in the owner's game alone, never
     sent to the copies (they played the fall while the owner's boss kept its move). The copies show his fall when the
     owner's game plays it. A ball still coming nearer to him is never counted as gone.
@@ -282,6 +292,18 @@ off: the game's own fight. Not proven in game yet.
     there. The owner's Appear is now asked on for a few frames on a copy, and a copy that is in the ball half (the
     owner's Fly, verb 7) and was not shown there yet runs his Appear once, then the owner's move again: after the phase
     change, for a late joiner, after an event and with a new owner. Log: `show: ...`. Not proven in game yet.
+  - **A stunned boss opens for every player** (fix-boss-hits-one-player-0153, `Table::StunStep`, `StunOpenMs`): the same
+    rule. King Dodongo, Volvagia and Bongo Bongo open their weak point in later steps of their stun's module (body masks,
+    Bongo Bongo's eyebrow), so a copy whose own AI was not stunned stood at the first step: its player's sword struck the
+    armour while the player who made the stun could hit. The owner's stun is now asked on there, once a frame, until
+    shortly before that module's own chance time is over, then left as it is (open) until the owner's next move. The
+    owner's game still judges every hit. Log: `the owner's stun (verb N) asked on M times in our copy`. Not proven in
+    game yet; a copy that joins in the middle of a stun (after an event of its own) may still stay closed.
+  - **A copy hides at the end of his ride in** (fix-phantom-ganon-paintings-0153, `HidesLate`, `Table::StunStep`): the same
+    rule. His Disappear (verb 96) hides him and ends his hits 37 frames in, so a copy whose own AI asked another move stayed
+    in sight and slid on to the next painting, where its player could not hurt him (the owner's was hidden). The owner's
+    Disappear is now asked on for 1.4 s, and his 'Run' waits for it on a copy. Log: `hide: ...`. Not proven in game yet.
+    A copy still on his horse after the paintings (reported once, cause not known) is said: `ride: the paintings are over`.
   - **The floor holds him in every game** (fix-phantom-owner-floor-0152, `FloorBodyDue`, `CoopBossGuard` `Want::floor`): his
     hurt move (134) turns off the contact of his controller's own body, and only that move's PhaseChange step turns it on
     again (his Appear leaves that body out). A copy never reached that step, so a game that took him over later let him
@@ -415,7 +437,20 @@ off: the game's own fight. Not proven in game yet.
   stage 2 only and do nothing for the tail; in stage 2 the game itself keeps the tail shut until the end.
   While closed, a blade also bounces off his legs and body, which take no damage in stage 1 anyway.
   Log: `coop: boss tail:`. Test: `tests/lichii/boss_tail_test.cpp`.
-- **Stage 2 (sword lost):** same.
+- **Stage 2 (sword lost):** same. His second half is a body of its own (`Enemy_DungeonBoss_Ganon_SecondHalfBattle`).
+- **Arms and third eye are broken for everyone (`coop_ganon_parts.h`; not yet seen in a game):** the game takes a hit off an
+  arm's life only as the hit is made, so each game counts its own player's hits. An arm (or the eye) that breaks in one
+  player's game is said to his owner as a stun is (DAMAGE 0, its hit record names the part), each second until it is
+  broken there; the owner's game breaks it, and its lives and `CurrentSequenceType` go to every copy. Those rows go one
+  way only (`kOneWayRows` in `coop_brain_state.h`): lives fall, the sequence rises. So the owner's phase brings everyone
+  on, a copy that is ahead is never put back into the arm phase, and a late joiner or a new owner takes the state over.
+  A life of 0 alone is no break (`PartsMemory`): a copy claims a part only after it has read it whole on that body, and an
+  owner sends a 0 only for a part it has read whole or that another game broke; such an arm stays broken when its own Enter
+  fills it later. An owner whose sequence or arms are back for 60 frames is in a new fight: the copies go back with it.
+  Two players' hits on one arm do not add up: it breaks when one of them has done it alone.
+  Log: `his left arm broke here, said to P1`, `broke in P2's game: broken here too, for everyone`.
+- Log only: our own first-half Ganon with two or more players up or down there and no attack for 10 s says so
+  (`coop: ganon: first half, ours: no attack for ...`): what he plays, at whom he goes, and his tail's state.
 - Who he goes at, both stages: "Ganon's target" below.
 - **Attacks faster (Multiplayer fights on; not yet seen in a game):** with two or more players there (an open fight: a game
   that loads first is alone until the next is in, up to his first lost life) his attack animations play at 120 / 125 / 130% with
