@@ -218,7 +218,8 @@ off: the game's own fight. Not proven in game yet.
 - **Half of the group hits** (`coop_boss_group.h`). At every opening half of the players up in the room (rounded up)
   must hit the boss, at the last one everyone: Gohma, Barinade, Volvagia, Morpha, Bongo Bongo, Ganon (any hit while he
   is down), King Dodongo (the bomb he ate; one that ends within 8 m of him counts for its thrower) and Ganondorf (any
-  hit from 0.5 s after he went down). Phantom Ganon and the fused Twinrova have the limit only. Too few: the next down
+  hit from 0.5 s after he went down), Phantom Ganon (the same: the ball sent back does not count, the sword in his down
+  does) and the fused Twinrova (any hit while she is down, and the blast that made her fall). Too few: the next down
   is the same opening again, the hits stay counted, and at the last opening the boss stays at 1 life at least.
   Ganondorf's and Ganon's last opening is all in one down: one miss and all go again; the first Ganon has no last
   opening. The banner says "King Dodongo: 1/2".
@@ -226,7 +227,9 @@ off: the game's own fight. Not proven in game yet.
   no boss can become unkillable that way. There is no idle rule: the host kicks. But an opening that came again three
   times with too few waits for nobody any more, so one player's missing hits never keep a boss alive for good: a
   standing host, or a guest's split-screen player, whose hits come as that guest's. The owner sends the count in
-  component 52, so a new owner goes on with it.
+  component 52, so a new owner goes on with it. At the fused Twinrova the others are counted by the places they send,
+  not by a body she could aim at: she is not steered, so a player whose shield is up has no such body. Not seen in a
+  game yet for her or Phantom Ganon.
 - **Koume and Kotake** (`coop_boss_sisters_hold.h`): no sister falls before half of the players up (rounded up) have
   each sent a beam back; until then she keeps 1 life and goes on attacking, and the server hands her on after each
   attack to a player who has not done it (`group_wait`). After the first falls the count starts again for the other.
