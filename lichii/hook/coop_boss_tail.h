@@ -11,8 +11,11 @@
 #ifndef COOP_BOSS_TAIL_H
 #define COOP_BOSS_TAIL_H
 
+#include "coop_pvp_native.h"
+
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -106,6 +109,27 @@ State TailNow();
 // What a hit takes of `hurt`: nothing when the tail is closed and the hit struck it.
 constexpr std::int32_t Taken(State state, std::uint32_t parts, std::int32_t hurt) {
     return state == State::closed && hurt > 0 && (parts & kTailPart) != 0 ? 0 : hurt;
+}
+
+// GuardSuccessNoReaction: the hit counts as guarded, and the game's table names no verb for either side.
+inline constexpr std::uint32_t kGuardNoReaction = 1;
+
+// The guard word on Ganon's Life, for one Life step: what to write over `found`, or nothing. A blade's own step reads
+// the DEFENDER's word, so the bounce word (GuardSuccessRepelAttacker) is written in our Link's step. Ganon's own step
+// reads it too and would ask InterruptGuard every time it is there, hit or not (ganon-stands-still-580: he stood in it
+// for as long as the tail was closed), so his step gets the game's own word back, and in a step with a hit on the
+// closed tail GuardSuccessNoReaction. `his_step`: this is his Life's step, else our Link's.
+inline std::optional<CoopPvpNative::GuardWord> TailWord(CoopPvpNative::HeldWord& held, std::uint64_t his_life,
+                                                        bool his_step, State state, bool tail_hit,
+                                                        const CoopPvpNative::GuardWord& found) {
+    if (state == State::closed) {
+        if (!his_step) return held.Hold(his_life, found, CoopPvpNative::kGuardSuccessRepelAttacker);
+        if (tail_hit) return held.Hold(his_life, found, kGuardNoReaction);
+    }
+    // Back to the game's own; a word the game wrote itself stays.
+    const bool ours = found.type == CoopPvpNative::kGuardSuccessRepelAttacker || found.type == kGuardNoReaction;
+    const auto saved = held.Release(found);
+    return saved && ours ? saved : std::nullopt;
 }
 
 }  // namespace CoopBossTail

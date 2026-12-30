@@ -5347,48 +5347,65 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         }
         // ganon-tail (coop_boss_tail.h): while his tail is closed, a hit on it takes nothing here, before it is told to
         // anyone, and the game's own guard type on him makes the hitter's game bounce the blade off (recoil, spark,
-        // clang), as off a shield. Held in every step while closed, so the order of the two Lives' steps does not
-        // matter; what was found is put back once it is open.
+        // clang), as off a shield. The word is written on him in our Link's step, where the blade reads it, and taken
+        // off again in his own step (CoopBossTail::TailWord).
         bool tail_closed_ours = false;
         {
             static CoopPvpNative::HeldWord tail_word;  // (the game's thread only)
+            static bool said_sword = false, said_own = false;  // (once each per closed stretch)
             const std::uint64_t now_ms = CoopEvery::NowUs() / 1000;
             const CoopBossTail::Tail::Bodies seen = CoopBossTail::TheTail().Seen(now_ms);
             std::uint64_t parts_table = 0, his_life = 0;
-            const bool his = seen.boss != 0 && a != 0 &&
-                             CoopRuntime::Read(seen.boss + CoopBossNative::addr::kActorComponents, &parts_table,
-                                               sizeof parts_table) &&
-                             parts_table != 0 &&
-                             CoopRuntime::Read(parts_table + CoopBossNative::addr::kComponentLife, &his_life,
-                                               sizeof his_life) &&
-                             his_life == a;
-            const CoopBossTail::State state = his ? CoopBossTail::TheTail().Now(now_ms) : CoopBossTail::State::game;
-            if (state == CoopBossTail::State::closed) {
-                tail_closed_ours = seen.ours;
-                if (CoopPvpNative::GuardWord found; read_guard_word(&found)) {
-                    const bool first = tail_word.Life() != a;
-                    const CoopPvpNative::GuardWord ours =
-                        tail_word.Hold(a, found, CoopPvpNative::kGuardSuccessRepelAttacker);
-                    const bool wrote = found == ours || write_guard_word(ours);
-                    static std::atomic<std::uint32_t> rewrites{0};
-                    if (first || (found != ours && rewrites.fetch_add(1, std::memory_order_relaxed) < 4)) {
-                        LOG_INFO(Core, "coop: boss tail: guard type on Ganon {} -> {}{}{}", found.type, ours.type,
-                                 first ? "" : " (the game had changed it)", wrote ? "" : " (not written)");
+            if (seen.boss == 0 || a == 0 ||
+                !CoopRuntime::Read(seen.boss + CoopBossNative::addr::kActorComponents, &parts_table,
+                                   sizeof parts_table) ||
+                parts_table == 0 ||
+                !CoopRuntime::Read(parts_table + CoopBossNative::addr::kComponentLife, &his_life, sizeof his_life)) {
+                his_life = 0;
+            }
+            // (A word of ours still on him is taken off in his step even when he is no longer seen.)
+            const bool his = a != 0 && (a == his_life || (tail_word.Held() && tail_word.Life() == a));
+            const CoopBossTail::State state =
+                seen.boss != 0 ? CoopBossTail::TheTail().Now(now_ms) : CoopBossTail::State::game;
+            const bool sword = !his && a != 0 && his_life != 0 && a == CoopDbno::OurLifeComponent();
+            if (state != CoopBossTail::State::closed) said_sword = said_own = false;
+            if (his || sword) {
+                const std::uint64_t at = his ? a : his_life;
+                CoopPvpNative::GuardWord found;
+                if (CoopRuntime::Read(at + CoopPvpNative::kLifeDefenderGuardType, &found.type, sizeof found.type) &&
+                    CoopRuntime::Read(at + CoopPvpNative::kLifeGuardWordFlags, &found.flags, sizeof found.flags)) {
+                    std::uint32_t parts = 0;
+                    if (his && *sum > 0) {
+                        CoopRuntime::Read(a + CoopHitReplay::kHitRecord + 4 * CoopHitReplay::kRecPart, &parts,
+                                          sizeof parts);
                     }
-                    const std::uint32_t none = 0;
-                    CoopRuntime::Write(a + CoopBossTail::kLifeGuardTaken, &none, sizeof none);
-                }
-            } else if (tail_word.Held() && tail_word.Life() == a) {
-                if (CoopPvpNative::GuardWord found; read_guard_word(&found)) {
-                    const bool still_ours = found.type == CoopPvpNative::kGuardSuccessRepelAttacker;
-                    const auto saved = tail_word.Release(found);
-                    if (saved && still_ours && write_guard_word(*saved)) {
-                        LOG_INFO(Core, "coop: boss tail: guard type on Ganon {} -> {} (put back)", found.type,
-                                 saved->type);
+                    const bool tail_hit = (parts & CoopBossTail::kTailPart) != 0;
+                    const auto next = CoopBossTail::TailWord(tail_word, at, his, state, tail_hit, found);
+                    const bool wrote =
+                        next && *next != found &&
+                        CoopRuntime::Write(at + CoopPvpNative::kLifeDefenderGuardType, &next->type,
+                                           sizeof next->type) &&
+                        CoopRuntime::Write(at + CoopPvpNative::kLifeGuardWordFlags, &next->flags, sizeof next->flags);
+                    if (wrote && state == CoopBossTail::State::closed) {
+                        if (sword && !said_sword) {
+                            said_sword = true;
+                            LOG_INFO(Core, "coop: boss tail: guard type on Ganon {} -> {} for our Link's sword",
+                                     found.type, next->type);
+                        }
+                        if (his && !said_own) {
+                            said_own = true;
+                            LOG_INFO(Core, "coop: boss tail: not held on Ganon: his own step reads guard type {} "
+                                     "(was {})", next->type, found.type);
+                        }
                     }
                 }
             }
-            if (state != CoopBossTail::State::game && *sum > 0) {
+            if (his && state == CoopBossTail::State::closed) {
+                tail_closed_ours = seen.ours;
+                const std::uint32_t none = 0;
+                CoopRuntime::Write(a + CoopBossTail::kLifeGuardTaken, &none, sizeof none);
+            }
+            if (his && state != CoopBossTail::State::game && *sum > 0) {
                 std::uint32_t parts = 0;
                 CoopRuntime::Read(a + CoopHitReplay::kHitRecord + 4 * CoopHitReplay::kRecPart, &parts, sizeof parts);
                 const std::int32_t taken = CoopBossTail::Taken(state, parts, *sum);
