@@ -5,6 +5,7 @@
 
 #include "coop_cct_gate.h"
 #include "coop_enemy_base.h"
+#include "coop_ganon_parts.h"
 #include "coop_move_probe.h"
 
 #include <algorithm>
@@ -218,7 +219,7 @@ std::string FightLine(const Member& m, std::span<const Key> keys, const BrainSta
     return out;
 }
 
-std::vector<BrainValue> Plan(std::span<const Key> keys, const BrainState& theirs, const BrainState& ours) {
+std::vector<BrainValue> Plan(std::span<const Key> keys, const BrainState& theirs, const BrainState& ours, bool anew) {
     std::vector<BrainValue> out;
     for (const Key& k : keys) {
         const BrainValue* want = ValueOf(theirs, k.id);
@@ -238,7 +239,7 @@ std::vector<BrainValue> Plan(std::span<const Key> keys, const BrainState& theirs
             continue;  // (kGuards: a copy's only)
         }
         const std::int32_t value = k.kind == Kind::boolean ? (want->value != 0 ? 1 : 0) : want->value;
-        if (value != have->value) {
+        if (value != have->value && MayPut(k, value, have->value, anew)) {
             out.push_back({k.id, value});
         }
     }
@@ -247,7 +248,7 @@ std::vector<BrainValue> Plan(std::span<const Key> keys, const BrainState& theirs
 
 std::vector<BrainValue> CopyPlan(std::span<const Key> keys, const BrainState& theirs, const BrainState& ours,
                                  std::map<std::uint32_t, std::uint64_t>& differ, std::uint64_t frame,
-                                 bool follow_move) {
+                                 bool follow_move, bool anew) {
     std::vector<BrainValue> out;
     std::map<std::uint32_t, std::uint64_t> still;
     for (const Key& k : keys) {
@@ -268,7 +269,7 @@ std::vector<BrainValue> CopyPlan(std::span<const Key> keys, const BrainState& th
         }
         const std::int32_t value = k.kind == Kind::boolean ? (want->value != 0 ? 1 : 0) : want->value;
         const std::int32_t now = k.kind == Kind::boolean ? (have->value != 0 ? 1 : 0) : have->value;
-        if (value == now) {
+        if (value == now || !MayPut(k, value, now, anew)) {
             continue;
         }
         const auto seen = differ.find(k.id);
@@ -280,6 +281,149 @@ std::vector<BrainValue> CopyPlan(std::span<const Key> keys, const BrainState& th
     }
     differ = std::move(still);
     return out;
+}
+
+std::uint32_t BrokenHere(std::string_view actor, const BrainState& theirs, const BrainState& ours) {
+    if (actor != CoopGanonParts::kBody) {
+        return 0;
+    }
+    // (Only while its owner is in that part's phase: later the lives mean nothing.)
+    const BrainValue* sequence = ValueOf(theirs, KeyId("CurrentSequenceType"));
+    if (sequence == nullptr) {
+        return 0;
+    }
+    const auto life = [&theirs, &ours](std::string_view key) {
+        const BrainValue* want = ValueOf(theirs, KeyId(key));
+        const BrainValue* have = ValueOf(ours, KeyId(key));
+        return want != nullptr && have != nullptr && have->value <= 0 && want->value > 0;
+    };
+    std::uint32_t parts = 0;
+    if (sequence->value == CoopGanonParts::kArmSequence) {
+        if (life("DungeonBossGanon_LeftHandWeakPointLife")) parts |= CoopGanonParts::kLeftHand;
+        if (life("DungeonBossGanon_RightHandWeakPointLife")) parts |= CoopGanonParts::kRightHand;
+        return parts;
+    }
+    if (sequence->value != CoopGanonParts::kEyeSequence) {
+        return 0;
+    }
+    const std::uint32_t eye = KeyId("DungeonBossGanon_IsBrokenThirdEyeWeakPoint");
+    const BrainValue* want = ValueOf(theirs, eye);
+    const BrainValue* have = ValueOf(ours, eye);
+    if (want != nullptr && have != nullptr && have->value != 0 && want->value == 0) parts |= CoopGanonParts::kThirdEye;
+    return parts;
+}
+
+void StepParts(PartsMemory& m, bool owner, std::uint64_t blackboard, const BrainState& ours, const BrainState& theirs,
+               std::uint64_t frame) {
+    namespace P = CoopGanonParts;
+    if (m.blackboard != blackboard) {
+        m = {};
+        m.blackboard = blackboard;
+        m.owner = owner;
+    }
+    if (m.owner != owner) {
+        m.owner = owner;
+        m.theirs.reset();
+        m.back_since = 0;
+        if (!owner) {
+            m.anew = false;  // (made ours: the hand-over's plan takes it)
+        }
+    }
+    struct Read {
+        std::optional<std::int32_t> sequence, left, right, eye;
+        bool eye_broken = false;
+    };
+    const auto read = [](const BrainState& s) {
+        const auto of = [&s](std::string_view key) {
+            const BrainValue* v = ValueOf(s, KeyId(key));
+            return v == nullptr ? std::nullopt : std::optional<std::int32_t>(v->value);
+        };
+        Read r;
+        r.sequence = of("CurrentSequenceType");
+        r.left = of("DungeonBossGanon_LeftHandWeakPointLife");
+        r.right = of("DungeonBossGanon_RightHandWeakPointLife");
+        r.eye = of("DungeonBossGanon_ThirdEyeWeakPointLife");
+        r.eye_broken = of("DungeonBossGanon_IsBrokenThirdEyeWeakPoint").value_or(0) != 0;
+        return r;
+    };
+    const Read mine = read(ours);
+    if (!mine.sequence) {
+        return;
+    }
+    if (m.sequence && *mine.sequence < *m.sequence) {
+        m.whole = 0;  // (the fight began again on this body)
+        m.known = 0;
+    }
+    m.sequence = mine.sequence;
+    if (*mine.sequence == P::kArmSequence) {
+        if (mine.left.value_or(0) > 0) m.whole |= P::kLeftHand;
+        if (mine.right.value_or(0) > 0) m.whole |= P::kRightHand;
+    } else if (*mine.sequence == P::kEyeSequence && !mine.eye_broken && mine.eye.value_or(0) > 0) {
+        m.whole |= P::kThirdEye;
+    }
+    if (owner) {
+        return;
+    }
+    const Read his = read(theirs);
+    if (!his.sequence) {
+        return;
+    }
+    const bool arms = *his.sequence == P::kArmSequence;
+    // Behind what it was: his owner's body is another one, in a new fight. Not at once: a hand-over's values may cross.
+    const bool back = (m.theirs && *his.sequence < *m.theirs) ||
+                      (arms && (((m.known & P::kLeftHand) != 0 && his.left.value_or(0) > 0) ||
+                                ((m.known & P::kRightHand) != 0 && his.right.value_or(0) > 0)));
+    if (back && m.back_since == 0) {
+        m.back_since = std::max<std::uint64_t>(frame, 1);
+    }
+    if (back && frame >= m.back_since + kAnewFrames) {
+        m.whole = 0;
+        m.known = 0;
+        m.theirs = his.sequence;
+        m.back_since = 0;
+        m.anew = true;
+    } else if (!back) {
+        m.back_since = 0;
+        m.theirs = his.sequence;
+        if (arms && his.left && *his.left <= 0) m.known |= P::kLeftHand;
+        if (arms && his.right && *his.right <= 0) m.known |= P::kRightHand;
+        if (*his.sequence == P::kEyeSequence && his.eye_broken) m.known |= P::kThirdEye;
+    }
+    if (m.anew && *mine.sequence == *his.sequence && mine.eye_broken == his.eye_broken &&
+        !(mine.left.value_or(1) <= 0 && his.left.value_or(0) > 0) &&
+        !(mine.right.value_or(1) <= 0 && his.right.value_or(0) > 0)) {
+        m.anew = false;
+    }
+}
+
+std::uint32_t PartsToSay(const PartsMemory& m, std::string_view actor, const BrainState& theirs, const BrainState& ours) {
+    if (m.back_since != 0 || m.anew) {
+        return 0;
+    }
+    return BrokenHere(actor, theirs, ours) & m.whole & ~m.known;
+}
+
+BrainState PartsOut(const PartsMemory& m, BrainState mine) {
+    namespace P = CoopGanonParts;
+    const BrainValue* sequence = ValueOf(mine, KeyId("CurrentSequenceType"));
+    const bool arms = sequence != nullptr && sequence->value == P::kArmSequence;
+    const auto part_of = [](std::uint32_t key) -> std::uint32_t {
+        if (key == KeyId("DungeonBossGanon_LeftHandWeakPointLife")) return P::kLeftHand;
+        if (key == KeyId("DungeonBossGanon_RightHandWeakPointLife")) return P::kRightHand;
+        if (key == KeyId("DungeonBossGanon_ThirdEyeWeakPointLife")) return P::kThirdEye;
+        return 0;
+    };
+    for (BrainValue& v : mine.values) {
+        const std::uint32_t part = part_of(v.key);
+        if (arms && part != P::kThirdEye && (m.known & part) != 0 && v.value > 0) {
+            v.value = 0;  // (our Enter filled it again: put back to 0 at the next Step)
+        }
+    }
+    std::erase_if(mine.values, [&m, &part_of](const BrainValue& v) {
+        const std::uint32_t part = part_of(v.key);
+        return part != 0 && v.value <= 0 && ((m.whole | m.known) & part) == 0;
+    });
+    return mine;
 }
 
 std::string TestVarProblem(std::string_view actor, std::string_view key, std::int32_t value) {
@@ -605,6 +749,9 @@ std::optional<BrainState> Table::OwnerBoard(std::uint64_t actor) const {
     }
     const Entry& e = it->second;
     if (!e.due) {
+        if (e.mine && e.member.name == CoopGanonParts::kBody) {
+            return PartsOut(e.parts, *e.mine);
+        }
         return e.mine;
     }
     // Still to put in: the old owner's, as they came (our keys only), never our stale own.
@@ -1371,6 +1518,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             }
             continue;
         }
+        WatchParts(guest, e);
         if (e.member.role != Role::owner) {
             // boss-copy-sync (rows 222, 286, 287): a copy runs on its owner's move state. Its own AI's writes are put
             // back to the owner's newest values (CopyPlan), except while it runs its own changes (runs_own) or
@@ -1379,6 +1527,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 e.todo.clear();
                 e.copy_todo = false;
                 e.differ.clear();
+                e.broke = 0;
                 continue;
             }
             if (!Find(guest, e)) {
@@ -1390,9 +1539,14 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 if (!ours) {
                     continue;
                 }
+                // fix-ganon-tail-arm-phase-0153 r2: a second half that still waits here takes nothing of a fight that may
+                // be the last one (SetWaiting): its one-way rows would not come back.
+                const bool parts_wait = e.waits && e.member.name == CoopGanonParts::kBody;
                 std::vector<Key> keys;
                 for (const Slot& s : e.slots) {
-                    keys.push_back(s.key);
+                    if (!parts_wait || s.key.kind == Kind::cct_move) {
+                        keys.push_back(s.key);
+                    }
                 }
                 // review-b213-2: a refused key whose own value changed since (a write of the game's: its lock may have
                 // ended) is asked again; the owner's value may never change.
@@ -1409,7 +1563,8 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                     return std::none_of(e.left.begin(), e.left.end(),
                                         [&kv](const BrainValue& v) { return v.key == kv.first; });
                 });
-                e.todo = CopyPlan(keys, e.in, *ours, e.differ, frame_, CoopMoveState::CopyFollowsOwner(e.member.name));
+                e.todo = CopyPlan(keys, e.in, *ours, e.differ, frame_, CoopMoveState::CopyFollowsOwner(e.member.name),
+                                  e.parts.anew);
                 std::erase_if(e.todo, [&e](const BrainValue& v) {
                     return std::find(e.left.begin(), e.left.end(), v) != e.left.end();
                 });
@@ -1463,7 +1618,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 continue;
             }
             if (!e.planned) {
-                e.todo = Plan(keys, e.in, *ours);
+                e.todo = Plan(keys, e.in, *ours, std::exchange(e.parts.anew, false));
                 if (e.back) {
                     // Row 287: put back by the fall guard while ours: its battle state is the newer one; the old
                     // owner's (a knock-down's 1) is not put in before it.
@@ -1925,6 +2080,91 @@ bool Table::PutAfter(std::uint64_t actor, bool close, bool corner) {
         }
     }
     return !e.after.empty();
+}
+
+std::vector<std::pair<std::uint64_t, std::uint32_t>> Table::Broken() const {
+    std::lock_guard lock(mutex_);
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> out;
+    for (const auto& [actor, e] : entries_) {
+        if (e.broke != 0 && !e.lock_only && e.member.role != Role::owner) {
+            out.emplace_back(actor, e.broke);
+        }
+    }
+    return out;
+}
+
+bool Table::TakeBroken(std::uint64_t actor, std::uint32_t part, std::uint8_t from) {
+    std::lock_guard lock(mutex_);
+    const auto it = entries_.find(actor);
+    if (it == entries_.end() || it->second.lock_only || it->second.member.role != Role::owner ||
+        it->second.member.name != CoopGanonParts::kBody) {
+        return false;
+    }
+    Entry& e = it->second;
+    const std::string_view life = part == CoopGanonParts::kLeftHand    ? "DungeonBossGanon_LeftHandWeakPointLife"
+                                  : part == CoopGanonParts::kRightHand ? "DungeonBossGanon_RightHandWeakPointLife"
+                                  : part == CoopGanonParts::kThirdEye  ? "DungeonBossGanon_ThirdEyeWeakPointLife"
+                                                                       : "";
+    if (life.empty() || !e.mine) {
+        return false;
+    }
+    const BrainValue* have = ValueOf(*e.mine, KeyId(life));
+    const BrainValue* sequence = ValueOf(*e.mine, KeyId("CurrentSequenceType"));
+    if (have == nullptr || have->value <= 0 || sequence == nullptr ||
+        sequence->value != CoopGanonParts::SequenceOf(part)) {
+        return false;
+    }
+    e.parts.known |= part;
+    e.after.push_back({KeyId(life), 0});
+    if (part == CoopGanonParts::kThirdEye) {  // as the game's damage code does as the eye breaks (main+0x2f79790)
+        e.after.push_back({KeyId("DungeonBossGanon_IsBrokenThirdEyeWeakPoint"), 1});
+        e.after.push_back({KeyId("DungeonBossGaonon_IsDamageTriggerForChanceTime"), 1});
+    }
+    Note(e.member.name + ": his " + std::string(CoopGanonParts::NameOf(part)) + " broke in P" + std::to_string(from) +
+         "'s game: broken here too, for everyone");
+    return true;
+}
+
+void Table::WatchParts(CoopPuppet::Guest& guest, Entry& e) {
+    if (e.member.name != CoopGanonParts::kBody) {
+        return;
+    }
+    e.broke = 0;
+    if (e.waits) {
+        e.parts = {};
+        return;
+    }
+    if (!FindBoard(guest, e)) {
+        return;
+    }
+    const std::optional<BrainState> ours = ReadValues(guest, e);
+    if (!ours) {
+        return;
+    }
+    const bool owner = e.member.role == Role::owner;
+    const bool anew = e.parts.anew;
+    StepParts(e.parts, owner, e.blackboard, *ours, owner ? BrainState{} : e.in, frame_);
+    if (!owner) {
+        if (e.parts.anew && !anew) {
+            Note(e.member.name + ": his fight began again in player " + std::to_string(e.member.owner) +
+                 "'s game: ours follows, both arms whole");
+        }
+        e.broke = PartsToSay(e.parts, e.member.name, e.in, *ours);
+        return;
+    }
+    if (e.due || !e.parts.sequence || *e.parts.sequence != CoopGanonParts::kArmSequence) {
+        return;
+    }
+    // An arm another game broke, whole again here: our Enter ran after it. (Never one only our own game broke.)
+    for (const auto& [part, name] : {std::pair{CoopGanonParts::kLeftHand, "DungeonBossGanon_LeftHandWeakPointLife"},
+                                     std::pair{CoopGanonParts::kRightHand, "DungeonBossGanon_RightHandWeakPointLife"}}) {
+        const std::uint32_t key = KeyId(name);
+        const BrainValue* life = ValueOf(*ours, key);
+        if ((e.parts.known & part) != 0 && life != nullptr && life->value > 0 &&
+            std::none_of(e.after.begin(), e.after.end(), [key](const BrainValue& v) { return v.key == key; })) {
+            e.after.push_back({key, 0});
+        }
+    }
 }
 
 void Table::SpendBlast(CoopPuppet::Guest& guest, Entry& e) {

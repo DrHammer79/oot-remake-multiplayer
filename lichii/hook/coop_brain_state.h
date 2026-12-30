@@ -384,6 +384,17 @@ inline constexpr std::array kKeys{
     MakeKey("Enemy_DungeonBoss_Ganon", "DungeonBossGanon_IsBrokenThirdEyeWeakPoint", Kind::boolean),
     MakeKey("Enemy_DungeonBoss_Ganon", "DungeonBossGanon_IsForbidChargeAttack", Kind::boolean),
     MakeKey("Enemy_DungeonBoss_Ganon", "DungeonBossGanon_CanRushAttack", Kind::boolean),
+    // fix-ganon-tail-arm-phase-0153: his second half is a body of its own name, and the arms, the eye and the sequence
+    // are played there: with the rows above alone nothing of it was carried. All one way (kOneWayRows). Not rows: the
+    // two IsBroken*Hand flags (his brain.root [39]/[41] works them out of the lives each frame).
+    MakeKey("Enemy_DungeonBoss_Ganon_SecondHalfBattle", "CurrentSequenceType", Kind::s32),
+    MakeKey("Enemy_DungeonBoss_Ganon_SecondHalfBattle", "DungeonBossGanon_RightHandWeakPointLife", Kind::s32),
+    MakeKey("Enemy_DungeonBoss_Ganon_SecondHalfBattle", "DungeonBossGanon_LeftHandWeakPointLife", Kind::s32),
+    MakeKey("Enemy_DungeonBoss_Ganon_SecondHalfBattle", "DungeonBossGanon_ThirdEyeWeakPointLife", Kind::s32),
+    MakeKey("Enemy_DungeonBoss_Ganon_SecondHalfBattle", "DungeonBossGanon_IsBrokenThirdEyeWeakPoint", Kind::boolean),
+    // (The game's own spelling. Its damage code raises it with the broken eye, his post-sensor AI lowers it again: it
+    // starts the down. Way::never: only TakeBroken puts it.)
+    MakeKey("Enemy_DungeonBoss_Ganon_SecondHalfBattle", "DungeonBossGaonon_IsDamageTriggerForChanceTime", Kind::boolean),
     // Barinade: its form and the jellyfish move; the arms left are the game's own count from her arms. RemainArmCount
     // has no ExecuteBlackboardSet* in any Barinade .ainb (the game's own arm code writes it, in every game, as her
     // arms die there), so a put-back would fight that count; IsDisableCounterAt is set and reset by InterruptSmallHit
@@ -439,6 +450,42 @@ constexpr bool KeysFit() {
     return true;
 }
 static_assert(KeysFit());
+
+// fix-ganon-tail-arm-phase-0153: rows whose value goes one way only in a fight, so another game's value is put in (on a
+// copy, or at a hand-over) only when it is further on than ours. His second half's sequence rises (arms 0, ... the
+// eye), a part's life falls and a broken eye stays broken. Put back to an owner who is behind, a copy's sequence would
+// go back to 0 and enter the arm phase anew, which makes both arms whole again (brain.root [77] Enter); and a copy's own
+// hits on an arm would be undone before the arm breaks.
+enum class Way : std::uint8_t {
+    rises,
+    falls,
+    never,  // (never another game's value: the row is there for our own put, Table::TakeBroken)
+};
+struct OneWay {
+    std::string_view actor;
+    std::uint32_t key = 0;
+    Way way = Way::never;
+};
+inline constexpr std::array kOneWayRows{
+    OneWay{"Enemy_DungeonBoss_Ganon_SecondHalfBattle", KeyId("CurrentSequenceType"), Way::rises},
+    OneWay{"Enemy_DungeonBoss_Ganon_SecondHalfBattle", KeyId("DungeonBossGanon_RightHandWeakPointLife"), Way::falls},
+    OneWay{"Enemy_DungeonBoss_Ganon_SecondHalfBattle", KeyId("DungeonBossGanon_LeftHandWeakPointLife"), Way::falls},
+    OneWay{"Enemy_DungeonBoss_Ganon_SecondHalfBattle", KeyId("DungeonBossGanon_ThirdEyeWeakPointLife"), Way::falls},
+    OneWay{"Enemy_DungeonBoss_Ganon_SecondHalfBattle", KeyId("DungeonBossGanon_IsBrokenThirdEyeWeakPoint"), Way::rises},
+    OneWay{"Enemy_DungeonBoss_Ganon_SecondHalfBattle", KeyId("DungeonBossGaonon_IsDamageTriggerForChanceTime"),
+           Way::never},
+};
+// Whether `want` may be put over `have`: always, but for a one-way row only when it is further on.
+// `anew`: his owner's fight began again (PartsMemory::anew): the owner's value as it is, but never a Way::never one.
+constexpr bool MayPut(const Key& key, std::int32_t want, std::int32_t have, bool anew = false) {
+    for (const OneWay& row : kOneWayRows) {
+        if (row.key == key.id && row.actor == key.boss) {
+            if (anew) return row.way != Way::never;
+            return row.way == Way::rises ? want > have : row.way == Way::falls && want < have;
+        }
+    }
+    return true;
+}
 
 // design-boss-sync-adult2 P0: keys only WATCHED, for the fight line (Table::TakeFightLines): read in each game, never
 // sent, never put in or back. They are the keys the design found not to be rows (a writer with ExecuteOnce=False the
@@ -658,7 +705,8 @@ std::optional<bool> ActorBool(CoopPuppet::Guest& guest, std::uint64_t actor, std
 // order. Only keys of this boss, each once; a value our game already has is left alone (`ours`: what our blackboard
 // holds now, by key id; a key not in it could not be read and is passed over). A bool goes in as 0 or 1. The CCT
 // move state goes in by CoopMoveState::AtMadeOurs (never a state the game has no slot for).
-std::vector<BrainValue> Plan(std::span<const Key> keys, const BrainState& theirs, const BrainState& ours);
+std::vector<BrainValue> Plan(std::span<const Key> keys, const BrainState& theirs, const BrainState& ours,
+                             bool anew = false);  // (anew: MayPut's)
 
 enum class Role : std::uint8_t { owner, copy };
 
@@ -705,6 +753,33 @@ struct Counts {
     // Reset (tests read it; the log's summary is each entry's own, Table::SayCounts).
     std::map<std::uint32_t, KeyCounts> per_key;
 };
+
+// fix-ganon-tail-arm-phase-0153: the parts of Ganon's second half (CoopGanonParts bits) that are broken in `ours` (a
+// copy's own blackboard) and not yet in `theirs` (its owner's values). 0 for any other actor, or values not read.
+std::uint32_t BrokenHere(std::string_view actor, const BrainState& theirs, const BrainState& ours);
+
+// fix-ganon-tail-arm-phase-0153 r2: what we know of those parts on one body (one blackboard). A life of 0 alone is no
+// broken part: it may be read before the game has set it (the arm phase's Enter fills both arms). So a part counts as
+// broken here only once this game has read it whole on this body, and an owner sends a 0 only for a part it has read
+// whole or that another game broke (`known`). A known arm stays broken when our own Enter fills it after that.
+struct PartsMemory {
+    std::uint64_t blackboard = 0;  // the body's: another one, another body (nothing is kept)
+    bool owner = false;
+    std::uint32_t whole = 0;  // parts read whole here, in their phase
+    std::uint32_t known = 0;  // parts broken in the fight as another game knows it: his owner's values, or TakeBroken
+    std::optional<std::int32_t> sequence;  // our own, as last read: it falls only when the fight begins again
+    std::optional<std::int32_t> theirs;    // a copy: the furthest his owner's has been
+    std::uint64_t back_since = 0;  // a copy: since when his owner's values are behind what they were (0: not)
+    bool anew = false;             // ... for kAnewFrames: his fight began again there; ours follows until it is there too
+};
+inline constexpr std::uint64_t kAnewFrames = 60;
+// One frame of it: `ours` as read now, `theirs` a copy's owner's values (empty for an owner). Pure.
+void StepParts(PartsMemory& m, bool owner, std::uint64_t blackboard, const BrainState& ours, const BrainState& theirs,
+               std::uint64_t frame);
+// The broken parts a copy says to his owner now.
+std::uint32_t PartsToSay(const PartsMemory& m, std::string_view actor, const BrainState& theirs, const BrainState& ours);
+// An owner's values as they go out: a 0 it does not know to be a break left out, a known broken arm as broken.
+BrainState PartsOut(const PartsMemory& m, BrainState mine);
 
 // fix-king-dodongo-roll-hits-0152, for every boss since fix-boss-guards-follow-owner-0152: a guard (or weak point): a key
 // a copy shows its owner's value of, but never put in at a hand-over: only the action that opened it closes it (its
@@ -810,7 +885,7 @@ constexpr bool CopyWatched(std::uint32_t key) {
 // too, by the same frames (only a state the game has a slot for, CoopMoveState::AtMadeOurs' rule).
 std::vector<BrainValue> CopyPlan(std::span<const Key> keys, const BrainState& theirs, const BrainState& ours,
                                  std::map<std::uint32_t, std::uint64_t>& differ, std::uint64_t frame,
-                                 bool follow_move = false);
+                                 bool follow_move = false, bool anew = false);
 
 // design-boss-sync-adult2 P0: one boss's fight line, every kFightLineUs while it is walked (owner and copy alike):
 // "<actor> <owner|copy> p<owner>: rows <key>=<value>...; watch <key>=<value>...; back <key>=<count>..."
@@ -892,6 +967,11 @@ public:
     // its target place once more, after our own roll module ended (its leg's Leave chooses a corner too). A session's end keeps the entry
     // for it, as for a lock clear. False: not listed, or nothing to put.
     bool PutAfter(std::uint64_t actor, bool close, bool corner);
+    // fix-ganon-tail-arm-phase-0153: the copies with a part broken here and not in their owner's game (actor, BrokenHere).
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> Broken() const;
+    // ... and one of ours: `part` broke in player `from`'s game: broken here too, through the game's own setters at the
+    // next Step. False: not listed, not ours, broken already, or not in that part's phase here (asked again by its game).
+    bool TakeBroken(std::uint64_t actor, std::uint32_t part, std::uint8_t from);
     // boss-prebattle-0153: our session ends in her scene, told before the Publish({}) of it. Nobody is made her owner
     // then, but a copy goes on by our own AI all the same: her start step's calls are still to make. Such an entry is
     // kept alone (Step makes those calls and nothing else for it) until they are seen done, she is listed again or gone.
@@ -972,6 +1052,8 @@ private:
         // boss-copy-sync: a copy's put-back. `todo` then holds it (copy_todo true); `differ` as CopyPlan's; `left`:
         // values the game's setter refused (a locked key), not asked again until the owner's values change.
         bool copy_todo = false;
+        std::uint32_t broke = 0;  // fix-ganon-tail-arm-phase-0153: a copy: PartsToSay as last read
+        PartsMemory parts;        // ... Ganon's second half only
         std::map<std::uint32_t, std::uint64_t> differ;
         std::vector<BrainValue> left;
         // review-b213-2: our own value of each refused key when the game refused it. A change of it (the game's own
@@ -1052,6 +1134,8 @@ private:
     void FollowGuards(CoopPuppet::Guest& guest, Entry& e);
     // twinrova-blast-twice: a stored blast emptied once it is spent, in every game, owner or copy (mutex_ held).
     void SpendBlast(CoopPuppet::Guest& guest, Entry& e);
+    // fix-ganon-tail-arm-phase-0153 r2: Ganon's second half: its PartsMemory, what a copy says, what an owner keeps broken.
+    void WatchParts(CoopPuppet::Guest& guest, Entry& e);
     // SH2: a copy's aim slots (kAimSlots) set to its owner's place (mutex_ held).
     void Aim(CoopPuppet::Guest& guest, std::uint64_t actor, Entry& e);
 
