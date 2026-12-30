@@ -282,6 +282,13 @@ off: the game's own fight. Not proven in game yet.
     there. The owner's Appear is now asked on for a few frames on a copy, and a copy that is in the ball half (the
     owner's Fly, verb 7) and was not shown there yet runs his Appear once, then the owner's move again: after the phase
     change, for a late joiner, after an event and with a new owner. Log: `show: ...`. Not proven in game yet.
+  - **A stunned boss opens for every player** (fix-boss-hits-one-player-0153, `Table::StunStep`, `StunOpenMs`): the same
+    rule. King Dodongo, Volvagia and Bongo Bongo open their weak point in later steps of their stun's module (body masks,
+    Bongo Bongo's eyebrow), so a copy whose own AI was not stunned stood at the first step: its player's sword struck the
+    armour while the player who made the stun could hit. The owner's stun is now asked on there, once a frame, until
+    shortly before that module's own chance time is over, then left as it is (open) until the owner's next move. The
+    owner's game still judges every hit. Log: `the owner's stun (verb N) asked on M times in our copy`. Not proven in
+    game yet; a copy that joins in the middle of a stun (after an event of its own) may still stay closed.
   - **The floor holds him in every game** (fix-phantom-owner-floor-0152, `FloorBodyDue`, `CoopBossGuard` `Want::floor`): his
     hurt move (134) turns off the contact of his controller's own body, and only that move's PhaseChange step turns it on
     again (his Appear leaves that body out). A copy never reached that step, so a game that took him over later let him

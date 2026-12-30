@@ -948,6 +948,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
         }
         if (e.role != b.role || e.owner != b.owner) {
             e.show = Entry::Show::off;  // fix-phantom-guest-invisible-0152: another owner's copy: shown again
+            e.stun_on.reset();
             e.shown = false;
             e.show_fails = 0;
         }
@@ -2506,6 +2507,69 @@ void Table::EndShow(Entry& e, bool shown) {
         e.own_action_ran = true;  // (its body left the owner's move: asked again though it is the one put in)
         QueueMoveNow(e);
     }
+}
+
+bool Table::StunStep(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::uint64_t main_base,
+                     std::optional<CoopPuppet::Call>& call) {
+    if (!e.stun_on || e.stun_step == steps_) {
+        return false;
+    }
+    e.stun_step = steps_;
+    e.stun_ms += step_ms_;
+    // The hurt animations of a down are no stun by their name (Volvagia's 'SmallDamage'); his getting up is none of it.
+    const auto down = [](std::string_view a) {
+        return CoopObjects::IsStunAnimation(a) ||
+               (a.find("Damage") != std::string_view::npos && !a.ends_with("_End"));
+    };
+    if (!e.stun_shown && CoopObjects::IsStunAnimation(e.seen_animation)) {
+        e.stun_shown = true;
+        e.stun_ms = 0;
+    }
+    if (e.stun_shown && (!down(e.seen_animation) || (!e.owner_animation.empty() && !down(e.owner_animation)))) {
+        EndStun(e, "the owner's is over");
+        return false;
+    }
+    if (e.stun_ms >= (e.stun_shown ? StunOpenMs(e.name, e.stun_on->verb) : kStunBeginMs)) {
+        EndStun(e, e.stun_shown ? "open long enough" : "no down was seen here");
+        return false;
+    }
+    const auto own = e.own_moves.find(0);
+    if (!actions_on_ || block_ == 0 || !e.put_taken || !e.due.empty() || e.busy_step == steps_ ||
+        e.taken_step == steps_ ||
+        (own != e.own_moves.end() && own->second.first == e.stun_on->verb && steps_ - own->second.second <= 1)) {
+        return false;  // (the last: it is stunned here too, its own AI's asks run the move, OnActionVerb)
+    }
+    BossAction a = *e.stun_on;  // (with the owner's places; its start-over and interrupt flags are a start's)
+    a.flags = 0;
+    a.changed = false;
+    const Request r = RequestFromAction(a, e.stun_ask, KindFor(e.stun_kind, e.own_asks, a));
+    if (!guest.Write(block_, r.data(), r.size())) {
+        return false;
+    }
+    CoopPuppet::Call c;
+    c.function = main_base + addr::kRequestActionVerb;
+    c.x[0] = bsa;
+    c.x[1] = block_;
+    c.x[2] = 0;
+    c.copy_game = true;
+    pending_ = Pending::stun;
+    pending_bsa_ = bsa;
+    call = std::move(c);
+    return true;
+}
+
+void Table::EndStun(Entry& e, std::string_view why) {
+    const std::optional<BossAction> stun = std::exchange(e.stun_on, std::nullopt);
+    if (!stun) {
+        return;
+    }
+    if (e.stun_asks != 0) {
+        ++counts_.stuns_run_on;
+    }
+    Note(e.name + ": the owner's stun (verb " + std::to_string(stun->verb) + ") asked on " +
+         std::to_string(e.stun_asks) + " times in our copy, " + std::to_string(e.stun_ms) + " ms " +
+         (e.stun_shown ? "into its down" : "with no down seen") + " (now '" + e.seen_animation + "', the owner's '" +
+         e.owner_animation + "'): " + std::string(why));
 }
 
 void Table::QueueMoveNow(Entry& e) {
@@ -4573,6 +4637,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
         // Our event or our hit: the copy's own changes run; the ones it
         // made a moment before we knew are made now, late.
         e.show = Entry::Show::off;  // fix-phantom-guest-invisible-0152: his brain hides him after an event (its [71])
+        e.stun_on.reset();  // (its own time: the owner's state is put in anew after it)
         e.shown = false;
         e.held = true;
         e.drift = 0;
@@ -4775,6 +4840,9 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
         return true;
     }
     if (ShowStep(guest, bsa, e, main_base, call)) {
+        return true;
+    }
+    if (StunStep(guest, bsa, e, main_base, call)) {
         return true;
     }
     const bool put_now = e.due.empty() && actions_on_ && e.wanted->action && e.put_action &&
@@ -5056,6 +5124,14 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 ShowAnswer(*e, result);
             }
             break;
+        case Pending::stun:
+            if (Entry* e = Find(std::exchange(pending_bsa_, 0));
+                e != nullptr && e->stun_on && result == addr::kActionTaken) {
+                ++e->stun_asks;
+                ++counts_.stun_asks;
+                e->ours_took[0] = {e->stun_on->verb, steps_, false};
+            }
+            break;  // (busy: asked again next frame)
         case Pending::rechoose:
             if (Entry* e = Find(std::exchange(pending_bsa_, 0)); e != nullptr && std::exchange(pending_stand_, false)) {
                 e->stand_due = false;  // design-boss-softlocks-0144 P3: the stand-up made (counted as throne_stood)
@@ -5289,6 +5365,18 @@ void Table::Made(bool made, bool late_ran) {
                               e->put_taken ? "put in" : "put in, not taken yet");
             }
             e->own_action_ran = false;
+            if (action->slot == 0) {
+                // fix-boss-hits-one-player-0153: a new move ends the stun asked on; the owner's next stun starts one.
+                EndStun(*e, "the owner's next move");
+                if (StunOpenMs(e->name, action->verb) != 0) {
+                    e->stun_on = *action;
+                    e->stun_ask = e->show_ask;  // (its start's: StepOne)
+                    e->stun_kind = e->put_variant_kind;
+                }
+                e->stun_shown = false;
+                e->stun_ms = 0;
+                e->stun_asks = 0;
+            }
             if (action->slot == 0 && ShownByAppear(e->name)) {
                 // fix-phantom-guest-invisible-0152: a new move ends the show under way; his Appear starts one.
                 e->show = action->verb == kAppearVerb && e->put_taken ? Entry::Show::owners : Entry::Show::off;
