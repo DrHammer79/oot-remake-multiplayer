@@ -37,9 +37,11 @@ struct Rule {
     std::string_view title;  // for the banner
     Counts counts;
     Last last = Last::kept;
-    bool opener = true;  // the hit that made the opening counts too (Ganondorf's own ball sent back does not)
+    bool opener = true;  // the hit that made the opening counts too (a rally boss's own ball sent back does not)
 };
 const Rule* RuleOf(std::string_view boss);  // nullptr: this boss is not counted
+// The fused one. She is not steered (CoopBossAim::kNotSteered), so the object walk says who is up near her, not Steer.
+inline constexpr std::string_view kTwinrova = "Enemy_DungeonBoss_Twinrova";
 
 inline constexpr std::uint64_t kOpenerMs = 1500;  // a hit this long before the down made it
 inline constexpr std::uint64_t kSettleMs = 500;   // with no `opener`: a hit counts from this long after the down began
@@ -55,7 +57,7 @@ unsigned Need(unsigned group, bool last);
 
 class Counter {
 public:
-    // Steer, each frame, our bosses: the players up in the boss's room now.
+    // Steer, each frame, our bosses (kTwinrova: the object walk): the players up in the boss's room now.
     void Fit(std::string_view boss, std::uint16_t players, std::uint64_t now_ms);
     // `player` hit him: in the owner's game anyone (by DAMAGE), in every game its own Link (it may be the owner next).
     void Hit(std::string_view boss, std::uint8_t player, bool took_life, std::uint64_t now_ms);

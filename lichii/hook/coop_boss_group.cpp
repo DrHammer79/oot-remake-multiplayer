@@ -19,6 +19,8 @@ constexpr Rule kRules[] = {
     {"Enemy_DungeonBoss_Volvagia", "Volvagia", Counts::any},
     {"Enemy_DungeonBoss_Morpha", "Morpha", Counts::any},
     {"Enemy_DungeonBoss_BongoBongo", "Bongo Bongo", Counts::any},
+    {"Enemy_DungeonBoss_PhantomGanon", "Phantom Ganon", Counts::any, Last::kept, false},
+    {kTwinrova, "Twinrova", Counts::any},
     {"Enemy_DungeonBoss_Ganondorf", "Ganondorf", Counts::any, Last::round, false},
     {"Enemy_DungeonBoss_Ganon", "Ganon", Counts::any, Last::none},
     {"Enemy_DungeonBoss_Ganon_SecondHalfBattle", "Ganon", Counts::any, Last::round},
