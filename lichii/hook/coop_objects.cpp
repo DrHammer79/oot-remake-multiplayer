@@ -65,6 +65,7 @@
 #include "coop_strike.h"
 #include "coop_enhance_game.h"
 #include "coop_ganon_helpers.h"
+#include "coop_ganon_parts.h"
 #include "coop_boss_rings_game.h"
 #include "coop_bongo_hands.h"
 #include "coop_gohma_brood.h"
@@ -5434,6 +5435,15 @@ public:
                 }
                 for (const auto& [address, state] : sync_.BrainStateIn()) {
                     board.Receive(address, CoopBrainState::FromKeyed(state));
+                }
+                // fix-ganon-tail-arm-phase-0153: his arms and eye broken by any player are broken for everyone.
+                for (const auto& [address, parts] : board.Broken()) {
+                    sync_.SetBrokenParts(address, parts);
+                }
+                for (const Sync::PartIn& in : sync_.TakePartsIn()) {
+                    if (board.TakeBroken(in.address, in.part, in.player)) {
+                        sync_.ReplayPart(in, server_now_us);
+                    }
                 }
                 for (const std::string& note : board.TakeNotes()) {
                     LOG_INFO(Core, "coop: {}{}", note.starts_with("test ") ? "" : "bosses: ", note);
@@ -11537,6 +11547,7 @@ private:
                 ganon_lowered_.clear();
                 ganon_there_.clear();
                 ganon_said_ = {};
+                ganon_idle_ = {};
             }
             return;
         }
@@ -11546,6 +11557,7 @@ private:
         std::vector<G::Dives::Keese> dives;
         std::vector<G::Point> grabbing;  // his ReDeads that play their attack
         std::map<u64, s32> life;
+        const Seen* first = nullptr;  // his first half's body, alive and ours
         for (const Seen& s : seen) {
             const G::Point at{s.position[0], s.position[1], s.position[2]};
             const bool dead = s.life && s.life->life <= 0;
@@ -11563,6 +11575,7 @@ private:
                 look.body = s.address;
                 look.fresh = s.name == G::kGanon && s.life && s.life->life >= s.life->max;
                 look.at = at;
+                first = look.ours && s.name == G::kGanon ? &s : nullptr;
                 continue;
             }
             const auto kind = G::KindOf(s.name);
@@ -11614,6 +11627,19 @@ private:
             LOG_INFO(Core, "coop: ganon: helpers {}: {} players: at most {} Stalfos, {} ReDeads, {} Fire Keese",
                      amounts == G::Amounts{} ? "off" : "on", look.players, amounts.stalfos, amounts.redead, amounts.keese);
             ganon_said_ = amounts;
+        }
+        // fix-ganon-tail-arm-phase-0153 (log only): "in the tail phase he just stood there and never attacked".
+        {
+            const std::string move = first != nullptr && first->animation ? first->animation->name : std::string();
+            const auto idle = ganon_idle_.Walk(first != nullptr && look.players > 1,
+                                               move.find("Attack") != std::string::npos, SteadyNowMs());
+            if (idle) {
+                const auto at = CoopBossAim::TheBoard().OwnedAt(first->address);
+                LOG_INFO(Core, "coop: ganon: first half, ours: no attack for {} s: plays '{}', goes at P{} (we are P{}), "
+                               "life {}, tail {}, {} players up",
+                         *idle / 1000, move, at ? static_cast<int>(*at) : 0, self,
+                         first->life ? first->life->life : -1, static_cast<int>(CoopBossTail::TailNow()), look.up.size());
+            }
         }
         const auto did = ganon_helpers_.Walk(look, helpers, server_now_us, SteadyNowMs());
         if (did.wave != 0) {
@@ -15032,6 +15058,7 @@ private:
     CoopGanonHelpers::Amounts ganon_said_;      // (log only)
     bool ganon_scene_ = false;
     bool ganon_held_said_ = false;              // (log only: the first dive held back)
+    CoopGanonParts::IdleWatch ganon_idle_;      // (log only)
     bool hands_seen_boss_ = false;
     bool hands_fight_ = false;              // the fight has them
     bool hands_over_ = false;               // he is dead or gone: those left go, while we are in his scene

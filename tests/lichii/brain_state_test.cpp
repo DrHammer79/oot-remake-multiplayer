@@ -17,6 +17,7 @@
 #include "coop_boss_native.h"
 #include "coop_brain_state.h"
 #include "coop_cct_gate.h"
+#include "coop_ganon_parts.h"
 #include "coop_move_probe.h"
 #include "coop_move_state.h"
 
@@ -2996,4 +2997,139 @@ TEST_CASE("twinrova-blast-twice: a blast from before the session is gone at the 
     Publish(t, Ours(kDodongo, kTwin));
     (void)Frame(t, g);
     CHECK(g.S32(kBoard, 1) == 0);
+}
+
+// fix-ganon-tail-arm-phase-0153 (Ganon's last fight, two players: one broke both arms and stayed in "running wild" until
+// the other had broken them too): the second half's arms, eye and sequence are one for everyone.
+namespace {
+constexpr char kGanon2[] = "Enemy_DungeonBoss_Ganon_SecondHalfBattle";
+constexpr std::uint64_t kGanonBody = 0x8100000;
+constexpr std::uint64_t kGanonBoard = 0x9100000;
+constexpr std::uint32_t kSeqId = KeyId("CurrentSequenceType");
+constexpr std::uint32_t kRightId = KeyId("DungeonBossGanon_RightHandWeakPointLife");
+constexpr std::uint32_t kLeftId = KeyId("DungeonBossGanon_LeftHandWeakPointLife");
+constexpr std::uint32_t kEyeId = KeyId("DungeonBossGanon_ThirdEyeWeakPointLife");
+constexpr std::uint32_t kEyeBrokenId = KeyId("DungeonBossGanon_IsBrokenThirdEyeWeakPoint");
+constexpr std::uint32_t kTriggerId = KeyId("DungeonBossGaonon_IsDamageTriggerForChanceTime");
+
+// s32: 0 sequence, 1 right, 2 left, 3 eye; bool: 0 eye broken, 1 the down's trigger.
+void Ganon2(FakeGuest& g, std::int32_t sequence, std::int32_t right, std::int32_t left, std::int32_t eye, bool broken) {
+    g.Blackboard(kGanonBody, kGanonBoard,
+                 {{"CurrentSequenceType", sequence},
+                  {"DungeonBossGanon_RightHandWeakPointLife", right},
+                  {"DungeonBossGanon_LeftHandWeakPointLife", left},
+                  {"DungeonBossGanon_ThirdEyeWeakPointLife", eye}},
+                 {{"DungeonBossGanon_IsBrokenThirdEyeWeakPoint", broken ? 1 : 0},
+                  {"DungeonBossGaonon_IsDamageTriggerForChanceTime", 0}});
+}
+BrainState Ganon2State(std::int32_t sequence, std::int32_t right, std::int32_t left, std::int32_t eye, bool broken) {
+    return State({{kSeqId, sequence}, {kRightId, right}, {kLeftId, left}, {kEyeId, eye},
+                  {kEyeBrokenId, broken ? 1 : 0}, {kTriggerId, 0}});
+}
+}  // namespace
+
+TEST_CASE("fix-ganon-tail-arm-phase-0153: the second half's rows go one way only, on a copy and at a hand-over") {
+    const std::vector<Key> keys = KeysOf(kGanon2);
+    CHECK(keys.size() == 7);  // (the six and the CCT move state)
+    const auto put = [&keys](const BrainState& theirs, const BrainState& ours) {
+        std::map<std::uint32_t, std::uint64_t> differ;
+        (void)CopyPlan(keys, theirs, ours, differ, 1);
+        std::vector<BrainValue> copy = CopyPlan(keys, theirs, ours, differ, 1 + kCopyBackFrames);
+        CHECK(copy == Plan(keys, theirs, ours));  // (a player made his owner in the middle: the same rule)
+        return copy;
+    };
+    // The copy is ahead (its own hits; both arms broken, running wild): nothing is put back.
+    CHECK(put(Ganon2State(0, 12, 12, 4, false), Ganon2State(0, 5, 0, 4, false)).empty());
+    CHECK(put(Ganon2State(0, 12, 12, 4, false), Ganon2State(1, 0, 0, 4, false)).empty());
+    CHECK(put(Ganon2State(4, 0, 0, 4, false), Ganon2State(4, 0, 0, 0, true)).empty());
+    // The owner is ahead: an arm, then the phase (a late joiner starts at the first one).
+    CHECK(put(Ganon2State(0, 12, 0, 4, false), Ganon2State(0, 12, 7, 4, false)) ==
+          std::vector<BrainValue>{{kLeftId, 0}});
+    CHECK(put(Ganon2State(4, 0, 0, 4, false), Ganon2State(0, 0, 0, 4, false)) == std::vector<BrainValue>{{kSeqId, 4}});
+    // The one-shot trigger is never another game's.
+    CHECK(put(State({{kTriggerId, 1}}), State({{kTriggerId, 0}})).empty());
+    // His first half and every other boss: both ways, as before.
+    CHECK(MayPut(MakeKey("Enemy_DungeonBoss_Ganon", "CurrentSequenceType", Kind::s32), 0, 3));
+    CHECK(MayPut(KeysOf(kKing)[0], 0, 3));
+}
+
+TEST_CASE("fix-ganon-tail-arm-phase-0153: a copy tells which part broke here and not in its owner's game") {
+    namespace P = CoopGanonParts;
+    const BrainState whole = Ganon2State(0, 12, 12, 4, false);
+    CHECK(BrokenHere(kGanon2, whole, Ganon2State(0, 1, 12, 4, false)) == 0);
+    CHECK(BrokenHere(kGanon2, whole, Ganon2State(0, 0, 12, 4, false)) == P::kRightHand);
+    CHECK(BrokenHere(kGanon2, whole, Ganon2State(1, 0, 0, 4, false)) == (P::kRightHand | P::kLeftHand));
+    CHECK(BrokenHere(kGanon2, Ganon2State(0, 0, 12, 4, false), Ganon2State(1, 0, 0, 4, false)) == P::kLeftHand);
+    CHECK(BrokenHere(kGanon2, Ganon2State(1, 0, 0, 4, false), Ganon2State(1, 0, 0, 4, false)) == 0);
+    CHECK(BrokenHere(kGanon2, Ganon2State(3, 12, 12, 4, false), Ganon2State(4, 0, 0, 0, true)) == 0);  // (not there yet)
+    CHECK(BrokenHere(kGanon2, Ganon2State(4, 0, 0, 4, false), Ganon2State(4, 0, 0, 0, true)) == P::kThirdEye);
+    CHECK(BrokenHere("Enemy_DungeonBoss_Ganon", whole, Ganon2State(0, 0, 12, 4, false)) == 0);
+    CHECK(BrokenHere(kGanon2, State({}), Ganon2State(0, 0, 0, 4, false)) == 0);  // (an owner that sends none)
+
+    // Through the table: said while it is so, not once the owner's game has it broken.
+    Table t;
+    FakeGuest g;
+    Ganon2(g, 0, 0, 12, 4, false);
+    Publish(t, Theirs(kGanonBody, kGanon2));
+    CHECK(t.Broken().empty());
+    t.Receive(kGanonBody, whole);
+    Frames(t, g, 2 * kCopyBackFrames);
+    const std::vector<std::pair<std::uint64_t, std::uint32_t>> want{{kGanonBody, P::kRightHand}};
+    CHECK(t.Broken() == want);
+    CHECK(g.S32(kGanonBoard, 1) == 0);  // (never made whole again)
+    CHECK_FALSE(t.TakeBroken(kGanonBody, P::kLeftHand, 2));  // (not ours)
+    t.Receive(kGanonBody, Ganon2State(0, 0, 12, 4, false));
+    Frames(t, g, 2);
+    CHECK(t.Broken().empty());
+}
+
+TEST_CASE("fix-ganon-tail-arm-phase-0153: the owner's game breaks the part another player broke, once and in its phase") {
+    namespace P = CoopGanonParts;
+    Table t;
+    FakeGuest g;
+    Ganon2(g, 0, 12, 9, 4, false);
+    Publish(t, Ours(kGanonBody, kGanon2));
+    CHECK_FALSE(t.TakeBroken(kGanonBody, P::kRightHand, 2));  // (nothing read yet)
+    Frames(t, g, 2);
+    CHECK_FALSE(t.TakeBroken(kGanonBody, P::kThirdEye, 2));  // (the arm phase)
+    CHECK_FALSE(t.TakeBroken(kGanonBody, 1u << 4, 2));       // (his tail: none of these)
+    CHECK(t.TakeBroken(kGanonBody, P::kRightHand, 2));
+    Frames(t, g, 2);
+    CHECK(g.S32(kGanonBoard, 1) == 0);
+    CHECK(g.S32(kGanonBoard, 2) == 9);
+    CHECK_FALSE(t.TakeBroken(kGanonBody, P::kRightHand, 2));  // (broken already)
+    // The eye, in its phase: as the game's own damage code leaves it.
+    g.SetS32(kGanonBoard, 0, 4);
+    Frames(t, g, 2);
+    CHECK_FALSE(t.TakeBroken(kGanonBody, P::kLeftHand, 2));
+    CHECK(t.TakeBroken(kGanonBody, P::kThirdEye, 2));
+    Frames(t, g, 2);
+    CHECK(g.S32(kGanonBoard, 3) == 0);
+    CHECK(g.Bool(kGanonBoard, 0));
+    CHECK(g.Bool(kGanonBoard, 1));
+}
+
+TEST_CASE("fix-ganon-tail-arm-phase-0153: a broken part's hit record names that part, and no other hit does") {
+    namespace P = CoopGanonParts;
+    for (const std::uint32_t part : P::kParts) {
+        CHECK(P::ClaimOf(kGanon2, P::Claim(part)) == part);
+        CHECK(P::ClaimOf("Enemy_DungeonBoss_Ganon", P::Claim(part)) == 0);
+    }
+    CHECK(P::ClaimOf(kGanon2, CoopHitReplay::kHitTemplate) == 0);
+    CoopHitReplay::Record real = P::Claim(P::kLeftHand);
+    real[CoopHitReplay::kRecPlace] ^= 1u;  // (a hit has its own place)
+    CHECK(P::ClaimOf(kGanon2, real) == 0);
+}
+
+TEST_CASE("fix-ganon-tail-arm-phase-0153: the line for a Ganon that makes no attack comes every 10 s, only then") {
+    CoopGanonParts::IdleWatch w;
+    CHECK_FALSE(w.Walk(true, false, 1'000));
+    CHECK_FALSE(w.Walk(true, false, 10'999));
+    CHECK(w.Walk(true, false, 11'000) == std::optional<std::uint64_t>(10'000));
+    CHECK_FALSE(w.Walk(true, false, 11'100));
+    CHECK(w.Walk(true, false, 21'000) == std::optional<std::uint64_t>(20'000));
+    CHECK_FALSE(w.Walk(true, true, 22'000));
+    CHECK_FALSE(w.Walk(true, false, 31'000));
+    CHECK_FALSE(w.Walk(false, false, 40'000));
+    CHECK_FALSE(w.Walk(true, false, 60'000));
 }

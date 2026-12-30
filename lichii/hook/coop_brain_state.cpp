@@ -5,6 +5,7 @@
 
 #include "coop_cct_gate.h"
 #include "coop_enemy_base.h"
+#include "coop_ganon_parts.h"
 #include "coop_move_probe.h"
 
 #include <algorithm>
@@ -238,7 +239,7 @@ std::vector<BrainValue> Plan(std::span<const Key> keys, const BrainState& theirs
             continue;  // (kGuards: a copy's only)
         }
         const std::int32_t value = k.kind == Kind::boolean ? (want->value != 0 ? 1 : 0) : want->value;
-        if (value != have->value) {
+        if (value != have->value && MayPut(k, value, have->value)) {
             out.push_back({k.id, value});
         }
     }
@@ -268,7 +269,7 @@ std::vector<BrainValue> CopyPlan(std::span<const Key> keys, const BrainState& th
         }
         const std::int32_t value = k.kind == Kind::boolean ? (want->value != 0 ? 1 : 0) : want->value;
         const std::int32_t now = k.kind == Kind::boolean ? (have->value != 0 ? 1 : 0) : have->value;
-        if (value == now) {
+        if (value == now || !MayPut(k, value, now)) {
             continue;
         }
         const auto seen = differ.find(k.id);
@@ -280,6 +281,36 @@ std::vector<BrainValue> CopyPlan(std::span<const Key> keys, const BrainState& th
     }
     differ = std::move(still);
     return out;
+}
+
+std::uint32_t BrokenHere(std::string_view actor, const BrainState& theirs, const BrainState& ours) {
+    if (actor != CoopGanonParts::kBody) {
+        return 0;
+    }
+    // (Only while its owner is in that part's phase: later the lives mean nothing.)
+    const BrainValue* sequence = ValueOf(theirs, KeyId("CurrentSequenceType"));
+    if (sequence == nullptr) {
+        return 0;
+    }
+    const auto life = [&theirs, &ours](std::string_view key) {
+        const BrainValue* want = ValueOf(theirs, KeyId(key));
+        const BrainValue* have = ValueOf(ours, KeyId(key));
+        return want != nullptr && have != nullptr && have->value <= 0 && want->value > 0;
+    };
+    std::uint32_t parts = 0;
+    if (sequence->value == CoopGanonParts::kArmSequence) {
+        if (life("DungeonBossGanon_LeftHandWeakPointLife")) parts |= CoopGanonParts::kLeftHand;
+        if (life("DungeonBossGanon_RightHandWeakPointLife")) parts |= CoopGanonParts::kRightHand;
+        return parts;
+    }
+    if (sequence->value != CoopGanonParts::kEyeSequence) {
+        return 0;
+    }
+    const std::uint32_t eye = KeyId("DungeonBossGanon_IsBrokenThirdEyeWeakPoint");
+    const BrainValue* want = ValueOf(theirs, eye);
+    const BrainValue* have = ValueOf(ours, eye);
+    if (want != nullptr && have != nullptr && have->value != 0 && want->value == 0) parts |= CoopGanonParts::kThirdEye;
+    return parts;
 }
 
 std::string TestVarProblem(std::string_view actor, std::string_view key, std::int32_t value) {
@@ -1379,6 +1410,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 e.todo.clear();
                 e.copy_todo = false;
                 e.differ.clear();
+                e.broke = 0;
                 continue;
             }
             if (!Find(guest, e)) {
@@ -1390,6 +1422,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 if (!ours) {
                     continue;
                 }
+                e.broke = BrokenHere(e.member.name, e.in, *ours);  // fix-ganon-tail-arm-phase-0153
                 std::vector<Key> keys;
                 for (const Slot& s : e.slots) {
                     keys.push_back(s.key);
@@ -1925,6 +1958,48 @@ bool Table::PutAfter(std::uint64_t actor, bool close, bool corner) {
         }
     }
     return !e.after.empty();
+}
+
+std::vector<std::pair<std::uint64_t, std::uint32_t>> Table::Broken() const {
+    std::lock_guard lock(mutex_);
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> out;
+    for (const auto& [actor, e] : entries_) {
+        if (e.broke != 0 && !e.lock_only && e.member.role != Role::owner) {
+            out.emplace_back(actor, e.broke);
+        }
+    }
+    return out;
+}
+
+bool Table::TakeBroken(std::uint64_t actor, std::uint32_t part, std::uint8_t from) {
+    std::lock_guard lock(mutex_);
+    const auto it = entries_.find(actor);
+    if (it == entries_.end() || it->second.lock_only || it->second.member.role != Role::owner ||
+        it->second.member.name != CoopGanonParts::kBody) {
+        return false;
+    }
+    Entry& e = it->second;
+    const std::string_view life = part == CoopGanonParts::kLeftHand    ? "DungeonBossGanon_LeftHandWeakPointLife"
+                                  : part == CoopGanonParts::kRightHand ? "DungeonBossGanon_RightHandWeakPointLife"
+                                  : part == CoopGanonParts::kThirdEye  ? "DungeonBossGanon_ThirdEyeWeakPointLife"
+                                                                       : "";
+    if (life.empty() || !e.mine) {
+        return false;
+    }
+    const BrainValue* have = ValueOf(*e.mine, KeyId(life));
+    const BrainValue* sequence = ValueOf(*e.mine, KeyId("CurrentSequenceType"));
+    if (have == nullptr || have->value <= 0 || sequence == nullptr ||
+        sequence->value != CoopGanonParts::SequenceOf(part)) {
+        return false;
+    }
+    e.after.push_back({KeyId(life), 0});
+    if (part == CoopGanonParts::kThirdEye) {  // as the game's damage code does as the eye breaks (main+0x2f79790)
+        e.after.push_back({KeyId("DungeonBossGanon_IsBrokenThirdEyeWeakPoint"), 1});
+        e.after.push_back({KeyId("DungeonBossGaonon_IsDamageTriggerForChanceTime"), 1});
+    }
+    Note(e.member.name + ": his " + std::string(CoopGanonParts::NameOf(part)) + " broke in P" + std::to_string(from) +
+         "'s game: broken here too, for everyone");
+    return true;
 }
 
 void Table::SpendBlast(CoopPuppet::Guest& guest, Entry& e) {

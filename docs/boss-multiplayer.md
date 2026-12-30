@@ -437,7 +437,17 @@ off: the game's own fight. Not proven in game yet.
   stage 2 only and do nothing for the tail; in stage 2 the game itself keeps the tail shut until the end.
   While closed, a blade also bounces off his legs and body, which take no damage in stage 1 anyway.
   Log: `coop: boss tail:`. Test: `tests/lichii/boss_tail_test.cpp`.
-- **Stage 2 (sword lost):** same.
+- **Stage 2 (sword lost):** same. His second half is a body of its own (`Enemy_DungeonBoss_Ganon_SecondHalfBattle`).
+- **Arms and third eye are broken for everyone (`coop_ganon_parts.h`; not yet seen in a game):** the game takes a hit off an
+  arm's life only as the hit is made, so each game counts its own player's hits. An arm (or the eye) that breaks in one
+  player's game is said to his owner as a stun is (DAMAGE 0, its hit record names the part), each second until it is
+  broken there; the owner's game breaks it, and its lives and `CurrentSequenceType` go to every copy. Those rows go one
+  way only (`kOneWayRows` in `coop_brain_state.h`): lives fall, the sequence rises. So the owner's phase brings everyone
+  on, a copy that is ahead is never put back into the arm phase, and a late joiner or a new owner takes the state over.
+  Two players' hits on one arm do not add up: it breaks when one of them has done it alone.
+  Log: `his left arm broke here, said to P1`, `broke in P2's game: broken here too, for everyone`.
+- Log only: our own first-half Ganon with two or more players up or down there and no attack for 10 s says so
+  (`coop: ganon: first half, ours: no attack for ...`): what he plays, at whom he goes, and his tail's state.
 - Who he goes at, both stages: "Ganon's target" below.
 - **Attacks faster (Multiplayer fights on; not yet seen in a game):** with two or more players there (an open fight: a game
   that loads first is alone until the next is in, up to his first lost life) his attack animations play at 120 / 125 / 130% with
