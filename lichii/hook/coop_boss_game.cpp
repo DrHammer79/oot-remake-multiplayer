@@ -2013,9 +2013,10 @@ std::optional<CoopPuppet::Call> Steer(CoopPuppet::Guest& guest, std::uint64_t ma
                 }
             }
         }
-        // design-boss-rally-0151 P-C (PC-1, R2): while a rally ball of it flies, slot 0 is not steered (its parry
-        // sends the ball at slot 0). A return by P_n: the next pick goes in slot 0 now, before the owner's reflect
-        // call (the shooter table holds that call until Picked, at most kPickWaitMs).
+        // design-boss-rally-0151 P-C (PC-1): while a rally ball of it flies, slot 0 is not steered (its parry
+        // sends the ball at slot 0). A return by P_n: the next pick goes in slot 0 once the ball flies back to him
+        // (rally.returner is empty until then): set while it still flew out, the game cancelled his parry whenever the
+        // two players stood apart (fix-ganondorf-ball-far-0153, coop_boss_rally.h).
         const std::uint64_t now_ms = now_us / 1000;
         // Whom a rally ball may go at: every player in the boss's area who is not down, our Link too. The area
         // (kAreaM) stands for the room: Ganondorf's scene is the whole castle, and a player's room is not known.

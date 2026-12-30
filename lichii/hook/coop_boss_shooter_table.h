@@ -321,20 +321,16 @@ public:
     // `nearest`: the least distance seen so far (start it far; kept by the caller between frames).
     static bool AtBoss(const std::array<float, 3>& ball, const std::array<float, 3>& boss, float& nearest);
     static constexpr std::uint64_t kReflectedKeepMs = 5000;  // a copy: a reflected ball not ended is let go
-    // design-boss-rally-0151 P-C (R2): the owner's reflect of another player's return waits this long at most for
-    // the next pick to be in its target slot 0 (Picked), so the boss's parry goes at the next player.
-    static constexpr std::uint64_t kPickWaitMs = 250;
     enum class Verdict : std::uint8_t { applied, not_owner, repeat, too_soon, too_far, stale };
     static const char* NameOf(Verdict v);
     // The owner: another player's return (DAMAGE cause rally_return). `target`: the player the boss aims at now
-    // (nothing: not known, any player counts). The first return of the owner's shoot seq wins; made by our caller
+    // (nothing: not known, any player counts). The first return of the owner's shoot seq wins; made by our caller at once
+    // (fix-ganondorf-ball-far-0153: the next pick comes after it, CoopBossRally::Rally::Flight)
     // with RequestChangeStateReflected, then listed as a reflect for the copies.
     // `hold` (the final volley, CoopBossRally::Rally::Hold): the return is taken, but the ball ends here with the
     // game's sleep in place of the reflect, so it never reaches the boss; listed as a sleep, so every copy's ends too.
     Verdict ApplyReturn(std::uint64_t actor, const coop::protocol::RallyReturn& r, std::uint8_t from,
                         std::optional<std::uint8_t> target, std::uint64_t now_ms, bool hold = false);
-    // R2: the next pick of `actor`'s rally is in its target slot 0 (CoopBossRally, Steer): its waiting reflects go.
-    void Picked(std::uint64_t actor);
     // fix-phantom-ganon-rally-0152: a copy's ball that flies back because its owner's reflect was made here (not our
     // Link's return). A guard shot of ours another player sent back is such a ball too. False for any other.
     // fix-shield-nut-r3-0152: also while our caller's reflect of it is asked and its answer is not read yet.
@@ -388,7 +384,7 @@ private:
         bool by_body = false;        // our caller's call was built from the owner's body
         bool end = false;            // a copy: our sleep of a reflected ball that reached its boss (local)
                                      // the owner: our sleep of a held return
-        std::uint64_t wait_until = 0;  // R2: the owner's reflect waits for Picked until then (0: goes now)
+        std::uint64_t wait_until = 0;  // the owner's held return (end): its refused sleep is asked again then
         std::uint64_t refused_ms = 0;  // a prepare the game refused first then (0: not refused; AskAgain)
         bool asked_now = false;        // refused this frame: asked again in the next
         bool remade = false;           // a prepare made again because our game put the record back (Follow)

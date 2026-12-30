@@ -5542,7 +5542,7 @@ public:
                 // P-A: other games' rally returns on our bosses (the table decides: one per shot, near the aimed
                 // player), and our own Link's returns on our copies, to their owners.
                 // design-boss-rally-0151 P-C: the player the ball flies at (PA-6's too_far) and, on an applied
-                // return, the next pick (Steer) before the reflect call (R2: Picked).
+                // return, the next pick (Steer) once the ball flies back (Rally::Flight).
                 CoopBossRally::Rally& rally = CoopBossRally::TheRally();
                 const auto name_of = [&list](std::uint64_t address) {
                     for (const CoopBossNative::Boss& b : list) {
@@ -5550,11 +5550,6 @@ public:
                     }
                     return std::string_view();
                 };
-                for (const std::string& name : rally.TakePicked()) {
-                    for (const CoopBossNative::Boss& b : list) {
-                        if (b.name == name) shooter.Picked(b.actor);
-                    }
-                }
                 // A held return the game did not let us end: its ball flies on, so it does not count.
                 for (const CoopBossShooter::Table::Unheld& u : shooter.TakeUnheld()) {
                     if (const auto boss = name_of(u.actor); !boss.empty()) rally.NotHeld(boss, u.from);
@@ -5598,9 +5593,8 @@ public:
                              hold && verdict == CoopBossShooter::Table::Verdict::applied
                                  ? ", counted, held: the final volley waits for the others"
                                  : "");
-                    if (verdict == CoopBossShooter::Table::Verdict::applied &&
-                        (boss.empty() || !rally.Returned(boss, in.from, SteadyNowMs()))) {
-                        shooter.Picked(in.address);  // not steered: no next pick comes, the reflect goes now
+                    if (verdict == CoopBossShooter::Table::Verdict::applied && !boss.empty()) {
+                        rally.Returned(boss, in.from, SteadyNowMs());
                     }
                     if (verdict == CoopBossShooter::Table::Verdict::applied && !hold &&
                         CoopBossRally::HasRally(boss)) {  // fix-rally-ball-dies-on-copy-0152
@@ -9882,6 +9876,9 @@ private:
         // player it is for must stay his target until the shot) and not one sent back to him.
         {
             std::vector<std::array<float, 3>> shot;
+            std::vector<CoopBossRally::BallAge::Ball> aged;
+            bool back = false;
+            bool out = false;
             for (const auto& ball : rally_at) {
                 const u64 parts = r.Get<u64>(ball.actor + CoopShotReflect::addr::kActorComponents).value_or(0);
                 const u64 shootable =
@@ -9891,8 +9888,24 @@ private:
                 if (state != kRallyBallCharged && state != CoopShotReflect::addr::kStateReflected) {
                     shot.push_back(ball.at);  // (not read: as shot)
                 }
+                back = back || state == CoopShotReflect::addr::kStateReflected;
+                out = out || state == CoopShotReflect::addr::kRecordStateShot;
+                aged.push_back({ball.actor, ball.at, state});
             }
             ball_pass_.Balls(shot, SteadyNowMs());
+            // fix-ganondorf-ball-far-0153: the next pick waits until the ball flies back to him.
+            if (back || out) {
+                for (const std::string_view maker : rally_makers) {
+                    CoopBossRally::TheRally().Flight(maker, back, SteadyNowMs());
+                }
+            }
+            // The same, log only: orbs left on both screens after Ganondorf's charge attack.
+            for (const auto& old : ball_age_.See(aged, SteadyNowMs())) {
+                const auto name = names_.find(old.actor);
+                LOG_INFO(Core, "coop: bosses: rally: ball {:#x} ({}) stays: state {} for {} ms, moved {:.1f} m in it, {} "
+                         "rally balls here", old.actor, name != names_.end() ? name->second.first : std::string("?"),
+                         old.state, old.ms, old.moved, aged.size());
+            }
         }
         // fix-rally-ball-waits-for-player-0152: this walk's balls and their boss, for Place.
         rally_wait_.clear();
@@ -13973,12 +13986,17 @@ private:
             std::vector<CoopBossRally::BallPass::Body> others;
             const auto& director = CoopPuppet::TheDirector();
             Reader body_reader(system.ApplicationMemory());
+            // fix-ganondorf-ball-far-0153: our boss's ball waits before its player's figure (WaitBalls): that body is not
+            // held, or the game would take them out of his target slot 0 and cancel his parry.
+            const u8 ball_owner = rally_wait_boss_ != 0 ? sync_.OwnerAt(rally_wait_boss_) : u8{0};
+            const bool our_ball = ball_owner != 0 && ball_owner == sync_.Self();
             for (u8 n = 1; n <= coop::protocol::kMaxPlayers; ++n) {
                 if (n == sync_.Self()) continue;
                 for (const u64 body : {director.NativeDressedActor(n), director.LivePvpActor(n),
                                        director.LivePvpParkedActor(n), director.LiveSeenActor(n)}) {
                     if (body != 0 && names_.contains(body)) {
-                        others.push_back({body, body_reader.Get<std::array<float, 3>>(body + kActorPosition)});
+                        others.push_back({body, body_reader.Get<std::array<float, 3>>(body + kActorPosition),
+                                          our_ball && ball_wait_.Spares(n, SteadyNowMs())});
                     }
                 }
             }
@@ -15058,6 +15076,7 @@ private:
     CoopBossRally::OurReturns our_returns_;  // fix-phantom-ganon-rally-0152
     CoopBossRally::BallPass ball_pass_;      // fix-rally-ball-dies-on-copy-0152
     CoopBossRally::ReturnWatch return_watch_;
+    CoopBossRally::BallAge ball_age_;        // fix-ganondorf-ball-far-0153 (log only)
     CoopBossRally::BallWait ball_wait_;      // fix-rally-ball-waits-for-player-0152
     std::vector<u64> rally_wait_;            // the last walk's rally balls, and their boss (0: none)
     u64 rally_wait_boss_ = 0;
