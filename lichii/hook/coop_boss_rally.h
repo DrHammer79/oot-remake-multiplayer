@@ -5,9 +5,11 @@
 // (coop_boss_game.cpp) does not steer it, so the boss's parry sends the ball back to the player it was aimed at. When a
 // player returns it (the owner's applied return, CoopBossShooter::Table::ApplyReturn, or our own Link's), the next
 // pick is random: any player in the boss's area who is not down, the one who returned it too (NextPick). A volley's
-// first ball goes at a random one as well (FirstPick). Steer puts the next pick in slot 0 before the owner's reflect
-// call is made (R2: the table's reflect waits for Picked, at most kPickWaitMs), so the boss's parry of the same ball
-// goes to the next player inside one ball's life.
+// first ball goes at a random one as well (FirstPick). Steer puts the next pick in slot 0 once the ball flies back to him,
+// never while it still flies at a player (fix-ganondorf-ball-far-0153): his parry (action.parry.module, both bosses) runs
+// for the ball's whole way out and back, and the game cancels it when, more than 10 frames into the way out, his slot 0
+// target stands more than ParryCancelAngle (15 degrees, seen from him) off the ball. The ball sent back then hits him as
+// a stun. Players close together stay inside that angle; players apart did not.
 // Player numbers are local ones: 0 is our own Link, another player their number (CoopBossAim::Board).
 #ifndef COOP_BOSS_RALLY_H
 #define COOP_BOSS_RALLY_H
@@ -42,6 +44,7 @@ inline bool ReturnCounts(bool state_read, std::int32_t state, bool sword_hit) {
 }
 
 inline constexpr std::uint64_t kLockKeepMs = 1500;   // no ball of the boss seen this long: the lock ends
+inline constexpr std::uint64_t kBallGoneMs = 300;    // a returned ball not seen this long is over: the next pick may go
 inline constexpr std::uint64_t kSteeredKeepMs = 2000;  // Steer has not seen the boss this long: not ours
 
 // The final volley: at this part of his full life or less, a volley goes to every player before he is done with it
@@ -104,9 +107,13 @@ public:
     // his target slot 0 at once and put its own Link there (pg-f424b game-out-A 23054-23094: slot0=copy P2 until the
     // guard's line, slot0=ours 28 frames later), so every ball for another player flew at the boss owner's Link.
     static constexpr float kNearM = 6.0f;
+    // fix-ganondorf-ball-far-0153: `spare`: the ball is for this player and waits before their figure (BallWait::Spares),
+    // so it does not touch the body. Not held: held, the game takes them out of slot 0 while the ball flies at them, and
+    // his parry is cancelled (the angle above).
     struct Body {
         std::uint64_t actor = 0;
         std::optional<std::array<float, 3>> at;  // its place (none: not read, held as if near)
+        bool spare = false;
     };
     // The walk: where the shot balls are now (empty: none, nothing changes).
     void Balls(std::span<const std::array<float, 3>> shot, std::uint64_t now_ms);
@@ -142,6 +149,11 @@ public:
     // From our reading of its place to the game's step with our place in it: three frames at 30 a second. It is put where
     // it will be by then, so it does not jump back.
     static constexpr float kLeadS = 0.1f;
+    // fix-ganondorf-ball-far-0153: a figure that walks at the waiting ball pushes it back toward where it was shot, so it
+    // is never nearer than this (the ball's radius is 0.5 m).
+    static constexpr float kTouchM = 1.3f;
+    static constexpr float kBackM = 0.1f;            // in steps of this
+    static constexpr std::uint64_t kSpareMs = 500;  // Spares: longer than BallPass::kKeepMs, so a ball that turned holds nobody
     struct Ball {
         std::uint64_t actor = 0;
         std::array<float, 3> at{};
@@ -163,14 +175,19 @@ public:
     std::vector<Hold> See(std::span<const Ball> balls, const Figure& figure, std::uint64_t now_ms);
     // That player's game says the ball is over there: it waits no more on this leg.
     void Over(std::uint64_t ball);
-    void Forget() { legs_.clear(); }
+    // That player's ball does not touch their figure here (it is on its way and will wait, waits, or was just sent back).
+    bool Spares(std::uint8_t player, std::uint64_t now_ms) const;
+    void Forget() {
+        legs_.clear();
+        spared_.clear();
+    }
     std::vector<std::string> TakeNotes() { return std::exchange(notes_, {}); }
 
 private:
     struct Leg {
         std::uint64_t shot_ms = 0;
         std::array<float, 3> from{};
-        std::optional<std::uint8_t> player{};  // this leg's: a return's next pick is set before the ball turns
+        std::optional<std::uint8_t> player{};  // this leg's, whoever is picked next
         std::optional<std::array<float, 3>> aim{};
         std::uint64_t held_ms = 0;  // 0: not yet
         std::uint64_t shown_ms = 0;  // (Ball)
@@ -179,6 +196,7 @@ private:
         bool done = false;  // let go: not held again on this leg
     };
     std::map<std::uint64_t, Leg> legs_;
+    std::map<std::uint8_t, std::uint64_t> spared_;  // player: when Spares was last true of them
     std::vector<std::string> notes_;
 };
 
@@ -234,6 +252,37 @@ private:
     std::vector<std::string> notes_;
 };
 
+// fix-ganondorf-ball-far-0153, log only: a rally ball that stays (orbs were left on both screens after Ganondorf's charge
+// attack; no log shows which game missed their end). Said once for each ball and state, in every game. Presentation
+// thread only.
+class BallAge {
+public:
+    // His charge attack's loop holds them 180 frames (6 s); a reflected one ends itself after 240 (8 s).
+    static constexpr std::uint64_t kOldMs = 10'000;
+    struct Ball {
+        std::uint64_t actor = 0;
+        std::array<float, 3> at{};
+        std::int32_t state = -1;  // its Shootable state (0: asleep, not looked at)
+    };
+    struct Old {
+        std::uint64_t actor = 0;
+        std::int32_t state = -1;
+        std::uint64_t ms = 0;  // in that state
+        float moved = 0.0f;    // from where that state began, metres
+    };
+    // Each walk, every rally ball (none too).
+    std::vector<Old> See(std::span<const Ball> balls, std::uint64_t now_ms);
+
+private:
+    struct Since {
+        std::int32_t state = -1;
+        std::uint64_t at_ms = 0;
+        std::array<float, 3> from{};
+        bool said = false;
+    };
+    std::map<std::uint64_t, Since> balls_;
+};
+
 // Whom a boss with a rally goes at between its balls, so a volley's first ball goes at a random player too. The pick is
 // kept (the ball flies at whoever slot 0 holds when it is shot) and made anew when a ball of it has ended, when an
 // attack of it has ended, and when the picked player is not fit any more. Calc thread only.
@@ -265,6 +314,11 @@ public:
     // False: no boss of ours by that name is steered now (no next pick will come).
     bool Returned(std::string_view boss, std::uint8_t player, std::uint64_t now_ms);
 
+    // The object walk, after Balls: a ball of `maker` flies `back` to him, or none does and one flies at a player. The next
+    // pick is Steer's to make only once it flies back (Frame::returner). Shot again before Steer picked: it flies at the
+    // same player as before, so no pick is made for that return.
+    void Flight(std::string_view maker, bool back, std::uint64_t now_ms);
+
     // A held return by `player` was not ended (the game refused its sleep: Table::TakeUnheld): it does not count.
     void NotHeld(std::string_view boss, std::uint8_t player);
 
@@ -272,15 +326,13 @@ public:
         bool locked = false;                    // a ball of the boss flies: slot 0 is not steered
         bool fresh = false;                     // the first locked frame of this ball
         std::optional<std::uint8_t> target;     // whom the ball goes at
-        std::optional<std::uint8_t> returner;   // a return waiting for its next pick
+        std::optional<std::uint8_t> returner;   // a return waiting for its next pick, its ball flying back (or gone)
         std::uint64_t leg_ms = 0;               // when the ball's present leg began
     };
     // Steer, each frame, for each steered boss of ours.
     Frame See(std::string_view boss, std::uint64_t now_ms);
     // Steer: whom the boss goes at (unlocked: its pick; locked: the next pick it set, which ends the waiting return).
     void Aimed(std::string_view boss, std::uint8_t player, std::uint64_t now_ms);
-    // The object walk: bosses whose next pick was set since the last ask (their owner's reflect may go now, R2).
-    std::vector<std::string> TakePicked();
     // The object walk: a boss's life as our game reads it. Above 1/kFinalLifePart of it no volley is final, and the
     // returns counted so far are dropped.
     void Life(std::string_view boss, std::int32_t life, std::int32_t max);
@@ -318,6 +370,7 @@ private:
         bool flying = false;            // locked as of the last See
         std::optional<std::uint8_t> target;
         std::optional<std::uint8_t> returner;
+        bool back = false;              // a ball of it flew back at him when last seen (Flight)
         std::uint64_t leg_ms = 0;
         bool final_volley = false;
         std::vector<std::uint8_t> fit;   // Steer's fit players, all of them
@@ -329,7 +382,6 @@ private:
     static bool Waits(const State& s, std::uint64_t now_ms);  // the final volley, and its wait is not over
     mutable std::mutex mutex_;
     std::map<std::string, State, std::less<>> bosses_;
-    std::vector<std::string> picked_;
 };
 
 Rally& TheRally();

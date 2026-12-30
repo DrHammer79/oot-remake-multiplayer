@@ -256,6 +256,13 @@ off: the game's own fight. Not proven in game yet.
     (fix-phantom-ball-wrong-player-0152). Held from the charge on, the game took that player out of his target slot at
     once and every ball flew at the boss owner's Link. While the ball flies, slot 0 is put back to the ball's player
     whenever no body is held and that player still fits (up, here, their copy not leaving), so his parry goes at them too.
+    The ball's own player is not held at all while the ball waits before their figure (`BallWait::Spares`), and the next
+    player goes in slot 0 only once the ball flies back (fix-ganondorf-ball-far-0153, Ganondorf the same): his parry
+    (`action.parry.module`) is cancelled by the game when slot 0's target stands more than `ParryCancelAngle` (15 degrees,
+    seen from him) off a ball that has flown out for more than 10 frames. Players side by side never saw it; with players
+    apart the returned ball flew into him and stunned him.
+  - **A rally ball that stays:** `coop: bosses: rally: ball <actor> (<name>) stays: state <s> for <ms> ms`, once for each
+    ball and state after 10 s, in every game (orbs left after Ganondorf's charge attack; the cause is not known yet).
   - **A returned ball that is gone in the owner's game:** his knock-down move is asked in the owner's game alone, never
     sent to the copies (they played the fall while the owner's boss kept its move). The copies show his fall when the
     owner's game plays it. A ball still coming nearer to him is never counted as gone.

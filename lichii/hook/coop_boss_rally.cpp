@@ -71,6 +71,11 @@ std::vector<std::pair<std::uint64_t, bool>> BallPass::Bodies(std::span<const Bod
             std::any_of(out.begin(), out.end(), [&b](const auto& o) { return o.first == b.actor; })) {
             continue;
         }
+        if (b.spare) {
+            near_ms_.erase(b.actor);
+            out.emplace_back(b.actor, false);
+            continue;
+        }
         if (flies && (!b.at || std::any_of(shot_.begin(), shot_.end(), [&b](const std::array<float, 3>& s) {
                           return std::hypot(s[0] - (*b.at)[0], s[1] - (*b.at)[1], s[2] - (*b.at)[2]) <= kNearM;
                       }))) {
@@ -141,20 +146,38 @@ std::vector<BallWait::Hold> BallWait::See(std::span<const Ball> balls, const Fig
                                                : nullptr;
             if (why != nullptr) {
                 leg.done = true;
+                spared_.erase(*leg.player);  // it flies through them now: BallPass holds the body
                 notes_.push_back("the ball flies on after " + std::to_string(waited) + " ms at P" +
                                  std::to_string(*leg.player) + ": " + why);
                 continue;
+            }
+            const float back = std::hypot(leg.from[0] - leg.place[0], leg.from[1] - leg.place[1],
+                                          leg.from[2] - leg.place[2]);
+            const std::array<float, 3> stood = leg.place;
+            for (float m = kBackM; ToBody(leg.place, *figure) < kTouchM && m < back; m += kBackM) {
+                for (std::size_t a = 0; a < 3; ++a) {
+                    leg.place[a] = stood[a] + (leg.from[a] - stood[a]) * m / back;
+                }
+            }
+            if (ToBody(leg.place, *figure) >= kTouchM) {
+                spared_[*leg.player] = now_ms;
+            } else {
+                spared_.erase(*leg.player);  // (they stand where it was shot: it passes through them, as before)
             }
             holds.push_back({b.actor, leg.place});
             continue;
         }
         if (leg.over) {
             leg.done = true;  // (their ball was over first)
+            if (leg.player) {
+                spared_.erase(*leg.player);
+            }
             continue;
         }
         if (!figure) {
             continue;
         }
+        spared_[*leg.player] = now_ms;
         // Its way until our place is in the game: straight on, at the speed of this leg so far.
         const float ahead = flew != 0 ? kLeadS * 1000.0f / static_cast<float>(flew) : 0.0f;
         constexpr int kSteps = 8;
@@ -174,6 +197,37 @@ std::vector<BallWait::Hold> BallWait::See(std::span<const Ball> balls, const Fig
         }
     }
     return holds;
+}
+
+bool BallWait::Spares(std::uint8_t player, std::uint64_t now_ms) const {
+    const auto it = spared_.find(player);
+    return it != spared_.end() && now_ms - it->second <= kSpareMs;
+}
+
+std::vector<BallAge::Old> BallAge::See(std::span<const Ball> balls, std::uint64_t now_ms) {
+    std::erase_if(balls_, [balls](const auto& e) {
+        return std::none_of(balls.begin(), balls.end(),
+                            [&e](const Ball& b) { return b.actor == e.first && b.state == e.second.state; });
+    });
+    std::vector<Old> old;
+    for (const Ball& b : balls) {
+        if (b.actor == 0 || b.state <= 0) {
+            continue;
+        }
+        const auto [it, fresh] = balls_.try_emplace(b.actor);
+        Since& s = it->second;
+        if (fresh) {
+            s.state = b.state;
+            s.at_ms = now_ms;
+            s.from = b.at;
+        }
+        if (!s.said && now_ms - s.at_ms >= kOldMs) {
+            s.said = true;
+            old.push_back({b.actor, b.state, now_ms - s.at_ms,
+                           std::hypot(b.at[0] - s.from[0], b.at[1] - s.from[1], b.at[2] - s.from[2])});
+        }
+    }
+    return old;
 }
 
 void BallWait::Over(std::uint64_t ball) {
@@ -317,6 +371,20 @@ bool Rally::Returned(std::string_view boss, std::uint8_t player, std::uint64_t n
     return any;
 }
 
+void Rally::Flight(std::string_view maker, bool back, std::uint64_t now_ms) {
+    std::lock_guard lock(mutex_);
+    for (auto& [name, s] : bosses_) {
+        if (!std::string_view(name).starts_with(maker)) {
+            continue;
+        }
+        if (s.back && !back) {
+            s.returner.reset();  // (shot again: at the player slot 0 held, so the target stays)
+            s.leg_ms = now_ms;
+        }
+        s.back = back;
+    }
+}
+
 void Rally::NotHeld(std::string_view boss, std::uint8_t player) {
     std::lock_guard lock(mutex_);
     const auto it = bosses_.find(boss);
@@ -346,6 +414,7 @@ Rally::Frame Rally::See(std::string_view boss, std::uint64_t now_ms) {
     f.locked = Locked(s, now_ms);
     if (!f.locked) {
         s.flying = false;
+        s.back = false;
         s.returner.reset();
         return f;
     }
@@ -355,7 +424,9 @@ Rally::Frame Rally::See(std::string_view boss, std::uint64_t now_ms) {
         f.fresh = true;
     }
     f.target = s.target;
-    f.returner = s.returner;
+    if (s.back || now_ms - s.ball_ms > kBallGoneMs) {
+        f.returner = s.returner;
+    }
     f.leg_ms = s.leg_ms;
     return f;
 }
@@ -371,15 +442,7 @@ void Rally::Aimed(std::string_view boss, std::uint8_t player, std::uint64_t now_
     if (s.flying && s.returner) {
         s.returner.reset();
         s.leg_ms = now_ms;
-        if (picked_.size() < 16) {
-            picked_.emplace_back(boss);
-        }
     }
-}
-
-std::vector<std::string> Rally::TakePicked() {
-    std::lock_guard lock(mutex_);
-    return std::exchange(picked_, {});
 }
 
 void Rally::Life(std::string_view boss, std::int32_t life, std::int32_t max) {
@@ -497,7 +560,6 @@ std::optional<std::uint8_t> Rally::Target(std::string_view boss, std::uint64_t n
 void Rally::Forget() {
     std::lock_guard lock(mutex_);
     bosses_.clear();
-    picked_.clear();
 }
 
 Rally& TheRally() {
