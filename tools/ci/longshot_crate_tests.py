@@ -9,7 +9,8 @@ diff headers: builder/crates/<dir>/ or game/crates/<dir>/), one crate per invoca
 crates must not see, so crates are never unified), with the pinned Rust and the crates Cargo.lock pins, offline, as
 Longshot's own scripts/longshot_builder.py packages (same toolchain, linker, sysroot, shaderc). Every crate is run even
 when an earlier one fails; exits 1 if any failed, naming each one. A FLAKY test that is a crate's only failure runs again
-alone (at most twice), and the log says so. A WAITS line of an upstream test (a one-shot check, a fixture that keeps
+alone (at most twice), and the log says so. In an OWN_PROCESS crate each of a few failed tests runs once more in a process
+of its own, as upstream runs them all, and that run counts. A WAITS line of an upstream test (a one-shot check, a fixture that keeps
 another test's state) is mended while cargo runs.
 --list prints the crates and runs nothing.
 Python's standard library only (plus Longshot's scripts/, put on the path here)."""
@@ -161,6 +162,14 @@ FLAKY = {
     ],
 }
 RERUNS = 2
+# Crates whose tests share process-wide state and are written for a process each (upstream runs them with cargo-nextest). In
+# cargo test's one process a parallel test can find what another one set: Build full 52844969155 and 52847982606 each had one
+# game-core failure of 983, a different test each time (edits, particles), with the patches-v4 of the green 52825910647.
+# So up to OWN_PROCESS_MOST failed tests run once more, each in a process of its own; one that fails there too is red.
+OWN_PROCESS = {
+    "game-core": "upstream runs each test in a process of its own; here another test's state can reach it",
+}
+OWN_PROCESS_MOST = 3
 # After the reruns, the menu's frame cost still red only by single frames (tooling-modtool-time-flake-2-0144): the case
 # prints each measure's "median/most" ms and the limit (2 ms x cpuScale). Build full 50044092952 (1efa9a25c) failed all
 # three runs on search's worst frame (3.878 / 4.303 / 3.840 ms; medians 0.120 / 0.138 / 0.126 under 2.35 / 3.93 / 2.37)
@@ -285,7 +294,7 @@ def cargo_cmd(cargo, name, triple, jobs=0):
     cmd = [cargo, "test", "--locked", "--offline", "-p", name, "--target", triple] + (
         ["--jobs", str(jobs)] if jobs else [])
     skips = sum((["--skip", test] for test, _ in SKIP.get(name, [])), [])
-    if name in FLAKY:
+    if name in FLAKY or name in OWN_PROCESS:
         cmd.append("--no-fail-fast")  # so a flaky failure in one target does not leave the later targets unrun
     return cmd + (["--", "--exact"] + skips if skips else [])
 
@@ -304,6 +313,19 @@ def sole_flake(name, output):
     prefix, marker = ONLY[failed[0]]
     cases = [line for line in output.splitlines() if line.startswith(prefix)]
     return failed[0] if len(cases) == 1 and marker in cases[0] else None
+
+
+def own_process_failures(name, output):
+    """The failed tests of an OWN_PROCESS crate that a run each in its own process may clear, or []: at most
+    OWN_PROCESS_MOST of them, all in one target that failed as tests do, and nothing crashed or failed to build"""
+    failed = FAILED_RE.findall(output)
+    if name not in OWN_PROCESS or not 1 <= len(failed) <= OWN_PROCESS_MOST:
+        return []
+    if sum(int(n) for _, n in RESULT_RE.findall(output)) != len(failed) or "error: 1 target failed" not in output:
+        return []
+    if "could not compile" in output or "process didn't exit successfully" in output:
+        return []
+    return failed
 
 
 def worst_frame_only(output):
@@ -327,15 +349,28 @@ def worst_frame_only(output):
 
 
 def run_crate(name, cargo, triple, jobs, run):
-    """The exit code of crate name's tests; run(cmd) -> (exit code, output). A sole FLAKY failure runs again alone"""
+    """The exit code of crate name's tests; run(cmd) -> (exit code, output). A sole FLAKY failure runs again alone, an
+    OWN_PROCESS crate's few failures once each in a process of their own"""
     code, output = run(cargo_cmd(cargo, name, triple, jobs))
+    single = [cargo, "test", "--locked", "--offline", "-p", name, "--target", triple] + (
+        ["--jobs", str(jobs)] if jobs else []) + ["--no-fail-fast", "--", "--exact"]
     test = sole_flake(name, output) if code else None
     if test is None:
-        return code
+        again = own_process_failures(name, output) if code else []
+        for test in again:
+            print("::warning::%s: %s failed (%s); running it in a process of its own" % (name, test, OWN_PROCESS[name]),
+                  flush=True)
+            alone_code, output = run(single + [test])
+            passed = sum(int(n) for n, _ in RESULT_RE.findall(output))
+            if alone_code or passed != 1:
+                print("::error::%s: %s is red in a process of its own too (exit %d, %d passed)" % (
+                    name, test, alone_code, passed), flush=True)
+                return alone_code or 1
+            print("longshot_crate_tests: %s: %s passed in a process of its own" % (name, test), flush=True)
+        return 0 if again else code
     why = dict(FLAKY[name])[test]
     costs = [worst_frame_only(output)] if test == MENU else [None]
-    alone = [cargo, "test", "--locked", "--offline", "-p", name, "--target", triple] + (
-        ["--jobs", str(jobs)] if jobs else []) + ["--no-fail-fast", "--", "--exact", test]
+    alone = single + [test]
     for attempt in range(1, RERUNS + 1):
         print("::warning::RERUN %d of %d: %s: %s was the only failure (%s); running it again alone" % (
             attempt, RERUNS, name, test, why), flush=True)

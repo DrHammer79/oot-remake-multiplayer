@@ -230,6 +230,40 @@ class Rerun(unittest.TestCase):
         self.assertEqual(self.go(FLAKE, name="crash")[0], 101)
 
 
+# game-core's one failure of Build full 52844969155 and the one of 52847982606
+BAG = "edits::tests::a_bag_given_back_after_two_were_taken_marks_only_the_one_he_holds"
+RULES = "particles::tests::the_rules_are_published_when_they_change_and_taken_back_when_none_stand"
+
+
+class OwnProcess(unittest.TestCase):
+    go = Rerun.go
+
+    def test_each_failure_passes_in_its_own_process(self):
+        code, calls, log = self.go(output(BAG, RULES), GREEN, GREEN, name="game-core")
+        self.assertEqual(code, 0)
+        self.assertIn("--no-fail-fast", calls[0])
+        self.assertEqual([c[-3:] for c in calls[1:]], [["--", "--exact", BAG], ["--", "--exact", RULES]])
+        self.assertIn("passed in a process of its own", log)
+
+    def test_one_red_there_too_is_red(self):
+        code, calls, _ = self.go(output(BAG, RULES), GREEN, output(RULES, passed=0), name="game-core")
+        self.assertEqual((code, len(calls)), (101, 3))
+
+    def test_a_run_of_no_test_is_red(self):
+        self.assertEqual(self.go(output(BAG), output(passed=0), name="game-core")[0], 1)
+
+    def test_many_failures_a_crash_or_a_build_error_are_red_at_once(self):
+        self.assertEqual(self.go(output("a", "b", "c", "d"), name="game-core")[0], 101)
+        self.assertEqual(self.go(COMPILE, name="game-core")[0], 101)
+        crash = output(BAG)[1] + "  process didn't exit successfully: x (signal: 11)\n"
+        self.assertEqual(self.go((101, crash), name="game-core")[0], 101)
+        self.assertEqual(self.go((101, output(BAG)[1].replace("1 target failed", "2 targets failed")),
+                                 name="game-core")[0], 101)
+
+    def test_a_green_crate_runs_once(self):
+        self.assertEqual(len(self.go(output(passed=983), name="game-core")[1]), 1)
+
+
 # Build full 50491782448 (dev 2aaf7bf54), job longshot-crates: the api crate's one failure, its real panic lines
 ASPECT = "settings::service::tests::a_saved_aspect_ratio_past_the_monitors_shape_reads_as_the_monitors_shape"
 RACE = ("thread '%s' (22745) panicked at game/crates/api/src/settings/service.rs:2348:13:\n"
