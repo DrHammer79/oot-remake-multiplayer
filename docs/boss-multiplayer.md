@@ -289,6 +289,11 @@ off: the game's own fight. Not proven in game yet.
     shortly before that module's own chance time is over, then left as it is (open) until the owner's next move. The
     owner's game still judges every hit. Log: `the owner's stun (verb N) asked on M times in our copy`. Not proven in
     game yet; a copy that joins in the middle of a stun (after an event of its own) may still stay closed.
+  - **A copy hides at the end of his ride in** (fix-phantom-ganon-paintings-0153, `HidesLate`, `Table::StunStep`): the same
+    rule. His Disappear (verb 96) hides him and ends his hits 37 frames in, so a copy whose own AI asked another move stayed
+    in sight and slid on to the next painting, where its player could not hurt him (the owner's was hidden). The owner's
+    Disappear is now asked on for 1.4 s, and his 'Run' waits for it on a copy. Log: `hide: ...`. Not proven in game yet.
+    A copy still on his horse after the paintings (reported once, cause not known) is said: `ride: the paintings are over`.
   - **The floor holds him in every game** (fix-phantom-owner-floor-0152, `FloorBodyDue`, `CoopBossGuard` `Want::floor`): his
     hurt move (134) turns off the contact of his controller's own body, and only that move's PhaseChange step turns it on
     again (his Appear leaves that body out). A copy never reached that step, so a game that took him over later let him

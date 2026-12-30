@@ -2521,20 +2521,27 @@ bool Table::StunStep(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std:
         return CoopObjects::IsStunAnimation(a) ||
                (a.find("Damage") != std::string_view::npos && !a.ends_with("_End"));
     };
-    if (!e.stun_shown && CoopObjects::IsStunAnimation(e.seen_animation)) {
+    if (e.stun_hides) {
+        if (e.stun_ms >= kHideRunMs) {
+            EndStun(e, "past its hide");
+            return false;
+        }
+    } else if (!e.stun_shown && CoopObjects::IsStunAnimation(e.seen_animation)) {
         e.stun_shown = true;
         e.stun_ms = 0;
     }
-    if (e.stun_shown && (!down(e.seen_animation) || (!e.owner_animation.empty() && !down(e.owner_animation)))) {
+    if (!e.stun_hides && e.stun_shown &&
+        (!down(e.seen_animation) || (!e.owner_animation.empty() && !down(e.owner_animation)))) {
         EndStun(e, "the owner's is over");
         return false;
     }
-    if (e.stun_ms >= (e.stun_shown ? StunOpenMs(e.name, e.stun_on->verb) : kStunBeginMs)) {
+    if (!e.stun_hides && e.stun_ms >= (e.stun_shown ? StunOpenMs(e.name, e.stun_on->verb) : kStunBeginMs)) {
         EndStun(e, e.stun_shown ? "open long enough" : "no down was seen here");
         return false;
     }
     const auto own = e.own_moves.find(0);
-    if (!actions_on_ || block_ == 0 || !e.put_taken || !e.due.empty() || e.busy_step == steps_ ||
+    // (his Disappear: the owner's 'Run' may wait in due for it, StepOne)
+    if (!actions_on_ || block_ == 0 || !e.put_taken || (!e.stun_hides && !e.due.empty()) || e.busy_step == steps_ ||
         e.taken_step == steps_ ||
         (own != e.own_moves.end() && own->second.first == e.stun_on->verb && steps_ - own->second.second <= 1)) {
         return false;  // (the last: it is stunned here too, its own AI's asks run the move, OnActionVerb)
@@ -2563,6 +2570,13 @@ void Table::EndStun(Entry& e, std::string_view why) {
     if (!stun) {
         return;
     }
+    if (std::exchange(e.stun_hides, false)) {
+        counts_.hides_run_on += e.stun_asks != 0 ? 1 : 0;
+        Note(e.name + ": hide: the owner's Disappear asked on " + std::to_string(e.stun_asks) + " times in our copy, " +
+             std::to_string(e.stun_ms) + " ms (playing '" + e.seen_animation + "', the owner's '" + e.owner_animation +
+             "'): " + std::string(why));
+        return;
+    }
     if (e.stun_asks != 0) {
         ++counts_.stuns_run_on;
     }
@@ -2570,6 +2584,33 @@ void Table::EndStun(Entry& e, std::string_view why) {
          std::to_string(e.stun_asks) + " times in our copy, " + std::to_string(e.stun_ms) + " ms " +
          (e.stun_shown ? "into its down" : "with no down seen") + " (now '" + e.seen_animation + "', the owner's '" +
          e.owner_animation + "'): " + std::string(why));
+}
+
+void Table::NoteRide(CoopPuppet::Guest& guest, Entry& e, std::int32_t brain) {
+    constexpr int kRideLines = 20;
+    const bool over = brain == kSkyBrainVerb || e.seen_animation == "PhaseChange" || e.owner_animation == "PhaseChange";
+    if (!ShownByAppear(e.name) || e.role != Role::copy || !over) {
+        e.ride_said.reset();
+        return;
+    }
+    std::uint64_t table = 0, rider = 0;
+    std::int32_t state = 0, mount = 0;
+    if (e.ride_lines >= kRideLines || e.actor == 0 ||
+        !guest.Read(e.actor + addr::kActorComponents, &table, sizeof table) || table == 0 ||
+        !guest.Read(table + addr::kComponentRider, &rider, sizeof rider) || rider == 0 ||
+        !guest.Read(rider + addr::kRiderState, &state, sizeof state) ||
+        !guest.Read(rider + addr::kRiderMount, &mount, sizeof mount)) {
+        return;
+    }
+    const bool rides = state == 1;
+    if (e.ride_said == rides) {
+        return;
+    }
+    e.ride_said = rides;
+    ++e.ride_lines;
+    Note(e.name + ": ride: the paintings are over, our copy " + (rides ? "still SITS on his horse" : "is off his horse") +
+         " (mount " + (mount == -1 ? std::string("none") : std::to_string(mount)) + ", brain " + std::to_string(brain) +
+         ", playing '" + e.seen_animation + "', the owner's '" + e.owner_animation + "')");
 }
 
 void Table::QueueMoveNow(Entry& e) {
@@ -4351,6 +4392,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
         e.read_brain = now;  // bsc-watch (CopyBrainVerbs): this read, kept
         e.fought = now != 0 && (e.fought || IsBegunBrain(e.name, now));  // (0: its brain starts again, its fight too)
         SwitchOwnAsks(e, now);
+        NoteRide(guest, e, now);
     }
     std::int32_t slot0 = 0;
     e.floor_due = read && ShownByAppear(e.name) && !e.dying && !e.event_held &&
@@ -4733,6 +4775,9 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
         const BossAction& action = std::get<BossAction>(d.change.what);
         if (e.busy_step == steps_) {
             break;  // row 211: its slot is busy this frame: asked again next frame
+        }
+        if (e.stun_on && e.stun_hides && action.slot == 0 && action.verb == kPaintingRunVerb) {
+            break;  // fix-phantom-ganon-paintings-0153: he is not hidden here yet (HidesLate; StunStep ends the wait)
         }
         if (!action.changed) {
             // Row 222: its own AI runs this move now (asked it within kOwnMoveSteps): the owner's repeat is left out.
@@ -5368,7 +5413,8 @@ void Table::Made(bool made, bool late_ran) {
             if (action->slot == 0) {
                 // fix-boss-hits-one-player-0153: a new move ends the stun asked on; the owner's next stun starts one.
                 EndStun(*e, "the owner's next move");
-                if (StunOpenMs(e->name, action->verb) != 0) {
+                e->stun_hides = HidesLate(e->name, action->slot, action->verb, e->put_variant.value_or(""));
+                if (e->stun_hides || StunOpenMs(e->name, action->verb) != 0) {
                     e->stun_on = *action;
                     e->stun_ask = e->show_ask;  // (its start's: StepOne)
                     e->stun_kind = e->put_variant_kind;
