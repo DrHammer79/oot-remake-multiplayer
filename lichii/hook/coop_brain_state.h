@@ -476,9 +476,11 @@ inline constexpr std::array kOneWayRows{
            Way::never},
 };
 // Whether `want` may be put over `have`: always, but for a one-way row only when it is further on.
-constexpr bool MayPut(const Key& key, std::int32_t want, std::int32_t have) {
+// `anew`: his owner's fight began again (PartsMemory::anew): the owner's value as it is, but never a Way::never one.
+constexpr bool MayPut(const Key& key, std::int32_t want, std::int32_t have, bool anew = false) {
     for (const OneWay& row : kOneWayRows) {
         if (row.key == key.id && row.actor == key.boss) {
+            if (anew) return row.way != Way::never;
             return row.way == Way::rises ? want > have : row.way == Way::falls && want < have;
         }
     }
@@ -703,7 +705,8 @@ std::optional<bool> ActorBool(CoopPuppet::Guest& guest, std::uint64_t actor, std
 // order. Only keys of this boss, each once; a value our game already has is left alone (`ours`: what our blackboard
 // holds now, by key id; a key not in it could not be read and is passed over). A bool goes in as 0 or 1. The CCT
 // move state goes in by CoopMoveState::AtMadeOurs (never a state the game has no slot for).
-std::vector<BrainValue> Plan(std::span<const Key> keys, const BrainState& theirs, const BrainState& ours);
+std::vector<BrainValue> Plan(std::span<const Key> keys, const BrainState& theirs, const BrainState& ours,
+                             bool anew = false);  // (anew: MayPut's)
 
 enum class Role : std::uint8_t { owner, copy };
 
@@ -754,6 +757,29 @@ struct Counts {
 // fix-ganon-tail-arm-phase-0153: the parts of Ganon's second half (CoopGanonParts bits) that are broken in `ours` (a
 // copy's own blackboard) and not yet in `theirs` (its owner's values). 0 for any other actor, or values not read.
 std::uint32_t BrokenHere(std::string_view actor, const BrainState& theirs, const BrainState& ours);
+
+// fix-ganon-tail-arm-phase-0153 r2: what we know of those parts on one body (one blackboard). A life of 0 alone is no
+// broken part: it may be read before the game has set it (the arm phase's Enter fills both arms). So a part counts as
+// broken here only once this game has read it whole on this body, and an owner sends a 0 only for a part it has read
+// whole or that another game broke (`known`). A known arm stays broken when our own Enter fills it after that.
+struct PartsMemory {
+    std::uint64_t blackboard = 0;  // the body's: another one, another body (nothing is kept)
+    bool owner = false;
+    std::uint32_t whole = 0;  // parts read whole here, in their phase
+    std::uint32_t known = 0;  // parts broken in the fight as another game knows it: his owner's values, or TakeBroken
+    std::optional<std::int32_t> sequence;  // our own, as last read: it falls only when the fight begins again
+    std::optional<std::int32_t> theirs;    // a copy: the furthest his owner's has been
+    std::uint64_t back_since = 0;  // a copy: since when his owner's values are behind what they were (0: not)
+    bool anew = false;             // ... for kAnewFrames: his fight began again there; ours follows until it is there too
+};
+inline constexpr std::uint64_t kAnewFrames = 60;
+// One frame of it: `ours` as read now, `theirs` a copy's owner's values (empty for an owner). Pure.
+void StepParts(PartsMemory& m, bool owner, std::uint64_t blackboard, const BrainState& ours, const BrainState& theirs,
+               std::uint64_t frame);
+// The broken parts a copy says to his owner now.
+std::uint32_t PartsToSay(const PartsMemory& m, std::string_view actor, const BrainState& theirs, const BrainState& ours);
+// An owner's values as they go out: a 0 it does not know to be a break left out, a known broken arm as broken.
+BrainState PartsOut(const PartsMemory& m, BrainState mine);
 
 // fix-king-dodongo-roll-hits-0152, for every boss since fix-boss-guards-follow-owner-0152: a guard (or weak point): a key
 // a copy shows its owner's value of, but never put in at a hand-over: only the action that opened it closes it (its
@@ -859,7 +885,7 @@ constexpr bool CopyWatched(std::uint32_t key) {
 // too, by the same frames (only a state the game has a slot for, CoopMoveState::AtMadeOurs' rule).
 std::vector<BrainValue> CopyPlan(std::span<const Key> keys, const BrainState& theirs, const BrainState& ours,
                                  std::map<std::uint32_t, std::uint64_t>& differ, std::uint64_t frame,
-                                 bool follow_move = false);
+                                 bool follow_move = false, bool anew = false);
 
 // design-boss-sync-adult2 P0: one boss's fight line, every kFightLineUs while it is walked (owner and copy alike):
 // "<actor> <owner|copy> p<owner>: rows <key>=<value>...; watch <key>=<value>...; back <key>=<count>..."
@@ -1026,7 +1052,8 @@ private:
         // boss-copy-sync: a copy's put-back. `todo` then holds it (copy_todo true); `differ` as CopyPlan's; `left`:
         // values the game's setter refused (a locked key), not asked again until the owner's values change.
         bool copy_todo = false;
-        std::uint32_t broke = 0;  // fix-ganon-tail-arm-phase-0153: a copy: BrokenHere as last read
+        std::uint32_t broke = 0;  // fix-ganon-tail-arm-phase-0153: a copy: PartsToSay as last read
+        PartsMemory parts;        // ... Ganon's second half only
         std::map<std::uint32_t, std::uint64_t> differ;
         std::vector<BrainValue> left;
         // review-b213-2: our own value of each refused key when the game refused it. A change of it (the game's own
@@ -1107,6 +1134,8 @@ private:
     void FollowGuards(CoopPuppet::Guest& guest, Entry& e);
     // twinrova-blast-twice: a stored blast emptied once it is spent, in every game, owner or copy (mutex_ held).
     void SpendBlast(CoopPuppet::Guest& guest, Entry& e);
+    // fix-ganon-tail-arm-phase-0153 r2: Ganon's second half: its PartsMemory, what a copy says, what an owner keeps broken.
+    void WatchParts(CoopPuppet::Guest& guest, Entry& e);
     // SH2: a copy's aim slots (kAimSlots) set to its owner's place (mutex_ held).
     void Aim(CoopPuppet::Guest& guest, std::uint64_t actor, Entry& e);
 

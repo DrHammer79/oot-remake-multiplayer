@@ -3069,10 +3069,12 @@ TEST_CASE("fix-ganon-tail-arm-phase-0153: a copy tells which part broke here and
     // Through the table: said while it is so, not once the owner's game has it broken.
     Table t;
     FakeGuest g;
-    Ganon2(g, 0, 0, 12, 4, false);
+    Ganon2(g, 0, 12, 12, 4, false);
     Publish(t, Theirs(kGanonBody, kGanon2));
-    CHECK(t.Broken().empty());
     t.Receive(kGanonBody, whole);
+    Frames(t, g, 2);
+    CHECK(t.Broken().empty());
+    g.SetS32(kGanonBoard, 1, 0);  // (our player's last hit on it)
     Frames(t, g, 2 * kCopyBackFrames);
     const std::vector<std::pair<std::uint64_t, std::uint32_t>> want{{kGanonBody, P::kRightHand}};
     CHECK(t.Broken() == want);
@@ -3132,4 +3134,152 @@ TEST_CASE("fix-ganon-tail-arm-phase-0153: the line for a Ganon that makes no att
     CHECK_FALSE(w.Walk(true, false, 31'000));
     CHECK_FALSE(w.Walk(false, false, 40'000));
     CHECK_FALSE(w.Walk(true, false, 60'000));
+}
+
+// Review of round 1: a 0 read before the game has set the lives is no broken arm, in neither direction.
+TEST_CASE("fix-ganon-tail-arm-phase-0153 r2: a fresh copy that reads 0 claims nothing") {
+    Table t;
+    FakeGuest g;
+    Ganon2(g, 0, 0, 0, 0, false);
+    Publish(t, Theirs(kGanonBody, kGanon2));
+    t.Receive(kGanonBody, Ganon2State(0, 12, 12, 4, false));
+    Frames(t, g, 2 * kCopyBackFrames);
+    CHECK(t.Broken().empty());
+    // Its own Enter fills them; from then on a break is one.
+    g.SetS32(kGanonBoard, 1, 12);
+    g.SetS32(kGanonBoard, 2, 12);
+    Frames(t, g, 2);
+    CHECK(t.Broken().empty());
+    g.SetS32(kGanonBoard, 2, 0);
+    Frames(t, g, 2);
+    const std::vector<std::pair<std::uint64_t, std::uint32_t>> want{{kGanonBody, CoopGanonParts::kLeftHand}};
+    CHECK(t.Broken() == want);
+}
+
+TEST_CASE("fix-ganon-tail-arm-phase-0153 r2: a fresh owner that reads 0 sends none of it, so nobody loses an arm") {
+    const auto of = [](const Table& t, std::uint32_t key) -> std::optional<std::int32_t> {
+        const std::optional<BrainState> out = t.OwnerBoard(kGanonBody);
+        if (!out) return std::nullopt;
+        for (const BrainValue& v : out->values) {
+            if (v.key == key) return v.value;
+        }
+        return std::nullopt;
+    };
+    Table owner;
+    FakeGuest og;
+    Ganon2(og, 0, 0, 0, 0, false);
+    Publish(owner, Ours(kGanonBody, kGanon2));
+    Frames(owner, og, 2);
+    CHECK(of(owner, kSeqId) == std::optional<std::int32_t>(0));
+    CHECK_FALSE(of(owner, kRightId));
+    CHECK_FALSE(of(owner, kLeftId));
+    CHECK_FALSE(of(owner, kEyeId));
+    // A whole copy takes what he sends: nothing lost, nothing claimed.
+    Table copy;
+    FakeGuest cg;
+    Ganon2(cg, 0, 12, 12, 4, false);
+    Publish(copy, Theirs(kGanonBody, kGanon2));
+    copy.Receive(kGanonBody, *owner.OwnerBoard(kGanonBody));
+    Frames(copy, cg, 2 * kCopyBackFrames);
+    CHECK(cg.S32(kGanonBoard, 1) == 12);
+    CHECK(cg.S32(kGanonBoard, 2) == 12);
+    CHECK(copy.Broken().empty());
+    // After the owner's Enter: whole; then his own player breaks one: sent as it is.
+    og.SetS32(kGanonBoard, 1, 12);
+    og.SetS32(kGanonBoard, 2, 12);
+    Frames(owner, og, 2);
+    CHECK(of(owner, kRightId) == std::optional<std::int32_t>(12));
+    og.SetS32(kGanonBoard, 1, 0);
+    Frames(owner, og, 2);
+    CHECK(of(owner, kRightId) == std::optional<std::int32_t>(0));
+}
+
+TEST_CASE("fix-ganon-tail-arm-phase-0153 r2: a late joiner has the arm that is really broken, also after its own Enter") {
+    Table t;
+    FakeGuest g;
+    Ganon2(g, 0, 0, 0, 0, false);
+    Publish(t, Theirs(kGanonBody, kGanon2));
+    t.Receive(kGanonBody, Ganon2State(0, 12, 0, 4, false));
+    Frames(t, g, 2 * kCopyBackFrames);
+    g.SetS32(kGanonBoard, 1, 12);  // (its Enter, after the owner's values came)
+    g.SetS32(kGanonBoard, 2, 12);
+    Frames(t, g, 2 * kCopyBackFrames);
+    CHECK(g.S32(kGanonBoard, 1) == 12);
+    CHECK(g.S32(kGanonBoard, 2) == 0);
+    CHECK(t.Broken().empty());
+    // Made his owner, and Enter runs only then: it stays broken, and is sent so in every frame.
+    Publish(t, Ours(kGanonBody, kGanon2));
+    Frames(t, g, 2);
+    g.SetS32(kGanonBoard, 2, 12);
+    for (int i = 0; i < 4; ++i) {
+        (void)Frame(t, g);
+        const std::optional<BrainState> out = t.OwnerBoard(kGanonBody);
+        REQUIRE(out);
+        for (const BrainValue& v : out->values) {
+            if (v.key == kLeftId) {
+                CHECK(v.value == 0);
+            }
+        }
+    }
+    CHECK(g.S32(kGanonBoard, 2) == 0);
+    CHECK(g.S32(kGanonBoard, 1) == 12);
+}
+
+TEST_CASE("fix-ganon-tail-arm-phase-0153 r2: a retry starts with whole arms in every game") {
+    // A copy left in the last fight's eye phase while its owner's body is a new one.
+    Table t;
+    FakeGuest g;
+    Ganon2(g, 0, 12, 12, 4, false);
+    Publish(t, Theirs(kGanonBody, kGanon2));
+    t.Receive(kGanonBody, Ganon2State(4, 0, 0, 0, true));
+    Frames(t, g, 2 * kCopyBackFrames);
+    CHECK(g.S32(kGanonBoard, 0) == 4);
+    CHECK(g.Bool(kGanonBoard, 0));
+    // Values that cross at a hand-over: nothing goes back for a moment of them.
+    t.Receive(kGanonBody, Ganon2State(0, 12, 12, 4, false));
+    Frames(t, g, kAnewFrames / 2);
+    CHECK(g.S32(kGanonBoard, 0) == 4);
+    t.Receive(kGanonBody, Ganon2State(4, 0, 0, 0, true));
+    Frames(t, g, 2);
+    // The new fight: it lasts, so ours follows, and claims nothing of the old one.
+    t.Receive(kGanonBody, Ganon2State(0, 12, 12, 4, false));
+    for (std::uint64_t i = 0; i < kAnewFrames + 3 * kCopyBackFrames; ++i) {
+        (void)Frame(t, g);
+        CHECK(t.Broken().empty());
+    }
+    CHECK(g.S32(kGanonBoard, 0) == 0);
+    CHECK(g.S32(kGanonBoard, 1) == 12);
+    CHECK(g.S32(kGanonBoard, 2) == 12);
+    CHECK_FALSE(g.Bool(kGanonBoard, 0));
+    // ... and is one way again.
+    g.SetS32(kGanonBoard, 1, 0);
+    Frames(t, g, 2 * kCopyBackFrames);
+    CHECK(g.S32(kGanonBoard, 1) == 0);
+    const std::vector<std::pair<std::uint64_t, std::uint32_t>> want{{kGanonBody, CoopGanonParts::kRightHand}};
+    CHECK(t.Broken() == want);
+
+    // A body made anew at the same address: another blackboard, nothing remembered.
+    PartsMemory m;
+    StepParts(m, true, 0x10, Ganon2State(0, 12, 12, 4, false), BrainState{}, 1);
+    CHECK(m.whole == (CoopGanonParts::kLeftHand | CoopGanonParts::kRightHand));
+    m.known = CoopGanonParts::kLeftHand;
+    StepParts(m, true, 0x20, Ganon2State(0, 0, 0, 0, false), BrainState{}, 2);
+    CHECK(m.whole == 0);
+    CHECK(m.known == 0);
+    // The phase begun again on the same body: the same.
+    StepParts(m, true, 0x20, Ganon2State(1, 0, 0, 4, false), BrainState{}, 3);
+    m.known = CoopGanonParts::kLeftHand;
+    StepParts(m, true, 0x20, Ganon2State(0, 0, 0, 4, false), BrainState{}, 4);
+    CHECK(m.known == 0);
+
+    // A second half that still waits for its fight takes nothing of the last one.
+    Table w;
+    FakeGuest wg;
+    Ganon2(wg, 0, 12, 12, 4, false);
+    w.SetWaiting({kGanonBody});
+    Publish(w, Theirs(kGanonBody, kGanon2));
+    w.Receive(kGanonBody, Ganon2State(4, 0, 0, 0, true));
+    Frames(w, wg, 2 * kCopyBackFrames);
+    CHECK(wg.S32(kGanonBoard, 0) == 0);
+    CHECK(wg.S32(kGanonBoard, 1) == 12);
 }

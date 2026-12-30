@@ -444,6 +444,9 @@ off: the game's own fight. Not proven in game yet.
   broken there; the owner's game breaks it, and its lives and `CurrentSequenceType` go to every copy. Those rows go one
   way only (`kOneWayRows` in `coop_brain_state.h`): lives fall, the sequence rises. So the owner's phase brings everyone
   on, a copy that is ahead is never put back into the arm phase, and a late joiner or a new owner takes the state over.
+  A life of 0 alone is no break (`PartsMemory`): a copy claims a part only after it has read it whole on that body, and an
+  owner sends a 0 only for a part it has read whole or that another game broke; such an arm stays broken when its own Enter
+  fills it later. An owner whose sequence or arms are back for 60 frames is in a new fight: the copies go back with it.
   Two players' hits on one arm do not add up: it breaks when one of them has done it alone.
   Log: `his left arm broke here, said to P1`, `broke in P2's game: broken here too, for everyone`.
 - Log only: our own first-half Ganon with two or more players up or down there and no attack for 10 s says so
