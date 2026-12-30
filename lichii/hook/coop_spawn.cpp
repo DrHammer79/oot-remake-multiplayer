@@ -2196,6 +2196,31 @@ std::size_t Director::LateFills() const {
     return late_fills_;
 }
 
+// Issue 619: a create of a StandInOnly actor's stand-in gave no actor. kStandInTries of these in a row used to end it for
+// the session, and the count is the actor's, not the copy's: three riders' horses dropped in one full moment, and no
+// horse was made any more. Its key is already asked again (started_); here only when.
+void Director::StandInOnlyFailed(const Slot& slot, std::uint64_t now_ms) {
+    StandInOnlyWait& w = stand_in_only_wait_[slot.copy_of];
+    w.until_ms = now_ms + kStandInOnlyWaitMs;
+    ++w.unsaid;
+    if (w.said_ms && now_ms - *w.said_ms < kStandInOnlySayMs) {
+        return;
+    }
+    Say(slot.copy_of + ": " + slot.actor + " could not be made (" + std::to_string(w.unsaid) +
+        " since last said; last: " + slot.reason + "); asked again after " +
+        std::to_string(kStandInOnlyWaitMs / 1000) + " s, never the game's own actor");
+    w.said_ms = now_ms;
+    w.unsaid = 0;
+}
+
+bool Director::StandInOnlyWaits(const Copy& copy, std::uint64_t now_ms) const {
+    if (copy.real || !StandInOnly(copy.actor)) {
+        return false;
+    }
+    const auto it = stand_in_only_wait_.find(copy.actor);
+    return it != stand_in_only_wait_.end() && now_ms < it->second.until_ms;
+}
+
 bool Director::Due(const Copy& c, std::uint64_t now_ms) const {
     if (c.act != Act::show || started_.count(c.key) != 0) {
         return false;
@@ -3481,6 +3506,12 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
                             " went by itself; not made again (made " + std::to_string(r.count) +
                             " times already)");
                     }
+                } else if (c != nullptr && c->act == Act::show && c->remakes_later) {
+                    // Issue 619: not made again now (Due: remakes 0), but once the same key asks for remakes.
+                    remade_[slot.key].gone_ms = now_ms;
+                    started_.erase(slot.key);
+                    Say(slot.actor + ": copy " + std::to_string(slot.key) +
+                        " went by itself; not made again while nobody rides it");
                 }
             } else if (const Copy* c = Wanted(slot.key);
                        c != nullptr && c->act != Act::remove && c->place &&
@@ -3614,8 +3645,11 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
                 // timed out or dropped, or the take gave none): the copy is
                 // made again; after kStandInTries in a row, as the game's
                 // own actor for the rest of the session.
+                // Issue 619: one that is only ever its stand-in is never given up (StandInOnlyFailed).
                 started_.erase(slot.key);
-                if (++stand_in_fails_[slot.copy_of] >= kStandInTries) {
+                if (StandInOnly(slot.copy_of)) {
+                    StandInOnlyFailed(slot, now_ms);
+                } else if (++stand_in_fails_[slot.copy_of] >= kStandInTries) {
                     std::lock_guard lock(mutex_);  // Next reads it under the lock
                     if (no_stand_in_.insert(slot.copy_of).second) {
                         Say(slot.copy_of + ": " + slot.actor + " could not be made " +
@@ -3890,11 +3924,10 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
         if (StandInOnly(copy.actor) && !copy.real) {
             // Never the game's own lure: a fish here would go for it. (design-epona-native-seat-0144: a ride copy
             // asks for the game's own horse only with LICHII_COOP_HORSE_SEAT, its brain held, coop_ride.h.)
-            std::lock_guard lock(mutex_);
-            if (no_stand_in_.count(copy.actor) != 0) {
-                started_.insert(copy.key);
-                continue;
+            if (StandInOnlyWaits(copy, now_ms)) {
+                continue;  // issue 619: a create of this actor failed a moment ago; the other actors go on
             }
+            std::lock_guard lock(mutex_);
             if (stand_ins_.count(std::string(StandIn(copy.actor))) == 0) {
                 // The pack's stand-in list may not be known yet: wait, and
                 // make it once it is (only when the list says none, drop it).

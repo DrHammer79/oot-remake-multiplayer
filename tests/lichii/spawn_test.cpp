@@ -3202,6 +3202,238 @@ TEST_CASE("spawn: a ridden horse shown, gone and shown again is made twice (epon
     CHECK(creates == 2);
 }
 
+// Issue 619: riders floated with no horse under them. Through the real Rides and Director, with a game that answers each
+// create as told: Animal_Epona_Adult is only ever its stand-in, so its failed creates are asked again (kStandInTries in
+// a row ended every horse for the session), and a horse the game took away under its rider is made again.
+namespace {
+
+struct HorseRun {
+    using R = StandInRig;
+    static constexpr std::uint64_t kFrameMs = 16;
+    struct Asked {
+        std::string name;
+        std::uint64_t ms = 0;
+    };
+    StandInRig rig;
+    std::vector<std::string> said;
+    CoopSpawn::Director d{[this](const std::string& s) { said.push_back(s); }};
+    CoopRide::Rides rides;
+    std::uint32_t horse_state = CoopPuppet::addr::kRequestReady;  // the game's answer to a horse's create
+    std::uint32_t other_state = CoopPuppet::addr::kRequestReady;  // ... and to every other one
+    std::string scene = "HyruleField";
+    std::vector<Copy> shots;
+    std::vector<Asked> asked;
+    std::vector<std::uint64_t> made;
+    std::uint64_t ms = 0;
+    std::uint64_t next = 0x60000000;
+
+    HorseRun() { d.SetStandIns({"CoopRide_Epona", "CoopShot_Seed"}); }
+
+    std::uint64_t Fresh(std::size_t size) {
+        const std::uint64_t at = next;
+        next += 0x1000;
+        rig.guest.Map(at, size);
+        return at;
+    }
+    // `riders` each send `flags` (riding, or free: nobody on her) for this long.
+    void Run(const std::vector<std::uint8_t>& riders, std::uint64_t for_ms, std::uint8_t flags = proto::kRideRiding) {
+        namespace addr = CoopPuppet::addr;
+        for (const std::uint64_t end = ms + for_ms; ms < end;) {
+            ms += kFrameMs;
+            const std::uint64_t now_us = 1'000'000 + ms * 1000;
+            std::vector<CoopPuppet::Remote> remotes;
+            std::uint32_t live = 0;
+            for (const std::uint8_t n : riders) {
+                proto::PlayerRide ride;
+                ride.player_number = n;
+                ride.flags = flags;
+                ride.horse = "Animal_Epona_Adult";
+                ride.place = {float(n), 0.9f, 3.0f};
+                rides.Receive(ride, now_us);
+                CoopPuppet::Remote r;
+                r.number = n;
+                r.scene = "HyruleField";
+                r.position = {float(n), 2.0f, 3.0f};
+                r.rotation = CoopPuppet::Quat{0.0f, 0.0f, 0.0f, 1.0f};
+                r.adult = true;
+                r.anim = CoopPuppet::Anim{flags == proto::kRideRiding ? "HorseMove" : "Wait", 0.0f, 1.0f};
+                remotes.push_back(r);
+                live |= 1u << n;
+            }
+            d.SetRides(R::base, rides.Plan(scene, false, remotes, live, now_us));
+            d.SetInput(R::base, shots);
+            auto c = d.Step(rig.guest, false, 0, ms);
+            for (int i = 0; c && i < 64; ++i) {
+                std::uint64_t result = 0, handle = 0;
+                std::uint32_t state = 0;
+                if (c->function == R::base + addr::kCreate) {
+                    asked.push_back({rig.Name(*c), ms});
+                    handle = c->x[3];
+                    state = asked.back().name == "CoopRide_Epona" ? horse_state : other_state;
+                } else if (c->function == R::base + addr::kMalloc) {
+                    result = R::block;
+                } else if (c->function == R::base + addr::kTakeCreated) {
+                    result = Fresh(0x600);
+                    rig.guest.Set(result, std::uint64_t{0xabc});
+                    rig.guest.Set(result + addr::kActorState, std::uint32_t{addr::kStatePresent});
+                    made.push_back(result);
+                }
+                if (handle != 0) {
+                    const std::uint64_t request = Fresh(0x10);
+                    rig.guest.Set(request, state);
+                    rig.guest.Set(handle, request);
+                }
+                c = d.Step(rig.guest, true, result, ms);
+            }
+        }
+    }
+    std::vector<std::uint64_t> AskedAt(const std::string& name) const {
+        std::vector<std::uint64_t> out;
+        for (const Asked& a : asked) {
+            if (a.name == name) out.push_back(a.ms);
+        }
+        return out;
+    }
+    std::size_t Horses() const { return CoopRide::PoseTargets(d.Live()).size(); }
+    std::size_t Said(const std::string& text) const {
+        return std::size_t(std::count_if(said.begin(), said.end(), [&](const std::string& s) {
+            return s.find(text) != std::string::npos;
+        }));
+    }
+    // The game takes the newest actor away by itself.
+    void TakeAway() { rig.guest.Set(made.back() + CoopPuppet::addr::kActorState, std::uint32_t{8}); }
+};
+
+} // namespace
+
+TEST_CASE("spawn: three riders' horses dropped in one full moment are made once there is room (issue 619)") {
+    namespace addr = CoopPuppet::addr;
+    HorseRun run;
+    run.horse_state = addr::kRequestDrop;
+    run.Run({2, 3, 4}, 5 * HorseRun::kFrameMs);
+    REQUIRE(run.AskedAt("CoopRide_Epona").size() == 3);  // (kStandInTries in a row, all from one moment)
+    CHECK(run.Horses() == 0);
+    run.horse_state = addr::kRequestReady;
+    run.Run({2, 3, 4}, 20'000);
+    CHECK(run.Horses() == 3);
+    CHECK(run.AskedAt("CoopRide_Epona").size() == 6);
+    CHECK(run.AskedAt("Animal_Epona_Adult").empty());  // never the game's own horse
+    CHECK(run.Said("the game's own actor is used") == 0);
+}
+
+TEST_CASE("spawn: a failed horse waits 5 s for every rider, holds up nothing else and is said seldom (issue 619)") {
+    HorseRun run;
+    run.Run({2}, 100);  // P2's horse is made
+    REQUIRE(run.Horses() == 1);
+    const std::uint64_t p2_horse = run.made.back();
+    run.asked.clear();
+    run.horse_state = 5;  // the game refuses it (no drop: the scene's create gate stays open)
+    run.Run({2, 3}, 100);
+    REQUIRE(run.AskedAt("CoopRide_Epona").size() == 1);
+    CHECK(run.Said("CoopRide_Epona could not be made") == 1);  // at the first failure
+    // In the wait: another rider's horse is not asked for either, a shot is made, P2's horse stays.
+    Copy seed;
+    seed.key = 7;
+    seed.actor = "Shootable_DekuSeed";
+    run.shots = {seed};
+    run.Run({2, 3, 4}, 4'000);
+    CHECK(run.AskedAt("CoopRide_Epona").size() == 1);
+    CHECK(run.AskedAt("CoopShot_Seed").size() == 1);
+    CHECK(run.d.Live().count(7) == 1);
+    CHECK(run.Horses() == 1);
+    CHECK(run.rig.guest.Get<float>(p2_horse + CoopPuppet::addr::kActorPosition) == doctest::Approx(2.0f));
+    // A minute of refusals: every ask at least 5 s after the last failure, the line at most every 30 s.
+    run.Run({2, 3, 4}, 60'000);
+    const auto at = run.AskedAt("CoopRide_Epona");
+    REQUIRE(at.size() > 3);
+    for (std::size_t i = 1; i < at.size(); ++i) {
+        const bool same_frame = at[i] == at[i - 1];  // (P3's and P4's together)
+        const bool waited = at[i] - at[i - 1] >= CoopSpawn::Director::kStandInOnlyWaitMs;
+        CHECK((same_frame || waited));
+    }
+    CHECK(run.Said("CoopRide_Epona could not be made") <= 3);
+    run.horse_state = CoopPuppet::addr::kRequestReady;
+    run.Run({2, 3, 4}, 6'000);
+    CHECK(run.Horses() == 3);
+}
+
+TEST_CASE("spawn: a normal stand-in still falls back to the game's own actor after three failures (issue 619)") {
+    HorseRun run;
+    run.horse_state = 5;
+    run.other_state = 5;
+    Copy seed;
+    seed.key = 7;
+    seed.actor = "Shootable_DekuSeed";
+    run.shots = {seed};
+    run.Run({2}, 1'000);
+    CHECK(run.AskedAt("CoopShot_Seed").size() == CoopSpawn::Director::kStandInTries);
+    CHECK_FALSE(run.AskedAt("Shootable_DekuSeed").empty());
+    CHECK(run.Said("Shootable_DekuSeed: CoopShot_Seed could not be made 3 times in a row; the game's own actor is used") ==
+          1);
+    CHECK(run.AskedAt("Animal_Epona_Adult").empty());
+}
+
+TEST_CASE("spawn: a horse the game took away under its rider is made again, a limited number of times (issue 619)") {
+    HorseRun run;
+    run.Run({2}, 100);
+    REQUIRE(run.Horses() == 1);
+    run.TakeAway();
+    run.Run({2}, 500);
+    CHECK(run.Horses() == 0);
+    CHECK(run.Said("went by itself; made again (1 of 8)") == 1);
+    run.Run({2}, 1'000);
+    CHECK(run.Horses() == 1);
+    for (int i = 0; i < 12; ++i) {
+        run.TakeAway();
+        run.Run({2}, 1'500);
+    }
+    CHECK(run.Horses() == 0);
+    CHECK(run.made.size() == 1u + CoopRide::Rides::kRemakes);
+    CHECK(run.Said("went by itself; not made again") == 1);
+    // Off and on again: a new horse, with its own count.
+    run.Run({}, 1'000);
+    run.Run({2}, 200);
+    CHECK(run.Horses() == 1);
+}
+
+TEST_CASE("spawn: a horse that went is not made again once its rider got off or left the scene (issue 619)") {
+    for (const bool left : {false, true}) {
+        CAPTURE(left);
+        HorseRun run;
+        run.Run({2}, 100);
+        REQUIRE(run.Horses() == 1);
+        run.TakeAway();
+        run.Run({2}, 100);
+        if (left) {
+            run.scene = "KakarikoVillage";  // (they are no longer in our place)
+            run.Run({2}, 5'000);
+        } else {
+            run.Run({2}, 5'000, 0);  // riding off
+        }
+        CHECK(run.Horses() == 0);
+        CHECK(run.made.size() == 1);
+    }
+}
+
+TEST_CASE("spawn: a horse that went with nobody on her comes back when she is ridden again (issue 619)") {
+    HorseRun run;
+    run.Run({2}, 100, proto::kRideFree);
+    REQUIRE(run.Horses() == 1);
+    run.TakeAway();
+    run.Run({2}, 5'000, proto::kRideFree);
+    CHECK(run.Horses() == 0);
+    CHECK(run.made.size() == 1);
+    CHECK(run.Said("went by itself; not made again while nobody rides it") == 1);
+    run.Run({2}, 100);  // the same key (no blink on getting on): it was spent, and the rider floated
+    CHECK(run.Horses() == 1);
+    // Taken away under the rider, who gets off before it is made again: not made for nobody.
+    run.TakeAway();
+    run.Run({2}, 100);
+    run.Run({2}, 5'000, proto::kRideFree);
+    CHECK(run.Horses() == 0);
+    CHECK(run.made.size() == 2);
+}
+
 // Native puppets phase 2 (coop_bomb_share.h, LICHII_COOP_BOMB_SHARE=1): a
 // bomb changes hands through the spawn sync.
 namespace {
