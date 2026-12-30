@@ -2540,8 +2540,11 @@ bool Table::StunStep(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std:
         return false;
     }
     const auto own = e.own_moves.find(0);
-    // (his Disappear: the owner's 'Run' may wait in due for it, StepOne)
-    if (!actions_on_ || block_ == 0 || !e.put_taken || (!e.stun_hides && !e.due.empty()) || e.busy_step == steps_ ||
+    // (his Disappear: the owner's 'Run' may wait in due for it, StepOne. A Run that came by a resync cleared put_taken:
+    // that is the Run's, still to be put in, and the Disappear is asked on.)
+    const bool run_waits = e.stun_hides && !e.due.empty();
+    if (!actions_on_ || block_ == 0 || (!e.put_taken && !run_waits) || (!e.stun_hides && !e.due.empty()) ||
+        e.busy_step == steps_ ||
         e.taken_step == steps_ ||
         (own != e.own_moves.end() && own->second.first == e.stun_on->verb && steps_ - own->second.second <= 1)) {
         return false;  // (the last: it is stunned here too, its own AI's asks run the move, OnActionVerb)

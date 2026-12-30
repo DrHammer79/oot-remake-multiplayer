@@ -2969,7 +2969,7 @@ TEST_CASE("native boss: fix-phantom-ganon-paintings-0153: a copy hides at the en
         frames(36, 4);
         CHECK(s.verb == 96);
         CHECK(s.seen);
-        s.Owner(3, 40);
+        s.Owner(3, 40);  // (with no changes before it: a resync, as after lost messages)
         frames(12, 4);
         CHECK_FALSE(s.seen);
         CHECK(s.verb == 40);

@@ -712,6 +712,10 @@ TEST_CASE("fix-rally-ball-waits-for-player-0152: the ball for another player wai
             CHECK(x + 0.16f - stands[0] >= BallWait::kTouchM - 0.001f);
             CHECK(w.Spares(1, now));
         }
+        while (stands[0] < 11.0f) {  // (always less than kTouchM a frame: they push it on, never step past it)
+            stands[0] += 1.0f;
+            REQUIRE(frame());
+        }
         stands[0] = 11.9f;  // at the place it was shot from: no way back
         REQUIRE(frame());
         CHECK_FALSE(w.Spares(1, now));
