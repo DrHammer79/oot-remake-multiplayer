@@ -1797,20 +1797,6 @@ TEST_CASE("event result: #611: crossing kills still keep one in each game, and o
                                                    std::uint8_t{1}, [](std::uint64_t h) { return h == kBowD; }));
 }
 
-TEST_CASE("event result: #611: a kept kill always ends, the owner gone or silent") {
-    using CoopEventResult::KeptTooLong;
-    constexpr auto limit = CoopEventResult::kKeptLimitUs;
-    // the owner left: the deciding game lands it after kCrossingUs, well before the limit
-    CHECK(CoopEventResult::CrossingKillLands("ForestTemple", kBowD, CoopEventResult::kCrossingUs, 1, std::uint8_t{2},
-                                             nullptr, false, true));
-    // the owner is there and plays nothing: the deciding game at the limit, any game that can play at twice that
-    CHECK_FALSE(KeptTooLong(limit - 1, true, true));
-    CHECK(KeptTooLong(limit, true, true));
-    CHECK_FALSE(KeptTooLong(limit, true, false));
-    CHECK(KeptTooLong(2 * limit, true, false));
-    CHECK_FALSE(KeptTooLong(10 * limit, false, false));
-}
-
 TEST_CASE("event result: #611: a kept kill's copy hurts nobody while it is kept") {
     CoopEventResult::HarmlessActors held;
     const auto by = [](std::uint64_t who) { return [who] { return who; }; };

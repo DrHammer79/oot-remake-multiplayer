@@ -276,13 +276,6 @@ std::set<std::uint64_t> KillKeepers(std::string_view scene, const std::function<
                                     const std::function<bool(std::uint64_t)>& ours = nullptr,
                                     const std::function<KillState(std::uint64_t)>& state = nullptr);
 
-// #611: a kept kill always ends. The game that owns the last enemy plays the event within seconds and its flags come;
-// when none did for kKeptLimitUs (its copy of another enemy went without counting, or ownership moved between the
-// kills) the kill lands in the deciding game, and after twice that in any game that can play. That game's own room
-// then plays the event, once.
-inline constexpr std::uint64_t kKeptLimitUs = 30'000'000;
-bool KeptTooLong(std::uint64_t kept_for_us, bool we_can_play, bool we_decide);
-
 // #611: a kept kill's copy is dead for its owner and only stands here until the event is played: what it still does to
 // anyone takes nothing (the Life step drops a hit whose attacker it is). The object sync sets the actors each walk; a
 // set not renewed within kHarmlessUs is over (the session or the scene ended).

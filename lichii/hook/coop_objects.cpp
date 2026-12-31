@@ -7143,13 +7143,6 @@ public:
                 owner = o->second;  // its actor was made again: the owner its kill came from
             }
             const bool owner_here = owner && able(*owner);
-            if (!TheLocalEvent().load() &&
-                CoopEventResult::KeptTooLong(now_us - kept_at, self != 0 && able(self), we_decide)) {
-                LOG_INFO(Core, "coop: dungeon: trigger: the kill of {:#x} kept {} ms lands: nobody played its room "
-                               "event, our game plays it", kept.second, (now_us - kept_at) / 1000);
-                keeper_addresses_.erase(address);
-                continue;
-            }
             if (!CoopEventResult::CrossingKillLands(scene, kept.second, now_us - kept_at, self, owner, ours_died,
                                                     owner_here, we_decide)) {
                 continue;
