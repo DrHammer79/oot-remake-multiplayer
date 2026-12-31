@@ -137,6 +137,8 @@ struct Seen {
     coop::protocol::Vec3 position{};
     std::optional<std::array<float, 9>> rotation;  // actor +0x328, rows of 3
     std::optional<coop::protocol::Animation> animation;  // AS slot 0
+    // barinade-down-seen: Barinade only: this game's own DungeonBossCommon_IsChanceTime (false when not read).
+    bool chance_time = false;
     // Issue 150: a boss's other AS slots (Gohma's eye guard, eyelids),
     // read only for bosses (IsBoss); empty otherwise.
     std::vector<coop::protocol::SlotAnimation> slots;
@@ -960,6 +962,10 @@ bool IsOwnFall(std::string_view actor, std::string_view animation);
 // The stun rule for an enemy of this name: IsStunAnimation (without IsOwnFall) for a boss or its part, else
 // IsPlainStunAnimation.
 bool IsStunFor(std::string_view actor, std::string_view animation);
+
+// barinade-down-seen: a boss is down when its slot 0 names it (IsStunFor) or, for Barinade, whose slot 0 stays her
+// material track in every form, when her own chance-time flag (Seen::chance_time, this game's) is on.
+bool IsBossDown(std::string_view actor, std::string_view animation, bool chance_time);
 
 // fix-king-dodongo-down-hit-one-screen-0152: the owner's boss gets up from its down (or already rolls), so no hit downs
 // it: a stun its copy's own AI starts now is only the copy's down going on, never a new one. King Dodongo: 'Damage_End'
@@ -2757,6 +2763,7 @@ private:
         coop::protocol::Vec3 position{};
         std::optional<Mat3> rotation;
         std::optional<coop::protocol::Animation> animation;
+        bool chance_time = false;  // barinade-down-seen (Seen)
         std::vector<coop::protocol::SlotAnimation> slots;  // issue 150: a boss's, as last read
         std::vector<std::uint8_t> anim_plays;              // design-boss-copy-smooth-0151 S1: ours, as last read
         std::optional<coop::protocol::BossBsa> bsa;         // native boss sync: ours, as last read

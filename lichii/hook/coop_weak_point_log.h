@@ -71,6 +71,11 @@ inline constexpr std::array kFlags{
     Flag{"", "DungeonBossCommon_IsChanceTime"},
 };
 using Flags = std::array<std::optional<bool>, kFlags.size()>;  // (not this boss's, or not read: none)
+// barinade-down-seen: every boss's DungeonBossCommon_IsChanceTime (false when not read).
+inline bool ChanceTime(const Flags& flags) {
+    static_assert(kFlags.back().key == "DungeonBossCommon_IsChanceTime");
+    return flags.back().value_or(false);
+}
 constexpr std::array<std::int32_t, kFlags.size()> NoIndexes() {
     std::array<std::int32_t, kFlags.size()> a{};
     for (auto& i : a) {

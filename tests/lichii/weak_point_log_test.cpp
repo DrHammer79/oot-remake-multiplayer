@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "coop_boss_down.h"
+#include "coop_objects_sync.h"
 #include "coop_weak_point_log.h"
 
 namespace wp = CoopWeakPointLog;
@@ -163,4 +165,64 @@ TEST_CASE("weak point log: the boss flags are found by name in the blackboard") 
     CHECK(f[8] == std::optional<bool>(false));
     CHECK_FALSE(f[0].has_value());  // (King Dodongo's)
     CHECK_FALSE(f[7].has_value());  // (not in this blackboard)
+}
+
+TEST_CASE("boss down: Barinade's chance-time flag is her down, her slot 0 never names it") {
+    // The blackboard as the game has it, read as the walk reads it (n448a: flag 1, 'Body_All_Material_Anime').
+    std::map<std::uint64_t, std::uint8_t> bytes;
+    const auto put = [&bytes](std::uint64_t at, const void* from, std::size_t size) {
+        for (std::size_t i = 0; i < size; ++i) {
+            bytes[at + i] = static_cast<const std::uint8_t*>(from)[i];
+        }
+    };
+    const auto put64 = [&put](std::uint64_t at, std::uint64_t v) { put(at, &v, sizeof v); };
+    const auto put32 = [&put](std::uint64_t at, std::int32_t v) { put(at, &v, sizeof v); };
+    const auto read = [&bytes](std::uint64_t at, void* out, std::size_t size) {
+        for (std::size_t i = 0; i < size; ++i) {
+            const auto it = bytes.find(at + i);
+            static_cast<std::uint8_t*>(out)[i] = it == bytes.end() ? 0 : it->second;
+        }
+        return true;
+    };
+    put64(0x1000 + 0x270, 0x2000);
+    put64(0x2000, 0x3000);
+    put64(0x3000 + 0x10, 0x4000);
+    put32(0x4000 + 0x188, 1);
+    put64(0x4000 + 0x190, 0x5000);
+    put32(0x4000 + 0x198, 1);
+    put64(0x4000 + 0x1a0, 0x6000);
+    const std::string key = "DungeonBossCommon_IsChanceTime";
+    put64(0x5000, 0x7000);
+    put(0x7000, key.c_str(), key.size() + 1);
+    const std::uint8_t on = 1;
+    put(0x6000, &on, 1);
+
+    const std::string barinade = "Enemy_DungeonBoss_Barinade";
+    const std::string look_of_her = "Body_All_Material_Anime";
+    wp::FlagReader reader;
+    const bool flag = wp::ChanceTime(reader.Get(0x1000, barinade, kStart, read));
+    CHECK(flag);
+    CHECK_FALSE(CoopObjects::IsStunFor(barinade, look_of_her));
+
+    // Her share per down (4): a 10 takes 4 with another player up, all 10 alone or with the flag off.
+    const auto taken = [&](bool chance_time, bool others) {
+        CoopBossDown::Budget budget;
+        CoopBossDown::Budget::Look look;
+        look.actor = 0x1000;
+        look.life = look.max = 15;
+        look.ours = true;
+        look.others = others;
+        look.down = CoopObjects::IsBossDown(barinade, look_of_her, chance_time);
+        budget.See(barinade, look, 10'000);
+        return budget.Step(look.actor, look.life, 10);
+    };
+    CHECK(taken(flag, true) == 4);
+    CHECK(taken(flag, false) == 10);
+    CHECK(taken(false, true) == 10);
+
+    // Every other boss goes by its animation alone, flag or not (Twinrova's own 'Fall' stays no opening).
+    CHECK_FALSE(CoopObjects::IsBossDown("Enemy_DungeonBoss_Twinrova", "Fall", true));
+    CHECK_FALSE(CoopObjects::IsBossDown("Enemy_DungeonBoss_Volvagia", "Wait", true));
+    CHECK(CoopObjects::IsBossDown("Enemy_DungeonBoss_Volvagia", "ChanceTimeDamageStart", false));
+    CHECK(CoopObjects::IsBossDown(barinade, "", true));
 }

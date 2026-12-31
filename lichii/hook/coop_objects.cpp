@@ -6805,7 +6805,7 @@ public:
     CoopStatus::Probe status_probe_;  // design-enemy-status-looks P0a: the bodies' bad conditions, log only
     CoopPose::BoneFinder weak_bones_;  // design-boss-weak-points-0153: our boss's weak bone
     int weak_bone_lines_ = 0;
-    CoopWeakPointLog::FlagReader weak_point_flags_;  // build-boss-weak-points-p0-0152: bosses' own flags, log only
+    CoopWeakPointLog::FlagReader weak_point_flags_;  // bosses' own flags: the weak-point lines, Barinade's down
     bool ocarina_probe_on_ = false;           // issue 152: LICHII_COOP_OCARINA_PROBE=1
     CoopOcarina::OcarinaProbe ocarina_probe_;
     CoopOcarina::HoldProbe ocarina_hold_probe_;
@@ -9571,6 +9571,12 @@ private:
                         max_read = r.Get<s32>(life_value->second + 8);
                     }
                 });
+                if (s.name == "Enemy_DungeonBoss_Barinade") {  // barinade-down-seen (IsBossDown)
+                    s.chance_time = CoopWeakPointLog::ChanceTime(weak_point_flags_.Get(
+                        a, s.name, CoopEvery::NowUs(), [&r](std::uint64_t address, void* out, std::size_t size) {
+                            return r.Read(address, out, size);
+                        }));
+                }
                 if (CoopObjects::IsBossOrPart(s.name)) {
                     NoteWeakPoint(r, a, s, weak_point_guard);  // log lines only (coop_weak_point_log.h)
                 }
@@ -16245,7 +16251,17 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
             look.actor = s.address;
             look.life = s.life->life;
             look.max = s.life->max;
-            look.down = s.animation && IsStunFor(s.name, s.animation->name);  // (Twinrova's own 'Fall' is no opening)
+            // (Twinrova's own 'Fall' is no opening; Barinade's down is her own flag)
+            look.down = IsBossDown(s.name, s.animation ? std::string_view(s.animation->name) : std::string_view(),
+                                   s.chance_time);
+            static std::uint64_t said_flag_down = 0;  // (once a body)
+            if (s.chance_time && changes && said_flag_down != s.address) {
+                said_flag_down = s.address;
+                LOG_INFO(Core,
+                         "coop: objects: boss down: {} is down by its own chance-time flag (its animation names none): "
+                         "the share per down and group hits now count it",
+                         s.name);
+            }
             look.ours = std::find(g_bosses_ours.begin(), g_bosses_ours.end(), s.address) != g_bosses_ours.end();
             look.reaction = s.animation && CoopBossDown::IsHitReaction(s.animation->name);
             bool another_up = CoopBossDown::AnotherUpNear(s.position);

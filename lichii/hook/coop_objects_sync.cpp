@@ -1673,6 +1673,11 @@ bool IsStunFor(std::string_view actor, std::string_view animation) {
                                : IsPlainStunAnimation(animation);
 }
 
+bool IsBossDown(std::string_view actor, std::string_view animation, bool chance_time) {
+    return (!animation.empty() && IsStunFor(actor, animation)) ||
+           (chance_time && actor == "Enemy_DungeonBoss_Barinade");
+}
+
 bool UpFromDown(std::string_view actor, std::string_view owner_animation) {
     const std::string_view base = AnimationBase(owner_animation);
     return actor == "Enemy_DungeonBoss_Dodongo" && (base == "Damage_End" || base.starts_with("Rolling_"));
@@ -4704,6 +4709,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         o.own_stun = own_stun;
         o.animation = s.animation;
+        o.chance_time = s.chance_time;
         StunGuessNotes(o, s, self, now_us);
         if (o.picture_die_at == 0 && s.animation) {
             MarkOwnDeath(o, s.animation->name, now_us, self);
@@ -6255,7 +6261,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         if (known && owner->second.player == self && o.animation) {
             // design-boss-target-steer-0142 P2: a stunned steered boss goes at the nearest (CoopBossAim::Mood).
-            CoopBossAim::TheBoard().Stunned(address, IsStunFor(o.name, o.animation->name));
+            CoopBossAim::TheBoard().Stunned(address, IsBossDown(o.name, o.animation->name, o.chance_time));
         }
         // The owner's samples.
         if (known && owner->second.player == self &&
@@ -8711,7 +8717,7 @@ void Sync::TakeTakeoverPlaces(std::uint64_t now_us, std::vector<PoseWrite>& out)
 }
 
 std::string Sync::StunShownBy(const Object& o) const {
-    if (o.animation && IsStunFor(o.name, o.animation->name)) {
+    if (o.animation && IsBossDown(o.name, o.animation->name, o.chance_time)) {
         return o.animation->name;
     }
     const Object* boss = HeldByItsBoss(o);

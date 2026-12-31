@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "../../lichii/hook/coop_boss_down.h"
+#include "../../lichii/hook/coop_objects_sync.h"
 
 using CoopBossGroup::Counter;
 
@@ -400,4 +401,30 @@ TEST_CASE("boss group: the banner says how many have hit") {
     REQUIRE(lines.size() == 2);
     CHECK(lines[0] == "Queen Gohma: 1/4 (everyone must hit)");
     CHECK(lines[1] == "Queen Gohma: 2/4 (everyone must hit)");
+}
+
+TEST_CASE("boss group: Barinade's flag down with too few hits is the same down again, alone it is not") {
+    constexpr const char* kHer = "Enemy_DungeonBoss_Barinade";
+    const auto second_down_again = [](std::uint16_t players) {
+        CoopBossGroup::Counter counter;
+        std::uint64_t now = 10'000;
+        const auto see = [&](bool chance_time) {
+            counter.Fit(kHer, players, now);
+            CoopBossGroup::Counter::Look look;
+            look.actor = 0x1000;
+            look.max = 15;
+            look.life = 14;  // (hurt: a full life outside a down would be a new fight)
+            look.down = CoopObjects::IsBossDown(kHer, "Body_All_Material_Anime", chance_time);
+            look.ours = true;
+            look.on = true;
+            return counter.See(kHer, look, now);
+        };
+        CHECK_FALSE(see(true));
+        counter.Hit(kHer, 1, true, now += 1'000);  // one player of the group
+        now += CoopBossDown::kDownGapMs + 1;
+        see(false);
+        return see(true);
+    };
+    CHECK(second_down_again(0b111));    // 1 of 2 needed: the same down again
+    CHECK_FALSE(second_down_again(0b1));  // alone: every down is its own
 }
