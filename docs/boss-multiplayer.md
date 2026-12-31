@@ -632,17 +632,18 @@ own death. Dark Link runs his own AI in each game (the mirror), so two co-op cas
 
 ### A Like Like's hold in co-op
 
-- **Freeing a friend** (not shown in a game yet): another player's hit on it, also one of 0 damage, lets its catch go.
+- **Freeing a friend** (shown in a two-game run, both ways round): another player's hit on it, also one of 0 damage, lets its catch go.
   A sword hit alone does not: while it eats, the game reads no hit. So the held player's game asks its AI to choose
   again (the game's own set of its brain verb, as for a stuck enemy), and the catch's own leaving step lets go
-  (`CoopFriendFrees`, `coop_friend_frees.{h,cpp}`); it takes no new catch for 5 s. The game whose Link it holds says
+  (`CoopFriendFrees`, `coop_friend_frees.{h,cpp}`); it takes no new catch for 5 s of real time. The game whose Link it holds says
   "held here" (`object_presence::grabbed_here`, as for a carried Cucco), so the server runs it in that game at once,
   and no hit moves it to the hitter. It is not judged as stuck while it holds. This works with the
   Multiplayer fights off too. The held player's own hits and presses are the game's own.
 - **It holds longer only while a friend is near (Multiplayer fights on):** with two players who can act
   within 30 m of it (not downed, away or gone), `GachaInputFrame` of its `Enemy_LikeLike.action.BasicAttack.module`
-  is 480 frames instead of 330. Timed in two games from the catch to the release: 7.3 and 7.4 s instead of 5.2 to
-  5.5 s (a little short of the number's 8 s; why is not known). The value is not on the AI board: the board takes it from the
+  is 480 frames instead of 330. It is about 8 s instead of about 5.5 (timed in two games
+  from the catch to the release: 7.3 to 9.5 s against 5.2 to 5.5 s; the times are loose, and why they differ from the
+  number's 8 s is not known). The value is not on the AI board: the board takes it from the
   Like Like's `RestraintParam` file, and the bind's pointer (+0x8) says where. Going by the game's data, every Like
   Like uses that one file, so while one has a friend near, all in that game hold longer. The last one puts it back. It lets go by itself then. The game reads the time as a hold
   starts, so a hold that has begun keeps its time when the friend leaves. Otherwise the game's own value

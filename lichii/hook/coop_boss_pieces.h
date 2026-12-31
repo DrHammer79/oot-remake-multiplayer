@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Small things that fights played together get while the host's Enhancement option is on (docs/boss-multiplayer.md):
 // - Ganon's attacks play faster and hurt more, by how many players are in his fight (kGanonSteps).
-// - A Like Like holds its catch up to 8 seconds instead of 5.5 while a friend is near to free them.
+// - A Like Like holds its catch about 8 seconds instead of 5.5 (timed 7.3 to 9.5) while a friend is near to free them.
 // Solo, with the option off or with one player there, nothing is written: the game's own values.
 //
 // They are floats an AI graph's blackboard names (coop_pivot.h `ai`). A key is kept on the board itself (per actor) or,
@@ -101,7 +101,7 @@ private:
 inline constexpr std::string_view kLikeLike = "Enemy_LikeLike";
 // Enemy_LikeLike.action.BasicAttack.module: frames (60 a second) it keeps its catch; read as the hold starts.
 inline constexpr std::array<std::string_view, 1> kHoldKeys{"GachaInputFrame"};
-inline constexpr float kHoldFrames = 480.0f;  // 8 s by the number (its own: 330); seen: 7.3 s and 5.2 to 5.5 s
+inline constexpr float kHoldFrames = 480.0f;  // 8 s by the number (its own: 330); timed 7.3 to 9.5 s against 5.2 to 5.5
 inline constexpr float kFriendNearM = 30.0f;  // a friend this near can come and hit it
 
 // ---- floats on an actor's AI boards ----
