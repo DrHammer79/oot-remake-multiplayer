@@ -982,7 +982,7 @@ TEST_CASE("event result: shared silver rupees never complete our counter before 
 TEST_CASE("event result: a shared trigger flag waits until our game played the event, also once our result is set") {
     const auto water = coop::protocol::flag_hash("Gimmick_Insidejabujabu_Updown_MoveWater");
     bool played = false;
-    const auto is_played = [&](const std::string& e) { return played; };  // the flag has more than one reader: all of them played
+    const auto is_played = [&](const std::string&) { return played; };  // the flag has more than one reader: all of them played
     CHECK(CoopEventResult::HoldFor("InsideJabuJabuBelly", {}, is_played).Waits(water));
     CHECK_FALSE(CoopEventResult::HoldFor("DodongoCavern", {}, is_played).Waits(water));
     played = true;
