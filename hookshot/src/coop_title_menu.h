@@ -480,10 +480,11 @@ std::vector<std::string> VpnLines(const std::vector<LanAddress>& vpn, std::uint1
 //   save" until Link is in the game (done).
 // - own saves: race mode is on, so no host's save comes (row 378b): the line says whose save Continue plays, until
 //   Link is in the game or the session ends. Nothing waits.
-// - host none: the host has no save yet (until the session ends or Link is in the game). host gone: the session ended
-//   while it waited (until Link is in the game). done: Link is in the game.
-// Ready ends with the session too (CoopSave's HomeFrame puts the game back on its own saves then), and every line ends
-// once this game hosts itself (the host left, the others stayed): no line outlives what it says.
+// - host none: the host has no save yet (until the session ends or Link is in the game). host gone: the host went
+//   while it waited: the session ended, or the server made this game the host in its place (until Link is in the game,
+//   or the player's own Host, Join or Leave: Stop). done: Link is in the game.
+// Ready, own saves and host none end with the session (CoopSave's HomeFrame puts the game back on its own saves then)
+// and once this game is made the host (the host left, the others stayed): no line outlives what it says.
 class SaveWait {
 public:
     static constexpr std::uint64_t kWaitSaveMs = 60000;    // title time with nothing coming, before "late"
@@ -504,6 +505,15 @@ public:
     // and the other rows stay open to it.
     void Start(std::uint64_t now_ms, std::string host, bool rows_wait = true);
     void Stop() { phase_ = Phase::kOff; }
+    // The host ended the session and co-op leaves by itself (not the player's Leave): a wait for its save says so.
+    // Every other line ends with the session, as on Stop.
+    void HostEnded() {
+        if (waiting()) {
+            phase_ = Phase::kHostGone;
+        } else if (phase_ != Phase::kHostGone) {
+            phase_ = Phase::kOff;
+        }
+    }
     // The host has no save yet (a new game): stop waiting, say so.
     void NoSave() {
         if (waiting()) phase_ = Phase::kHostNone;
