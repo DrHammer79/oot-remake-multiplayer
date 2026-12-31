@@ -18,6 +18,7 @@
 #include <map>
 #include <optional>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace CoopGohmaBrood {
@@ -99,7 +100,9 @@ private:
 
 // The larva's parameters (main+ addresses). Each is a parameter object (first word: its vtable) whose fields are f32,
 // each with a "set" byte. Read from the game's own code: the move speeds as the MovementParam getter (main+0x2612d30)
-// finds them, the rest as the attack interval's roll (main+0xf2f4b0) does.
+// finds them, the rest as the attack interval's roll (main+0xf2f4b0) does. The two vtable values are the parameter
+// object's first word as read in a running game (a log build, a larva and a ReDead). The values first worked out from
+// the code were 0x10 higher, so neither lookup ever found anything.
 namespace addr {
 inline constexpr std::uint64_t kComponents = 0x270;           // actor
 inline constexpr std::uint64_t kParams = 0xa8;                // component table: the BSA parameters
@@ -109,9 +112,12 @@ inline constexpr std::uint64_t kIntervalTimer = 0x68;         // client
 inline constexpr std::uint64_t kIntervalNow = 0x48;           // timer: the interval in use, a pointer to its resource
 inline constexpr std::uint64_t kResourceParam = 0x150;        // a resource's parameter object
 inline constexpr std::uint32_t kMovementHash = 0x1159c320;    // game__bsa__MovementParam
-inline constexpr std::uint64_t kMovementVtable = 0x4b38110;   // main+, game__bsa__MovementParam
-inline constexpr std::uint64_t kIntervalVtable = 0x4b72f28;   // main+, game__gamebalance__AttackInterval
+inline constexpr std::uint64_t kMovementVtable = 0x4b38100;   // main+, game__bsa__MovementParam
+inline constexpr std::uint64_t kIntervalVtable = 0x4b72f18;   // main+, game__gamebalance__AttackInterval
 }  // namespace addr
+
+// No speed or wait of the game is near this: a value over it is not what we think it is, and is not written.
+inline constexpr float kMostPlausible = 10000.0f;
 
 struct Field {
     std::uint32_t value, set;
@@ -139,6 +145,12 @@ public:
     // All of them; how many objects were put back.
     std::size_t Restore(const Read& read, const Write& write);
     bool Any() const { return !objects_.empty(); }
+    // The first field written in this object: what it was and what it is now. For the log.
+    std::optional<std::pair<float, float>> Changed(std::uint64_t object) const {
+        const auto it = objects_.find(object);
+        if (it == objects_.end()) return std::nullopt;
+        return std::pair{it->second.fields.front().was, it->second.fields.front().wrote};
+    }
     void Forget() { objects_.clear(); }
 
 private:

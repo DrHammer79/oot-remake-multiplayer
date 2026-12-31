@@ -11424,9 +11424,12 @@ private:
                               brood_params_.Scale(their_rest, B::kRestFields.data(), B::kRestFields.size(),
                                                   rules.rest_pct, read, write);
             if (speed || rest) {
-                LOG_INFO(Core, "coop: gohma: larvae: speed {}% ({}), rest {}% ({})", rules.speed_pct,
-                         speed ? "set" : "as it was", rules.rest_pct,
-                         rest ? "set" : their_rest != 0 && their_rest == her_rest ? "left: it is hers too" : "as it was");
+                const auto walk = brood_params_.Changed(B::MovementOf(s.address, main_, read)).value_or(std::pair{0.f, 0.f});
+                const auto wait = brood_params_.Changed(their_rest).value_or(std::pair{0.f, 0.f});
+                LOG_INFO(Core, "coop: gohma: larvae: speed {}% ({}, walk {:.2f} -> {:.2f}), rest {}% ({}, {:.2f} -> {:.2f})",
+                         rules.speed_pct, speed ? "set" : "as it was", walk.first, walk.second, rules.rest_pct,
+                         rest ? "set" : their_rest != 0 && their_rest == her_rest ? "left: it is hers too" : "as it was",
+                         wait.first, wait.second);
             }
         }
     }
