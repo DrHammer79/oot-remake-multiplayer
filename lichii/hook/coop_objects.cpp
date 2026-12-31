@@ -11599,22 +11599,16 @@ private:
             life[s.address] = s.life ? s.life->life : 0;
         }
         ganon_there_ = life;
-        ScaleGanonSpeeds(r, G::WalkPct(look.here && look.on, look.players), seen);
         sync_.SetGanonHere(look.here);
         G::TheDives().Walk(dives, SteadyNowMs());
         if (const u64 held = G::TheDives().Held(); held != 0 && !std::exchange(ganon_held_said_, true)) {
             LOG_INFO(Core, "coop: ganon: a Keese's dive waits, another one dives at the same player");
         }
         std::vector<std::pair<std::uint8_t, G::Point>> places;  // (0: our own Link, as the helpers' share counts)
-        const auto add = [&look, &places](std::uint8_t number, const G::Point& at, CoopDbno::State state) {
+        std::vector<G::Player> players;
+        const auto add = [&players, &places](std::uint8_t number, const G::Point& at, CoopDbno::State state) {
             places.push_back({number, at});
-            look.all.push_back(at);
-            if (state != CoopDbno::State::out) {
-                ++look.players;
-            }
-            if (state == CoopDbno::State::up) {
-                look.up.push_back(at);
-            }
+            players.push_back({at, state == CoopDbno::State::up, state == CoopDbno::State::out});
         };
         if (player_) {
             add(0, {(*player_)[0], (*player_)[1], (*player_)[2]}, CoopDbno::OurState());
@@ -11622,6 +11616,7 @@ private:
         for (const auto& [number, p] : sync_.OtherPlacesHere(server_now_us)) {
             add(number, {p[0], p[1], p[2]}, CoopDbno::StateOfPlayer(number));
         }
+        ScaleGanonSpeeds(r, G::CountPlayers(look, players), seen);
         CoopBossAim::HeldPlayers().store(G::Held(grabbing, places), std::memory_order_relaxed);
         for (const auto& p : CoopBossRings::Here()) {
             look.rings.push_back({p[0], p[1], p[2]});

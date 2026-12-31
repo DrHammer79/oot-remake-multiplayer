@@ -128,6 +128,23 @@ struct Look {
     std::vector<Point> rings;        // the middles of the rings there
 };
 
+// A player in the fight: a downed one counts, one who is out does not.
+struct Player {
+    Point at{};
+    bool up = false;
+    bool out = false;
+};
+// Counts the players into `look` (players, up, all), then the percent for that many. One function, so the percent is
+// never read before the count (it was: the helpers never walked faster).
+inline unsigned CountPlayers(Look& look, const std::vector<Player>& players) {
+    for (const Player& p : players) {
+        look.all.push_back(p.at);
+        if (!p.out) ++look.players;
+        if (p.up) look.up.push_back(p.at);
+    }
+    return WalkPct(look.here && look.on, look.players);
+}
+
 class Helpers {
 public:
     struct Seen {

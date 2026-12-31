@@ -560,3 +560,19 @@ TEST_CASE("ganon helpers: they walk at 120% in a multiplayer fight only, dash an
     CHECK(scaler.Restore(read, put) == 1);
     CHECK(get(object + B::kSpeedFields[0].value) == 5.0f);
 }
+
+TEST_CASE("ganon helpers: the walk percent is for the players of this walk") {
+    Look look;
+    look.here = look.on = true;
+    const std::vector<Player> two{{Point{1, 0, 0}, true, false}, {Point{2, 0, 0}, false, false}};
+    CHECK(CountPlayers(look, two) == WalkPct(true, 2));
+    CHECK(WalkPct(true, 2) == 120);
+    CHECK(look.players == 2);
+    CHECK(look.all.size() == 2);
+    CHECK(look.up.size() == 1);
+    Look alone;
+    alone.here = alone.on = true;
+    CHECK(CountPlayers(alone, {{Point{}, true, false}, {Point{}, false, true}}) == 100);  // the other one is out
+    CHECK(alone.players == 1);
+}
+
