@@ -922,7 +922,7 @@ def trigger_guards(askers, keep, shared, keys, one_way, plugs, world=None):
         own_eye = any(t[0] == "actor" and t[1].startswith("Obj_EyeSwitch") and t[3] == "OnState" and not t[4]
                       and not t[5] and (scene, t[1]) not in plugs for t in trigger)
         for kind, name, hash_, plug, neg, under, place, links in trigger:
-            if raising is not None and (kind, name, hash_, plug) not in raising:
+            if raising is not None and plug in KILL_PLUGS and (kind, name, hash_, plug) not in raising:
                 proofs.add((event, scene, f"{name}.{plug}: read only by another event's module, whose output here does "
                                           "not come from it: it cannot raise this trigger"))
                 continue
