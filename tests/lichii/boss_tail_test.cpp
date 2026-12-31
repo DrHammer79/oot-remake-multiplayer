@@ -201,35 +201,31 @@ TEST_CASE("ganon tail: the owner leaves in the middle, and it still opens by its
     CHECK(f.Is() == State::open);
 }
 
-// ganon-stands-still-580: a guard type left on his Life makes his own step ask InterruptGuard every time (he stood in it
-// for as long as the tail was closed). His step never reads the bounce word; the sword's step always does.
-TEST_CASE("ganon tail: the bounce word is for the sword's step only, never for his own") {
+// ganon-stands-still-580, the order in the game: in a Life step the blade reads the other's guard word BEFORE our hook
+// (main+0x49d9a0, our hook main+0x49dcb0). So the word must already be on Ganon when our Link's step begins: written in
+// his step's hook and left there.
+TEST_CASE("ganon tail: the bounce word is on him at every blade's read while closed") {
     using CoopPvpNative::GuardWord;
     using CoopPvpNative::HeldWord;
     constexpr std::uint64_t kLife = 0x1000;
     HeldWord held;
     GuardWord word{CoopPvpNative::kGuardTypeNotSet, 0x01};  // the game's own, as the Life has it
-    const auto step = [&](bool his_step, State state, bool tail_hit) {
-        if (const auto w = TailWord(held, kLife, his_step, state, tail_hit, word)) word = *w;
-        return word.type;
+    const auto his_step = [&](State state) {
+        if (const auto w = TailWord(held, kLife, state, word)) word = *w;
     };
+    his_step(State::closed);
     for (int frame = 0; frame < 3; ++frame) {
-        CHECK(step(false, State::closed, false) == CoopPvpNative::kGuardSuccessRepelAttacker);
+        // Our Link's step: the blade's read comes first.
+        CHECK(word.type == CoopPvpNative::kGuardSuccessRepelAttacker);
         CHECK((word.flags & CoopPvpNative::kDefenderWordBit) != 0);
-        CHECK(step(true, State::closed, false) == CoopPvpNative::kGuardTypeNotSet);
+        his_step(State::closed);
     }
-    // A blade on the tail in his own step: guarded with no reaction, then the game's own again.
-    CHECK(step(false, State::closed, false) == CoopPvpNative::kGuardSuccessRepelAttacker);
-    CHECK(step(true, State::closed, true) == kGuardNoReaction);
-    CHECK(step(true, State::closed, false) == CoopPvpNative::kGuardTypeNotSet);
-    // Opened between the sword's step and his: the word goes back, and no step writes it again.
-    CHECK(step(false, State::closed, false) == CoopPvpNative::kGuardSuccessRepelAttacker);
-    CHECK(step(true, State::open, false) == CoopPvpNative::kGuardTypeNotSet);
-    CHECK(step(false, State::open, false) == CoopPvpNative::kGuardTypeNotSet);
+    his_step(State::open);
+    CHECK(word.type == CoopPvpNative::kGuardTypeNotSet);
     CHECK(word.flags == 0x01);
     // A word the game wrote itself stays.
-    CHECK(step(false, State::closed, false) == CoopPvpNative::kGuardSuccessRepelAttacker);
+    his_step(State::closed);
     word = GuardWord{CoopPvpNative::kGuardSuccess, 0x01};
-    CHECK(step(true, State::closed, false) == CoopPvpNative::kGuardSuccess);
+    his_step(State::game);
+    CHECK(word.type == CoopPvpNative::kGuardSuccess);
 }
-
