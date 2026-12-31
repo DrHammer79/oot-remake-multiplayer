@@ -562,7 +562,11 @@ TEST_CASE("our own Leave on the title: the wait for the host's save stops before
         return pause.find("CoopTitle::StopSaveWait();", from) < goes;
     };
     CHECK(stops_first("\nvoid EndLauncher(const char* why, bool keep_ini = false) {", "CoopHook::End();"));   // (the launcher's session)
-    CHECK(stops_first("\nvoid Leave(bool to_title) {", "HostMenu().LeaveSoon();"));    // (the menu's own)
+    CHECK(stops_first("\nvoid Leave(bool to_title, bool host_ended) {", "HostMenu().LeaveSoon();"));    // (the menu's own)
+    // (the host ended the session: co-op's own leave is not the player's, the title keeps what it says, NEXT2-463)
+    const auto ended = pause.find("the host ended the session: co-op stopped, no rejoin tries");
+    REQUIRE(ended != std::string::npos);
+    CHECK(pause.find("Leave(false, true);", ended) < pause.find("SetEndNote(", ended));
     CHECK(stops_first("\nvoid Leave(bool to_title) {", "EndLauncher(\"the player left\", true);"));
 }
 
