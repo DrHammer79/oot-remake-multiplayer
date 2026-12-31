@@ -1487,9 +1487,10 @@ SaveWait::Tick SaveWait::Step(std::uint64_t now_ms, const Input& in) {
     }
     if (in.hosting) {
         // Nobody chose to host: the server made this game the host because the host went (the player's own Host stops
-        // the wait first). A wait for its save says that it went; every other line about it ends.
+        // the wait first). A wait for its save that has seen the session with another host says that it went. One that
+        // has not is the join that hosts itself (a dedicated server's first player: nobody left). Every other line ends.
         if (waiting()) {
-            phase_ = Phase::kHostGone;
+            phase_ = live_seen_ ? Phase::kHostGone : Phase::kDone;
         } else if (phase_ != Phase::kHostGone && (watching() || told())) {
             phase_ = Phase::kDone;
         }

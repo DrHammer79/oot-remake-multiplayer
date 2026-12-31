@@ -679,6 +679,33 @@ TEST_CASE("title menu: the host goes while the title waits: the line stays, whic
     CHECK_FALSE(b.told());
 }
 
+TEST_CASE("title menu: a join that is itself the host: nobody's game ended, no line (a dedicated server's first player)") {
+    SaveWait::Input off = Look(false, true);
+    off.session_live = false;
+    SaveWait::Input host = Look(false, true);
+    host.hosting = true;   // (on and hosting come in one look: the folder's choice already knows who hosts)
+    SaveWait at_once;
+    at_once.Start(0, "");
+    at_once.Step(100, host);
+    CHECK(at_once.Line().empty());
+    CHECK_FALSE(at_once.watching());
+    CHECK_FALSE(at_once.told());
+    SaveWait later;   // still connecting for some looks first
+    later.Start(0, "");
+    later.Step(100, off);
+    later.Step(200, off);
+    later.Step(300, host);
+    CHECK(later.Line().empty());
+    CHECK_FALSE(later.told());
+    // a wait begun again forgets the earlier one's guest looks
+    SaveWait again;
+    again.Start(0, "Saria");
+    again.Step(100, Look(false, true));
+    again.Start(200, "");
+    again.Step(300, host);
+    CHECK(again.Line().empty());
+}
+
 TEST_CASE("title menu: the host ended the session, co-op leaves by itself: the line stays (NEXT2-463)") {
     const std::string gone = "Saria's game ended before the save came: Continue plays your own save, New Game starts "
                              "a new one.";

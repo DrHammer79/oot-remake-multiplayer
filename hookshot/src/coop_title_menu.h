@@ -566,7 +566,8 @@ private:
     std::uint64_t waited_ms_ = 0;        // wait: title time with nothing coming
     std::uint64_t back_ms_ = 0;          // chose: title time since it came back
     bool chose_gone_ = false;            // chose: the title went after the pick
-    bool live_seen_ = false;             // the session was seen on since Start (a join still connecting is not off)
+    // The session was seen on, with another game as its host, since Start (a join still connecting is not off).
+    bool live_seen_ = false;
 };
 
 // The player's own A on the title, seen on player 1's buttons BEFORE a code mod's hold takes them
