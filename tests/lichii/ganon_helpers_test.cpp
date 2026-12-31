@@ -2,12 +2,15 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <map>
 #include <vector>
 
 #include "coop_ganon_helpers.h"
+#include "coop_gohma_brood.h"
 #include "coop/protocol/spawn_guard.hpp"
 
 using namespace CoopGanonHelpers;
@@ -521,3 +524,55 @@ TEST_CASE("ganon helpers: a new try's intro does not end those of the others who
     b.Run(4'000);
     CHECK(b.goes == 1);
 }
+
+TEST_CASE("ganon helpers: they walk at 120% in a multiplayer fight only, dash and everything else as the game's own") {
+    CHECK(WalkPct(true, 2) == 120);
+    CHECK(WalkPct(true, 16) == 120);
+    CHECK(WalkPct(true, 1) == 100);
+    CHECK(WalkPct(false, 4) == 100);
+
+    namespace B = CoopGohmaBrood;
+    std::map<std::uint64_t, std::uint8_t> bytes;
+    const auto read = [&bytes](std::uint64_t at, void* out, std::size_t n) {
+        for (std::size_t i = 0; i < n; ++i) static_cast<std::uint8_t*>(out)[i] = bytes[at + i];
+        return true;
+    };
+    const auto put = [&bytes](std::uint64_t at, float v) {
+        const auto b = std::bit_cast<std::array<std::uint8_t, 4>>(v);
+        for (std::size_t i = 0; i < 4; ++i) bytes[at + i] = b[i];
+        return true;
+    };
+    const auto get = [&read](std::uint64_t at) {
+        float v = 0;
+        read(at, &v, sizeof v);
+        return v;
+    };
+    constexpr std::uint64_t object = 0x1000;
+    for (const B::Field& f : B::kSpeedFields) {
+        put(object + f.value, 5.0f);
+        bytes[object + f.set] = 1;
+    }
+    B::Scaler scaler;
+    CHECK(scaler.Scale(object, B::kSpeedFields.data(), kWalkFields, WalkPct(true, 2), read, put));
+    CHECK_FALSE(scaler.Scale(object, B::kSpeedFields.data(), kWalkFields, 120, read, put));  // (not twice)
+    for (std::size_t i = 0; i < 3; ++i) CHECK(get(object + B::kSpeedFields[i].value) == doctest::Approx(6.0f));
+    CHECK(get(object + B::kSpeedFields[3].value) == 5.0f);  // DashSpeed
+    CHECK(scaler.Restore(read, put) == 1);
+    CHECK(get(object + B::kSpeedFields[0].value) == 5.0f);
+}
+
+TEST_CASE("ganon helpers: the walk percent is for the players of this walk") {
+    Look look;
+    look.here = look.on = true;
+    const std::vector<Player> two{{Point{1, 0, 0}, true, false}, {Point{2, 0, 0}, false, false}};
+    CHECK(CountPlayers(look, two) == WalkPct(true, 2));
+    CHECK(WalkPct(true, 2) == 120);
+    CHECK(look.players == 2);
+    CHECK(look.all.size() == 2);
+    CHECK(look.up.size() == 1);
+    Look alone;
+    alone.here = alone.on = true;
+    CHECK(CountPlayers(alone, {{Point{}, true, false}, {Point{}, false, true}}) == 100);  // the other one is out
+    CHECK(alone.players == 1);
+}
+

@@ -87,6 +87,8 @@ struct Numbers {
     // Their life when they come (a Keese has 1 in the game).
     std::int32_t stalfos_life = 8;          // the game's own: 18
     std::int32_t redead_life = 8;           // the game's own: 12
+    // How fast they walk (a Keese: flies), of the game's own speeds. Attacks and waits stay.
+    unsigned walk_pct = 120;
 };
 inline constexpr Numbers kNumbers{};
 // An effect of the kind's own, played once where it comes (its own ELink user's key).
@@ -94,6 +96,9 @@ constexpr std::string_view ArrivalKey(Kind k) {
     return k == Kind::stalfos ? "Appear" : k == Kind::redead ? "EyeLight_Omen" : "Fire_AttackEnd";
 }
 std::int32_t LifeOf(Kind k);  // 0: as the game made it
+// The percent of their own walking speeds (MovementParam: coop_gohma_brood.h) the helpers go at. 100: the game's own.
+unsigned WalkPct(bool on, unsigned players);
+inline constexpr std::size_t kWalkFields = 3;  // WalkSpeed, JogSpeed, RunSpeed; not DashSpeed
 
 // Where a player stood in this fight is ground one can walk on: the places a helper may come at. No question to the game.
 class Trail {
@@ -122,6 +127,23 @@ struct Look {
     std::vector<Point> all;          // everyone's place
     std::vector<Point> rings;        // the middles of the rings there
 };
+
+// A player in the fight: a downed one counts, one who is out does not.
+struct Player {
+    Point at{};
+    bool up = false;
+    bool out = false;
+};
+// Counts the players into `look` (players, up, all), then the percent for that many. One function, so the percent is
+// never read before the count (it was: the helpers never walked faster).
+inline unsigned CountPlayers(Look& look, const std::vector<Player>& players) {
+    for (const Player& p : players) {
+        look.all.push_back(p.at);
+        if (!p.out) ++look.players;
+        if (p.up) look.up.push_back(p.at);
+    }
+    return WalkPct(look.here && look.on, look.players);
+}
 
 class Helpers {
 public:

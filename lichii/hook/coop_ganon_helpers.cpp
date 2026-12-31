@@ -42,6 +42,8 @@ Amounts For(bool on, unsigned players) {
     return kTable[std::min<std::size_t>(players - 2, kTable.size() - 1)];
 }
 
+unsigned WalkPct(bool on, unsigned players) { return For(on, players) == Amounts{} ? 100 : kNumbers.walk_pct; }
+
 std::int32_t LifeOf(Kind k) {
     return k == Kind::stalfos ? kNumbers.stalfos_life : k == Kind::redead ? kNumbers.redead_life : 0;
 }
