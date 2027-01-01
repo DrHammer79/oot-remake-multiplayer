@@ -39,16 +39,24 @@ struct GanonStep {
     std::uint16_t damage_pct;  // on top of what Difficulty makes of his hits (coop_difficulty.h Kinds::Mark `extra_pct`)
 };
 inline constexpr std::array<GanonStep, 3> kGanonSteps{{{2, 120, 125}, {3, 125, 140}, {4, 130, 150}}};
+// His life in a multiplayer fight, on top of what Difficulty makes of it (that grows with the players too): this many
+// percent of the hits, for 2 players to 16. Normal, in all: 2 players 208%, 4 540%, 8 1316%, 16 3200%.
+inline constexpr std::array<std::uint16_t, 15> kGanonLife{130, 160, 200, 220, 240, 260, 280, 295,
+                                                          310, 325, 340, 355, 370, 385, 400};
 inline constexpr std::uint16_t kGanonMostSpeed = 130;  // never faster, whatever the table says: he stays avoidable
 // The row for `players`; under two players the game's own (100).
 GanonStep GanonStepFor(unsigned players);
 // The percent for his damage: the row's; with the host's "Scale with players" off, the first row's for any group.
 std::uint16_t GanonDamagePct(unsigned players, bool scales);
+// The percent for his life, the same way.
+std::uint16_t GanonLifePct(unsigned players, bool scales);
 // What he throws (his shockwave and ground shot), not one a Mirror Shield sent back. The boss rings are no hit of his:
 // they take their own quarters (coop_boss_rings.h QuartersOf), without this.
 bool IsGanonShot(std::string_view actor);
 // The percent on his hits now (100: the game's own); the object walk writes it.
 std::atomic<std::uint16_t>& TheGanonDamage();
+// The percent on his life now (100: the game's own); the object walk writes it.
+std::atomic<std::uint16_t>& TheGanonLife();
 // An AS command of his that is an attack and may play faster (both bodies run the same AI). Not his jump up and
 // through the air (JumpAttack_Start, _Loop): the AI sets that move's speed by the animation's frames left, so played
 // faster he would land short; his landing (JumpAttack_End) is. Not DoubleChargeWeaponAttack_Demo_*, the middle scene.

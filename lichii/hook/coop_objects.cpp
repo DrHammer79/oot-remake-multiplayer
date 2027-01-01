@@ -7375,6 +7375,7 @@ private:
             ganon_fights_.Forget();
             CoopBossPieces::TheFastGanons().Set({});  // his attacks are the game's own again
             CoopBossPieces::TheGanonDamage().store(100);
+            CoopBossPieces::TheGanonLife().store(100);
             like_hold_.Forget();
             rogue_.Reset();  // Trial of Courage P0: the dev command's too
             CoopRoguePropGame::TheProps().Reset();
@@ -9776,7 +9777,10 @@ private:
                                 } else {
                                     CoopDifficulty::TheKinds().Mark(*component,
                                                                     CoopDifficulty::LifeKind(s.name, s.hash, no_spot),
-                                                                    no_spot ? s.hash : 0);
+                                                                    no_spot ? s.hash : 0,
+                                                                    CoopBossPieces::IsGanon(s.name)
+                                                                        ? CoopBossPieces::TheGanonLife().load()
+                                                                        : std::uint16_t{100});
                                 }
                             } else {
                                 CoopDifficulty::TheKinds().Forget(*component);  // (a reused address)
@@ -11092,6 +11096,11 @@ private:
             LOG_INFO(Core, "coop: ganon: his hits on players take {}% on top of the difficulty's ({} players)", hurts,
                      ganon_players);
         }
+        const u16 lives = P::GanonLifePct(ganon_players, ganon_players != 0 && CoopDifficulty::ScalesWithPlayers());
+        if (P::TheGanonLife().exchange(lives) != lives) {
+            LOG_INFO(Core, "coop: ganon: his life counts as {}% on top of the difficulty's ({} players)", lives,
+                     ganon_players);
+        }
         // A Like Like's hold: longer only while two players who can act are near it (the catch and a friend).
         std::optional<std::vector<std::pair<u8, std::array<float, 3>>>> fit;  // (asked for only with one here)
         std::set<u64> holders;
@@ -11154,6 +11163,7 @@ private:
     }
     void PiecesRestore(Core::System& system) {
         CoopBossPieces::TheGanonDamage().store(100);
+        CoopBossPieces::TheGanonLife().store(100);
         if (CoopBossPieces::TheFastGanons().Any()) {
             CoopBossPieces::TheFastGanons().Set({});
             LOG_INFO(Core, "coop: ganon: attacks at the game's own speed again (no session or scene)");

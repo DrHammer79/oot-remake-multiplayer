@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <doctest/doctest.h>
 
+#include <array>
 #include <cstring>
 #include <map>
 #include <string>
 #include <vector>
 
 #include "coop_boss_pieces.h"
+#include "coop_difficulty.h"
 #include "coop_enhance.h"
 
 using namespace CoopBossPieces;
@@ -249,4 +251,41 @@ TEST_CASE("boss pieces: Ganon's damage goes by the players in his fight, and by 
     CHECK_FALSE(IsGanonShot("Ganondorf_Bullet_LightBall"));
     CHECK_FALSE(IsGanonShot("CoopFx_FireRing"));  // the boss rings: their own quarters
     CHECK_FALSE(IsGanonShot("Enemy_DungeonBoss_Ganon"));
+}
+
+TEST_CASE("ganon pieces: his life counts for more hits with every player up to 16, alone as the game") {
+    CHECK(GanonLifePct(0, true) == 100);
+    CHECK(GanonLifePct(1, true) == 100);
+    CHECK(GanonLifePct(1, false) == 100);
+    CHECK(GanonLifePct(16, false) == 130);
+    CHECK(TheGanonLife().load() == 100);
+    constexpr std::array<std::uint16_t, 15> extra{130, 160, 200, 220, 240, 260, 280, 295, 310, 325, 340, 355, 370, 385, 400};
+    constexpr std::array<std::uint16_t, 15> in_all{208,  352,  540,  704,  888,  1092, 1316, 1534,
+                                                   1767, 2015, 2278, 2556, 2849, 3080, 3200};  // Normal
+    for (unsigned players = 2; players <= 16; ++players) {
+        CAPTURE(players);
+        const std::uint16_t pct = GanonLifePct(players, true);
+        CHECK(pct == extra[players - 2]);
+        const auto v = coop::protocol::difficulty_in_force(coop::protocol::DifficultyChoice{}, players);
+        CoopDifficulty::Kinds kinds;
+        REQUIRE(kinds.Mark(0x1000, CoopDifficulty::Kind::boss_life, 0, pct));
+        REQUIRE(kinds.Mark(0x2000, CoopDifficulty::Kind::boss_life));
+        CHECK(kinds.PctFor(0x1000, v) == in_all[players - 2]);
+        CHECK(kinds.PctFor(0x2000, v) == v.boss_hp_pct);  // the other bosses as before
+        // No hit is lost: hits of 1 to 8 add up to his life times the percent, however small each one's share is.
+        for (const int hit : {1, 2, 4, 8}) {
+            CAPTURE(hit);
+            REQUIRE(kinds.Mark(0x3000, CoopDifficulty::Kind::boss_life, 0, pct));
+            int n = 0, life = 36;
+            for (; life > 0 && n < 100'000; ++n) {
+                life -= kinds.Step(0x3000, hit, v, static_cast<std::uint64_t>(n + 1), [] { return std::uint64_t{0}; });
+            }
+            const double want = 36.0 * in_all[players - 2] / 100.0 / hit;
+            CHECK(n >= want - 1.0);
+            CHECK(n <= want + 1.0);
+            kinds.Forget(0x3000);
+        }
+    }
+    CHECK(CoopDifficulty::WithLifeExtra(coop::protocol::kMaxBossHpPct, 400) == CoopDifficulty::kMostBossLifePct);
+    CHECK(CoopDifficulty::WithLifeExtra(65535, 400) == CoopDifficulty::kMostBossLifePct);
 }
