@@ -72,6 +72,7 @@ struct Numbers {
     std::uint64_t step_ms = 1'500;          // one enemy at a time
     std::uint64_t step_many_ms = 750;       // from `many` players on
     unsigned many = 8;
+    std::uint64_t rage_gap_ms = 35'000;     // last stage: the same, half of the time
     std::uint64_t after_down_ms = 2'000;    // none this soon after he is up again
     std::uint64_t second_half_ms = 10'000;  // none this soon after his second half begins
     std::uint64_t spot_wait_ms = 10'000;    // no place found for this long: the rest of the wave is dropped

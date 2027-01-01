@@ -221,7 +221,7 @@ TEST_CASE("ganon helpers: his sword moment brings the Stalfos at once") {
     CHECK(f.Count(Kind::stalfos) == For(true, 2, Stage::arms).stalfos);
 }
 
-TEST_CASE("ganon helpers: eye stage: all three as it begins, a fresh wave after each down, none in between") {
+TEST_CASE("ganon helpers: eye stage: all three as it begins, a fresh wave after each down, what is missing every 35 s") {
     Fight f(4);
     f.Begin();
     f.seen.clear();
@@ -236,13 +236,21 @@ TEST_CASE("ganon helpers: eye stage: all three as it begins, a fresh wave after 
     CHECK(f.Count(Kind::redead) == 2);
     CHECK(f.Count(Kind::keese) == 6);
     for (int down = 0; down < 2; ++down) {
-        f.seen.clear();
-        f.came.clear();
         f.look.stage = Stage::arms;  // (his phase not read for a moment: no new stage)
         f.Step();
         f.look.stage = Stage::eye;
+        f.seen.clear();
+        f.came.clear();
+        f.Run(36'000);
+        CHECK_FALSE(f.came.empty());
+        f.Run(20'000);
+        CHECK(f.Count(Kind::stalfos) == 3);
+        CHECK(f.Count(Kind::redead) == 2);
+        CHECK(f.Count(Kind::keese) == 6);
+        f.came.clear();
         f.Run(100'000);
-        CHECK(f.came.empty());
+        CHECK(f.came.empty());  // (none is missing)
+        f.seen.clear();
         f.look.closed = false;
         f.Run(7'000);
         CHECK(f.came.empty());

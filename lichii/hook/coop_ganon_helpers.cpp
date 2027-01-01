@@ -450,7 +450,7 @@ Helpers::Did Helpers::Walk(const Look& look, const std::vector<Seen>& seen, std:
                 }
             }
         } else if (all_due_ != 0 && now_ms >= all_due_) {
-            all_due_ = 0;
+            all_due_ = now_ms + n.rage_gap_ms;
             queue_ = fill({Kind::stalfos, Kind::redead, Kind::keese});
             did.what = "Stalfos, ReDeads and Fire Keese";
         }

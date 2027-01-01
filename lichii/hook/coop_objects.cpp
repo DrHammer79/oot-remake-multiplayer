@@ -11093,6 +11093,7 @@ private:
         std::set<u64> alive;
         std::map<u64, u16> fast;     // his bodies whose attacks play faster (coop_boss_pieces.h kGanonSteps)
         unsigned ganon_players = 0;  // the players of his fight
+        bool raging = false;         // he is in his last stage
         for (const Seen& s : seen) {
             const bool dead = s.life && s.life->life <= 0;
             if (!P::IsGanon(s.name) || dead) {
@@ -11112,8 +11113,13 @@ private:
                 CoopEnhance::ForFight({CoopEnhance::Kind::enemy, id->value}, coop::protocol::kMaxPlayers, true).players,
                 CoopDifficulty::BossPlayers());
             ganon_players = std::max(ganon_players, players);
-            if (const u16 speed = P::GanonStepFor(players).speed_pct; speed > 100) {
+            // (his rage: his last stage, by the step every game has of him)
+            const bool rage = s.name == CoopGanonParts::kBody &&
+                              CoopBrainState::TheTable().OwnValue(s.address, "CurrentSequenceType").value_or(0) >=
+                                  CoopGanonParts::kEyeSequence;
+            if (const u16 speed = P::GanonSpeedPct(players, rage); speed > 100) {
                 fast[s.address] = speed;
+                raging = raging || rage;
             }
         }
         // (A load ends the answers by itself, Fights::Scene. Not here at once: a scene not read for a frame, as in a
@@ -11123,8 +11129,8 @@ private:
             if (fast.empty()) {
                 LOG_INFO(Core, "coop: ganon: attacks at the game's own speed again (dead, gone or no group fight)");
             } else {
-                LOG_INFO(Core, "coop: ganon: attacks play at {}% speed ({} players, {} bodies)", fast.begin()->second,
-                         ganon_players, fast.size());
+                LOG_INFO(Core, "coop: ganon: attacks play at {}% speed ({} players, {} bodies{})", fast.begin()->second,
+                         ganon_players, fast.size(), raging ? ", his rage" : "");
             }
         }
         const u16 hurts = P::GanonDamagePct(ganon_players, ganon_players != 0 && CoopDifficulty::ScalesWithPlayers());

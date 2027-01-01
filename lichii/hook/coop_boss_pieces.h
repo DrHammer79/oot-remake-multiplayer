@@ -40,8 +40,13 @@ struct GanonStep {
 };
 inline constexpr std::array<GanonStep, 3> kGanonSteps{{{2, 120, 125}, {3, 125, 140}, {4, 130, 150}}};
 inline constexpr std::uint16_t kGanonMostSpeed = 130;  // never faster, whatever the table says: he stays avoidable
+// Raid: his rage, from his third eye on to the end: that many points more, and never over this.
+inline constexpr std::uint16_t kGanonRageSpeed = 10;
+inline constexpr std::uint16_t kGanonMostRage = 140;
 // The row for `players`; under two players the game's own (100).
 GanonStep GanonStepFor(unsigned players);
+// The percent his attacks play at: the row's, in his rage more. Under two players 100, always.
+std::uint16_t GanonSpeedPct(unsigned players, bool rage);
 // The percent for his damage: the row's; with the host's "Scale with players" off, the first row's for any group.
 std::uint16_t GanonDamagePct(unsigned players, bool scales);
 // What he throws (his shockwave and ground shot), not one a Mirror Shield sent back. The boss rings are no hit of his:

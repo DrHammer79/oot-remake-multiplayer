@@ -35,6 +35,11 @@ GanonStep GanonStepFor(unsigned players) {
     return out;
 }
 
+std::uint16_t GanonSpeedPct(unsigned players, bool rage) {
+    const std::uint16_t speed = GanonStepFor(players).speed_pct;
+    return speed > 100 && rage ? std::min<std::uint16_t>(speed + kGanonRageSpeed, kGanonMostRage) : speed;
+}
+
 std::uint16_t GanonDamagePct(unsigned players, bool scales) {
     return GanonStepFor(scales ? players : std::min(players, kGanonSteps.front().players)).damage_pct;
 }
@@ -65,7 +70,7 @@ std::optional<float> GanonRate(std::string_view command, float rate, std::uint16
     if (rate != 1.0f || speed_pct <= 100 || !IsGanonAttack(command)) {
         return std::nullopt;
     }
-    return static_cast<float>(std::min(speed_pct, kGanonMostSpeed)) / 100.0f;
+    return static_cast<float>(std::min(speed_pct, kGanonMostRage)) / 100.0f;
 }
 
 FastGanons& TheFastGanons() {

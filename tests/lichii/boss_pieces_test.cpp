@@ -204,12 +204,21 @@ TEST_CASE("boss pieces: Ganon's attack speed goes by the players in his fight, a
     for (const GanonStep& step : kGanonSteps) CHECK(step.speed_pct <= kGanonMostSpeed);
 }
 
+TEST_CASE("boss pieces: in his last stage Ganon's attacks play 10 points faster, at most 140, alone never") {
+    CHECK(GanonSpeedPct(1, true) == 100);
+    CHECK(GanonSpeedPct(2, false) == 120);
+    CHECK(GanonSpeedPct(2, true) == 130);
+    CHECK(GanonSpeedPct(3, true) == 135);
+    CHECK(GanonSpeedPct(4, true) == 140);
+    CHECK(GanonSpeedPct(16, true) == 140);
+}
+
 TEST_CASE("boss pieces: only Ganon's attacks play faster, once") {
     for (const char* attack : {"RightHandWeaponAttack", "LeftAreaAttack", "RushAttack", "JumpAttack_End",
                                "DoubleChargeWeaponAttack_St_afterDemo"}) {
         CHECK(GanonRate(attack, 1.0f, 120) == 1.2f);
     }
-    CHECK(GanonRate("RushAttack", 1.0f, 200) == 1.3f);  // the cap holds here too
+    CHECK(GanonRate("RushAttack", 1.0f, 200) == 1.4f);  // the cap holds here too
     CHECK_FALSE(GanonRate("RushAttack", 1.2f, 120));    // the owner's rate on a copy: not raised again
     CHECK_FALSE(GanonRate("RushAttack", 1.0f, 100));
     // stuns, falls, downs, walking, the middle scene, and the jump's flight (it would land short)
