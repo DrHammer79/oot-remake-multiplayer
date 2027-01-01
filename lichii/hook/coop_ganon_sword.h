@@ -121,6 +121,7 @@ public:
         std::optional<std::string_view> flag;  // PlayerStatus.EquipWeapon
         std::optional<std::string_view> body;  // the piece in slot 0 (empty: none)
         std::optional<std::int32_t> pouch;     // PouchData.Weapon_Sword_Master.StockNum
+        bool first_body = false;               // Ganon's first half stands: the game has the sword out of reach
     };
     struct Did {
         std::optional<std::string_view> flag;  // to be written
@@ -129,10 +130,15 @@ public:
         std::string line;                      // for the player
     };
     static constexpr std::uint64_t kAgainMs = 2'000;
+    static constexpr std::uint64_t kLookMs = 2'000;   // after a load: this long in the new world before the hand is looked at
+    static constexpr std::uint64_t kLoadMs = 30'000;  // a load that never took the old world away
 
     Did Step(const Look& look, std::uint64_t now_ms) {
         Did did;
-        if (!look.ready) loading_ = false;  // (after a load's start: the old world is gone)
+        if (!look.ready || now_ms - load_ms_ >= kLoadMs) loading_ = false;  // (after a load's start: the old world is gone)
+        if (loading_) return did;
+        if (!look.ready) ready_ms_ = 0;
+        else if (ready_ms_ == 0) ready_ms_ = now_ms;
         if (!look.ready || !look.flag || (asked_ms_ != 0 && now_ms - asked_ms_ < kAgainMs)) return did;
         const bool holds = look.body && *look.body == kMaster;
         if (look.taken) {
@@ -146,9 +152,10 @@ public:
                 did.remove = true;
             }
         } else if (mend_ && !ours_) {
-            if (loading_) return did;  // (still the world before the load)
+            if (now_ms - ready_ms_ < kLookMs) return did;  // (until the bosses here are known)
             mend_ = false;
-            if (!look.flag->empty() || look.pouch.value_or(0) <= 0) return did;
+            // (In his first half the pouch says nothing: a guest's load writes the group's count back.)
+            if (look.first_body || !look.flag->empty() || look.pouch.value_or(0) <= 0) return did;
             ours_ = true;
             did.flag = kMaster;
             did.equip = true;
@@ -169,17 +176,21 @@ public:
         return did;
     }
     // A save load starts: what was taken before is another try's. `mend`: this save may hold an empty hand of ours.
-    void Load(bool mend) {
+    void Load(bool mend, std::uint64_t now_ms) {
         *this = {};
-        mend_ = loading_ = mend;
+        mend_ = mend;
+        loading_ = true;
+        load_ms_ = now_ms;
     }
+    bool Loading() const { return loading_; }  // the world before the load is still there: no moment begins in it
     bool Ours() const { return ours_; }
-    bool Busy() const { return ours_ || mend_; }
+    bool Busy() const { return ours_ || mend_ || loading_; }
 
 private:
     bool ours_ = false;  // we took it
     bool mend_ = false;     // a save was loaded: its hand is looked at once
     bool loading_ = false;  // ... and the world before it is still there
+    std::uint64_t load_ms_ = 0, ready_ms_ = 0;  // the load's start; ready without a break since then (0: not)
     std::uint64_t asked_ms_ = 0;
 };
 

@@ -71,6 +71,7 @@
 #include "coop_ganon_arms.h"
 #include "coop_ganon_arrows.h"
 #include "coop_ganon_sword.h"
+#include "coop_ganon_helpers.h"
 #include "coop_ganon_intro.h"
 #include "coop_gold_mode.h"
 #include "coop_own_record.h"
@@ -6642,8 +6643,9 @@ private:
                 ganon_sword_loads_ = loads;
                 shared.moment = {};
                 shared.remove = false;
-                ganon_hand_.Load(sharing_ || GanonSwordTaken());
+                ganon_hand_.Load(sharing_ || GanonSwordTaken(), SteadyMs());
             }
+            if (ganon_hand_.Loading()) shared.moment = {};  // (the old world's last walks begin none)
             look.taken = shared.moment.On(SteadyMs());
         }
         if (!look.taken && !ganon_hand_.Busy()) return;
@@ -6663,6 +6665,8 @@ private:
                            : coop::host::GameFlags(memory).get_int(
                                  coop::protocol::flag_hash("PouchData.Weapon_Sword_Master.StockNum"));
         look.ready = link && !busy;
+        static constexpr std::array<std::string_view, 1> kFirst{CoopGanonHelpers::kGanon};
+        look.first_body = CoopObjects::LastBossOnWalk(kFirst);
         const auto did = ganon_hand_.Step(look, SteadyMs());
         if (did.remove) NoteGanonSwordTaken();  // (before the flag below: a save from now on may hold the empty hand)
         if (did.flag && !coop::host::GameFlags::set_string64(memory, coop::host::sword::kEquip, std::string(*did.flag))) {

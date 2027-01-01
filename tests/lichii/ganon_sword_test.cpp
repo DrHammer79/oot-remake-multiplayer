@@ -178,17 +178,22 @@ TEST_CASE("ganon sword: no Master Sword in the pouch: none is given") {
 TEST_CASE("ganon sword: a save load in between: the next try has nothing of the last one") {
     Hand::Look l;
     Hand h = Taken(l);
-    h.Load(false);
-    CHECK_FALSE(h.Busy());
+    h.Load(false, 9'000);
+    CHECK_FALSE(h.Ours());
+    l.ready = false;
     CHECK_FALSE(h.Step(l, 10'000).equip);
+    CHECK_FALSE(h.Busy());
+    l.ready = true;
+    CHECK_FALSE(h.Step(l, 20'000).equip);
 
     Hand t = Taken(l);  // Try Again into the first half: the game has the sword out of the pouch
-    t.Load(true);
+    t.Load(true, 9'000);
     l.ready = false;
     CHECK_FALSE(t.Step(l, 10'000).equip);
     l.ready = true;
     l.pouch = 0;
     CHECK_FALSE(t.Step(l, 20'000).equip);
+    CHECK_FALSE(t.Step(l, 20'000 + Hand::kLookMs).equip);
     CHECK_FALSE(t.Busy());  // looked at once
     l.pouch = 1;
     CHECK_FALSE(t.Step(l, 30'000).equip);
@@ -196,29 +201,56 @@ TEST_CASE("ganon sword: a save load in between: the next try has nothing of the 
 
 TEST_CASE("ganon sword: a save made while it was gone: its load puts it back in the hand") {
     Hand h;
-    h.Load(true);
+    h.Load(true, 1'000);
     Hand::Look l{false, true, "", "", 1};
     CHECK_FALSE(h.Step(l, 1'000).equip);  // (the world before the load)
+    CHECK(h.Loading());
     CHECK(h.Busy());
     l.ready = false;
     CHECK_FALSE(h.Step(l, 2'000).equip);
     l.ready = true;
-    auto did = h.Step(l, 3'000);
+    CHECK_FALSE(h.Loading());
+    CHECK_FALSE(h.Step(l, 3'000).equip);
+    auto did = h.Step(l, 3'000 + Hand::kLookMs);
     CHECK(did.equip);
     CHECK(did.flag == kMaster);
     l.flag = l.body = kMaster;
-    CHECK_FALSE(h.Step(l, 6'000).equip);
+    CHECK_FALSE(h.Step(l, 8'000).equip);
     CHECK_FALSE(h.Busy());
 
     for (const std::string_view held : {std::string_view("Weapon_Sword_Biggoron"), kMaster}) {  // nothing to mend
         Hand fine;
-        fine.Load(true);
+        fine.Load(true, 500);
         l = {false, false, held, held, 1};
         CHECK_FALSE(fine.Step(l, 1'000).equip);
         l.ready = true;
-        did = fine.Step(l, 2'000);
+        (void)fine.Step(l, 2'000);
+        did = fine.Step(l, 2'000 + Hand::kLookMs);
         CHECK_FALSE(did.equip);
         CHECK_FALSE(did.flag);
         CHECK_FALSE(fine.Busy());
     }
+}
+
+TEST_CASE("ganon sword: a load into his first half: no sword, though the group's count says the pouch has one") {
+    Hand h;
+    h.Load(true, 1'000);
+    Hand::Look l{false, false, "", "", 1};
+    CHECK_FALSE(h.Step(l, 2'000).equip);
+    l.ready = true;
+    CHECK_FALSE(h.Step(l, 3'000).equip);
+    l.first_body = true;  // (known a little later than our Link)
+    CHECK_FALSE(h.Step(l, 3'000 + Hand::kLookMs).equip);
+    CHECK_FALSE(h.Busy());
+    l.first_body = false;
+    CHECK_FALSE(h.Step(l, 20'000).equip);
+}
+
+TEST_CASE("ganon sword: a load's start: nothing is taken in the old world, and a load that never came ends by itself") {
+    Hand h;
+    h.Load(false, 1'000);
+    const Hand::Look l{true, true, kMaster, kMaster, 1};
+    CHECK_FALSE(h.Step(l, 2'000).remove);
+    CHECK(h.Loading());
+    CHECK(h.Step(l, 1'000 + Hand::kLoadMs).remove);
 }

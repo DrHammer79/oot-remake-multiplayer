@@ -487,7 +487,8 @@ off: the game's own fight. Not proven in game yet.
   back only in the same try and only while it is in the pouch (`PouchData.Weapon_Sword_Master.StockNum`). Every load of a
   save, Game Over's Try Again too, ends the moment and forgets what was taken (`CoopSave::SaveLoadStarts`). A save made
   during it holds an empty sword hand, so after a load the hand is looked at once: an adult Link, the flag empty and the
-  sword in the pouch: the sword is put in the hand. In a session always (it may be another player's save); alone only on a
+  sword in the pouch: the sword is put in the hand, unless his first body stands (there the game has taken it, and a
+  guest's load writes the group's pouch count back). In a session always (it may be another player's save); alone only on a
   PC where it was taken once (`coop-ganon-sword.txt` beside `coop.ini`). Biggoron's Sword
   stays in the hand. The Master Sword taken up from the menu meanwhile goes again; another sword taken up then stays until
   the end, when the Master Sword comes back. Nothing is sent: every game
