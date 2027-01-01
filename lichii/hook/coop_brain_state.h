@@ -1003,6 +1003,8 @@ public:
     // Raid: both arms of our Ganon have this percent of the game's life, once in a fight. False: not ours, not his arm
     // phase, not filled yet, or done already (by an owner before us too).
     bool RaiseArms(std::uint64_t actor, unsigned percent);
+    // Raid (coop_ganon_sword.h): ours still endures after his sword moment: on to his next phase, as his own AI would.
+    bool EndureOver(std::uint64_t actor);
     // What our own player's hits took off the arms of copies since the last call, for their owner.
     struct ArmCut {
         std::uint64_t actor = 0;

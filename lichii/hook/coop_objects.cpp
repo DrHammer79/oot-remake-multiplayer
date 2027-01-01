@@ -66,6 +66,7 @@
 #include "coop_enhance_game.h"
 #include "coop_ganon_arms.h"
 #include "coop_ganon_arrows.h"
+#include "coop_ganon_sword.h"
 #include "coop_ganon_down_time.h"
 #include "coop_ganon_final.h"
 #include "coop_ganon_helpers.h"
@@ -11686,6 +11687,7 @@ private:
         const auto alive = std::count_if(helpers.begin(), helpers.end(),
                                          [this](const auto& h) { return !h.dead && !ganon_helpers_.Told(h.address); });
         StepGanonArrows(look, static_cast<unsigned>(alive));
+        look.rush = StepGanonSword(r, look, static_cast<unsigned>(alive));
         if (look.here && amounts != ganon_said_) {
             LOG_INFO(Core, "coop: ganon: helpers {}: stage {}, {} players: at most {} Stalfos, {} ReDeads, {} Fire Keese",
                      amounts == G::Amounts{} ? "off" : "on", static_cast<int>(look.stage), look.players, amounts.stalfos, amounts.redead, amounts.keese);
@@ -11925,8 +11927,59 @@ private:
                                            CoopDifficulty::SteadyMs());
         }
     }
+    // Raid (coop_ganon_sword.h): the sword moment, in every game of the fight. Answers whether it is on.
+    bool StepGanonSword(Reader& r, const CoopGanonHelpers::Look& look, unsigned helpers) {
+        namespace S = CoopGanonSword;
+        const std::uint64_t now = SteadyNowMs();
+        auto& table = CoopBrainState::TheTable();
+        S::Moment::Look l;
+        if (look.here && look.stage != CoopGanonHelpers::Stage::tail) {
+            l.actor = look.body;
+            l.sequence = table.OwnValue(look.body, "CurrentSequenceType");
+            l.on = look.on && look.players >= 2;
+            l.helpers = helpers;
+        }
+        S::Said said{};
+        bool on = false, hold = false, stuck = false;
+        {
+            auto& shared = S::TheMoment();
+            std::lock_guard lock(shared.mutex);
+            said = shared.moment.See(l, now);
+            on = shared.moment.On(now);
+            hold = shared.moment.Hold();
+            stuck = look.ours && shared.moment.Stuck(now);
+        }
+        const CoopBossPieces::Read read = [&r](u64 at, void* out, std::size_t size) {
+            return ReaderGuest(r).Read(at, out, size);
+        };
+        if (hold) {
+            if (ganon_endure_.Set(l.actor, &S::kCounter, 1, S::kHeld, now, read, PiecesWrite()) != 0) {
+                LOG_INFO(Core, "coop: ganon: sword: how long he endures is ours until the moment is over");
+            }
+        }
+        for (const u64 actor : ganon_endure_.Actors()) {
+            if (!hold || actor != l.actor) {
+                const std::size_t n = ganon_endure_.Restore(actor, read, PiecesWrite());
+                LOG_INFO(Core, "coop: ganon: sword: how long he endures is the game's own again ({} put back)", n);
+            }
+        }
+        if (said != S::Said::nothing) {
+            LOG_INFO(Core, "coop: ganon: sword: {} ({} helpers) [{}]",
+                     said == S::Said::began    ? "both arms broken: the Master Swords are knocked away"
+                     : said == S::Said::beaten ? "his wave is beaten: the swords come back"
+                     : said == S::Said::late   ? "its time is over: the swords come back"
+                                               : "the moment ended: the swords come back",
+                     helpers, look.ours ? "ours" : "a copy");
+        }
+        if (stuck && table.EndureOver(l.actor)) {
+            LOG_WARNING(Core, "coop: ganon: sword: he still endured {} s after it: put on to his next phase",
+                        S::kStuckMs / 1000);
+        }
+        return on;
+    }
     void RestoreGanonSpeeds(Reader& r) {
         HoldGanonDown(r, 0);
+        (void)StepGanonSword(r, {}, 0);
         CoopGanonArrows::TheShock().Want(0);
         {
             auto& fight = CoopGanonArrows::TheFight();
@@ -15298,6 +15351,7 @@ private:
     std::set<CoopGanonHelpers::Kind> ganon_wait_said_;
     CoopGohmaBrood::Scaler brood_params_;   // her larvae's speeds and rests, put back after the fight
     CoopBossPieces::OpenFights ganon_fights_;
+    CoopBossPieces::Tuner ganon_endure_;    // how long Ganon endures with both arms broken (coop_ganon_sword.h)
     CoopBossPieces::Tuner like_hold_;       // how long a Like Like keeps its catch, while a friend is near
     CoopDifficulty::Horde horde_;    // difficulty: the night horde we made beside our own rolls
     // Trial of Courage P0 (coop_rogue_spawn.h): only with LICHII_COOP_ROGUE_DEV=1; off, none of these is touched.

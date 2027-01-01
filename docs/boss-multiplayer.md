@@ -475,6 +475,20 @@ off: the game's own fight. Not proven in game yet.
   nothing heals; once another is back the 20 s start again. Healing goes the way of the eye's (`Table::Heal`, `kHealedKey`).
   Log: `coop: ganon: arms: his left arm broke first`, `his arms at 200% of the game's life`, `P2's hits took 4 off his left
   arm: 8 left`. Test: `tests/lichii/ganon_arms_test.cpp`, `brain_state_test.cpp`, `objects_test.cpp`.
+- **The sword moment (`coop_ganon_sword.h`; not yet seen in a game):** with Multiplayer fights on and two players there, as
+  both arms are broken every Link loses the Master Sword from the hand and the Stalfos of stage 2 come at once. His AI has a
+  step of its own here ("endure", `CurrentSequenceType` 1, 300 frames by `ForceSeqProgressCounter` on his board): every game
+  holds that float high until the wave is beaten (none alive for 3 s), then puts its old value back and he goes on. It is over
+  after 75 s anyway, after 20 s when no Stalfos came, and at once when one player is left, he is gone or the option goes off.
+  If he still endures 15 s later his owner's game puts him on to the next phase (log: `he still endured`).
+  The sword never leaves the pouch. What goes is the flag `PlayerStatus.EquipWeapon` and the piece on the body, by the game's own
+  call for it (`kRemovePiece`); it comes back by the flag and the game's own equip, also after a lost session. A save made
+  during it would hold an empty sword hand: the sword is then to be equipped in the pause menu (not tried). Biggoron's Sword
+  stays in the hand. The Master Sword taken up from the menu meanwhile goes again; another sword taken up then stays until
+  the end, when the Master Sword comes back. Nothing is sent: every game
+  sees his step and the helpers and reckons alike. The banner says "Ganon knocked the Master Sword out of your hand! Beat his
+  Stalfos to get it back!" and "The Master Sword is back in your hand!". Alone: nothing of it. Log: `coop: ganon: sword:`.
+  Not known before a game run: whether that call takes the sheath along, and how the empty hand looks to the others.
 - Log only: our own first-half Ganon with two or more players up or down there and no attack for 10 s says so
   (`coop: ganon: first half, ours: no attack for ...`): what he plays, at whom he goes, and his tail's state.
 - Who he goes at, both stages: "Ganon's target" below.

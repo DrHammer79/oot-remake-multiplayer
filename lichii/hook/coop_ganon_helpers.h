@@ -150,6 +150,7 @@ struct Look {
     bool closed = true;     // helpers may come now: he is not down and his tail is not open
     bool event = false;     // a movie or a talk runs in this game: the fight is not open yet
     std::uint64_t body = 0; // his actor
+    bool rush = false;      // his sword moment (coop_ganon_sword.h): the Stalfos come at once
     bool fresh = false;     // his first half at full life: a new try when the actor is another
     Stage stage = Stage::tail;
     Point at{};
@@ -256,6 +257,7 @@ private:
     std::uint64_t open_ms_ = 0;     // since when the fight is open (0: not)
     std::uint64_t closed_ms_ = 0;   // since when helpers may come
     Stage stage_ = Stage::tail;
+    bool rush_ = false;
     std::uint64_t keese_ms_ = 0;    // tail: when a Keese was last there, or a wave found no place (0: none yet)
     std::uint64_t stalfos_next_ = 0;  // arms: the next wave
     std::uint64_t stalfos_last_ = 0;  // ... and when one last came

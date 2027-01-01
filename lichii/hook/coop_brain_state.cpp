@@ -2246,6 +2246,24 @@ bool Table::Heal(std::uint64_t actor, std::uint32_t part, unsigned percent) {
     return true;
 }
 
+bool Table::EndureOver(std::uint64_t actor) {
+    std::lock_guard lock(mutex_);
+    const auto it = entries_.find(actor);
+    if (it == entries_.end() || it->second.lock_only || it->second.member.role != Role::owner ||
+        it->second.member.name != CoopGanonParts::kBody || !it->second.mine) {
+        return false;
+    }
+    Entry& e = it->second;
+    const std::uint32_t key = KeyId("CurrentSequenceType");
+    const BrainValue* sequence = ValueOf(*e.mine, key);
+    if (sequence == nullptr || sequence->value != CoopGanonParts::kArmSequence + 1 ||
+        std::any_of(e.after.begin(), e.after.end(), [key](const BrainValue& v) { return v.key == key; })) {
+        return false;
+    }
+    e.after.push_back({key, sequence->value + 1});
+    return true;
+}
+
 bool Table::RaiseArms(std::uint64_t actor, unsigned percent) {
     namespace P = CoopGanonParts;
     std::lock_guard lock(mutex_);

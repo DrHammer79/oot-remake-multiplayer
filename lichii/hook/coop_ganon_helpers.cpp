@@ -429,6 +429,10 @@ Helpers::Did Helpers::Walk(const Look& look, const std::vector<Seen>& seen, std:
         }
         return wave;
     };
+    if (look.rush && !rush_) {
+        stalfos_next_ = now_ms;
+    }
+    rush_ = look.rush;
     if (queue_.empty()) {
         if (stage_ == Stage::tail) {
             // (a wave that is there is not filled up: the players clear it, then have the gap)

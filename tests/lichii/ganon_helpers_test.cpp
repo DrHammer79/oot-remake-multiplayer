@@ -205,6 +205,22 @@ TEST_CASE("ganon helpers: arms stage: Stalfos only, filled up every 70 s, the Ke
     CHECK(f.seen.size() == 4);
 }
 
+TEST_CASE("ganon helpers: his sword moment brings the Stalfos at once") {
+    Fight f(2);
+    f.Begin();
+    f.Run(20'000);
+    f.look.fresh = false;
+    f.look.stage = Stage::arms;
+    f.Run(30'000);
+    f.seen.clear();
+    f.came.clear();
+    f.Run(5'000);
+    CHECK(f.came.empty());  // (the next ones are due 70 s after the last)
+    f.look.rush = true;
+    f.Run(5'000);
+    CHECK(f.Count(Kind::stalfos) == For(true, 2, Stage::arms).stalfos);
+}
+
 TEST_CASE("ganon helpers: eye stage: all three as it begins, a fresh wave after each down, none in between") {
     Fight f(4);
     f.Begin();
