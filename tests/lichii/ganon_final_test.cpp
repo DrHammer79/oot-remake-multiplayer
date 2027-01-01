@@ -159,6 +159,47 @@ TEST_CASE("ganon last stage: one who stays down may be finished in this down, so
     CHECK(f.downs.Lifted());
 }
 
+TEST_CASE("ganon last stage: the partner goes down or leaves while he lies there: he still gets up, or may be finished") {
+    for (const bool late : {false, true}) {
+        Fight f;
+        f.Break();
+        f.See();
+        f.For(late ? CoopGanonRaid::kOpenMs - 200 : 1'000);
+        f.look.on = false;  // (the share still limits this down: CoopBossDown::Budget keeps its others)
+        f.look.life = 12;
+        if (late) {
+            f.look.life = 14;
+            f.For(400);
+        } else {
+            f.See();
+        }
+        CHECK(f.downs.UpDue(f.now) == 7);
+        bool stays = false;
+        for (int i = 0; i < 100; ++i) {
+            if (f.downs.UpDue(f.now) != 0) f.downs.Asked(f.now);
+            stays = f.See() == F::Said::stays || stays;
+        }
+        CHECK(stays);
+        CHECK(f.downs.Lifted());
+    }
+    // Gone after the 7 s, between two asks; the next down is the one left's own.
+    Fight f;
+    f.Break();
+    f.See();
+    f.For(CoopGanonRaid::kOpenMs);
+    REQUIRE(f.downs.UpDue(f.now) == 7);
+    f.downs.Asked(f.now);
+    f.look.on = false;
+    f.For(F::kNumbers.again_ms);
+    CHECK(f.downs.UpDue(f.now) == 7);
+    f.look.down = false;
+    f.For(F::kNumbers.gap_ms + 200);
+    f.look.down = true;
+    f.For(20'000);
+    CHECK(f.downs.Count() == 2);
+    CHECK(f.downs.UpDue(f.now) == 0);  // (no share limits it: he may be finished in it)
+}
+
 TEST_CASE("ganon last stage: a copy, one player or another stage asks nothing") {
     Fight f;
     SUBCASE("a copy") { f.look.ours = false; }

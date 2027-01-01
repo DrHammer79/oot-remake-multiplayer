@@ -12,7 +12,7 @@ bool Downs::Over(std::uint64_t now_ms) const {
 Said Downs::See(const Look& look, std::uint64_t now_ms) {
     std::lock_guard lock(mutex_);
     if (look.actor != look_.actor || !look.eye_stage) {
-        lies_ = lifted_ = false;
+        lies_ = lifted_ = others_ = false;
         downs_ = asks_ = 0;
         broken_ms_ = 0;
     }
@@ -32,6 +32,7 @@ Said Downs::See(const Look& look, std::uint64_t now_ms) {
     }
     if (look_.down) {
         last_ms_ = now_ms;
+        others_ = look.on || (lies_ && others_);  // (the partner goes down or leaves: the share holds on, so this too)
         if (!lies_) {
             lies_ = true;
             lifted_ = false;
@@ -41,7 +42,7 @@ Said Downs::See(const Look& look, std::uint64_t now_ms) {
             ++downs_;
             return Said::down;
         }
-        if (look.ours && look.on && !lifted_ && asks_ >= kNumbers.asks && now_ms - asked_ms_ >= kNumbers.again_ms) {
+        if (look.ours && others_ && !lifted_ && asks_ >= kNumbers.asks && now_ms - asked_ms_ >= kNumbers.again_ms) {
             lifted_ = true;
             return Said::stays;
         }
@@ -56,7 +57,7 @@ Said Downs::See(const Look& look, std::uint64_t now_ms) {
 
 std::uint64_t Downs::UpDue(std::uint64_t now_ms) const {
     std::lock_guard lock(mutex_);
-    const bool due = lies_ && !lifted_ && look_.down && look_.ours && look_.on && look_.life > 0 &&
+    const bool due = lies_ && !lifted_ && look_.down && look_.ours && others_ && look_.life > 0 &&
                      now_ms - seen_ms_ <= kNumbers.fresh_ms && Over(now_ms) && asks_ < kNumbers.asks &&
                      (asks_ == 0 || now_ms - asked_ms_ >= kNumbers.again_ms);
     return due ? look_.actor : 0;
@@ -87,7 +88,7 @@ int Downs::Count() const {
 void Downs::Reset() {
     std::lock_guard lock(mutex_);
     look_ = {};
-    lies_ = lifted_ = false;
+    lies_ = lifted_ = others_ = false;
     downs_ = asks_ = 0;
     broken_ms_ = 0;
 }

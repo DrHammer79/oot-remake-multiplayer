@@ -422,7 +422,7 @@ void StepParts(PartsMemory& m, bool owner, std::uint64_t blackboard, const Brain
         }
     }
     // Raid: his owner's game has everybody's hits on an arm, so its value is the right one once ours had time to get there.
-    if (arms && *mine.sequence == P::kArmSequence) {
+    if (m.together && arms && *mine.sequence == P::kArmSequence) {
         for (const auto& [part, own, there] : {std::tuple{P::kLeftHand, mine.left, his.left},
                                                std::tuple{P::kRightHand, mine.right, his.right}}) {
             const std::uint64_t hurt = m.hurt_at[P::IndexOf(part)];
@@ -2293,6 +2293,11 @@ bool Table::RaiseArms(std::uint64_t actor, unsigned percent) {
     return !lives.empty();
 }
 
+void Table::SetArmsTogether(bool on) {
+    std::lock_guard lock(mutex_);
+    arms_together_ = on;
+}
+
 std::vector<Table::ArmCut> Table::TakeArmCuts() {
     namespace P = CoopGanonParts;
     std::lock_guard lock(mutex_);
@@ -2300,7 +2305,7 @@ std::vector<Table::ArmCut> Table::TakeArmCuts() {
     for (auto& [actor, e] : entries_) {
         if (e.lock_only || e.member.role == Role::owner || e.member.name != P::kBody) continue;
         for (const std::uint32_t part : {P::kLeftHand, P::kRightHand}) {
-            if (const std::int32_t loss = std::exchange(e.parts.lost[P::IndexOf(part)], 0); loss > 0) {
+            if (const std::int32_t loss = std::exchange(e.parts.lost[P::IndexOf(part)], 0); loss > 0 && arms_together_) {
                 out.push_back({actor, {part, std::min(loss, P::kMaxCut), P::HealedOf(e.parts.healed, part)}});
             }
         }
@@ -2313,7 +2318,7 @@ Table::CutTaken Table::TakeCut(std::uint64_t actor, const CoopGanonParts::Cut& c
     std::lock_guard lock(mutex_);
     const auto it = entries_.find(actor);
     if (it == entries_.end() || it->second.lock_only || it->second.member.role != Role::owner ||
-        it->second.member.name != P::kBody || !it->second.mine || cut.loss <= 0 ||
+        it->second.member.name != P::kBody || !it->second.mine || cut.loss <= 0 || !arms_together_ ||
         (cut.part != P::kLeftHand && cut.part != P::kRightHand)) {
         return CutTaken::no;
     }
@@ -2416,6 +2421,7 @@ void Table::WatchParts(CoopPuppet::Guest& guest, Entry& e) {
     const bool owner = e.member.role == Role::owner;
     const bool anew = e.parts.anew;
     if (!owner) e.parts_read = ours;
+    e.parts.together = arms_together_;
     StepParts(e.parts, owner, e.blackboard, *ours, owner ? BrainState{} : e.in, frame_);
     if (!owner) {
         if (e.parts.anew && !anew) {

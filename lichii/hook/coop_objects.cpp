@@ -5451,6 +5451,7 @@ public:
                 for (const auto& [address, parts] : board.Broken()) {
                     sync_.SetBrokenParts(address, parts);
                 }
+                board.SetArmsTogether(CoopBossFights::TheFights().On(CoopGanonHelpers::kGanonSecond));
                 for (const auto& [address, cut] : board.TakeArmCuts()) {  // raid: everybody's hits on an arm
                     sync_.AddArmCut(address, cut);
                 }

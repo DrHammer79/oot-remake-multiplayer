@@ -34,7 +34,7 @@ struct Look {
     bool reaction = false;   // ... or a hit reaction (a down goes on with it, none begins)
     bool ours = false;
     bool fight = false;      // a multiplayer fight
-    bool on = false;         // ... and another player is up
+    bool on = false;         // ... and another player is up (seen once in a down, it holds for all of it)
 };
 
 enum class Said : std::uint8_t { nothing, down, up, stays };
@@ -65,6 +65,7 @@ private:
     int asks_ = 0;
     std::uint64_t asked_ms_ = 0;
     bool lifted_ = false;
+    bool others_ = false;  // others were up in this down: his share limits it (CoopBossDown), so he must get up from it
     std::uint64_t broken_ms_ = 0;  // he stands with a broken eye since then (0: not)
     bool Over(std::uint64_t now_ms) const;
 };

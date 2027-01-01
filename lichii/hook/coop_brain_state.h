@@ -766,6 +766,7 @@ std::uint32_t BrokenHere(std::string_view actor, const BrainState& theirs, const
 struct PartsMemory {
     std::uint64_t blackboard = 0;  // the body's: another one, another body (nothing is kept)
     bool owner = false;
+    bool together = true;     // everybody's hits on an arm count together (Table::SetArmsTogether)
     std::uint32_t whole = 0;  // parts read whole here, in their phase
     std::uint32_t known = 0;  // parts broken in the fight as another game knows it: his owner's values, or TakeBroken
     std::optional<std::int32_t> sequence;  // our own, as last read: it falls only when the fight begins again
@@ -1011,6 +1012,8 @@ public:
         CoopGanonParts::Cut cut;
     };
     std::vector<ArmCut> TakeArmCuts();
+    // Whether everybody's hits on an arm count together (Multiplayer fights on). Off: each game's arms are its own.
+    void SetArmsTogether(bool on);
     // ... and one of player `from`'s on ours: taken off at the next Step.
     enum class CutTaken : std::uint8_t { no, taken, broke };
     CutTaken TakeCut(std::uint64_t actor, const CoopGanonParts::Cut& cut, std::uint8_t from);
@@ -1209,6 +1212,7 @@ private:
     bool malloc_failed_ = false;
     enum class Pending : std::uint8_t { none, malloc, set, ask, merge, lock, var, after, start } pending_ = Pending::none;  // ask: ForceAsk's
     std::uint64_t pending_actor_ = 0;
+    bool arms_together_ = true;
     std::uint64_t frame_ = 0;  // Step's frames (a call of Step with after_call false), for CopyPlan
     // boss-copy-sync: the game's setter call for one s32 or bool value (the block written first). Nothing: no slot of
     // it in this blackboard (dropped from `todo`), or the block was not written.

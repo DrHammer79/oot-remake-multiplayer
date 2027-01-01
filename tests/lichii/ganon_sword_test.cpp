@@ -147,3 +147,78 @@ TEST_CASE("ganon sword: a player with another sword keeps it, and gets none back
     CHECK_FALSE(did.equip);
     CHECK(did.line.empty());
 }
+
+namespace {
+// Taken in a try, as the fight does it.
+Hand Taken(Hand::Look& l) {
+    Hand h;
+    l = {true, true, kMaster, kMaster, 1};
+    CHECK(h.Step(l, 1'000).remove);
+    l.flag = l.body = "";
+    l.taken = false;
+    return h;
+}
+}  // namespace
+
+TEST_CASE("ganon sword: no Master Sword in the pouch: none is given") {
+    Hand::Look l;
+    Hand h = Taken(l);
+    l.pouch = 0;
+    auto did = h.Step(l, 10'000);
+    CHECK_FALSE(did.flag);
+    CHECK_FALSE(did.equip);
+    l.pouch = 1;  // (the game gave it back: then ours too)
+    CHECK(h.Step(l, 20'000).equip);
+
+    Hand unread = Taken(l);  // (not read: we took it, so it is there)
+    l.pouch.reset();
+    CHECK(unread.Step(l, 10'000).equip);
+}
+
+TEST_CASE("ganon sword: a save load in between: the next try has nothing of the last one") {
+    Hand::Look l;
+    Hand h = Taken(l);
+    h.Load(false);
+    CHECK_FALSE(h.Busy());
+    CHECK_FALSE(h.Step(l, 10'000).equip);
+
+    Hand t = Taken(l);  // Try Again into the first half: the game has the sword out of the pouch
+    t.Load(true);
+    l.ready = false;
+    CHECK_FALSE(t.Step(l, 10'000).equip);
+    l.ready = true;
+    l.pouch = 0;
+    CHECK_FALSE(t.Step(l, 20'000).equip);
+    CHECK_FALSE(t.Busy());  // looked at once
+    l.pouch = 1;
+    CHECK_FALSE(t.Step(l, 30'000).equip);
+}
+
+TEST_CASE("ganon sword: a save made while it was gone: its load puts it back in the hand") {
+    Hand h;
+    h.Load(true);
+    Hand::Look l{false, true, "", "", 1};
+    CHECK_FALSE(h.Step(l, 1'000).equip);  // (the world before the load)
+    CHECK(h.Busy());
+    l.ready = false;
+    CHECK_FALSE(h.Step(l, 2'000).equip);
+    l.ready = true;
+    auto did = h.Step(l, 3'000);
+    CHECK(did.equip);
+    CHECK(did.flag == kMaster);
+    l.flag = l.body = kMaster;
+    CHECK_FALSE(h.Step(l, 6'000).equip);
+    CHECK_FALSE(h.Busy());
+
+    for (const std::string_view held : {std::string_view("Weapon_Sword_Biggoron"), kMaster}) {  // nothing to mend
+        Hand fine;
+        fine.Load(true);
+        l = {false, false, held, held, 1};
+        CHECK_FALSE(fine.Step(l, 1'000).equip);
+        l.ready = true;
+        did = fine.Step(l, 2'000);
+        CHECK_FALSE(did.equip);
+        CHECK_FALSE(did.flag);
+        CHECK_FALSE(fine.Busy());
+    }
+}

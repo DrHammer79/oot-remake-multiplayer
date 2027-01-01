@@ -941,6 +941,28 @@ void DpadFrame(EmulatorMemory* memory, const std::optional<coop::host::PlayerRea
 }
 #endif
 
+// This PC's game had its Master Sword taken once (coop_ganon_sword.h): a save of then may hold an empty hand, whenever it
+// is loaded, also without a session. Kept in coop-ganon-sword.txt beside coop.ini.
+std::filesystem::path GanonSwordFile() {
+    return Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "coop-ganon-sword.txt";
+}
+CoopBackgroundScan::WriteLater& GanonSwordWrites() {  // (never destroyed, as CharAgesWrites: Shutdown stops it)
+    static auto* file = new CoopBackgroundScan::WriteLater(GanonSwordFile(), [](const char* what) {
+        LOG_WARNING(Core, "coop: ganon: sword: coop-ganon-sword.txt not saved: {}", what);
+    });
+    return *file;
+}
+bool& GanonSwordTaken() {  // (the frame's thread)
+    static bool taken = [] {
+        std::error_code error;
+        return std::filesystem::exists(GanonSwordFile(), error);
+    }();
+    return taken;
+}
+void NoteGanonSwordTaken() {
+    if (!std::exchange(GanonSwordTaken(), true)) GanonSwordWrites().Write("The Master Sword was taken in Ganon's fight.\n");
+}
+
 class Coop {
 public:
     // main's address in a game process (split screen with co-op off: LocalFrameOff below).
@@ -6615,10 +6637,18 @@ private:
         {
             auto& shared = S::TheMoment();
             std::lock_guard lock(shared.mutex);
+            if (const std::uint64_t loads = CoopSave::SaveLoadStarts(); loads != ganon_sword_loads_) {
+                // Another try, or another save. In a session it may be a save of any player's game, alone only one of ours.
+                ganon_sword_loads_ = loads;
+                shared.moment = {};
+                shared.remove = false;
+                ganon_hand_.Load(sharing_ || GanonSwordTaken());
+            }
             look.taken = shared.moment.On(SteadyMs());
         }
-        if (!look.taken && !ganon_hand_.Ours()) return;
-        if (reading != nullptr && reading->age == coop::protocol::Age::child) {  // (another save was loaded meanwhile)
+        if (!look.taken && !ganon_hand_.Busy()) return;
+        const bool child = reading != nullptr && reading->age == coop::protocol::Age::child;
+        if (child && ganon_hand_.Ours()) {  // (another save was loaded meanwhile)
             ganon_hand_ = {};
             return;
         }
@@ -6629,8 +6659,12 @@ private:
         const bool link = CoopObjects::OurLinkActor().has_value();
         if (flag) look.flag = *flag;
         if (body) look.body = *body;
+        look.pouch = child ? std::optional<std::int32_t>(0)
+                           : coop::host::GameFlags(memory).get_int(
+                                 coop::protocol::flag_hash("PouchData.Weapon_Sword_Master.StockNum"));
         look.ready = link && !busy;
         const auto did = ganon_hand_.Step(look, SteadyMs());
+        if (did.remove) NoteGanonSwordTaken();  // (before the flag below: a save from now on may hold the empty hand)
         if (did.flag && !coop::host::GameFlags::set_string64(memory, coop::host::sword::kEquip, std::string(*did.flag))) {
             LOG_WARNING(Core, "coop: ganon: sword: the sword's flag was not taken, asked again");
         }
@@ -6667,6 +6701,7 @@ private:
         return c;
     }
     CoopGanonSword::Hand ganon_hand_;
+    std::uint64_t ganon_sword_loads_ = 0;  // CoopSave::SaveLoadStarts, the last one seen
     coop::host::OcarinaEquip raid_sword_equip_{std::vector<std::uint32_t>{coop::host::sword::kEquipSlot}, "sword"};
     CoopGanonIntro::Watch ganon_intro_;
     coop::host::OcarinaEquip ganon_sword_equip_{std::vector<std::uint32_t>{coop::host::sword::kEquipSlot}, "sword"};
@@ -8026,6 +8061,7 @@ namespace {
 void StopWorkers() {
     CoopPuppetConfig::StopCharacterScans();
     CharAgesWrites().Stop();
+    GanonSwordWrites().Stop();
 }
 }  // namespace
 

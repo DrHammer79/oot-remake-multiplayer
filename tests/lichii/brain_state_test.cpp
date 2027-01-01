@@ -3345,6 +3345,26 @@ TEST_CASE("ganon raid: without more life the hits count together too") {
     a.All(2, 0);
 }
 
+TEST_CASE("ganon raid: Multiplayer fights off: a hit on an arm is its own game's, only the broken arm is everyone's") {
+    namespace P = CoopGanonParts;
+    Arms3 a;
+    for (auto& t : a.t) t.SetArmsTogether(false);
+    a.Run(3);
+    a.Hit(1, 2, 5);
+    a.Hit(0, 2, 2);
+    a.Run(kSettle + static_cast<int>(kArmFollowFrames));
+    CHECK(a.g[0].S32(kGanonBoard, 2) == 10);
+    CHECK(a.g[1].S32(kGanonBoard, 2) == 7);  // (not undone by his owner's 10)
+    CHECK(a.g[2].S32(kGanonBoard, 2) == 10);  // (his owner's life falls everywhere, as before: Way::falls)
+    CHECK(a.broke == 0);
+    CHECK(a.t[0].TakeCut(kGanonBody, {P::kLeftHand, 5, 0}, 2) == Table::CutTaken::no);
+    a.Hit(1, 2, 7);
+    (void)Frame(a.t[1], a.g[1]);
+    const auto broken = a.t[1].Broken();
+    REQUIRE(broken.size() == 1);
+    CHECK((broken[0].second & P::kLeftHand) != 0);
+}
+
 TEST_CASE("ganon raid: a broken arm heals partway in every game, and a game made his owner goes on from it") {
     namespace P = CoopGanonParts;
     Arms3 a;

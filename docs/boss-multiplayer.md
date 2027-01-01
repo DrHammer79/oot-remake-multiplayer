@@ -465,7 +465,8 @@ off: the game's own fight. Not proven in game yet.
   Log: `his left arm broke here, said to P1`, `broke in P2's game: broken here too, for everyone`.
 - **His arms in a group (`coop_ganon_arms.h`; not yet seen in a game):** what a copy's own player takes off an arm is said to
   his owner at the next walk (DAMAGE 0, `CoopGanonParts::CutRecord` in its hit record: the arm, the loss, how often it had
-  healed), so **everybody's hits on an arm count together**, with Multiplayer fights off too. With them on and two players
+  healed), so **everybody's hits on an arm count together**. With Multiplayer fights off they do not: a copy's hits are its
+  own game's, only a broken arm is broken for everyone (`Table::SetArmsTogether`). With them on and two players
   up: each arm has 200% of the game's 12 life with 2 players, 330% with 4, 550% with 8, 900% with 16
   (`CoopGanonRaid::kArmPct`), and **both are to be broken within 20 s of each other**: else the first one heals to half of its
   life. The banner says "Left arm broken! Break the other one!", and when it heals "His left arm healed! Break both arms
@@ -482,8 +483,12 @@ off: the game's own fight. Not proven in game yet.
   after 75 s anyway, after 20 s when no Stalfos came, and at once when one player is left, he is gone or the option goes off.
   If he still endures 15 s later his owner's game puts him on to the next phase (log: `he still endured`).
   The sword never leaves the pouch. What goes is the flag `PlayerStatus.EquipWeapon` and the piece on the body, by the game's own
-  call for it (`kRemovePiece`); it comes back by the flag and the game's own equip, also after a lost session. A save made
-  during it would hold an empty sword hand: the sword is then to be equipped in the pause menu (not tried). Biggoron's Sword
+  call for it (`kRemovePiece`); it comes back by the flag and the game's own equip, also after a lost session. It is given
+  back only in the same try and only while it is in the pouch (`PouchData.Weapon_Sword_Master.StockNum`). Every load of a
+  save, Game Over's Try Again too, ends the moment and forgets what was taken (`CoopSave::SaveLoadStarts`). A save made
+  during it holds an empty sword hand, so after a load the hand is looked at once: an adult Link, the flag empty and the
+  sword in the pouch: the sword is put in the hand. In a session always (it may be another player's save); alone only on a
+  PC where it was taken once (`coop-ganon-sword.txt` beside `coop.ini`). Biggoron's Sword
   stays in the hand. The Master Sword taken up from the menu meanwhile goes again; another sword taken up then stays until
   the end, when the Master Sword comes back. Nothing is sent: every game
   sees his step and the helpers and reckons alike. The banner says "Ganon knocked the Master Sword out of your hand! Beat his
@@ -529,7 +534,8 @@ off: the game's own fight. Not proven in game yet.
   is whole again in every game (`coop_ganon_final.h`, `Table::Heal`), to be broken for the next down. How often a part was
   made whole goes with the owner's values as one more keyed value (`Squadala_GanonPartsHealed`; no new message): a part's
   life may rise in another game only with it. If he does not get up after three asks, that down may take all of his life, so
-  the fight can always end. Log: `coop: ganon: last stage:`. Not known before a game run: whether all his hit places and
+  the fight can always end. Another player up once in a down counts for all of it, as for the 6: the partner going down or
+  leaving meanwhile changes nothing. Log: `coop: ganon: last stage:`. Not known before a game run: whether all his hit places and
   lock-on points are right again once he was got up.
 
 ### Ganon's helpers (multiplayer fights)

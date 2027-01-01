@@ -108,7 +108,11 @@ private:
     bool had_ = false;  // a helper was there since it began
 };
 
-// Our own Link's hand: one game's sword, taken once and always given back.
+// Our own Link's hand: one game's sword, taken once and given back in the same try, to a Link who has it in his pouch.
+//
+// A save made while it is gone holds an empty hand (an autosave, the host's save a guest plays, a quit): no load may
+// leave it so. After each load the hand is looked at once: empty, and the Master Sword is in the pouch: it is put there.
+// Where the game itself has taken the sword (Ganon's first half) it is out of the pouch, and nothing is done.
 class Hand {
 public:
     struct Look {
@@ -116,6 +120,7 @@ public:
         bool ready = false;  // our Link is there and nothing runs (an event, a menu, a load)
         std::optional<std::string_view> flag;  // PlayerStatus.EquipWeapon
         std::optional<std::string_view> body;  // the piece in slot 0 (empty: none)
+        std::optional<std::int32_t> pouch;     // PouchData.Weapon_Sword_Master.StockNum
     };
     struct Did {
         std::optional<std::string_view> flag;  // to be written
@@ -127,6 +132,7 @@ public:
 
     Did Step(const Look& look, std::uint64_t now_ms) {
         Did did;
+        if (!look.ready) loading_ = false;  // (after a load's start: the old world is gone)
         if (!look.ready || !look.flag || (asked_ms_ != 0 && now_ms - asked_ms_ < kAgainMs)) return did;
         const bool holds = look.body && *look.body == kMaster;
         if (look.taken) {
@@ -139,7 +145,15 @@ public:
             } else if (ours_ && look.flag->empty() && holds) {
                 did.remove = true;
             }
+        } else if (mend_ && !ours_) {
+            if (loading_) return did;  // (still the world before the load)
+            mend_ = false;
+            if (!look.flag->empty() || look.pouch.value_or(0) <= 0) return did;
+            ours_ = true;
+            did.flag = kMaster;
+            did.equip = true;
         } else if (ours_) {
+            if (*look.flag != kMaster && look.pouch && *look.pouch <= 0) return did;  // (the game has it out of reach)
             if (*look.flag != kMaster) {
                 did.flag = kMaster;
                 did.equip = true;
@@ -154,10 +168,18 @@ public:
         if (!ours_) asked_ms_ = 0;
         return did;
     }
+    // A save load starts: what was taken before is another try's. `mend`: this save may hold an empty hand of ours.
+    void Load(bool mend) {
+        *this = {};
+        mend_ = loading_ = mend;
+    }
     bool Ours() const { return ours_; }
+    bool Busy() const { return ours_ || mend_; }
 
 private:
     bool ours_ = false;  // we took it
+    bool mend_ = false;     // a save was loaded: its hand is looked at once
+    bool loading_ = false;  // ... and the world before it is still there
     std::uint64_t asked_ms_ = 0;
 };
 
