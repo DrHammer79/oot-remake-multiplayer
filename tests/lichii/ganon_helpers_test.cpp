@@ -561,6 +561,36 @@ TEST_CASE("ganon helpers: they walk at 120% in a multiplayer fight only, dash an
     CHECK(get(object + B::kSpeedFields[0].value) == 5.0f);
 }
 
+TEST_CASE("ganon helpers: a Stalfos and a Keese attack at 120% in a multiplayer fight only, once") {
+    CHECK(AttackPct(true, 2) == 120);
+    CHECK(AttackPct(true, 16) == 120);
+    CHECK(AttackPct(true, 1) == 100);
+    CHECK(AttackPct(false, 4) == 100);
+    CHECK(WaitPct(120) == 83);
+    CHECK(WaitPct(100) == 100);
+    CHECK(AttacksFaster(Kind::stalfos));
+    CHECK(AttacksFaster(Kind::keese));
+    CHECK_FALSE(AttacksFaster(Kind::redead));
+    for (const char* attack : {"WeaponAttackChance", "WeaponTripleAttackChance", "JumpAttack", "Attack_Start", "Attack_Loop",
+                               "Attack_End"}) {
+        CHECK(HelperRate(attack, 1.0f, 120) == 1.2f);
+        CHECK_FALSE(HelperRate(attack, 1.2f, 120));  // the owner's rate on a copy: not raised again
+        CHECK_FALSE(HelperRate(attack, 1.0f, 100));
+    }
+    // the jump's flight (it could land short), the opening after an attack, walking, hurt
+    for (const char* other : {"JumpAttack_St", "JumpAttack_Lp", "Chance", "Walk", "Run", "Chase", "Damage", "Die", ""}) {
+        CHECK_FALSE(HelperRate(other, 1.0f, 120));
+    }
+    FastHelpers fast;
+    std::map<std::uint64_t, std::uint16_t> all;
+    for (std::uint64_t i = 1; i <= FastHelpers::kMost; ++i) all[i << 8] = 120;
+    CHECK(fast.Set(all));
+    for (const auto& [actor, pct] : all) CHECK(fast.Of(actor) == pct);
+    CHECK(fast.Set({}));
+    CHECK_FALSE(fast.Any());
+    CHECK(fast.Of(1 << 8) == 0);
+}
+
 TEST_CASE("ganon helpers: the walk percent is for the players of this walk") {
     Look look;
     look.here = look.on = true;

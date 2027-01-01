@@ -43,6 +43,25 @@ Amounts For(bool on, unsigned players) {
 }
 
 unsigned WalkPct(bool on, unsigned players) { return For(on, players) == Amounts{} ? 100 : kNumbers.walk_pct; }
+unsigned AttackPct(bool on, unsigned players) { return For(on, players) == Amounts{} ? 100 : kNumbers.attack_pct; }
+
+bool IsHelperAttack(std::string_view command) {
+    static constexpr std::array<std::string_view, 6> kAttacks{"WeaponAttackChance", "WeaponTripleAttackChance", "JumpAttack",
+                                                              "Attack_Start", "Attack_Loop", "Attack_End"};
+    return std::find(kAttacks.begin(), kAttacks.end(), command) != kAttacks.end();
+}
+
+std::optional<float> HelperRate(std::string_view command, float rate, unsigned pct) {
+    if (rate != 1.0f || pct <= 100 || !IsHelperAttack(command)) {
+        return std::nullopt;
+    }
+    return static_cast<float>(pct) / 100.0f;
+}
+
+FastHelpers& TheFastHelpers() {
+    static FastHelpers fast;
+    return fast;
+}
 
 std::int32_t LifeOf(Kind k) {
     return k == Kind::stalfos ? kNumbers.stalfos_life : k == Kind::redead ? kNumbers.redead_life : 0;
