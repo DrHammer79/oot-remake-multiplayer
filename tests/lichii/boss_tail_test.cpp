@@ -62,7 +62,7 @@ TEST_CASE("ganon tail: a share of his life closes it before its time") {
     f.See();
     f.look.down = true;
     f.See();
-    f.look.life -= kNumbers.open_life - 1;
+    f.look.life -= f.look.open_life - 1;
     f.See();
     CHECK(f.Is() == State::open);
     f.look.life -= 1;
@@ -174,7 +174,7 @@ TEST_CASE("ganon tail: a copy whose clock is another than its owner's opens with
     f.look.life -= 2;
     CHECK(f.See().starts_with("open: he loses life"));
     CHECK(f.Is() == State::open);
-    f.look.life -= kNumbers.open_life - 2;  // (that first hit is part of this opening's share)
+    f.look.life -= f.look.open_life - 2;  // (that first hit is part of this opening's share)
     f.See();
     CHECK(f.Is() == State::closed);
     f.look.life -= 2;  // the last hits of the same opening, told late
@@ -199,4 +199,50 @@ TEST_CASE("ganon tail: the owner leaves in the middle, and it still opens by its
     CHECK(f.Is() == State::closed);
     f.See();
     CHECK(f.Is() == State::open);
+}
+
+TEST_CASE("ganon tail: an opening takes less of his life with more players") {
+    for (const std::int32_t most : {6, 8, 9}) {
+        CAPTURE(most);
+        Tail tail;
+        Tail::Look look;
+        look.actor = 0x1000;
+        look.life = 36;
+        look.on = look.ours = true;
+        look.open_life = most;
+        std::uint64_t now = 1000;
+        const auto see = [&] { return tail.See(look, now += 100); };
+        for (int i = 0; i < 20; ++i) see();
+        look.down = true;
+        see();
+        REQUIRE(tail.Now(now) == State::open);
+        look.life -= most - 1;
+        see();
+        CHECK(tail.Now(now) == State::open);
+        look.life -= 1;
+        see();
+        CHECK(tail.Now(now) == State::closed);
+    }
+}
+
+TEST_CASE("ganon tail: every opening lasts 7 s, the one by itself after 60 s too") {
+    for (const bool down : {true, false}) {
+        CAPTURE(down);
+        Tail tail;
+        Tail::Look look;
+        look.actor = 0x1000;
+        look.life = 36;
+        look.on = look.ours = true;
+        std::uint64_t now = 1000;
+        const auto see = [&] { tail.See(look, now += 100); };
+        for (int i = 0; i < 20; ++i) see();
+        REQUIRE(tail.Now(now) == State::closed);
+        look.down = down;
+        for (int i = 0; i < 700 && tail.Now(now) != State::open; ++i) see();
+        REQUIRE(tail.Now(now) == State::open);
+        const std::uint64_t from = now;
+        for (int i = 0; i < 200 && tail.Now(now) == State::open; ++i) see();
+        CHECK(now - from >= 7'000);
+        CHECK(now - from <= 7'200);
+    }
 }

@@ -428,8 +428,8 @@ off: the game's own fight. Not proven in game yet.
   (`coop_boss_tail.h`, every number in its `Numbers`). The game itself lets the tail take every hit at any time in stage 1.
   With the change it is closed until his light-arrow down: a hit on it takes nothing (blades, arrows, bombs, hammer) and
   a blade bounces off, by the game's own guard type on his Life (the one a shield gives: recoil, spark, clang), in the
-  hitter's own game. The down opens it for 6 s or 10 life, whichever is first; then it closes and his owner's game asks
-  one jump attack of his when he is up. 60 s without an opening: it opens by itself once for the same 6 s, so no light
+  hitter's own game. The down opens it for 7 s or its share of his life (6 to 9, `coop_ganon_raid.h`), whichever is first; then it closes and his owner's game asks
+  one jump attack of his when he is up. 60 s without an opening: it opens by itself once for the same 7 s, so no light
   arrows is no dead end. A game that came in later counts those 60 s from another moment than his owner: its tail opens too
   with the first life he loses there, and whoever owns him next goes on with its own count. The lock-on point on the tail (`Tail_Attention`) is there only while it is open, by the game's
   own valid switch. Every game works open or closed out from his animation and life; what a hit takes is the owner's
@@ -470,11 +470,13 @@ off: the game's own fight. Not proven in game yet.
   (`coop_boss_game.cpp`; the hit player's game scales nothing there). Life goes in quarter hearts and the parts are kept
   for the next hit: at 125% a first hit of 1 to 3 quarters costs no more, 4 costs 5, 8 costs 10, 16 costs 20, and four
   hits of 1 cost 5. The boss rings keep their own quarters.
-- **More hits with more players (Multiplayer fights on; not yet seen in a game):** his life, both halves, counts as 130 / 160 / 200%
-  with 2 / 3 / 4 players, 240 with 6, 280 with 8, 340 with 12 and 400 with 16 (`kGanonLife`, a row for each count; the count
-  and the switch are his attack speed's) on top of the difficulty's boss life, which grows with the players too. Normal, in
-  all with 2 / 3 / 4 / 6 / 8 / 12 / 16 players: 208 / 352 / 540 / 888 / 1316 / 2278 / 3200%. With the host's
-  "Scale with players" off: 130% for any group. The shown life follows it (`Kinds::PctFor`). His arms and his third eye have
+- **More hits with more players (Multiplayer fights on; not yet seen in a game):** his life, both halves, counts as 200 / 220 / 240%
+  with 2 / 3 / 4 players, 260 with 6, 280 with 8, 300 with 12 and 320 with 16 (`coop_ganon_raid.h`, a row for each count; the
+  count and the switch are his attack speed's) on top of the difficulty's boss life, which grows with the players too.
+  Normal, in all with 2 / 3 / 4 / 6 / 8 / 12 / 16 players: 320 / 484 / 648 / 962 / 1316 / 2010 / 2560%. One opening of his
+  tail takes at most 9 of his 36 life with 2 to 4 players, 8 with 5 to 8, 6 with more: at least 4, 5 or 6 downs, and more
+  for a group that does not take that much in the 7 s. With the host's
+  "Scale with players" off: 200% and 9 life for any group. The shown life follows it (`Kinds::PctFor`). His arms and his third eye have
   lives of their own, which this does not change. Solo or the option off: the game's own. Log: `coop: ganon: his life counts as`.
 
 ### Ganon's helpers (multiplayer fights)

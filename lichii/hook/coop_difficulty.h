@@ -223,8 +223,8 @@ constexpr std::uint16_t WithExtra(std::uint16_t pct, std::uint16_t extra_pct) {
     const std::uint32_t both = std::uint32_t{pct} * extra_pct / 100;
     return static_cast<std::uint16_t>(both < coop::protocol::kMaxBossDamagePct ? both : coop::protocol::kMaxBossDamagePct);
 }
-// A boss's life percent with its own extra on top (Ganon's fight, coop_boss_pieces.h). It may pass kMaxBossHpPct, the
-// most the server sends (10 players and more do): at most kMostBossLifePct, that times the extra of 16 players.
+// A boss's life percent with its own extra on top (Ganon's fight, coop_ganon_raid.h). It may pass kMaxBossHpPct, the
+// most the server sends (10 players and more do), up to kMostBossLifePct: room for 4 times that.
 inline constexpr std::uint32_t kMostBossLifePct = 6400;
 constexpr std::uint16_t WithLifeExtra(std::uint16_t pct, std::uint16_t extra_pct) {
     if (extra_pct == 100) return pct;

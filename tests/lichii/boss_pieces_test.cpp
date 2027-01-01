@@ -9,6 +9,7 @@
 
 #include "coop_boss_pieces.h"
 #include "coop_difficulty.h"
+#include "coop_ganon_raid.h"
 #include "coop_enhance.h"
 
 using namespace CoopBossPieces;
@@ -254,18 +255,23 @@ TEST_CASE("boss pieces: Ganon's damage goes by the players in his fight, and by 
 }
 
 TEST_CASE("ganon pieces: his life counts for more hits with every player up to 16, alone as the game") {
-    CHECK(GanonLifePct(0, true) == 100);
-    CHECK(GanonLifePct(1, true) == 100);
-    CHECK(GanonLifePct(1, false) == 100);
-    CHECK(GanonLifePct(16, false) == 130);
-    CHECK(TheGanonLife().load() == 100);
-    constexpr std::array<std::uint16_t, 15> extra{130, 160, 200, 220, 240, 260, 280, 295, 310, 325, 340, 355, 370, 385, 400};
-    constexpr std::array<std::uint16_t, 15> in_all{208,  352,  540,  704,  888,  1092, 1316, 1534,
-                                                   1767, 2015, 2278, 2556, 2849, 3080, 3200};  // Normal
+    namespace R = CoopGanonRaid;
+    CHECK(R::For(0).life_pct == 100);
+    CHECK(R::For(1).life_pct == 100);
+    CHECK(R::For(R::Counted(1, false)).life_pct == 100);
+    CHECK(R::For(R::Counted(16, false)).life_pct == 200);
+    CHECK(R::ThePlayers().load() == 0);
+    constexpr std::array<std::uint16_t, 15> extra{200, 220, 240, 250, 260, 270, 280, 285,
+                                                  290, 295, 300, 305, 310, 315, 320};
+    constexpr std::array<std::uint16_t, 15> in_all{320,  484,  648,  800,  962,  1134, 1316, 1482,
+                                                   1653, 1829, 2010, 2196, 2387, 2520, 2560};  // Normal
     for (unsigned players = 2; players <= 16; ++players) {
         CAPTURE(players);
-        const std::uint16_t pct = GanonLifePct(players, true);
+        const std::uint16_t pct = R::For(R::Counted(players, true)).life_pct;
         CHECK(pct == extra[players - 2]);
+        // His 36 life in full shares: 4 downs, then 5, then 6.
+        const int share = R::For(players).open_life;
+        CHECK((36 + share - 1) / share == (players < 5 ? 4 : players < 9 ? 5 : 6));
         const auto v = coop::protocol::difficulty_in_force(coop::protocol::DifficultyChoice{}, players);
         CoopDifficulty::Kinds kinds;
         REQUIRE(kinds.Mark(0x1000, CoopDifficulty::Kind::boss_life, 0, pct));

@@ -62,7 +62,7 @@ std::string Tail::See(const Look& look, std::uint64_t now_ms) {
         line = "closed: hits on it take nothing and blades bounce off, until his light-arrow down";
     }
     if (state_ == State::open) {
-        if (open_from_ - look.life >= kNumbers.open_life) return Close("its share of his life is taken");
+        if (open_from_ - look.life >= look.open_life) return Close("its share of his life is taken");
         if (in_state_ms_ >= kNumbers.open_ms) return Close("its time is over");
         return line;
     }

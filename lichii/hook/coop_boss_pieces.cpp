@@ -39,22 +39,12 @@ std::uint16_t GanonDamagePct(unsigned players, bool scales) {
     return GanonStepFor(scales ? players : std::min(players, kGanonSteps.front().players)).damage_pct;
 }
 
-std::uint16_t GanonLifePct(unsigned players, bool scales) {
-    if (players < 2) return 100;
-    return kGanonLife[scales ? std::min<std::size_t>(players - 2, kGanonLife.size() - 1) : 0];
-}
-
 bool IsGanonShot(std::string_view actor) {
     return (actor.starts_with("Ganon_Bullet_") || actor.starts_with("DungeonBossGanon_Bullet_")) &&
            !actor.ends_with("_MirrorShieldReflect");
 }
 
 std::atomic<std::uint16_t>& TheGanonDamage() {
-    static std::atomic<std::uint16_t> pct{100};
-    return pct;
-}
-
-std::atomic<std::uint16_t>& TheGanonLife() {
     static std::atomic<std::uint16_t> pct{100};
     return pct;
 }

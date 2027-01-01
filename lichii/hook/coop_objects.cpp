@@ -65,6 +65,7 @@
 #include "coop_strike.h"
 #include "coop_enhance_game.h"
 #include "coop_ganon_helpers.h"
+#include "coop_ganon_raid.h"
 #include "coop_ganon_parts.h"
 #include "coop_boss_rings_game.h"
 #include "coop_bongo_hands.h"
@@ -7375,7 +7376,7 @@ private:
             ganon_fights_.Forget();
             CoopBossPieces::TheFastGanons().Set({});  // his attacks are the game's own again
             CoopBossPieces::TheGanonDamage().store(100);
-            CoopBossPieces::TheGanonLife().store(100);
+            CoopGanonRaid::ThePlayers().store(0);
             like_hold_.Forget();
             rogue_.Reset();  // Trial of Courage P0: the dev command's too
             CoopRoguePropGame::TheProps().Reset();
@@ -9779,7 +9780,7 @@ private:
                                                                     CoopDifficulty::LifeKind(s.name, s.hash, no_spot),
                                                                     no_spot ? s.hash : 0,
                                                                     CoopBossPieces::IsGanon(s.name)
-                                                                        ? CoopBossPieces::TheGanonLife().load()
+                                                                        ? CoopGanonRaid::For(CoopGanonRaid::ThePlayers().load()).life_pct
                                                                         : std::uint16_t{100});
                                 }
                             } else {
@@ -11096,10 +11097,12 @@ private:
             LOG_INFO(Core, "coop: ganon: his hits on players take {}% on top of the difficulty's ({} players)", hurts,
                      ganon_players);
         }
-        const u16 lives = P::GanonLifePct(ganon_players, ganon_players != 0 && CoopDifficulty::ScalesWithPlayers());
-        if (P::TheGanonLife().exchange(lives) != lives) {
-            LOG_INFO(Core, "coop: ganon: his life counts as {}% on top of the difficulty's ({} players)", lives,
-                     ganon_players);
+        const unsigned raid = CoopGanonRaid::Counted(ganon_players, CoopDifficulty::ScalesWithPlayers());
+        if (CoopGanonRaid::ThePlayers().exchange(raid) != raid) {
+            const CoopGanonRaid::Row row = CoopGanonRaid::For(raid);
+            LOG_INFO(Core, "coop: ganon: his life counts as {}% on top of the difficulty's, one opening of his tail takes "
+                           "at most {} of it ({} players, counted as {})",
+                     row.life_pct, row.open_life, ganon_players, raid);
         }
         // A Like Like's hold: longer only while two players who can act are near it (the catch and a friend).
         std::optional<std::vector<std::pair<u8, std::array<float, 3>>>> fit;  // (asked for only with one here)
@@ -11163,7 +11166,7 @@ private:
     }
     void PiecesRestore(Core::System& system) {
         CoopBossPieces::TheGanonDamage().store(100);
-        CoopBossPieces::TheGanonLife().store(100);
+        CoopGanonRaid::ThePlayers().store(0);
         if (CoopBossPieces::TheFastGanons().Any()) {
             CoopBossPieces::TheFastGanons().Set({});
             LOG_INFO(Core, "coop: ganon: attacks at the game's own speed again (no session or scene)");
@@ -16287,6 +16290,7 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
                 tail.attacking = !chance && playing.find("Attack") != std::string::npos;
                 tail.ours = look.ours;
                 tail.on = look.others;
+                tail.open_life = CoopGanonRaid::For(CoopGanonRaid::ThePlayers().load()).open_life;
                 if (const std::string line = CoopBossTail::TheTail().See(tail, now_ms); !line.empty()) {
                     LOG_INFO(Core, "coop: boss tail: Ganon's tail: {} [{}, {}]", line, look.ours ? "ours" : "a copy",
                              playing);

@@ -23,8 +23,7 @@ inline constexpr std::string_view kAttention = "Enemy_DungeonBoss_Ganon_Attentio
 
 // Every number of the rule.
 struct Numbers {
-    std::uint64_t open_ms = 6'000;       // an opening lasts this long
-    std::int32_t open_life = 10;         // or until it took this much life (of 36; a sword hit is 2)
+    std::uint64_t open_ms = 7'000;       // an opening lasts this long, for every group
     std::uint64_t unopened_ms = 60'000;  // closed this long: it opens by itself once (no arrows is no dead end)
     std::uint64_t late_ms = 3'000;       // closed this long: life he loses in a copy is a hit in an opening we do not know of
     std::uint64_t up_ms = 1'000;         // up this long before another down is a new one
@@ -61,6 +60,7 @@ public:
         bool attacking = false;  // he plays an attack
         bool ours = false;       // our game owns him
         bool on = false;         // Multiplayer fights, and another player is up near him
+        std::int32_t open_life = 10;  // an opening ends when it took this much life (of 36; coop_ganon_raid.h)
     };
     // The object walk, each time. The line to log when something changed, else empty.
     std::string See(const Look& look, std::uint64_t now_ms);
