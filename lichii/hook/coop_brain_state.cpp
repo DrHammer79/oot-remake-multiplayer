@@ -2257,7 +2257,7 @@ bool Table::EndureOver(std::uint64_t actor) {
     const std::uint32_t key = KeyId("CurrentSequenceType");
     const BrainValue* sequence = ValueOf(*e.mine, key);
     if (sequence == nullptr || sequence->value != CoopGanonParts::kArmSequence + 1 ||
-        std::any_of(e.after.begin(), e.after.end(), [key](const BrainValue& v) { return v.key == key; })) {
+        std::any_of(e.after.begin(), e.after.end(), [&](const BrainValue& v) { return v.key == key; })) {
         return false;
     }
     e.after.push_back({key, sequence->value + 1});
