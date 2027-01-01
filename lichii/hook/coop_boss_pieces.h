@@ -59,12 +59,34 @@ std::optional<float> GanonRate(std::string_view command, float rate, std::uint16
 
 // Which of his bodies play their attacks faster now. The object walk writes it, the game's threads read it at each
 // play request; nothing in the game is changed but the request itself, so without an entry he is the game's own.
-class FastGanons {
+template <std::size_t Most>
+class FastActors {
 public:
-    static constexpr std::size_t kMost = 4;
+    static constexpr std::size_t kMost = Most;
     // This walk's bodies and percents (the ones not given are the game's own again). True: something changed.
-    bool Set(const std::map<std::uint64_t, std::uint16_t>& now);
-    std::uint16_t Of(std::uint64_t actor) const noexcept;  // 0: not one of them
+    bool Set(const std::map<std::uint64_t, std::uint16_t>& now) {
+        bool changed = false;
+        auto next = now.begin();
+        for (auto& row : rows_) {
+            std::uint64_t value = 0;
+            if (next != now.end()) {
+                value = next->first << 16 | next->second;
+                ++next;
+            }
+            changed = row.exchange(value, std::memory_order_relaxed) != value || changed;
+        }
+        any_.store(!now.empty(), std::memory_order_relaxed);
+        return changed;
+    }
+    std::uint16_t Of(std::uint64_t actor) const noexcept {  // 0: not one of them
+        for (const auto& row : rows_) {
+            const std::uint64_t value = row.load(std::memory_order_relaxed);
+            if (value != 0 && value >> 16 == actor) {
+                return static_cast<std::uint16_t>(value);
+            }
+        }
+        return 0;
+    }
     bool Any() const noexcept { return any_.load(std::memory_order_relaxed); }
 
 private:
@@ -72,6 +94,7 @@ private:
     std::array<std::atomic<std::uint64_t>, kMost> rows_{};
     std::atomic<bool> any_{false};
 };
+using FastGanons = FastActors<4>;
 FastGanons& TheFastGanons();
 
 // Ganon's fight under Multiplayer fights, per body (by its shared id). Asked as an open fight: a game that loads his

@@ -5910,7 +5910,7 @@ public:
             PlanRaised(enemies);
             PlanBrood(r, *scene, self, server_now_us, seen, enemies);
             PlanHands(r, *scene, self, server_now_us, seen, enemies);
-            PlanGanonHelpers(*scene, self, server_now_us, seen, enemies);
+            PlanGanonHelpers(r, *scene, self, server_now_us, seen, enemies);
             PlanPieces(r, server_now_us, seen);
             CoopSpawn::TheDirector().SetEnemies(main_, std::move(enemies));
         }
@@ -7363,6 +7363,10 @@ private:
             horde_.Reset();
             brood_.Reset();
             brood_params_.Forget();
+            ganon_speed_.Forget();
+            ganon_wait_.Forget();
+            ganon_speed_said_.clear();
+            CoopGanonHelpers::TheFastHelpers().Set({});
             brood_over_ = false;
             hands_.Reset();
             hands_go_.clear();
@@ -11437,9 +11441,12 @@ private:
                               brood_params_.Scale(their_rest, B::kRestFields.data(), B::kRestFields.size(),
                                                   rules.rest_pct, read, write);
             if (speed || rest) {
-                LOG_INFO(Core, "coop: gohma: larvae: speed {}% ({}), rest {}% ({})", rules.speed_pct,
-                         speed ? "set" : "as it was", rules.rest_pct,
-                         rest ? "set" : their_rest != 0 && their_rest == her_rest ? "left: it is hers too" : "as it was");
+                const auto walk = brood_params_.Changed(B::MovementOf(s.address, main_, read)).value_or(std::pair{0.f, 0.f});
+                const auto wait = brood_params_.Changed(their_rest).value_or(std::pair{0.f, 0.f});
+                LOG_INFO(Core, "coop: gohma: larvae: speed {}% ({}, walk {:.2f} -> {:.2f}), rest {}% ({}, {:.2f} -> {:.2f})",
+                         rules.speed_pct, speed ? "set" : "as it was", walk.first, walk.second, rules.rest_pct,
+                         rest ? "set" : their_rest != 0 && their_rest == her_rest ? "left: it is hers too" : "as it was",
+                         wait.first, wait.second);
             }
         }
     }
@@ -11548,7 +11555,7 @@ private:
     static bool GanonTailOpen(bool down) { return down || CoopBossTail::TailNow() == CoopBossTail::State::open; }
     // Ganon's helpers in a multiplayer fight (coop_ganon_helpers.h): the game that runs him makes them; every game keeps
     // the clock, and takes away those it runs that reach nobody, and all it runs once the fight is over.
-    void PlanGanonHelpers(const std::string& scene, std::uint8_t self, u64 server_now_us, const std::vector<Seen>& seen,
+    void PlanGanonHelpers(Reader& r, const std::string& scene, std::uint8_t self, u64 server_now_us, const std::vector<Seen>& seen,
                           std::vector<CoopSpawn::Copy>& enemies) {
         namespace G = CoopGanonHelpers;
         if (scene != G::kScene) {
@@ -11561,6 +11568,7 @@ private:
                 ganon_there_.clear();
                 ganon_said_ = {};
                 ganon_idle_ = {};
+                RestoreGanonSpeeds(r);
             }
             return;
         }
@@ -11615,15 +11623,10 @@ private:
             LOG_INFO(Core, "coop: ganon: a Keese's dive waits, another one dives at the same player");
         }
         std::vector<std::pair<std::uint8_t, G::Point>> places;  // (0: our own Link, as the helpers' share counts)
-        const auto add = [&look, &places](std::uint8_t number, const G::Point& at, CoopDbno::State state) {
+        std::vector<G::Player> players;
+        const auto add = [&players, &places](std::uint8_t number, const G::Point& at, CoopDbno::State state) {
             places.push_back({number, at});
-            look.all.push_back(at);
-            if (state != CoopDbno::State::out) {
-                ++look.players;
-            }
-            if (state == CoopDbno::State::up) {
-                look.up.push_back(at);
-            }
+            players.push_back({at, state == CoopDbno::State::up, state == CoopDbno::State::out});
         };
         if (player_) {
             add(0, {(*player_)[0], (*player_)[1], (*player_)[2]}, CoopDbno::OurState());
@@ -11631,6 +11634,8 @@ private:
         for (const auto& [number, p] : sync_.OtherPlacesHere(server_now_us)) {
             add(number, {p[0], p[1], p[2]}, CoopDbno::StateOfPlayer(number));
         }
+        const unsigned walk_pct = G::CountPlayers(look, players);
+        ScaleGanonSpeeds(r, walk_pct, G::AttackPct(look.here && look.on, look.players), self, seen);
         CoopBossAim::HeldPlayers().store(G::Held(grabbing, places), std::memory_order_relaxed);
         for (const auto& p : CoopBossRings::Here()) {
             look.rings.push_back({p[0], p[1], p[2]});
@@ -11713,6 +11718,8 @@ private:
         ganon_lowered_.clear();
         ganon_said_ = {};
         Reader r(system.ApplicationMemory());
+        memory_ = &system.ApplicationMemory();
+        RestoreGanonSpeeds(r);
         std::size_t gone = 0;
         for (const auto& [address, life] : there) {
             if (life <= 0) {
@@ -11729,6 +11736,79 @@ private:
         if (gone != 0) {
             LOG_INFO(Core, "coop: ganon: the session ended: his {} helpers here go", gone);
         }
+    }
+    // His helpers walk faster (A584), his Stalfos and Keese attack faster and wait less (A602). The object is the kind's own and shared: only this arena has them. Every game in
+    // the fight does it, so one that takes a helper over keeps the pace, and a copy goes by its owner's place.
+    void ScaleGanonSpeeds(Reader& r, unsigned pct, unsigned attack_pct, std::uint8_t self, const std::vector<Seen>& seen) {
+        namespace B = CoopGohmaBrood;
+        namespace G = CoopGanonHelpers;
+        if (pct == 100 && attack_pct == 100) {
+            RestoreGanonSpeeds(r);
+            return;
+        }
+        if (memory_ == nullptr) {
+            return;
+        }
+        const B::Read read = [&r](u64 at, void* out, std::size_t n) { return ReaderGuest(r).Read(at, out, n); };
+        // A wait another enemy here shares with them stays (Ganon's own, a ReDead's): it is not for this to change.
+        std::set<u64> others;
+        for (const Seen& s : seen) {
+            const auto kind = G::KindOf(s.name);
+            if (G::IsGanon(s.name) || (kind && !G::AttacksFaster(*kind))) {
+                others.insert(B::IntervalOf(s.address, main_, read));
+            }
+        }
+        std::map<u64, u16> fast;  // those this game runs: a copy plays at its owner's rate
+        for (const Seen& s : seen) {
+            const auto kind = G::KindOf(s.name);
+            if (!kind || (s.life && s.life->life <= 0) ||
+                r.Get<u32>(s.address + kActorState).value_or(0) != kStateAlive) {
+                continue;
+            }
+            const u64 object = B::MovementOf(s.address, main_, read);
+            const bool set = ganon_speed_.Scale(object, B::kSpeedFields.data(), G::kWalkFields, pct, read, BroodWrite());
+            // (once a kind, and again when its parameters are loaded anew)
+            if (ganon_speed_said_.insert(*kind).second || set) {
+                const auto walk = ganon_speed_.Changed(object).value_or(std::pair{0.f, 0.f});
+                LOG_INFO(Core, "coop: ganon: helpers walk at {}%: {} {}", pct, G::NameOf(*kind),
+                         set           ? fmt::format("set (walk {:.2f} -> {:.2f})", walk.first, walk.second)
+                         : object == 0 ? std::string("has no MovementParam here, left as it is")
+                                       : std::string("left as it is (set by a kind before, or no speed of its own)"));
+            }
+            if (!G::AttacksFaster(*kind)) {
+                continue;
+            }
+            if (fast.size() < G::FastHelpers::kMost && sync_.OwnerOf(s.address).value_or(0) == self) {
+                fast[s.address] = static_cast<u16>(attack_pct);
+            }
+            const u64 wait = B::IntervalOf(s.address, main_, read);
+            const unsigned wait_pct = G::WaitPct(attack_pct);
+            const bool shared = wait != 0 && others.contains(wait);
+            const bool shorter = !shared && ganon_wait_.Scale(wait, B::kRestFields.data(), B::kRestFields.size(), wait_pct,
+                                                              read, BroodWrite());
+            if (ganon_wait_said_.insert(*kind).second || shorter) {
+                const auto was = ganon_wait_.Changed(wait).value_or(std::pair{0.f, 0.f});
+                LOG_INFO(Core, "coop: ganon: helpers attack at {}%, wait {}%: {} {}", attack_pct, wait_pct, G::NameOf(*kind),
+                         shorter     ? fmt::format("wait set ({:.2f} -> {:.2f})", was.first, was.second)
+                         : wait == 0 ? std::string("has no AttackInterval now, its waits are left as they are")
+                         : shared    ? std::string("shares its wait with another enemy here, left as it is")
+                                     : std::string("wait left as it is (set by a kind before, or none of its own)"));
+            }
+        }
+        G::TheFastHelpers().Set(fast);
+    }
+    void RestoreGanonSpeeds(Reader& r) {
+        ganon_speed_said_.clear();
+        ganon_wait_said_.clear();
+        CoopGanonHelpers::TheFastHelpers().Set({});
+        if ((!ganon_speed_.Any() && !ganon_wait_.Any()) || memory_ == nullptr) {
+            return;
+        }
+        const CoopGohmaBrood::Read read = [&r](u64 at, void* out, std::size_t n) { return ReaderGuest(r).Read(at, out, n); };
+        const std::size_t n = ganon_speed_.Restore(read, BroodWrite());
+        const std::size_t waits = ganon_wait_.Restore(read, BroodWrite());
+        LOG_INFO(Core, "coop: ganon: the helpers' kinds walk and attack at their own speeds again ({} speeds, {} waits put back)",
+                 n, waits);
     }
     void BroodRestore(Core::System& system) {
         if (!brood_params_.Any()) {
@@ -15076,6 +15156,10 @@ private:
     bool hands_fight_ = false;              // the fight has them
     bool hands_over_ = false;               // he is dead or gone: those left go, while we are in his scene
     std::string hands_scene_;
+    CoopGohmaBrood::Scaler ganon_speed_;    // how fast Ganon's helpers walk, put back after
+    std::set<CoopGanonHelpers::Kind> ganon_speed_said_;
+    CoopGohmaBrood::Scaler ganon_wait_;     // his Stalfos' and Keese's waits between attacks, put back after
+    std::set<CoopGanonHelpers::Kind> ganon_wait_said_;
     CoopGohmaBrood::Scaler brood_params_;   // her larvae's speeds and rests, put back after the fight
     CoopBossPieces::OpenFights ganon_fights_;
     CoopBossPieces::Tuner like_hold_;       // how long a Like Like keeps its catch, while a friend is near

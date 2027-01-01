@@ -21,6 +21,8 @@
 #include <utility>
 #include <vector>
 
+#include "coop_boss_pieces.h"
+
 namespace CoopGanonHelpers {
 
 using Point = std::array<float, 3>;
@@ -87,6 +89,11 @@ struct Numbers {
     // Their life when they come (a Keese has 1 in the game).
     std::int32_t stalfos_life = 8;          // the game's own: 18
     std::int32_t redead_life = 8;           // the game's own: 12
+    // How fast they walk (a Keese: flies), of the game's own speeds.
+    unsigned walk_pct = 120;
+    // How fast a Stalfos and a Keese attack: the attack's animation, its hits with it, and the wait to the next one
+    // (100 / 1.2 of the game's own). A ReDead's attack and wait are the game's own.
+    unsigned attack_pct = 120;
 };
 inline constexpr Numbers kNumbers{};
 // An effect of the kind's own, played once where it comes (its own ELink user's key).
@@ -94,6 +101,21 @@ constexpr std::string_view ArrivalKey(Kind k) {
     return k == Kind::stalfos ? "Appear" : k == Kind::redead ? "EyeLight_Omen" : "Fire_AttackEnd";
 }
 std::int32_t LifeOf(Kind k);  // 0: as the game made it
+// The percent of their own walking speeds (MovementParam: coop_gohma_brood.h) the helpers go at. 100: the game's own.
+unsigned WalkPct(bool on, unsigned players);
+// The same for their attacks, and the percent of the game's own wait between two of them.
+unsigned AttackPct(bool on, unsigned players);
+constexpr unsigned WaitPct(unsigned attack_pct) { return attack_pct == 0 ? 100 : (10'000 + attack_pct / 2) / attack_pct; }
+constexpr bool AttacksFaster(Kind k) { return k != Kind::redead; }
+// An AS command of a Stalfos or a Fire Keese that is an attack and may play faster. Not the Stalfos' jump up and through
+// the air (JumpAttack_St, _Lp): played faster it could land short, as Ganon's (coop_boss_pieces.h). Its strike is.
+bool IsHelperAttack(std::string_view command);
+// As CoopBossPieces::GanonRate: only the game's own 1, so an owner's rate on a copy is not raised again. None: leave it.
+std::optional<float> HelperRate(std::string_view command, float rate, unsigned pct);
+// The helpers this game runs whose attacks play faster now: the object walk writes it, the game's play request reads it.
+using FastHelpers = CoopBossPieces::FastActors<32>;  // (the server lets one game have 32)
+FastHelpers& TheFastHelpers();
+inline constexpr std::size_t kWalkFields = 3;  // WalkSpeed, JogSpeed, RunSpeed; not DashSpeed
 
 // Where a player stood in this fight is ground one can walk on: the places a helper may come at. No question to the game.
 class Trail {
@@ -122,6 +144,23 @@ struct Look {
     std::vector<Point> all;          // everyone's place
     std::vector<Point> rings;        // the middles of the rings there
 };
+
+// A player in the fight: a downed one counts, one who is out does not.
+struct Player {
+    Point at{};
+    bool up = false;
+    bool out = false;
+};
+// Counts the players into `look` (players, up, all), then the percent for that many. One function, so the percent is
+// never read before the count (it was: the helpers never walked faster).
+inline unsigned CountPlayers(Look& look, const std::vector<Player>& players) {
+    for (const Player& p : players) {
+        look.all.push_back(p.at);
+        if (!p.out) ++look.players;
+        if (p.up) look.up.push_back(p.at);
+    }
+    return WalkPct(look.here && look.on, look.players);
+}
 
 class Helpers {
 public:

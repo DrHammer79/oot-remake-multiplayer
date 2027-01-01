@@ -68,31 +68,6 @@ std::optional<float> GanonRate(std::string_view command, float rate, std::uint16
     return static_cast<float>(std::min(speed_pct, kGanonMostSpeed)) / 100.0f;
 }
 
-bool FastGanons::Set(const std::map<std::uint64_t, std::uint16_t>& now) {
-    bool changed = false;
-    auto next = now.begin();
-    for (auto& row : rows_) {
-        std::uint64_t value = 0;
-        if (next != now.end()) {
-            value = next->first << 16 | next->second;
-            ++next;
-        }
-        changed = row.exchange(value, std::memory_order_relaxed) != value || changed;
-    }
-    any_.store(!now.empty(), std::memory_order_relaxed);
-    return changed;
-}
-
-std::uint16_t FastGanons::Of(std::uint64_t actor) const noexcept {
-    for (const auto& row : rows_) {
-        const std::uint64_t value = row.load(std::memory_order_relaxed);
-        if (value != 0 && value >> 16 == actor) {
-            return static_cast<std::uint16_t>(value);
-        }
-    }
-    return 0;
-}
-
 FastGanons& TheFastGanons() {
     static FastGanons fast;
     return fast;

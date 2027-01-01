@@ -638,13 +638,15 @@ void GanonAttackSpeed(std::uint64_t request) {
     std::uint64_t text = 0;
     if (!CoopRuntime::Read(request, &actor, sizeof actor)) return;
     const std::uint16_t speed = CoopBossPieces::TheFastGanons().Of(actor);
+    const std::uint16_t helper = speed != 0 ? 0 : CoopGanonHelpers::TheFastHelpers().Of(actor);
     char name[48] = {};  // (his longest attack name has 36 letters)
     float rate = 0.0f;
-    if (speed == 0 || !CoopRuntime::Read(request + 8, &text, sizeof text) || text == 0 ||
+    if ((speed == 0 && helper == 0) || !CoopRuntime::Read(request + 8, &text, sizeof text) || text == 0 ||
         !CoopRuntime::Read(text, name, sizeof name - 1) || !CoopRuntime::Read(request + 0x14, &rate, sizeof rate)) {
         return;
     }
-    if (const auto faster = CoopBossPieces::GanonRate(name, rate, speed)) {
+    if (const auto faster = helper != 0 ? CoopGanonHelpers::HelperRate(name, rate, helper)
+                                        : CoopBossPieces::GanonRate(name, rate, speed)) {
         CoopRuntime::Write(request + 0x14, &*faster, sizeof *faster);
     }
 }
@@ -6960,7 +6962,8 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // (design-carry-free-actions P3: it plays the game's own Wait and items in the hands).
         // Ganon in a multiplayer fight: his attacks play faster (coop_boss_pieces.h GanonRate: only the request's rate,
         // +0x14, is changed, so his hits, steps and shots come with the animation). One load while he is not here.
-        if (CoopBossPieces::TheFastGanons().Any()) GanonAttackSpeed(x[0]);
+        // His Stalfos and Keese too (coop_ganon_helpers.h HelperRate).
+        if (CoopBossPieces::TheFastGanons().Any() || CoopGanonHelpers::TheFastHelpers().Any()) GanonAttackSpeed(x[0]);
         const std::uint64_t held = CoopDbno::Body::TheCrawl().HeldActor();
         const bool carriers = CoopCarriedPose::TheCarriers().Any();
         std::uint64_t actor = 0;

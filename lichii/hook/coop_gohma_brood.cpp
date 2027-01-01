@@ -269,8 +269,8 @@ bool Scaler::Scale(std::uint64_t object, const Field* fields, std::size_t count,
     o.pct = pct;
     for (std::size_t i = 0; i < count; ++i) {
         const float was = Get<float>(read, object + fields[i].value);
-        if (Get<std::uint8_t>(read, object + fields[i].set) != 1 || !std::isfinite(was) || was <= 0.0f) {
-            continue;  // (not set here: the game takes its parent's)
+        if (Get<std::uint8_t>(read, object + fields[i].set) != 1 || !std::isfinite(was) || was <= 0.0f || was > kMostPlausible) {
+            continue;  // (not set here: the game takes its parent's; or no speed or wait at all)
         }
         const float to = was * static_cast<float>(pct) / 100.0f;
         if (write(object + fields[i].value, to)) {
