@@ -120,7 +120,7 @@ TEST_CASE("boss down: every main boss dies after its solo count of downs, howeve
                 {"Enemy_DungeonBoss_Barinade", 15, 4},   {"Enemy_DungeonBoss_Volvagia", 60, 5},
                 {"Enemy_DungeonBoss_Morpha", 48, 5},     {"Enemy_DungeonBoss_BongoBongo", 56, 4},
                 {"Enemy_DungeonBoss_Twinrova", 48, 4},   {"Enemy_DungeonBoss_Ganon", 36, 3},
-                {"Enemy_DungeonBoss_Ganon_SecondHalfBattle", 18, 2}};
+                {"Enemy_DungeonBoss_Ganon_SecondHalfBattle", 18, 3}};
     for (const auto& row : rows) {
         CAPTURE(row.boss);
         const CoopBossDown::Limit* limit = CoopBossDown::LimitOf(row.boss);

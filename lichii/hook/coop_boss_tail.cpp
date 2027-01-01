@@ -33,7 +33,7 @@ std::string Tail::Close(std::string_view why) {
     in_state_ms_ = 0;
     attack_ = true;
     attack_ms_ = 0;
-    asks_ = 0;
+    asks_ = up_asks_ = 0;
     asked_ms_ = 0;
     return "closed (" + std::string(why) + "): life " + std::to_string(open_from_) + " -> " +
            std::to_string(look_.life) + " in this opening; hits on it take nothing and blades bounce off";
@@ -104,13 +104,16 @@ Tail::Bodies Tail::Seen(std::uint64_t now_ms) const {
 
 bool Tail::AttackDue(std::uint64_t now_ms) const {
     std::lock_guard lock(mutex_);
-    return attack_ && Fresh(now_ms) && look_.ours && !look_.down && !look_.hurt && !look_.attacking &&
-           asks_ < kNumbers.attack_asks && (asks_ == 0 || now_ms - asked_ms_ >= kNumbers.attack_again_ms);
+    if (!attack_ || !Fresh(now_ms) || !look_.ours || look_.attacking ||
+        (asks_ + up_asks_ != 0 && now_ms - asked_ms_ < kNumbers.attack_again_ms)) {
+        return false;
+    }
+    return look_.down ? up_asks_ < kNumbers.up_asks : !look_.hurt && asks_ < kNumbers.attack_asks;
 }
 
 void Tail::AttackAsked(std::uint64_t now_ms) {
     std::lock_guard lock(mutex_);
-    ++asks_;
+    ++(look_.down ? up_asks_ : asks_);
     asked_ms_ = now_ms;
 }
 

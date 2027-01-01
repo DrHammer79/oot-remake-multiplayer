@@ -58,6 +58,10 @@ void Budget::See(std::string_view boss, const Look& look, std::uint64_t now_ms) 
             s.floor = lowest(s.start);
             s.killable = s.start <= limit->down_life;
         }
+        if (look.lifted) {
+            s.floor = 0;
+            s.killable = true;
+        }
         s.began = true;
         s.down_ms = now_ms;
         s.others = s.others || look.others;

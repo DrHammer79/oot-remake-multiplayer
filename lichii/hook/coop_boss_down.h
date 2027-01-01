@@ -39,7 +39,7 @@ inline constexpr Limit kRest[] = {
     {"Enemy_DungeonBoss_BongoBongo", 14, 4},
     {"Enemy_DungeonBoss_Twinrova", 14, 4},
     {"Enemy_DungeonBoss_Ganon", 14, 3},
-    {"Enemy_DungeonBoss_Ganon_SecondHalfBattle", 14, 2},
+    {"Enemy_DungeonBoss_Ganon_SecondHalfBattle", 6, 3},  // raid: a third each (coop_ganon_raid.h kLateShare)
 };
 
 // No down animation for this long: the down is over (his own knockdown goes from one animation into the next).
@@ -61,6 +61,7 @@ public:
         bool again = false;   // too few players hit in the last down: this one is it again (CoopBossGroup::Counter)
         bool reaction = false;  // he plays a hit reaction: a down under way goes on, none starts
         bool too_few = false;   // not enough players have hit at this opening: his floor stays between two downs too
+        bool lifted = false;    // he does not get up again (coop_ganon_final.h): this down may take all of it
     };
     // The object walk, each time.
     void See(std::string_view boss, const Look& look, std::uint64_t now_ms);

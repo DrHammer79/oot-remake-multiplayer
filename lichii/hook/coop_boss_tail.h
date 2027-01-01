@@ -16,6 +16,8 @@
 #include <string>
 #include <string_view>
 
+#include "coop_ganon_raid.h"
+
 namespace CoopBossTail {
 
 inline constexpr std::string_view kBoss = "Enemy_DungeonBoss_Ganon";
@@ -23,13 +25,14 @@ inline constexpr std::string_view kAttention = "Enemy_DungeonBoss_Ganon_Attentio
 
 // Every number of the rule.
 struct Numbers {
-    std::uint64_t open_ms = 7'000;       // an opening lasts this long, for every group
+    std::uint64_t open_ms = CoopGanonRaid::kOpenMs;  // an opening lasts this long, for every group
     std::uint64_t unopened_ms = 60'000;  // closed this long: it opens by itself once (no arrows is no dead end)
     std::uint64_t late_ms = 3'000;       // closed this long: life he loses in a copy is a hit in an opening we do not know of
     std::uint64_t up_ms = 1'000;         // up this long before another down is a new one
     std::uint64_t attack_wait_ms = 10'000;  // his attack after an opening waits this long for him to be up
     std::uint64_t attack_again_ms = 500;    // asked but not seen: asked again after this
     int attack_asks = 3;                    // this many times
+    int up_asks = 3;                        // he still lies as it closes: the same attack gets him up, asked this often
 };
 inline constexpr Numbers kNumbers{};
 
@@ -96,6 +99,7 @@ private:
     std::uint64_t attack_ms_ = 0;  // how long it has waited
     std::uint64_t asked_ms_ = 0;
     int asks_ = 0;
+    int up_asks_ = 0;              // asked while he still lay
 };
 
 Tail& TheTail();

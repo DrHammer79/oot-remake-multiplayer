@@ -126,7 +126,14 @@ TEST_CASE("ganon tail: the owner asks an attack after an opening, when he is up"
     f.look.down = true;
     f.For(kNumbers.open_ms + 200);
     CHECK(f.Is() == State::closed);
-    CHECK_FALSE(f.tail.AttackDue(f.now));  // (still down)
+    // Still down: the same attack gets him up, a few asks of its own.
+    for (int i = 0; i < kNumbers.up_asks; ++i) {
+        CHECK(f.tail.AttackDue(f.now));
+        f.tail.AttackAsked(f.now);
+        CHECK_FALSE(f.tail.AttackDue(f.now));
+        f.For(kNumbers.attack_again_ms + 200);
+    }
+    CHECK_FALSE(f.tail.AttackDue(f.now));
     f.look.down = false;
     f.look.hurt = true;
     f.See();

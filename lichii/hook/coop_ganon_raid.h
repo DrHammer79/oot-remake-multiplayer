@@ -15,12 +15,19 @@ namespace CoopGanonRaid {
 struct Row {
     std::uint16_t life_pct = 100;  // his life counts as this percent, on top of what Difficulty makes of it
     std::int32_t open_life = 10;   // one opening of his tail takes at most this much of it (of 36)
+    std::uint16_t late_pct = 100;  // the same percent for his second body (18 life, hurt in his last stage only)
 };
-// 2 players to 16. The share makes at least 4 downs with 2 to 4 players, 5 with 5 to 8, 6 with more; a group that
-// does not take it within an opening's time (coop_boss_tail.h open_ms) needs more of them.
-inline constexpr std::array<Row, 15> kRows{{{200, 9}, {220, 9}, {240, 9}, {250, 8}, {260, 8},
-                                            {270, 8}, {280, 8}, {285, 6}, {290, 6}, {295, 6},
-                                            {300, 6}, {305, 6}, {310, 6}, {315, 6}, {320, 6}}};
+// 2 players to 16. In all, on Normal: 265 / 360 / 425 / 780 / 1600% with 2 / 3 / 4 / 8 / 16 players, his last stage 400 /
+// 540 / 640 / 1040 / 1600%. Reckoned so that a group that hits well takes one share in a 7 s opening: 4 downs with 2 to 4
+// players, 5 with 5 to 8, 6 with more, then kLateDowns in his last stage. A slower group needs more.
+inline constexpr std::array<Row, 15> kRows{{{166, 9, 250}, {164, 9, 245}, {158, 9, 237}, {161, 8, 231}, {163, 8, 227},
+                                            {165, 8, 224}, {166, 8, 221}, {170, 6, 213}, {173, 6, 207}, {175, 6, 202},
+                                            {178, 6, 197}, {179, 6, 193}, {181, 6, 190}, {187, 6, 191}, {200, 6, 200}}};
+// His last stage: this many downs for every group, each at most a third of his 18 life (coop_boss_down.h kRest).
+inline constexpr std::int32_t kLateDowns = 3;
+inline constexpr std::int32_t kLateShare = 6;
+// Every opening of the fight, for every group: then he gets up.
+inline constexpr std::uint64_t kOpenMs = 7'000;
 
 // The row for `players` in his fight; fewer than 2: the game's own life.
 constexpr Row For(unsigned players) {
@@ -28,6 +35,12 @@ constexpr Row For(unsigned players) {
 }
 // The players the fight counts for: all of them, or with "Scale with players" off at most 2.
 constexpr unsigned Counted(unsigned players, bool scales) { return scales ? players : std::min(players, 2u); }
+
+// The extra percent of one of his two bodies.
+inline std::uint16_t LifePct(unsigned players, bool second) {
+    const Row row = For(players);
+    return second ? row.late_pct : row.life_pct;
+}
 
 // The players his fight counts for now (0: none); the object walk writes it.
 inline std::atomic<unsigned>& ThePlayers() {

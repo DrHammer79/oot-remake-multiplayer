@@ -28,6 +28,20 @@ inline constexpr std::uint32_t kRightHand = 1u << 1;
 inline constexpr std::uint32_t kThirdEye = 1u << 5;
 inline constexpr std::array kParts{kLeftHand, kRightHand, kThirdEye};
 
+// The place of a part in kParts.
+constexpr std::size_t IndexOf(std::uint32_t part) { return part == kLeftHand ? 0 : part == kRightHand ? 1 : 2; }
+// How often a part was made whole again, out of the one word for all three.
+constexpr std::uint32_t HealedOf(std::uint32_t word, std::uint32_t part) { return word >> (8 * IndexOf(part)) & 0xffu; }
+constexpr std::uint32_t HealedOnce(std::uint32_t word, std::uint32_t part) {
+    return HealedOf(word, part) == 0xffu ? word : word + (1u << (8 * IndexOf(part)));
+}
+constexpr std::string_view LifeKeyOf(std::uint32_t part) {
+    return part == kLeftHand    ? "DungeonBossGanon_LeftHandWeakPointLife"
+           : part == kRightHand ? "DungeonBossGanon_RightHandWeakPointLife"
+           : part == kThirdEye  ? "DungeonBossGanon_ThirdEyeWeakPointLife"
+                                : "";
+}
+
 constexpr std::string_view NameOf(std::uint32_t part) {
     return part == kLeftHand ? "left arm" : part == kRightHand ? "right arm" : part == kThirdEye ? "third eye" : "?";
 }

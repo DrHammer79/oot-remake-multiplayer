@@ -771,7 +771,14 @@ struct PartsMemory {
     std::optional<std::int32_t> theirs;    // a copy: the furthest his owner's has been
     std::uint64_t back_since = 0;  // a copy: since when his owner's values are behind what they were (0: not)
     bool anew = false;             // ... for kAnewFrames: his fight began again there; ours follows until it is there too
+    // Raid: how often each part was made whole again in this fight (Table::Heal), 8 bits a part (CoopGanonParts::HealedOf).
+    // It goes with the owner's values (kHealedKey): a part's life may rise when its count did, and only then.
+    std::uint32_t healed = 0;
+    std::uint32_t heal = 0;      // parts to be made whole here now (the table puts it in and clears it)
+    std::array<std::int32_t, 3> full{};  // the most life each part was read with, as CoopGanonParts::kParts
 };
+// Not a key of his brain: a value of ours beside them. A build that does not know it leaves it out.
+inline constexpr std::uint32_t kHealedKey = KeyId("Squadala_GanonPartsHealed");
 inline constexpr std::uint64_t kAnewFrames = 60;
 // One frame of it: `ours` as read now, `theirs` a copy's owner's values (empty for an owner). Pure.
 void StepParts(PartsMemory& m, bool owner, std::uint64_t blackboard, const BrainState& ours, const BrainState& theirs,
@@ -972,6 +979,9 @@ public:
     // ... and one of ours: `part` broke in player `from`'s game: broken here too, through the game's own setters at the
     // next Step. False: not listed, not ours, broken already, or not in that part's phase here (asked again by its game).
     bool TakeBroken(std::uint64_t actor, std::uint32_t part, std::uint8_t from);
+    // Raid: our Ganon's broken part is whole again with this percent of its full life, here and (by his values) in every
+    // game. False: not ours, not broken, or not its phase.
+    bool Heal(std::uint64_t actor, std::uint32_t part, unsigned percent);
     // boss-prebattle-0153: our session ends in her scene, told before the Publish({}) of it. Nobody is made her owner
     // then, but a copy goes on by our own AI all the same: her start step's calls are still to make. Such an entry is
     // kept alone (Step makes those calls and nothing else for it) until they are seen done, she is listed again or gone.
@@ -1135,6 +1145,7 @@ private:
     // twinrova-blast-twice: a stored blast emptied once it is spent, in every game, owner or copy (mutex_ held).
     void SpendBlast(CoopPuppet::Guest& guest, Entry& e);
     // fix-ganon-tail-arm-phase-0153 r2: Ganon's second half: its PartsMemory, what a copy says, what an owner keeps broken.
+    void PutWhole(Entry& e, std::uint32_t part, std::int32_t life);
     void WatchParts(CoopPuppet::Guest& guest, Entry& e);
     // SH2: a copy's aim slots (kAimSlots) set to its owner's place (mutex_ held).
     void Aim(CoopPuppet::Guest& guest, std::uint64_t actor, Entry& e);

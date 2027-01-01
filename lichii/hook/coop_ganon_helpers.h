@@ -45,18 +45,28 @@ struct Amounts {
     unsigned Of(Kind k) const { return k == Kind::stalfos ? stalfos : k == Kind::redead ? redead : keese; }
     bool operator==(const Amounts&) const = default;
 };
-inline constexpr std::array<Amounts, 15> kTable{{  // 2 players to 16
-    {1, 1, 3}, {2, 1, 4}, {2, 2, 5}, {3, 2, 6}, {4, 2, 7}, {4, 3, 8}, {5, 3, 9}, {6, 3, 10},
-    {7, 3, 10}, {7, 4, 10}, {8, 4, 10}, {9, 4, 10}, {10, 4, 10}, {11, 4, 10}, {12, 4, 10}}};
+// His stages as they are played: his first body; his second until both arms are broken and his sword is gone (also while
+// its phase is not read); his last one, where his third eye is open.
+enum class Stage : std::uint8_t { tail = 1, arms = 2, eye = 3 };
+using Table = std::array<Amounts, 15>;  // 2 players to 16
+inline constexpr Table kTailTable{{  // Fire Keese only
+    {0, 0, 6}, {0, 0, 8}, {0, 0, 9}, {0, 0, 10}, {0, 0, 12}, {0, 0, 13}, {0, 0, 14}, {0, 0, 15},
+    {0, 0, 16}, {0, 0, 17}, {0, 0, 18}, {0, 0, 19}, {0, 0, 20}, {0, 0, 21}, {0, 0, 22}}};
+inline constexpr Table kArmsTable{{  // Stalfos only
+    {3, 0, 0}, {4, 0, 0}, {4, 0, 0}, {5, 0, 0}, {6, 0, 0}, {7, 0, 0}, {8, 0, 0}, {9, 0, 0},
+    {10, 0, 0}, {10, 0, 0}, {11, 0, 0}, {12, 0, 0}, {13, 0, 0}, {13, 0, 0}, {14, 0, 0}}};
+inline constexpr Table kEyeTable{{  // all three together
+    {2, 1, 4}, {3, 2, 5}, {3, 2, 6}, {4, 2, 7}, {5, 3, 8}, {5, 3, 9}, {6, 3, 10}, {7, 3, 10},
+    {8, 3, 10}, {8, 3, 10}, {9, 4, 10}, {10, 4, 10}, {11, 4, 10}, {11, 4, 10}, {12, 4, 10}}};
 inline constexpr unsigned kMostAlive = 26;  // the last row's sum: the director's slots for them (kHelperSlots)
-Amounts For(bool on, unsigned players);
+Amounts For(bool on, unsigned players, Stage stage);
 
 struct Numbers {
-    std::uint64_t mob_gap_ms = 70'000;      // from one wave of Stalfos and ReDeads to the next
-    std::uint64_t keese_first_ms = 35'000;  // from the first wave to the first Keese
-    std::uint64_t keese_gap_ms = 45'000;
-    std::uint64_t apart_before_ms = 10'000; // no Keese this long before a wave ...
-    std::uint64_t apart_after_ms = 20'000;  // ... nor this long after its last one came
+    // Tail stage: a wave after his first down; the next this long after the last of a wave is gone, for every group. The
+    // counted light arrows stay counted when one comes.
+    std::uint64_t keese_gap_ms = 15'000;
+    std::uint64_t stalfos_gap_ms = 70'000;  // arms stage: from one wave to the next, which fills up what is missing
+    // (eye stage: one wave as it begins, one after each of his downs)
     std::uint64_t step_ms = 1'500;          // one enemy at a time
     std::uint64_t step_many_ms = 750;       // from `many` players on
     unsigned many = 8;
@@ -138,6 +148,7 @@ struct Look {
     bool closed = true;     // helpers may come now: he is not down and his tail is not open
     std::uint64_t body = 0; // his actor
     bool fresh = false;     // his first half at full life: a new try when the actor is another
+    Stage stage = Stage::tail;
     Point at{};
     unsigned players = 0;            // in the fight, the downed too
     std::vector<Point> up;           // who stands
@@ -182,7 +193,7 @@ public:
     };
     struct Did {
         unsigned wave = 0;                  // this many are to come from now on
-        bool keese = false;                 // ... Keese
+        const char* what = "";              // ... of these
         std::vector<std::uint64_t> go;      // ours that are to go now
         std::vector<std::uint64_t> anew;    // Keese of ours whose player is to be chosen anew
         const char* why = "";               // for `go`
@@ -215,6 +226,7 @@ private:
     };
     void Restart(std::uint64_t now_ms);
     void Came(Kind kind, std::uint64_t now_ms);
+    void Enter(Stage stage, std::uint64_t now_ms);
     std::optional<Point> Place(const Look& look, Kind kind, const std::vector<Seen>& there, std::uint64_t roll) const;
     void Leash(const Look& look, const std::vector<Seen>& seen, std::uint64_t now_ms, Did& did);
 
@@ -236,9 +248,11 @@ private:
     bool was_open_ = false;
     bool started_ = false;          // his first down is over
     std::uint64_t closed_ms_ = 0;   // since when helpers may come
-    std::uint64_t mob_next_ = 0;
-    std::uint64_t mob_last_ = 0;    // the last Stalfos or ReDead came
-    std::uint64_t keese_next_ = 0;  // 0: not set yet
+    Stage stage_ = Stage::tail;
+    std::uint64_t keese_ms_ = 0;    // tail: when a Keese was last there, or a wave found no place (0: none yet)
+    std::uint64_t stalfos_next_ = 0;  // arms: the next wave
+    std::uint64_t stalfos_last_ = 0;  // ... and when one last came
+    std::uint64_t all_due_ = 0;     // eye: the wave of all three is due then (0: none is)
     std::uint64_t step_next_ = 0;
     std::uint64_t spot_since_ = 0;
 };

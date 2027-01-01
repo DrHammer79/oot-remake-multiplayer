@@ -3225,6 +3225,47 @@ TEST_CASE("fix-ganon-tail-arm-phase-0153 r2: a late joiner has the arm that is r
     CHECK(g.S32(kGanonBoard, 1) == 12);
 }
 
+TEST_CASE("ganon raid: a broken part made whole again is whole in every game, and can be broken again") {
+    namespace P = CoopGanonParts;
+    Table owner, copy;
+    FakeGuest g, h;
+    Ganon2(g, 4, 0, 0, 9, false);
+    Ganon2(h, 4, 0, 0, 9, false);
+    Publish(owner, Ours(kGanonBody, kGanon2));
+    Publish(copy, Theirs(kGanonBody, kGanon2));
+    const auto both = [&](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            (void)Frame(owner, g);
+            if (const auto out = owner.OwnerBoard(kGanonBody)) copy.Receive(kGanonBody, FromKeyed(ToKeyed(*out)));
+            (void)Frame(copy, h);
+            CHECK(copy.Broken().empty());  // (its old 0 is no new break)
+        }
+    };
+    both(4);
+    CHECK_FALSE(owner.Heal(kGanonBody, P::kThirdEye, 100));  // (not broken)
+    for (int round = 0; round < 2; ++round) {
+        CAPTURE(round);
+        REQUIRE(owner.TakeBroken(kGanonBody, P::kThirdEye, 2));
+        both(2 * kCopyBackFrames);
+        CHECK(h.S32(kGanonBoard, 3) == 0);
+        CHECK(h.Bool(kGanonBoard, 0));
+        CHECK_FALSE(owner.Heal(kGanonBody, P::kLeftHand, 100));  // (not its phase)
+        CHECK_FALSE(copy.Heal(kGanonBody, P::kThirdEye, 100));   // (not ours)
+        REQUIRE(owner.Heal(kGanonBody, P::kThirdEye, 100));
+        both(2 * kCopyBackFrames);
+        CHECK(g.S32(kGanonBoard, 3) == 9);
+        CHECK_FALSE(g.Bool(kGanonBoard, 0));
+        CHECK(h.S32(kGanonBoard, 3) == 9);
+        CHECK_FALSE(h.Bool(kGanonBoard, 0));
+    }
+    // The copy breaks it now: said, as the first time.
+    h.SetS32(kGanonBoard, 3, 0);
+    h.SetBool(kGanonBoard, 0, true);
+    (void)Frame(copy, h);
+    const std::vector<std::pair<std::uint64_t, std::uint32_t>> want{{kGanonBody, P::kThirdEye}};
+    CHECK(copy.Broken() == want);
+}
+
 TEST_CASE("fix-ganon-tail-arm-phase-0153 r2: a retry starts with whole arms in every game") {
     // A copy left in the last fight's eye phase while its owner's body is a new one.
     Table t;

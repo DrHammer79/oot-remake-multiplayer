@@ -259,12 +259,24 @@ TEST_CASE("ganon pieces: his life counts for more hits with every player up to 1
     CHECK(R::For(0).life_pct == 100);
     CHECK(R::For(1).life_pct == 100);
     CHECK(R::For(R::Counted(1, false)).life_pct == 100);
-    CHECK(R::For(R::Counted(16, false)).life_pct == 200);
+    CHECK(R::For(R::Counted(16, false)).life_pct == 166);
     CHECK(R::ThePlayers().load() == 0);
-    constexpr std::array<std::uint16_t, 15> extra{200, 220, 240, 250, 260, 270, 280, 285,
-                                                  290, 295, 300, 305, 310, 315, 320};
-    constexpr std::array<std::uint16_t, 15> in_all{320,  484,  648,  800,  962,  1134, 1316, 1482,
-                                                   1653, 1829, 2010, 2196, 2387, 2520, 2560};  // Normal
+    constexpr std::array<std::uint16_t, 15> extra{166, 164, 158, 161, 163, 165, 166, 170,
+                                                  173, 175, 178, 179, 181, 187, 200};
+    constexpr std::array<std::uint16_t, 15> in_all{265, 360, 426,  515,  603,  693,  780, 884,
+                                                   986, 1085, 1192, 1288, 1393, 1496, 1600};  // Normal
+    // His last stage: the numbers agreed for 2, 3, 4, 8 and 16 players, the others between them; three downs of 6.
+    for (const auto& [players, late] : {std::pair{2u, 400}, std::pair{3u, 540}, std::pair{4u, 640}, std::pair{8u, 1040},
+                                        std::pair{16u, 1600}}) {
+        CAPTURE(players);
+        const auto v = coop::protocol::difficulty_in_force(coop::protocol::DifficultyChoice{}, players);
+        CoopDifficulty::Kinds kinds;
+        REQUIRE(kinds.Mark(0x1000, CoopDifficulty::Kind::boss_life, 0, R::LifePct(players, true)));
+        CHECK(std::abs(static_cast<int>(kinds.PctFor(0x1000, v)) - late) <= 2);
+        CHECK(R::LifePct(players, false) == R::For(players).life_pct);
+    }
+    CHECK(R::LifePct(1, true) == 100);
+    CHECK(R::kLateDowns * R::kLateShare == 18);
     for (unsigned players = 2; players <= 16; ++players) {
         CAPTURE(players);
         const std::uint16_t pct = R::For(R::Counted(players, true)).life_pct;

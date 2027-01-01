@@ -211,7 +211,7 @@ Only with the host's **Multiplayer fights** option on and another player up near
 off: the game's own fight. Not proven in game yet.
 - **What one down may take** (`coop_boss_down.h`). Life / most a down takes / downs: Phantom Ganon 42 / 14 / 3,
   Ganondorf 70 / 14 / 5, Gohma 21 / 7 / 3, King Dodongo 24 / 8 / 3, Barinade 15 / 4 / 4, Volvagia 60 / 12 / 5, Morpha
-  48 / 10 / 5, Bongo Bongo 56 / 14 / 4, Twinrova 48 / 14 / 4, Ganon 36 / 14 / 3, his second half 18 / 14 / 2. A down
+  48 / 10 / 5, Bongo Bongo 56 / 14 / 4, Twinrova 48 / 14 / 4, Ganon 36 / 14 / 3, his second half 18 / 6 / 3. A down
   that starts at its share or less is the last one and may kill. No final volley decides it (the volley stays off).
   A hit outside a down is the game's own, and a boss whose down is not read has no limit. The owner's game applies it in
   its Life step, to every hit alike; the hit keeps its sum, so the boss flinches. Koume and Kotake have no limit.
@@ -429,7 +429,9 @@ off: the game's own fight. Not proven in game yet.
   With the change it is closed until his light-arrow down: a hit on it takes nothing (blades, arrows, bombs, hammer) and
   a blade bounces off, by the game's own guard type on his Life (the one a shield gives: recoil, spark, clang), in the
   hitter's own game. The down opens it for 7 s or its share of his life (6 to 9, `coop_ganon_raid.h`), whichever is first; then it closes and his owner's game asks
-  one jump attack of his when he is up. 60 s without an opening: it opens by itself once for the same 7 s, so no light
+  one jump attack of his, which also gets him up if he still lies. The game itself keeps him down for 6 s without a hit but
+  only 2.2 s after the first one (up to 4.3 s), so in a group fight those times are written as 7 s into his own parameters, in
+  every game, and put back after it (`coop_ganon_down_time.h`; log `coop: ganon: a light arrow lays him down for`). 60 s without an opening: it opens by itself once for the same 7 s, so no light
   arrows is no dead end. A game that came in later counts those 60 s from another moment than his owner: its tail opens too
   with the first life he loses there, and whoever owns him next goes on with its own count. The lock-on point on the tail (`Tail_Attention`) is there only while it is open, by the game's
   own valid switch. Every game works open or closed out from his animation and life; what a hit takes is the owner's
@@ -470,28 +472,42 @@ off: the game's own fight. Not proven in game yet.
   (`coop_boss_game.cpp`; the hit player's game scales nothing there). Life goes in quarter hearts and the parts are kept
   for the next hit: at 125% a first hit of 1 to 3 quarters costs no more, 4 costs 5, 8 costs 10, 16 costs 20, and four
   hits of 1 cost 5. The boss rings keep their own quarters.
-- **More hits with more players (Multiplayer fights on; not yet seen in a game):** his life, both halves, counts as 200 / 220 / 240%
-  with 2 / 3 / 4 players, 260 with 6, 280 with 8, 300 with 12 and 320 with 16 (`coop_ganon_raid.h`, a row for each count; the
-  count and the switch are his attack speed's) on top of the difficulty's boss life, which grows with the players too.
-  Normal, in all with 2 / 3 / 4 / 6 / 8 / 12 / 16 players: 320 / 484 / 648 / 962 / 1316 / 2010 / 2560%. One opening of his
-  tail takes at most 9 of his 36 life with 2 to 4 players, 8 with 5 to 8, 6 with more: at least 4, 5 or 6 downs, and more
-  for a group that does not take that much in the 7 s. With the host's
-  "Scale with players" off: 200% and 9 life for any group. The shown life follows it (`Kinds::PctFor`). His arms and his third eye have
-  lives of their own, which this does not change. Solo or the option off: the game's own. Log: `coop: ganon: his life counts as`.
+- **More hits with more players (Multiplayer fights on; not yet seen in a game):** his life counts for more with every player
+  (`coop_ganon_raid.h`, a row for each count; the count and the switch are his attack speed's), on top of the difficulty's
+  boss life, which grows with the players too. In all, on Normal:
+
+  | Players | 2 | 3 | 4 | 8 | 16 |
+  |---|---|---|---|---|---|
+  | Stage 1 (36 life) | 265% | 360% | 425% | 780% | 1600% |
+  | Last stage (18 life) | 400% | 540% | 640% | 1040% | 1600% |
+
+  One opening of his tail takes at most 9 of his 36 life with 2 to 4 players, 8 with 5 to 8, 6 with more: at least 4, 5 or
+  6 downs, and more for a group that does not take that much in the 7 s. With the host's "Scale with players" off: the row
+  of two players for any group. The shown life follows it (`Kinds::PctFor`). His arms and his third eye have lives of their
+  own, which this does not change. Solo or the option off: the game's own. Log: `coop: ganon: his life counts as`.
+- **Last stage: three downs (Multiplayer fights on, another player up; not yet seen in a game):** in the game his broken third
+  eye lays him down until he dies: that action has no time that ends it. In a group fight one down takes 6 of his 18 life at
+  most (`coop_boss_down.h`). After 7 s or those 6 his owner's game asks his jump attack, which gets him up; 2 s later his eye
+  is whole again in every game (`coop_ganon_final.h`, `Table::Heal`), to be broken for the next down. How often a part was
+  made whole goes with the owner's values as one more keyed value (`Squadala_GanonPartsHealed`; no new message): a part's
+  life may rise in another game only with it. If he does not get up after three asks, that down may take all of his life, so
+  the fight can always end. Log: `coop: ganon: last stage:`. Not known before a game run: whether all his hit places and
+  lock-on points are right again once he was got up.
 
 ### Ganon's helpers (multiplayer fights)
 
-Not run in a game yet. With "Multiplayer fights" on and two or more players in Ganon's last fight, Stalfos, ReDeads and Fire Keese come to help him, for every player, the one he faces too. All numbers are in one place: `kTable` and `kNumbers` in `lichii/hook/coop_ganon_helpers.h`.
+Not run in a game yet. With "Multiplayer fights" on and two or more players in Ganon's last fight, Stalfos, ReDeads and Fire Keese come to help him, for every player, the one he faces too. All numbers are in one place: `kTailTable`, `kArmsTable`, `kEyeTable` and `kNumbers` in `lichii/hook/coop_ganon_helpers.h`.
 
-| Players | Stalfos | ReDeads | Fire Keese |
+Each stage has its own (the numbers between are in the tables):
+
+| Players | Stage 1 (tail): Fire Keese | Stage 2 (arms): Stalfos | Last stage (eye): Stalfos / ReDeads / Fire Keese |
 |---|---|---|---|
-| 2 | 1 | 1 | 3 |
-| 3 | 2 | 1 | 4 |
-| 4 | 2 | 2 | 5 |
-| 8 | 5 | 3 | 9 |
-| 16 | 12 | 4 | 10 |
+| 2 | 6 | 3 | 2 / 1 / 4 |
+| 4 | 9 | 4 | 3 / 2 / 6 |
+| 8 | 14 | 8 | 6 / 3 / 10 |
+| 16 | 22 | 14 | 12 / 4 / 10 |
 
-- **When**: that many are the most alive too; a wave only fills up what is missing. The first Stalfos and ReDeads come once his first down is over, then a wave each 70 s. The first Keese come 35 s after the first wave, then each 45 s, never from 10 s before to 20 s after the others. One enemy at a time, 1.5 s apart (0.75 s from 8 players). None comes while he is down; a wave due then comes when he is up. The place where the opening of his tail is to be asked is `GanonTailOpen` in `coop_objects.cpp`; it says "he is down, or his tail is open".
+- **When**: that many are the most alive too. Stage 1: a wave once his first down is over, the next one 15 s after the last Keese of a wave is gone, for every group (`keese_gap_ms`); a wave is not filled up while one of it lives. Stage 2: 10 s after it begins, then every 70 s what is missing. Last stage: all three kinds as it begins, and again after each down he gets up from. A kind the new stage does not have goes and leaves nothing. One enemy at a time, 1.5 s apart (0.75 s from 8 players). None comes while he is down; a wave due then comes when he is up.
 - **Where**: on ground a player has stood on in this fight, 8 m from every player and from him (5 m if there is no such place), not in a fire ring, ReDeads 6 m apart. Each comes with an effect of its own kind.
 - **Pace** (not seen in a game yet): a Stalfos and a ReDead walk, jog and run at 120% of their own speeds, a Fire Keese flies at 120% (`walk_pct`; `MovementParam`, as Gohma's larvae; a Fire Keese's is the plain Keese's, so that changes too while the fight lasts). Dash speed and the time between waves are the game's own. Every game in the fight sets it and puts it back. The log says for each kind `helpers walk at 120%: <actor> set`, or that it has no `MovementParam`.
 - **Attack speed** (not seen in a game yet): a Stalfos and a Fire Keese attack at 120% (`attack_pct`): the game that runs one asks for its attack animations at rate 1.2 (`HelperRate`, as Ganon's own attacks), so the hits come with the animation, and the copies play at the owner's rate. Not the Stalfos' jump through the air (`JumpAttack_St`, `_Lp`), which could land short. Their wait to the next attack is 83% of the game's own (`AttackInterval`), unless Ganon or a ReDead here shares it. A ReDead attacks and waits as in the game. The log says `helpers attack at 120%, wait 83%: <actor> ...` for each kind.
