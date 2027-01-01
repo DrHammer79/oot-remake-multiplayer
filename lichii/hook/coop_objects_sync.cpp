@@ -3012,6 +3012,12 @@ void Sync::SetBrokenParts(std::uint64_t address, std::uint32_t parts) {
     }
 }
 
+void Sync::AddArmCut(std::uint64_t address, const CoopGanonParts::Cut& cut) {
+    if (const auto it = objects_.find(address); it != objects_.end() && it->second.arm_cuts.size() < 16) {
+        it->second.arm_cuts.push_back(cut);
+    }
+}
+
 void Sync::ReplayPart(const PartIn& in, std::uint64_t now_us) {
     const auto it = objects_.find(in.address);
     if (it == objects_.end() || !it->second.reacts || !it->second.life) {
@@ -6122,6 +6128,19 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 send.emplace_back(d);
             }
         }
+        // Raid: our player's hits on his arms count in his owner's game too (not while he is being handed over: kept).
+        if (!o.arm_cuts.empty() && now_us >= o.handed_until) {
+            for (const CoopGanonParts::Cut& cut : std::exchange(o.arm_cuts, {})) {
+                if (!known || owner->second.player == self) break;
+                proto::Damage d;
+                d.id = o.id;
+                d.epoch = owner->second.epoch;
+                d.amount = 0;
+                d.position = o.position;
+                d.hit_record = CoopGanonParts::CutRecord(cut);
+                send.emplace_back(d);
+            }
+        }
         // design-cool-abilities-owner-request-0152: our area ability's conditions on our copy (SendAreaCond) are asked of
         // its owner's game (not between a HANDOVER_STATE and its owner news: it is ours already).
         for (int type = 0; o.area_out != 0 && type < 8; ++type) {
@@ -8406,6 +8425,12 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 if (const std::uint32_t part = CoopGanonParts::ClaimOf(o->name, *damage->hit_record); part != 0) {
                     if (damage->player_number != self && parts_in_.size() < 16) {
                         parts_in_.push_back({o->address, part, damage->player_number});
+                    }
+                    continue;
+                }
+                if (const auto cut = CoopGanonParts::CutOf(o->name, *damage->hit_record); cut.loss > 0) {  // raid
+                    if (damage->player_number != self && parts_in_.size() < 64) {
+                        parts_in_.push_back({o->address, cut.part, damage->player_number, cut});
                     }
                     continue;
                 }

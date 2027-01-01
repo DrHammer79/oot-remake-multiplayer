@@ -64,6 +64,7 @@
 #include "coop_shield_shots.h"
 #include "coop_strike.h"
 #include "coop_enhance_game.h"
+#include "coop_ganon_arms.h"
 #include "coop_ganon_arrows.h"
 #include "coop_ganon_down_time.h"
 #include "coop_ganon_final.h"
@@ -5449,7 +5450,16 @@ public:
                 for (const auto& [address, parts] : board.Broken()) {
                     sync_.SetBrokenParts(address, parts);
                 }
+                for (const auto& [address, cut] : board.TakeArmCuts()) {  // raid: everybody's hits on an arm
+                    sync_.AddArmCut(address, cut);
+                }
                 for (const Sync::PartIn& in : sync_.TakePartsIn()) {
+                    if (in.cut.loss > 0) {
+                        if (board.TakeCut(in.address, in.cut, in.player) == CoopBrainState::Table::CutTaken::broke) {
+                            sync_.ReplayPart(in, server_now_us);
+                        }
+                        continue;
+                    }
                     if (board.TakeBroken(in.address, in.part, in.player)) {
                         sync_.ReplayPart(in, server_now_us);
                     }
@@ -16437,6 +16447,44 @@ void NoteGanonFinal(u64 actor, const CoopBossDown::Budget::Look& look, bool figh
     }
 }
 
+// Raid: both arms of his second half together, each walk (coop_ganon_arms.h).
+void NoteGanonArms(u64 actor, const CoopBossDown::Budget::Look& look, bool fight, std::uint64_t now_ms) {
+    namespace A = CoopGanonArms;
+    auto& table = CoopBrainState::TheTable();
+    const auto sequence = table.OwnValue(actor, "CurrentSequenceType");
+    const auto left = table.OwnValue(actor, "DungeonBossGanon_LeftHandWeakPointLife");
+    const auto right = table.OwnValue(actor, "DungeonBossGanon_RightHandWeakPointLife");
+    if (!sequence) {
+        return;  // (not read: nothing is known of his arms)
+    }
+    const bool on = fight && look.others;
+    const bool arms = *sequence == CoopGanonParts::kArmSequence && left && right;
+    if (look.ours && on && arms) {
+        (void)table.RaiseArms(actor, CoopGanonRaid::ArmPct(CoopGanonRaid::ThePlayers().load()));
+    }
+    std::uint32_t due = 0;
+    A::Pair::Said said{};
+    std::uint32_t first = 0;
+    {
+        auto& shared = A::TheArms();
+        std::lock_guard lock(shared.mutex);
+        first = shared.pair.First();
+        said = shared.pair.See({actor, arms, left.value_or(0), right.value_or(0), on}, now_ms);
+        if (said == A::Pair::Said::broke) first = shared.pair.First();
+        due = look.ours && on && arms ? shared.pair.Due(now_ms) : 0;
+    }
+    if (said != A::Pair::Said::nothing) {
+        LOG_INFO(Core, "coop: ganon: arms: his {} {} (left {}, right {}) [{}]", CoopGanonParts::NameOf(first),
+                 said == A::Pair::Said::broke    ? "broke first: the other one within 20 s"
+                 : said == A::Pair::Said::healed ? "healed"
+                                                 : "and the other one are both broken",
+                 left.value_or(0), right.value_or(0), look.ours ? "ours" : "a copy");
+    }
+    if (due != 0) {
+        (void)table.Heal(actor, due, A::kHealPct);
+    }
+}
+
 } // namespace
 
 void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, std::string>>& owned,
@@ -16502,6 +16550,7 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
                 now_ms);
             if (s.name == CoopGanonHelpers::kGanonSecond) {  // raid: his last stage in three downs
                 NoteGanonFinal(s.address, look, changes, now_ms);
+                NoteGanonArms(s.address, look, changes, now_ms);
                 look.lifted = CoopGanonFinal::TheDowns().Lifted();
             }
             CoopBossDown::TheBudget().See(s.name, look, now_ms);

@@ -11,7 +11,9 @@
 // every copy (coop_brain_state.h, kOneWayRows). Pure: tested in tests/lichii/brain_state_test.cpp, objects_test.cpp.
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -66,6 +68,38 @@ constexpr std::uint32_t ClaimOf(std::string_view actor, const CoopHitReplay::Rec
         if (rec == Claim(part)) return part;
     }
     return 0;
+}
+
+// A hit of a copy's own player on an arm, for his owner's game to take off that arm too: everybody's hits count together.
+// The stand-in hit again, without the break; where it landed stands what it took and how often that arm was made whole
+// (HealedOf) in the hitter's game, so a hit from before a healing takes nothing. Not a new message: a build that does not
+// know it reads a hit of 0. PROTOCOL: a new meaning of DAMAGE's hit_record; whoever merges decides if the version goes up.
+struct Cut {
+    std::uint32_t part = 0;  // 0: none
+    std::int32_t loss = 0;
+    std::uint32_t heals = 0;
+};
+inline constexpr std::int32_t kMaxCut = 9999;
+constexpr CoopHitReplay::Record CutRecord(const Cut& cut) {
+    CoopHitReplay::Record rec = CoopHitReplay::kHitTemplate;
+    rec[CoopHitReplay::kRecPart] = (rec[CoopHitReplay::kRecPart] & 0xffff0000u) | cut.part;
+    rec[CoopHitReplay::kRecPlace] = std::bit_cast<std::uint32_t>(static_cast<float>(std::clamp(cut.loss, 0, kMaxCut)));
+    rec[CoopHitReplay::kRecPlace + 1] = std::bit_cast<std::uint32_t>(static_cast<float>(cut.heals & 0xffu));
+    rec[CoopHitReplay::kRecPlace + 2] = 0;
+    return rec;
+}
+constexpr Cut CutOf(std::string_view actor, const CoopHitReplay::Record& rec) {
+    if (actor != kBody) return {};
+    const auto number = [&rec](std::size_t at, float most) {
+        const float f = std::bit_cast<float>(rec[at]);
+        return f >= 0.0f && f <= most ? static_cast<std::int32_t>(f) : 0;
+    };
+    for (const std::uint32_t part : {kLeftHand, kRightHand}) {
+        const Cut cut{part, number(CoopHitReplay::kRecPlace, static_cast<float>(kMaxCut)),
+                      static_cast<std::uint32_t>(number(CoopHitReplay::kRecPlace + 1, 255.0f))};
+        if (cut.loss > 0 && rec == CutRecord(cut)) return cut;
+    }
+    return {};
 }
 
 // The sequence (CurrentSequenceType) each part can be broken in: the arms in the first, the eye in his last phase.

@@ -461,8 +461,20 @@ off: the game's own fight. Not proven in game yet.
   A life of 0 alone is no break (`PartsMemory`): a copy claims a part only after it has read it whole on that body, and an
   owner sends a 0 only for a part it has read whole or that another game broke; such an arm stays broken when its own Enter
   fills it later. An owner whose sequence or arms are back for 60 frames is in a new fight: the copies go back with it.
-  Two players' hits on one arm do not add up: it breaks when one of them has done it alone.
+  Two players' hits on one arm add up (next point).
   Log: `his left arm broke here, said to P1`, `broke in P2's game: broken here too, for everyone`.
+- **His arms in a group (`coop_ganon_arms.h`; not yet seen in a game):** what a copy's own player takes off an arm is said to
+  his owner at the next walk (DAMAGE 0, `CoopGanonParts::CutRecord` in its hit record: the arm, the loss, how often it had
+  healed), so **everybody's hits on an arm count together**, with Multiplayer fights off too. With them on and two players
+  up: each arm has 200% of the game's 12 life with 2 players, 330% with 4, 550% with 8, 900% with 16
+  (`CoopGanonRaid::kArmPct`), and **both are to be broken within 20 s of each other**: else the first one heals to half of its
+  life. The banner says "Left arm broken! Break the other one!", and when it heals "His left arm healed! Break both arms
+  together!". The broken and the healed look are the game's own: his AI works both out of the arm's life each frame.
+  Only his owner heals (0.5 s later, for a hit still on its way); every game keeps the time, so a new owner goes on with it.
+  The other arm broken by another player in the 30 frames after a healing: both count as broken. While only one player is up
+  nothing heals; once another is back the 20 s start again. Healing goes the way of the eye's (`Table::Heal`, `kHealedKey`).
+  Log: `coop: ganon: arms: his left arm broke first`, `his arms at 200% of the game's life`, `P2's hits took 4 off his left
+  arm: 8 left`. Test: `tests/lichii/ganon_arms_test.cpp`, `brain_state_test.cpp`, `objects_test.cpp`.
 - Log only: our own first-half Ganon with two or more players up or down there and no attack for 10 s says so
   (`coop: ganon: first half, ours: no attack for ...`): what he plays, at whom he goes, and his tail's state.
 - Who he goes at, both stages: "Ganon's target" below.

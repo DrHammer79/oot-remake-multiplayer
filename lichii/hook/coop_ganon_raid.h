@@ -26,6 +26,13 @@ inline constexpr std::array<Row, 15> kRows{{{166, 9, 250}, {164, 9, 245}, {158, 
 // His last stage: this many downs for every group, each at most a third of his 18 life (coop_boss_down.h kRest).
 inline constexpr std::int32_t kLateDowns = 3;
 inline constexpr std::int32_t kLateShare = 6;
+// The life of each of his arms in percent of the game's (12), 2 players to 16: everybody's hits count on them, and the
+// second one has to fall within CoopGanonArms::kWindowMs of the first. Reckoned, not measured.
+inline constexpr std::array<std::uint16_t, 15> kArmPct{200, 265, 330, 385, 440, 495, 550, 595,
+                                                       640, 685, 730, 775, 820, 860, 900};
+constexpr std::uint16_t ArmPct(unsigned players) {
+    return players < 2 ? 100 : kArmPct[std::min<std::size_t>(players - 2, kArmPct.size() - 1)];
+}
 // Every opening of the fight, for every group: then he gets up.
 inline constexpr std::uint64_t kOpenMs = 7'000;
 

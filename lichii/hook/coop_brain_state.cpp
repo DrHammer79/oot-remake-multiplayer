@@ -12,6 +12,7 @@
 #include <bit>
 #include <cstdio>
 #include <cstring>
+#include <tuple>
 #include <utility>
 
 namespace CoopBrainState {
@@ -325,6 +326,15 @@ void StepParts(PartsMemory& m, bool owner, std::uint64_t blackboard, const Brain
         m.owner = owner;
         m.theirs.reset();
         m.back_since = 0;
+        m.lost = {};
+        m.hurt_at = {};
+        if (owner) {
+            for (const std::uint32_t part : P::kParts) {  // (an arm healed before, broken again: never read whole here)
+                while (P::HealedOf(m.healed, part) < P::HealedOf(m.healed_there, part)) {
+                    m.healed = P::HealedOnce(m.healed, part);
+                }
+            }
+        }
         if (!owner) {
             m.anew = false;  // (made ours: the hand-over's plan takes it)
         }
@@ -353,9 +363,26 @@ void StepParts(PartsMemory& m, bool owner, std::uint64_t blackboard, const Brain
     if (m.sequence && *mine.sequence < *m.sequence) {
         m.whole = 0;  // (the fight began again on this body)
         m.known = 0;
-        m.healed = m.heal = 0;
+        m.healed = m.heal = m.healed_there = 0;
+        m.last = m.put = {};
+        m.lost = {};
     }
     m.sequence = mine.sequence;
+    for (std::size_t i = 0; i < m.last.size(); ++i) {  // our own player's hits on the arms (the game's own damage code)
+        const std::optional<std::int32_t> life = i == 0 ? mine.left : mine.right;
+        const std::optional<std::int32_t> put = std::exchange(m.put[i], std::nullopt);
+        if (*mine.sequence != P::kArmSequence || !life) {
+            m.last[i].reset();
+            continue;
+        }
+        if (!owner && m.last[i] && *life < *m.last[i]) {
+            if (const std::int32_t loss = put.value_or(*m.last[i]) - std::max(*life, 0); loss > 0) {
+                m.lost[i] += loss;
+                m.hurt_at[i] = std::max<std::uint64_t>(frame, 1);
+            }
+        }
+        m.last[i] = life;
+    }
     if (*mine.sequence == P::kArmSequence) {
         if (mine.left.value_or(0) > 0) m.whole |= P::kLeftHand;
         if (mine.right.value_or(0) > 0) m.whole |= P::kRightHand;
@@ -379,6 +406,7 @@ void StepParts(PartsMemory& m, bool owner, std::uint64_t blackboard, const Brain
     // Made whole again there: here too, once his life for it is there (not sent while it is still 0).
     if (const BrainValue* v = ValueOf(theirs, kHealedKey)) {
         const auto healed = static_cast<std::uint32_t>(v->value);
+        m.healed_there = healed;
         for (const auto& [part, life] : {std::pair{P::kLeftHand, his.left}, std::pair{P::kRightHand, his.right},
                                          std::pair{P::kThirdEye, his.eye}}) {
             if (*his.sequence != P::SequenceOf(part) || life.value_or(0) <= 0 ||
@@ -390,6 +418,18 @@ void StepParts(PartsMemory& m, bool owner, std::uint64_t blackboard, const Brain
             m.known &= ~part;
             m.whole &= ~part;  // (our own 0 is no break until it was read whole again)
             m.heal |= part;
+            if (part != P::kThirdEye) m.lost[P::IndexOf(part)] = 0;
+        }
+    }
+    // Raid: his owner's game has everybody's hits on an arm, so its value is the right one once ours had time to get there.
+    if (arms && *mine.sequence == P::kArmSequence) {
+        for (const auto& [part, own, there] : {std::tuple{P::kLeftHand, mine.left, his.left},
+                                               std::tuple{P::kRightHand, mine.right, his.right}}) {
+            const std::uint64_t hurt = m.hurt_at[P::IndexOf(part)];
+            if (P::HealedOf(m.healed, part) != 0 && (m.known & part) == 0 && own && there && *there > std::max(*own, 0) &&
+                (hurt == 0 || frame >= hurt + kArmFollowFrames)) {
+                m.heal |= part;
+            }
         }
     }
     // Behind what it was: his owner's body is another one, in a new fight. Not at once: a hand-over's values may cross.
@@ -402,7 +442,8 @@ void StepParts(PartsMemory& m, bool owner, std::uint64_t blackboard, const Brain
     if (back && frame >= m.back_since + kAnewFrames) {
         m.whole = 0;
         m.known = 0;
-        m.healed = m.heal = 0;
+        m.healed = m.heal = m.healed_there = 0;
+        m.lost = {};
         m.theirs = his.sequence;
         m.back_since = 0;
         m.anew = true;
@@ -424,7 +465,17 @@ std::uint32_t PartsToSay(const PartsMemory& m, std::string_view actor, const Bra
     if (m.back_since != 0 || m.anew) {
         return 0;
     }
-    return BrokenHere(actor, theirs, ours) & m.whole & ~m.known;
+    std::uint32_t parts = BrokenHere(actor, theirs, ours) & m.whole & ~m.known;
+    for (const std::uint32_t arm : {CoopGanonParts::kLeftHand, CoopGanonParts::kRightHand}) {
+        if (CoopGanonParts::HealedOf(m.healed, arm) != 0) parts &= ~arm;  // (raid: each hit was said, his owner counts them)
+    }
+    return parts;
+}
+
+void NotePartPut(PartsMemory& m, std::uint32_t key, std::int32_t value) {
+    for (const std::uint32_t arm : {CoopGanonParts::kLeftHand, CoopGanonParts::kRightHand}) {
+        if (key == KeyId(CoopGanonParts::LifeKeyOf(arm))) m.put[CoopGanonParts::IndexOf(arm)] = value;
+    }
 }
 
 void PutExtra(BrainState& state, std::uint32_t key, std::int32_t value) {
@@ -605,6 +656,7 @@ void Table::Publish(std::span<const Member> members) {
             }
             e.todo.clear();
             e.after.clear();
+            e.cut = {};
             e.planned = false;
             e.mine.reset();
             e.read_mine.reset();  // 6a
@@ -1500,9 +1552,13 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         // slot, as a hand-over's). After the hand-over's own plan; a guard's rest before it (no guard is in that plan): it is in
         // before the boss table starts a move of ours in this same frame, whose own write (a hand's shield, once) stays.
         for (auto& [actor, e] : entries_) {
-            if (e.after.empty()) continue;
+            const bool cut = e.cut[0] > 0 || e.cut[1] > 0;
+            if (e.after.empty() && !cut) continue;
             (void)FindBoard(guest, e);
             const std::optional<BrainState> now = ReadValues(guest, e);
+            if (now && e.member.name == CoopGanonParts::kBody) {
+                PutCuts(e, *now);
+            }
             while (!e.after.empty()) {
                 const BrainValue v = e.after.front();
                 if (e.due && HandedOver(v.key)) break;
@@ -1532,6 +1588,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 c.x[0] = e.blackboard;
                 c.x[1] = slot->name_at;
                 c.x[2] = block_;
+                NotePartPut(e.parts, v.key, v.value);
                 pending_ = Pending::after;
                 pending_actor_ = actor;
                 return c;
@@ -1739,6 +1796,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 c.x[0] = e.blackboard;
                 c.x[1] = slot->name_at;
                 c.x[2] = block_;
+                NotePartPut(e.parts, v.key, v.value);
                 pending_ = Pending::set;
                 pending_actor_ = actor;
                 return c;
@@ -1803,6 +1861,7 @@ std::optional<CoopPuppet::Call> Table::SetCall(CoopPuppet::Guest& guest, std::ui
     c.x[0] = e.blackboard;
     c.x[1] = slot->name_at;
     c.x[2] = block_;
+    NotePartPut(e.parts, v.key, v.value);
     pending_ = Pending::set;
     pending_actor_ = actor;
     return c;
@@ -2145,7 +2204,8 @@ bool Table::TakeBroken(std::uint64_t actor, std::uint32_t part, std::uint8_t fro
     const BrainValue* have = ValueOf(*e.mine, KeyId(life));
     const BrainValue* sequence = ValueOf(*e.mine, KeyId("CurrentSequenceType"));
     if (have == nullptr || have->value <= 0 || sequence == nullptr ||
-        sequence->value != CoopGanonParts::SequenceOf(part)) {
+        sequence->value != CoopGanonParts::SequenceOf(part) ||
+        (part != CoopGanonParts::kThirdEye && CoopGanonParts::HealedOf(e.parts.healed, part) != 0)) {  // (raid: TakeCut)
         return false;
     }
     e.parts.known |= part;
@@ -2180,9 +2240,133 @@ bool Table::Heal(std::uint64_t actor, std::uint32_t part, unsigned percent) {
     e.parts.whole &= ~part;
     e.parts.healed = P::HealedOnce(e.parts.healed, part);
     PutWhole(e, part, life);
+    if (part != P::kThirdEye) e.arm_healed_at[P::IndexOf(part)] = std::max<std::uint64_t>(frame_, 1);
     Note(e.member.name + ": his " + std::string(P::NameOf(part)) + " is whole again with " + std::to_string(life) +
          " of " + std::to_string(full) + " life, in every game");
     return true;
+}
+
+bool Table::RaiseArms(std::uint64_t actor, unsigned percent) {
+    namespace P = CoopGanonParts;
+    std::lock_guard lock(mutex_);
+    const auto it = entries_.find(actor);
+    if (it == entries_.end() || it->second.lock_only || it->second.member.role != Role::owner ||
+        it->second.member.name != P::kBody || !it->second.mine || it->second.due || percent <= 100) {
+        return false;
+    }
+    Entry& e = it->second;
+    const BrainValue* sequence = ValueOf(*e.mine, KeyId("CurrentSequenceType"));
+    if (sequence == nullptr || sequence->value != P::kArmSequence ||
+        (e.parts.whole & (P::kLeftHand | P::kRightHand)) != (P::kLeftHand | P::kRightHand) ||
+        P::HealedOf(e.parts.healed, P::kLeftHand) != 0 || P::HealedOf(e.parts.healed, P::kRightHand) != 0) {
+        return false;
+    }
+    std::string lives;
+    for (const std::uint32_t part : {P::kLeftHand, P::kRightHand}) {
+        const BrainValue* have = ValueOf(*e.mine, KeyId(P::LifeKeyOf(part)));
+        if (have == nullptr || have->value <= 0) continue;  // (broken before: it heals by its own full life)
+        const std::int32_t life = have->value * static_cast<std::int32_t>(percent) / 100;
+        e.parts.full[P::IndexOf(part)] = e.parts.full[P::IndexOf(part)] * static_cast<std::int32_t>(percent) / 100;
+        e.parts.healed = P::HealedOnce(e.parts.healed, part);
+        PutWhole(e, part, life);
+        lives += (lives.empty() ? "" : ", ") + std::string(P::NameOf(part)) + " " + std::to_string(life);
+    }
+    Note(e.member.name + ": his arms at " + std::to_string(percent) + "% of the game's life: " + lives);
+    return !lives.empty();
+}
+
+std::vector<Table::ArmCut> Table::TakeArmCuts() {
+    namespace P = CoopGanonParts;
+    std::lock_guard lock(mutex_);
+    std::vector<ArmCut> out;
+    for (auto& [actor, e] : entries_) {
+        if (e.lock_only || e.member.role == Role::owner || e.member.name != P::kBody) continue;
+        for (const std::uint32_t part : {P::kLeftHand, P::kRightHand}) {
+            if (const std::int32_t loss = std::exchange(e.parts.lost[P::IndexOf(part)], 0); loss > 0) {
+                out.push_back({actor, {part, std::min(loss, P::kMaxCut), P::HealedOf(e.parts.healed, part)}});
+            }
+        }
+    }
+    return out;
+}
+
+Table::CutTaken Table::TakeCut(std::uint64_t actor, const CoopGanonParts::Cut& cut, std::uint8_t from) {
+    namespace P = CoopGanonParts;
+    std::lock_guard lock(mutex_);
+    const auto it = entries_.find(actor);
+    if (it == entries_.end() || it->second.lock_only || it->second.member.role != Role::owner ||
+        it->second.member.name != P::kBody || !it->second.mine || cut.loss <= 0 ||
+        (cut.part != P::kLeftHand && cut.part != P::kRightHand)) {
+        return CutTaken::no;
+    }
+    Entry& e = it->second;
+    const std::uint32_t key = KeyId(P::LifeKeyOf(cut.part));
+    const BrainValue* have = ValueOf(*e.mine, key);
+    const BrainValue* sequence = ValueOf(*e.mine, KeyId("CurrentSequenceType"));
+    if (have == nullptr || sequence == nullptr || sequence->value != P::kArmSequence ||
+        cut.heals != P::HealedOf(e.parts.healed, cut.part)) {
+        return CutTaken::no;  // (made before it was healed, or his arm phase is over)
+    }
+    std::int32_t life = have->value;
+    for (const BrainValue& v : e.after) {
+        if (v.key == key) life = v.value;
+    }
+    std::int32_t& waits = e.cut[P::IndexOf(cut.part)];
+    if (life <= waits) {
+        return CutTaken::no;  // (broken already)
+    }
+    waits += cut.loss;
+    const std::int32_t left = life - waits;
+    Note(e.member.name + ": P" + std::to_string(from) + "'s hits took " + std::to_string(cut.loss) + " off his " +
+         std::string(P::NameOf(cut.part)) + (left > 0 ? ": " + std::to_string(left) + " left" : ": broken, for everyone"));
+    if (left > 0) {
+        return CutTaken::taken;
+    }
+    const std::uint32_t other = cut.part == P::kLeftHand ? P::kRightHand : P::kLeftHand;
+    if (const std::uint64_t at = e.arm_healed_at[P::IndexOf(other)]; at != 0 && frame_ <= at + kHealBackFrames) {
+        e.cut[P::IndexOf(other)] = P::kMaxCut;
+        Note(e.member.name + ": ... just as his " + std::string(P::NameOf(other)) + " healed: both arms are broken");
+    }
+    return CutTaken::broke;
+}
+
+void Table::PutCuts(Entry& e, const BrainState& now) {
+    namespace P = CoopGanonParts;
+    const auto of = [&now](std::string_view key) {
+        const BrainValue* v = ValueOf(now, KeyId(key));
+        return v == nullptr ? 0 : v->value;
+    };
+    const BrainValue* sequence = ValueOf(now, KeyId("CurrentSequenceType"));
+    const bool arms = sequence != nullptr && sequence->value == P::kArmSequence;
+    for (const std::uint32_t part : {P::kLeftHand, P::kRightHand}) {
+        const std::int32_t cut = std::exchange(e.cut[P::IndexOf(part)], 0);
+        const std::uint32_t key = KeyId(P::LifeKeyOf(part));
+        const auto waits = std::find_if(e.after.begin(), e.after.end(), [key](const BrainValue& v) { return v.key == key; });
+        if (cut > 0 && arms) {
+            const std::int32_t life = waits != e.after.end() ? waits->value : of(P::LifeKeyOf(part));
+            const std::int32_t left = std::max(life - cut, 0);
+            if (waits != e.after.end()) {
+                waits->value = left;
+            } else if (life > 0) {
+                e.after.push_back({key, left});
+            }
+        }
+    }
+    // The second arm broke in the very moment the first one was to heal: the players have it. Not healed.
+    const auto left_to = [&](std::uint32_t part) {
+        for (const BrainValue& v : e.after) {
+            if (v.key == KeyId(P::LifeKeyOf(part))) return std::min(v.value, of(P::LifeKeyOf(part)));
+        }
+        return of(P::LifeKeyOf(part));
+    };
+    if (arms && left_to(P::kLeftHand) > 0) return;
+    if (arms && left_to(P::kRightHand) > 0) return;
+    for (const std::uint32_t part : {P::kLeftHand, P::kRightHand}) {
+        if (std::erase_if(e.after, [&](const BrainValue& v) { return v.key == KeyId(P::LifeKeyOf(part)) && v.value > 0; }) != 0) {
+            e.parts.whole |= part;
+            Note(e.member.name + ": his " + std::string(P::NameOf(part)) + " does not heal: both arms are broken");
+        }
+    }
 }
 
 void Table::PutWhole(Entry& e, std::uint32_t part, std::int32_t life) {
@@ -2199,6 +2383,7 @@ void Table::WatchParts(CoopPuppet::Guest& guest, Entry& e) {
         return;
     }
     e.broke = 0;
+    e.parts_read.reset();
     if (e.waits) {
         e.parts = {};
         return;
@@ -2212,6 +2397,7 @@ void Table::WatchParts(CoopPuppet::Guest& guest, Entry& e) {
     }
     const bool owner = e.member.role == Role::owner;
     const bool anew = e.parts.anew;
+    if (!owner) e.parts_read = ours;
     StepParts(e.parts, owner, e.blackboard, *ours, owner ? BrainState{} : e.in, frame_);
     if (!owner) {
         if (e.parts.anew && !anew) {
@@ -2355,10 +2541,11 @@ std::optional<bool> Table::LockRead(std::uint64_t actor) const {
 std::optional<std::int32_t> Table::OwnValue(std::uint64_t actor, std::string_view key) const {
     std::lock_guard lock(mutex_);
     const auto it = entries_.find(actor);
-    if (it == entries_.end() || !it->second.mine) {
+    if (it == entries_.end()) {
         return std::nullopt;
     }
-    const BrainValue* v = ValueOf(*it->second.mine, KeyId(key));
+    const auto& read = it->second.member.role == Role::owner ? it->second.mine : it->second.parts_read;
+    const BrainValue* v = read ? ValueOf(*read, KeyId(key)) : nullptr;
     return v == nullptr ? std::nullopt : std::optional<std::int32_t>(v->value);
 }
 

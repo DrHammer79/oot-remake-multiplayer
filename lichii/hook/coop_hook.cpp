@@ -68,6 +68,7 @@
 #include "coop/presence/presence.hpp"
 #include "coop/version.hpp"
 #include "coop_boss.h"
+#include "coop_ganon_arms.h"
 #include "coop_ganon_arrows.h"
 #include "coop_ganon_intro.h"
 #include "coop_gold_mode.h"
@@ -3717,6 +3718,11 @@ public:
             auto& fight = CoopGanonArrows::TheFight();
             std::lock_guard lock(fight.mutex);
             if (auto line = fight.arrows.Line()) chat_.Add(std::move(*line), true);
+        }
+        {  // "Left arm broken! Break the other one!"
+            auto& arms = CoopGanonArms::TheArms();
+            std::lock_guard lock(arms.mutex);
+            for (auto& line : arms.pair.TakeLines()) chat_.Add(std::move(line), true);
         }
         for (auto& line : CoopBossGroup::TheCounter().TakeLines()) {  // "King Dodongo: 2/4"
             chat_.Add(std::move(line), true);
