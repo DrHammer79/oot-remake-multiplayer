@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <doctest/doctest.h>
 
+#include <cstring>
+#include <map>
+
+#include "coop_brain_state.h"
 #include "coop_ganon_arrows.h"
+#include "coop_ganon_shock.h"
 
 using namespace CoopGanonArrows;
 using A = Arrows::Answer;
@@ -208,4 +213,131 @@ TEST_CASE("ganon arrows: whoever leaves or goes down, those who are up can alway
             }
         }
     }
+}
+
+TEST_CASE("ganon arrows: a player whose arrow does nothing is told why, each once in a while") {
+    Arrows a;
+    a.Walk(Fight(4), 0);
+    CHECK(a.Hit(1, 10) == A::counted);
+    CHECK(a.In(1));
+    CHECK_FALSE(a.In(2));
+    CHECK_FALSE(a.In(0));
+    a.Walk(Fight(4), 20);
+    (void)a.Line();
+    a.Again(3000);
+    CHECK(a.Line() == std::optional<std::string>("Light Arrow 1 of 2: another player must hit him"));
+    a.Again(4000);
+    CHECK_FALSE(a.Line());
+    a.Refused(4000);  // (the other reason has its own clock)
+    CHECK(a.Line() == std::optional<std::string>("Ganon is protected: beat his helpers"));
+}
+
+TEST_CASE("ganon arrows: he is put down once for the last arrow, and asked again if he still stands") {
+    Arrows a;
+    a.Walk(Fight(2), 0);
+    CHECK(a.Hit(1, 10) == A::counted);
+    CHECK_FALSE(a.TakeGo());
+    CHECK(a.Hit(2, 20) == A::down);
+    CHECK_FALSE(a.Held());
+    CHECK(a.TakeGo());
+    CHECK_FALSE(a.TakeGo());
+    CHECK(a.Walk(Fight(2), 20 + kLetMs));
+    CHECK(a.TakeGo());
+    Look down = Fight(2);
+    down.down = true;
+    a.Walk(down, 2000);
+    CHECK_FALSE(a.TakeGo());
+    CHECK(a.Hits() == 0);
+    a.Walk(Fight(2), 9000);
+    CHECK(a.Held());
+}
+
+namespace {
+struct Body final : CoopPuppet::Guest {
+    static constexpr std::uint64_t kBody = 0x10000, kTable = 0x20000, kCondition = 0x30000;
+    std::map<std::uint64_t, std::uint8_t> bytes;
+    Body() {
+        Put(kBody + 0x270, kTable);
+        Put(kTable + CoopStatus::kConditionEntry, kCondition);
+        Put(kCondition + CoopStatus::kSwitchedOff, std::uint32_t{0});
+    }
+    template <class T>
+    void Put(std::uint64_t at, T v) { Write(at, &v, sizeof v); }
+    std::uint32_t Off() {
+        std::uint32_t v = 0;
+        Read(kCondition + CoopStatus::kSwitchedOff, &v, sizeof v);
+        return v;
+    }
+    bool Read(std::uint64_t at, void* out, std::size_t n) override {
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto it = bytes.find(at + i);
+            if (it == bytes.end()) return false;
+            static_cast<std::uint8_t*>(out)[i] = it->second;
+        }
+        return true;
+    }
+    bool Write(std::uint64_t at, const void* in, std::size_t n) override {
+        for (std::size_t i = 0; i < n; ++i) bytes[at + i] = static_cast<const std::uint8_t*>(in)[i];
+        return true;
+    }
+};
+constexpr std::uint32_t kShock = 1u << 6;
+}  // namespace
+
+TEST_CASE("ganon arrows: the light shock is off only while asked, and only our own bit is put back") {
+    Body g;
+    Shock s;
+    const auto there = [](std::uint64_t) { return true; };
+    CHECK(s.Run(g, there).empty());  // (solo, the option off: nothing is asked and nothing written)
+    CHECK(g.Off() == 0);
+    s.Want(Body::kBody);
+    CHECK(s.Run(g, there).size() == 1);
+    CHECK(g.Off() == kShock);
+    CHECK(s.Run(g, there).empty());
+    SUBCASE("his AI clears it: off again") {
+        g.Put(Body::kCondition + CoopStatus::kSwitchedOff, std::uint32_t{1});
+        CHECK(s.Run(g, there).empty());
+        CHECK(g.Off() == (kShock | 1u));
+    }
+    SUBCASE("let in: his other bits stay") {
+        g.Put(Body::kCondition + CoopStatus::kSwitchedOff, std::uint32_t{kShock | 3u});
+        s.Want(0);
+        CHECK(s.Run(g, there).size() == 1);
+        CHECK(g.Off() == 3);
+        CHECK(s.Run(g, there).empty());
+    }
+    SUBCASE("gone: nothing written there") {
+        s.Want(0);
+        CHECK(s.Run(g, [](std::uint64_t) { return false; }).size() == 1);
+        CHECK(g.Off() == kShock);
+    }
+}
+
+TEST_CASE("ganon arrows: a bit his own AI set is not put back by us") {
+    Body g;
+    Shock s;
+    const auto there = [](std::uint64_t) { return true; };
+    g.Put(Body::kCondition + CoopStatus::kSwitchedOff, kShock);
+    s.Want(Body::kBody);
+    CHECK(s.Run(g, there).empty());
+    s.Want(0);
+    CHECK(s.Run(g, there).empty());
+    CHECK(g.Off() == kShock);
+}
+
+TEST_CASE("ganon arrows: the count goes along in his owner's state, in its place by key") {
+    using namespace CoopBrainState;
+    BrainState b;
+    b.values = {{1, 7}, {0xffffffff, 8}};
+    PutExtra(b, kArrowsKey, Pack(0x8001));
+    REQUIRE(b.values.size() == 3);
+    CHECK(b.values[1].key == kArrowsKey);
+    PutExtra(b, kArrowsKey, Pack(0));
+    REQUIRE(b.values.size() == 3);
+    const BrainState back = FromKeyed(ToKeyed(b));
+    REQUIRE(back.values.size() == 3);
+    CHECK(Unpack(back.values[1].value) == std::optional<std::uint16_t>(0));
+    b.values.assign(kMaxBrainValues, {2, 0});
+    PutExtra(b, kArrowsKey, 1);
+    CHECK(b.values.size() == kMaxBrainValues);
 }

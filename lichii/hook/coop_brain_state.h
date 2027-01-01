@@ -779,6 +779,10 @@ struct PartsMemory {
 };
 // Not a key of his brain: a value of ours beside them. A build that does not know it leaves it out.
 inline constexpr std::uint32_t kHealedKey = KeyId("Squadala_GanonPartsHealed");
+// Ganon's first half: whose light arrows count (coop_ganon_arrows.h Pack). Not one of his own values either.
+inline constexpr std::uint32_t kArrowsKey = KeyId("Squadala_GanonLightArrows");
+// One more value in an owner's state, in its place by key.
+void PutExtra(BrainState& state, std::uint32_t key, std::int32_t value);
 inline constexpr std::uint64_t kAnewFrames = 60;
 // One frame of it: `ours` as read now, `theirs` a copy's owner's values (empty for an owner). Pure.
 void StepParts(PartsMemory& m, bool owner, std::uint64_t blackboard, const BrainState& ours, const BrainState& theirs,
@@ -996,6 +1000,8 @@ public:
     std::optional<bool> LockRead(std::uint64_t actor) const;
     // Ours: one of its rows (kKeys) as the last Step read it. Nothing: a copy, no row of its, not listed or not read.
     std::optional<std::int32_t> OwnValue(std::uint64_t actor, std::string_view key) const;
+    // The value of `key` (KeyId) that came last from another game that ran it.
+    std::optional<std::int32_t> CameValue(std::uint64_t actor, std::uint32_t key) const;
     // build-twinrova-idle-2-0144 B2: "main=1 pre=0 interval=? start-anime=0 lock=1" as the last Step read them (?: not
     // read or not found); "not listed" for an actor not on the list.
     std::string SisterStateRead(std::uint64_t actor) const;

@@ -439,6 +439,18 @@ off: the game's own fight. Not proven in game yet.
   stage 2 only and do nothing for the tail; in stage 2 the game itself keeps the tail shut until the end.
   While closed, a blade also bounces off his legs and body, which take no damage in stage 1 anyway.
   Log: `coop: boss tail:`. Test: `tests/lichii/boss_tail_test.cpp`.
+- **Light arrows of several players (Multiplayer fights on, another player up; stage 1; not yet seen in a game):** his down
+  takes a light arrow of half the players who are up, rounded up, at least 2, each from another player
+  (`coop_ganon_arrows.h`). They stay counted until he goes down, also past a new wave or a tail opened by its own clock. While
+  a helper of his lives, and for 2 s after the last one, an arrow does nothing. Every game switches the light shock off on its
+  own body of him, by the bit his AI has for it (`coop_ganon_shock.h`), so one arrow alone lays him down in none of them; the
+  last one lets it in and his owner's game starts it. The owner counts: its own player's arrows as they hit, the others' by the
+  stun they say to it (`DAMAGE` 0, cause light arrow). Who has hit goes with the owner's values as one more keyed value
+  (`Squadala_GanonLightArrows`; no new message), so a new owner goes on with it. Notices on the game's banner: "Light Arrow 1
+  of 2" for all, and to the player whose arrow did nothing "Ganon is protected: beat his helpers" or "another player must hit
+  him". A game says a stun to the owner at most once in 2 s, so an arrow within 2 s of a refused one of the same player is
+  not counted. Alone or with the option off: one arrow, as in the game. Log: `coop: ganon: light arrows are counted now`,
+  `ganon: P2's light arrow: counted (1 of 2)`. Test: `tests/lichii/ganon_arrows_test.cpp`.
 - **Stage 2 (sword lost):** same. His second half is a body of its own (`Enemy_DungeonBoss_Ganon_SecondHalfBattle`).
 - **Arms and third eye are broken for everyone (`coop_ganon_parts.h`; not yet seen in a game):** the game takes a hit off an
   arm's life only as the hit is made, so each game counts its own player's hits. An arm (or the eye) that breaks in one

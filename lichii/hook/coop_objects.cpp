@@ -64,10 +64,12 @@
 #include "coop_shield_shots.h"
 #include "coop_strike.h"
 #include "coop_enhance_game.h"
+#include "coop_ganon_arrows.h"
 #include "coop_ganon_down_time.h"
 #include "coop_ganon_final.h"
 #include "coop_ganon_helpers.h"
 #include "coop_ganon_raid.h"
+#include "coop_ganon_shock.h"
 #include "coop_ganon_parts.h"
 #include "coop_boss_rings_game.h"
 #include "coop_bongo_hands.h"
@@ -1776,6 +1778,10 @@ public:
                     const auto out = CoopFormFreeze::Ours().Run(guest, body, alive, CoopStatus::BoardNowMs());
                     for (const auto& line : out.lines) LOG_INFO(Core, "coop: {}", line);
                     if (out.flinch) CoopEnemyFormsGame::AskReaction();
+                }
+                // Raid: Ganon's light shock off while several players' light arrows are needed (before the starts below).
+                for (const auto& line : CoopGanonArrows::TheShock().Run(guest, alive)) {
+                    LOG_INFO(Core, "coop: {}", line);
                 }
                 // fix-boss-guest-stun-0152: another player's item stun on ours starts the item's own condition.
                 for (const auto& line : CoopStunStart::TheStarts().Run(guest, SteadyMs(), alive)) {
@@ -9690,7 +9696,14 @@ private:
                 }
                 // Row 149: its blackboard move state; row 287: its CCT move state (every actor the table lists: the
                 // bosses and parts, and the plain enemies of the brain path).
-                if (const auto brain = CoopBrainState::TheTable().OwnerBoard(a)) {
+                if (auto brain = CoopBrainState::TheTable().OwnerBoard(a)) {
+                    if (s.name == CoopGanonHelpers::kGanon) {  // raid: whose light arrows count goes with him
+                        auto& fight = CoopGanonArrows::TheFight();
+                        std::lock_guard lock(fight.mutex);
+                        if (fight.arrows.On()) {
+                            CoopBrainState::PutExtra(*brain, CoopBrainState::kArrowsKey, fight.arrows.State());
+                        }
+                    }
                     s.brain = CoopBrainState::ToKeyed(*brain);
                 }
                 s.parts_join = CoopBrainState::TheTable().PartsJoin(a);  // design-boss-part-targets 6a
@@ -9732,6 +9745,10 @@ private:
                     }
                     s.rally_done = CoopBossRally::TheRally().DoneMask(s.name, CoopBossAim::TheBoard().Self());
                     s.shots = CoopBossShots::TheTable().OwnerShots(a, CoopEvery::NowUs());  // PR #335: its shots, ours
+                    if (s.name == CoopGanonHelpers::kGanon && own_hit_life && s.boss_hit_ours.value_or(false) &&
+                        s.stun_cause == static_cast<std::uint8_t>(coop::protocol::DamageCause::light_arrow)) {
+                        NoteOwnGanonArrow();
+                    }
                     // boss-group-hits: who has hit him at this opening, our own Link too (his hit, or his shot's that
                     // moved no hit id).
                     s.boss_group = CoopBossGroup::TheCounter().Out(s.name);
@@ -11650,6 +11667,8 @@ private:
         }
         const G::Amounts amounts = G::For(look.here && look.on, look.players, look.stage);
         HoldGanonDown(r, look.here && look.on && look.players >= 2 && look.stage == G::Stage::tail ? look.body : 0);
+        const auto alive = std::count_if(helpers.begin(), helpers.end(), [](const auto& h) { return !h.dead; });
+        StepGanonArrows(look, static_cast<unsigned>(alive));
         if (look.here && amounts != ganon_said_) {
             LOG_INFO(Core, "coop: ganon: helpers {}: stage {}, {} players: at most {} Stalfos, {} ReDeads, {} Fire Keese",
                      amounts == G::Amounts{} ? "off" : "on", static_cast<int>(look.stage), look.players, amounts.stalfos, amounts.redead, amounts.keese);
@@ -11831,8 +11850,68 @@ private:
             break;
         }
     }
+    // Raid: our own Link's light arrow hit his first body (our own him, or our copy: there its owner counts it, by the
+    // stun said to it, and we only tell our player why nothing happens).
+    void NoteOwnGanonArrow() {
+        namespace A = CoopGanonArrows;
+        const std::uint64_t now = SteadyNowMs();
+        const std::uint8_t self = CoopBossAim::TheBoard().Self();
+        auto& fight = A::TheFight();
+        std::lock_guard lock(fight.mutex);
+        A::Arrows& arrows = fight.arrows;
+        if (!arrows.Held()) {
+            return;
+        }
+        if (arrows.Ours()) {
+            const auto answer = arrows.Hit(self, now);
+            LOG_INFO(Core, "coop: ganon: our light arrow: {} ({} of {})", A::NameOf(answer), arrows.Hits(), arrows.Needed());
+            if (answer == A::Arrows::Answer::refused) arrows.Refused(now);
+            if (answer == A::Arrows::Answer::again) arrows.Again(now);
+        } else if (arrows.Protected(now)) {
+            arrows.Refused(now);
+        } else if (arrows.In(self)) {
+            arrows.Again(now);
+        }
+    }
+    // Raid (coop_ganon_arrows.h): the light shock is switched off on his first body, by the bit his own AI has for it
+    // (CoopStatus::kSwitchedOff), until enough players have hit him; then his owner's game starts it. Every game holds its
+    // own body of him, so an arrow does nothing in any of them before. Alone or with the option off: never written.
+    void StepGanonArrows(const CoopGanonHelpers::Look& look, unsigned helpers) {
+        namespace A = CoopGanonArrows;
+        const std::uint64_t now = SteadyNowMs();
+        A::Look l;
+        l.on = look.here && look.on && look.stage == CoopGanonHelpers::Stage::tail && look.body != 0;
+        l.ours = look.ours;
+        l.down = !look.closed;
+        l.body = look.body;
+        l.up = static_cast<unsigned>(look.up.size());
+        l.helpers = helpers;
+        l.theirs = l.on ? CoopBrainState::TheTable().CameValue(look.body, CoopBrainState::kArrowsKey) : std::nullopt;
+        bool held = false, go = false;
+        {
+            auto& fight = A::TheFight();
+            std::lock_guard lock(fight.mutex);
+            fight.arrows.Walk(l, now);
+            held = fight.arrows.Held();
+            go = fight.arrows.TakeGo();
+            if (go) {
+                LOG_INFO(Core, "coop: ganon: {} light arrows of {} needed: he goes down", fight.arrows.Hits(), fight.arrows.Needed());
+            }
+        }
+        CoopGanonArrows::TheShock().Want(held ? look.body : 0);
+        if (go) {
+            CoopStunStart::TheStarts().Ask(look.body, CoopStunStart::kLightShock, "the group's light arrows",
+                                           CoopDifficulty::SteadyMs());
+        }
+    }
     void RestoreGanonSpeeds(Reader& r) {
         HoldGanonDown(r, 0);
+        CoopGanonArrows::TheShock().Want(0);
+        {
+            auto& fight = CoopGanonArrows::TheFight();
+            std::lock_guard lock(fight.mutex);
+            fight.arrows.Walk({}, SteadyNowMs());
+        }
         ganon_speed_said_.clear();
         ganon_wait_said_.clear();
         CoopGanonHelpers::TheFastHelpers().Set({});

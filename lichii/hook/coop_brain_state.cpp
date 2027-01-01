@@ -427,6 +427,16 @@ std::uint32_t PartsToSay(const PartsMemory& m, std::string_view actor, const Bra
     return BrokenHere(actor, theirs, ours) & m.whole & ~m.known;
 }
 
+void PutExtra(BrainState& state, std::uint32_t key, std::int32_t value) {
+    std::erase_if(state.values, [key](const BrainValue& v) { return v.key == key; });
+    if (state.values.size() >= kMaxBrainValues) {
+        return;  // (a full state: its own values come first)
+    }
+    const auto at = std::lower_bound(state.values.begin(), state.values.end(), key,
+                                     [](const BrainValue& v, std::uint32_t k) { return v.key < k; });
+    state.values.insert(at, {key, value});
+}
+
 BrainState PartsOut(const PartsMemory& m, BrainState mine) {
     namespace P = CoopGanonParts;
     const BrainValue* sequence = ValueOf(mine, KeyId("CurrentSequenceType"));
@@ -448,9 +458,7 @@ BrainState PartsOut(const PartsMemory& m, BrainState mine) {
         return part != 0 && v.value <= 0 && ((m.whole | m.known) & part) == 0;
     });
     if (m.healed != 0) {
-        mine.values.push_back({kHealedKey, static_cast<std::int32_t>(m.healed)});
-        std::sort(mine.values.begin(), mine.values.end(),
-                  [](const BrainValue& x, const BrainValue& y) { return x.key < y.key; });
+        PutExtra(mine, kHealedKey, static_cast<std::int32_t>(m.healed));
     }
     return mine;
 }
@@ -2351,6 +2359,13 @@ std::optional<std::int32_t> Table::OwnValue(std::uint64_t actor, std::string_vie
         return std::nullopt;
     }
     const BrainValue* v = ValueOf(*it->second.mine, KeyId(key));
+    return v == nullptr ? std::nullopt : std::optional<std::int32_t>(v->value);
+}
+
+std::optional<std::int32_t> Table::CameValue(std::uint64_t actor, std::uint32_t key) const {
+    std::lock_guard lock(mutex_);
+    const auto it = entries_.find(actor);
+    const BrainValue* v = it == entries_.end() ? nullptr : ValueOf(it->second.in, key);
     return v == nullptr ? std::nullopt : std::optional<std::int32_t>(v->value);
 }
 

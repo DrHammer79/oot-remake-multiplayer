@@ -9,6 +9,7 @@ void Arrows::Clear() {
     who_ = 0;
     told_ = 0;
     let_ = false;
+    go_ = false;
 }
 
 bool Arrows::Protected(std::uint64_t now_ms) const {
@@ -52,6 +53,7 @@ bool Arrows::Walk(const Look& look, std::uint64_t now_ms) {
     if (look.ours && !let_ && hits != 0 && hits >= Needed() && !Protected(now_ms)) {
         let_ = true;
         let_ms_ = now_ms;
+        go_ = true;
         return true;
     }
     return false;
@@ -72,6 +74,7 @@ Arrows::Answer Arrows::Hit(std::uint8_t player, std::uint64_t now_ms) {
     if (Hits() >= Needed()) {
         let_ = true;
         let_ms_ = now_ms;
+        go_ = true;
         return Answer::down;
     }
     return Answer::counted;
@@ -86,6 +89,20 @@ void Arrows::Refused(std::uint64_t now_ms) {
     line_ = "Ganon is protected: beat his helpers";
 }
 
+void Arrows::Again(std::uint64_t now_ms) {
+    if (again_ && now_ms - again_ms_ < kNumbers.say_ms) {
+        return;
+    }
+    again_ = true;
+    again_ms_ = now_ms;
+    line_ = "Light Arrow " + std::to_string(Hits()) + " of " + std::to_string(Needed()) + ": another player must hit him";
+}
+
 std::optional<std::string> Arrows::Line() { return std::exchange(line_, std::nullopt); }
+
+Shared& TheFight() {
+    static Shared f;
+    return f;
+}
 
 }  // namespace CoopGanonArrows
