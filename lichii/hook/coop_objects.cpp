@@ -11409,8 +11409,10 @@ private:
             w.life = 0;
             w.hurt = life[a];
             w.through = true;
+            w.direct = brood_.ToldAgain(a);  // (the hit was not taken: its life goes through its own Life step)
             hands_go_.push_back(std::move(w));
-            LOG_INFO(Core, "coop: gohma: extra {} {:#x} goes (she is dead)", NameOf(a), a);
+            LOG_INFO(Core, "coop: gohma: extra {} {:#x} goes (she is dead{})", NameOf(a), a,
+                     brood_.ToldAgain(a) ? "; its life taken off" : "");
         }
         const CoopEnhance::Key fight{CoopEnhance::Kind::boss_room, B::kRoom};
         B::Rules rules;
@@ -11534,8 +11536,10 @@ private:
             w.life = 0;
             w.hurt = life[a];
             w.through = true;
+            w.direct = hands_.ToldAgain(a);  // (the hit was not taken: its life goes through its own Life step)
             hands_go_.push_back(std::move(w));
-            LOG_INFO(Core, "coop: bongo: small hand {:#x} goes ({})", a, hands_over_ ? "he is gone" : "held too long");
+            LOG_INFO(Core, "coop: bongo: small hand {:#x} goes ({}{})", a, hands_over_ ? "he is gone" : "held too long",
+                     hands_.ToldAgain(a) ? "; its life taken off" : "");
         }
         if (bongo == nullptr) {
             return;
@@ -11675,9 +11679,12 @@ private:
         for (const auto& p : CoopBossRings::Here()) {
             look.rings.push_back({p[0], p[1], p[2]});
         }
+        look.event = TheLocalEvent().load();
         const G::Amounts amounts = G::For(look.here && look.on, look.players, look.stage);
         HoldGanonDown(r, look.here && look.on && look.players >= 2 && look.stage == G::Stage::tail ? look.body : 0);
-        const auto alive = std::count_if(helpers.begin(), helpers.end(), [](const auto& h) { return !h.dead; });
+        // (one that is told to go and does not must not keep him from the light arrows)
+        const auto alive = std::count_if(helpers.begin(), helpers.end(),
+                                         [this](const auto& h) { return !h.dead && !ganon_helpers_.Told(h.address); });
         StepGanonArrows(look, static_cast<unsigned>(alive));
         if (look.here && amounts != ganon_said_) {
             LOG_INFO(Core, "coop: ganon: helpers {}: stage {}, {} players: at most {} Stalfos, {} ReDeads, {} Fire Keese",
@@ -11717,8 +11724,12 @@ private:
             w.life = 0;
             w.hurt = life[a];
             w.through = true;
+            // A hit may not be taken (a ReDead that sits: n485b, 149 times): then its life goes through the game's own
+            // Life step, as its life when it comes does.
+            w.direct = ganon_helpers_.ToldAgain(a);
             hands_go_.push_back(std::move(w));
-            LOG_INFO(Core, "coop: ganon: helper {} {:#x} goes ({})", NameOf(a), a, did.why);
+            LOG_INFO(Core, "coop: ganon: helper {} {:#x} goes ({}{})", NameOf(a), a, did.why,
+                     ganon_helpers_.ToldAgain(a) ? "; its life taken off" : "");
         }
         for (const auto& m : ganon_helpers_.All()) {
             // Few hits beat it: down to its life here through the game's own Life step, once, by the game that made it.

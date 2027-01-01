@@ -17,6 +17,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -79,6 +80,8 @@ public:
     bool Asked(const Seen& egg) const { return egg.egg && !Ours(egg.address) && Waiting(egg) != nullptr; }
     // `over`: she is dead. The extra eggs and larvae this game runs that are to go now, one at a time. Hers never.
     std::vector<std::uint64_t> LetGo(const std::vector<Seen>& seen, bool over, std::uint64_t now_ms);
+    // One LetGo answered had been told before and is still there: it did not take the hit it was told with.
+    bool ToldAgain(std::uint64_t address) const { return again_.contains(address); }
     void Keep(const std::vector<std::uint64_t>& actors);            // the whole walk: one of ours not in it is gone
     bool Ours(std::uint64_t address) const;
     const std::vector<Made>& All() const { return made_; }
@@ -95,6 +98,7 @@ private:
     std::size_t next_player_ = 0;
     std::uint64_t next_key_ = 1;
     std::map<std::uint64_t, std::uint64_t> told_;  // LetGo: told to go, when
+    std::set<std::uint64_t> again_;                // ... more than once
     std::uint64_t last_go_ms_ = 0;                 // LetGo: the last one told (0: none yet)
 };
 

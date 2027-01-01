@@ -170,11 +170,13 @@ std::vector<std::uint64_t> Brood::LetGo(const std::vector<Seen>& seen, bool over
         }
         if (out.empty() && (was == told_.end() || now_ms - was->second >= kAgainMs) &&
             (last_go_ms_ == 0 || now_ms - last_go_ms_ >= kGoGapMs)) {
+            if (was != told_.end()) again_.insert(s.address);
             told[s.address] = last_go_ms_ = now_ms;
             out.push_back(s.address);
         }
     }
     told_ = std::move(told);
+    std::erase_if(again_, [this](std::uint64_t a) { return !told_.contains(a); });
     return out;
 }
 

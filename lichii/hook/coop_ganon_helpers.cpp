@@ -95,6 +95,7 @@ void Trail::See(const Point& at) {
 void Helpers::Restart(std::uint64_t now_ms) {
     queue_.clear();
     was_open_ = started_ = false;
+    open_ms_ = 0;
     closed_ms_ = now_ms;
     stage_ = Stage::tail;
     keese_ms_ = stalfos_next_ = stalfos_last_ = all_due_ = step_next_ = spot_since_ = 0;
@@ -103,7 +104,7 @@ void Helpers::Restart(std::uint64_t now_ms) {
 void Helpers::Enter(Stage stage, std::uint64_t now_ms) {
     stage_ = stage;
     queue_.clear();
-    started_ = true;  // (his first down is long over, also for one who joins now)
+    started_ = true;  // (also for a game that saw no opening: one who joins now, a new owner)
     if (stage == Stage::arms) {
         stalfos_next_ = now_ms + kNumbers.second_half_ms;
     } else if (stage == Stage::eye) {
@@ -303,6 +304,7 @@ Helpers::Did Helpers::Walk(const Look& look, const std::vector<Seen>& seen, std:
         return std::none_of(seen.begin(), seen.end(), [&](const Seen& s) { return s.address == address; });
     };
     std::erase_if(told_, [&](const auto& t) { return gone(t.first); });
+    std::erase_if(again_, gone);
     std::erase_if(lost_, gone);
 
     if (over_) {
@@ -317,6 +319,7 @@ Helpers::Did Helpers::Walk(const Look& look, const std::vector<Seen>& seen, std:
             }
             const auto was = told_.find(s.address);
             if (was == told_.end() || now_ms - was->second >= n.again_ms) {
+                if (was != told_.end()) again_.insert(s.address);
                 told_[s.address] = now_ms;
                 did.go.push_back(s.address);
             }
@@ -324,7 +327,13 @@ Helpers::Did Helpers::Walk(const Look& look, const std::vector<Seen>& seen, std:
         return did;
     }
     if (!fight) {
+        open_ms_ = 0;
         return did;
+    }
+    if (look.event) {
+        open_ms_ = 0;
+    } else if (open_ms_ == 0) {
+        open_ms_ = now_ms;
     }
     for (const Point& p : look.up) {
         trail_.See(p);
@@ -341,11 +350,16 @@ Helpers::Did Helpers::Walk(const Look& look, const std::vector<Seen>& seen, std:
             all_due_ = now_ms + n.after_down_ms;
         }
     }
+    if (!started_ && look.closed && open_ms_ != 0 && now_ms - open_ms_ >= n.first_ms) {
+        started_ = true;
+    }
     Leash(look, seen, now_ms, did);
     for (const Seen& s : seen) {  // told, and still there
         if (const auto t = told_.find(s.address); !s.dead && s.ours && t != told_.end() && now_ms - t->second >= n.again_ms) {
             t->second = now_ms;
+            again_.insert(s.address);
             did.go.push_back(s.address);
+            did.why = "told before and still there";
         }
     }
 

@@ -62,8 +62,10 @@ inline constexpr unsigned kMostAlive = 26;  // the last row's sum: the director'
 Amounts For(bool on, unsigned players, Stage stage);
 
 struct Numbers {
-    // Tail stage: a wave after his first down; the next this long after the last of a wave is gone, for every group. The
+    // Tail stage: a wave this long after the fight is open (no movie, two players or more), or once a down before that is
+    // over; the next this long after the last of a wave is gone, for every group. The
     // counted light arrows stay counted when one comes.
+    std::uint64_t first_ms = 10'000;
     std::uint64_t keese_gap_ms = 15'000;
     std::uint64_t stalfos_gap_ms = 70'000;  // arms stage: from one wave to the next, which fills up what is missing
     // (eye stage: one wave as it begins, one after each of his downs)
@@ -146,6 +148,7 @@ struct Look {
     bool here = false;      // he is in the walk, alive
     bool dead = false;      // he is in the walk, with no life
     bool closed = true;     // helpers may come now: he is not down and his tail is not open
+    bool event = false;     // a movie or a talk runs in this game: the fight is not open yet
     std::uint64_t body = 0; // his actor
     bool fresh = false;     // his first half at full life: a new try when the actor is another
     Stage stage = Stage::tail;
@@ -208,6 +211,8 @@ public:
     bool Waiting(std::string_view name) const;            // one of this name is asked and not bound yet
     // Co-op takes it away, here or in the game that runs it (every game knows the same rules): it leaves nothing.
     bool Told(std::uint64_t address) const { return told_.contains(address) || lost_.contains(address); }
+    // ... told before and still there: the hit it was told with was not taken (a ReDead that sits takes none).
+    bool ToldAgain(std::uint64_t address) const { return again_.contains(address); }
     const std::vector<Made>& All() const { return made_; }
     bool Over() const { return over_; }
     void Reset() { *this = {}; }
@@ -236,6 +241,7 @@ private:
     std::set<std::uint64_t> known_;
     std::map<std::uint64_t, Track> tracks_;
     std::map<std::uint64_t, std::uint64_t> told_;  // told to go: when last
+    std::set<std::uint64_t> again_;                // ... more than once
     std::set<std::uint64_t> lost_;                 // another game's, about to be told to go there (or gone so)
     std::uint64_t next_key_ = 1;
     std::uint64_t body_ = 0;
@@ -246,7 +252,8 @@ private:
     bool met_ = false;
     bool over_ = false;
     bool was_open_ = false;
-    bool started_ = false;          // his first down is over
+    bool started_ = false;          // the first wave may come
+    std::uint64_t open_ms_ = 0;     // since when the fight is open (0: not)
     std::uint64_t closed_ms_ = 0;   // since when helpers may come
     Stage stage_ = Stage::tail;
     std::uint64_t keese_ms_ = 0;    // tail: when a Keese was last there, or a wave found no place (0: none yet)

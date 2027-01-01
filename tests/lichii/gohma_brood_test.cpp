@@ -162,7 +162,9 @@ TEST_CASE("Gohma's brood: at her death the extra ones go one at a time, hers sta
     CHECK(b.LetGo(seen, true, 1100 + 2 * Brood::kGoGapMs) == List{4});
     CHECK(b.LetGo(seen, true, 1100 + 3 * Brood::kGoGapMs).empty());
     seen[2].dead = true;
+    CHECK_FALSE(b.ToldAgain(4));
     CHECK(b.LetGo(seen, true, 1600 + Brood::kAgainMs) == List{4});   // told, still there: again
+    CHECK(b.ToldAgain(4));  // (its life is taken off now, not by a hit)
     seen[3].dead = true;
     seen[4].ours = true;   // its game left: this one runs it now
     CHECK(b.LetGo(seen, true, 6000) == List{5});
