@@ -20,6 +20,20 @@ struct Fight {
 };
 }  // namespace
 
+TEST_CASE("ganon sword: one look with nobody there ends the moment: no walk of a fight that goes on may give it") {
+    // (helper speed switched off gave it every walk: the moment began anew each time and held nothing)
+    Fight f;
+    f.Run(1'000);
+    f.look.sequence = kEndure;
+    REQUIRE(f.Run(100) == Said::began);
+    f.look.helpers = 3;
+    CHECK(f.Run(5'000) == Said::nothing);
+    CHECK(f.m.On(f.now));
+    CHECK(f.m.See({}, f.now) == Said::off);
+    CHECK_FALSE(f.m.On(f.now));
+    CHECK_FALSE(f.m.Hold());
+}
+
 TEST_CASE("ganon sword: both arms broken: taken until his wave is beaten, his step held as long") {
     Fight f;
     CHECK(f.Run(1'000) == Said::nothing);

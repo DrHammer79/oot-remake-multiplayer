@@ -11609,7 +11609,7 @@ private:
                 ganon_there_.clear();
                 ganon_said_ = {};
                 ganon_idle_ = {};
-                RestoreGanonSpeeds(r);
+                EndGanonFight(r);
             }
             return;
         }
@@ -11776,7 +11776,7 @@ private:
         ganon_said_ = {};
         Reader r(system.ApplicationMemory());
         memory_ = &system.ApplicationMemory();
-        RestoreGanonSpeeds(r);
+        EndGanonFight(r);
         std::size_t gone = 0;
         for (const auto& [address, life] : there) {
             if (life <= 0) {
@@ -11800,7 +11800,7 @@ private:
         namespace B = CoopGohmaBrood;
         namespace G = CoopGanonHelpers;
         if (pct == 100 && attack_pct == 100) {
-            RestoreGanonSpeeds(r);
+            RestoreHelperSpeeds(r);  // (only these: the fight itself may go on, with its sword moment and his time down)
             return;
         }
         if (memory_ == nullptr) {
@@ -11988,7 +11988,8 @@ private:
         }
         return on;
     }
-    void RestoreGanonSpeeds(Reader& r) {
+    // The fight is over here (another scene, the session's end): all that was changed for it is the game's own again.
+    void EndGanonFight(Reader& r) {
         HoldGanonDown(r, 0);
         (void)StepGanonSword(r, {}, 0);
         CoopGanonArrows::TheShock().Want(0);
@@ -11997,6 +11998,9 @@ private:
             std::lock_guard lock(fight.mutex);
             fight.arrows.Walk({}, SteadyNowMs());
         }
+        RestoreHelperSpeeds(r);
+    }
+    void RestoreHelperSpeeds(Reader& r) {
         ganon_speed_said_.clear();
         ganon_wait_said_.clear();
         CoopGanonHelpers::TheFastHelpers().Set({});
