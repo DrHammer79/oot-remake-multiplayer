@@ -431,10 +431,9 @@ off: the game's own fight. Not proven in game yet.
   others go for the tail: the most Four-Swords fight in the game as it is.
 - **Closed tail (Multiplayer fights on, another player up near him; not yet seen in a game):** stage 1 only
   (`coop_boss_tail.h`, every number in its `Numbers`). The game itself lets the tail take every hit at any time in stage 1.
-  With the change it is closed until his light-arrow down: a hit on it takes nothing (blades, arrows, bombs, hammer),
-  in the hitter's own game. A blade does not bounce off: that was done by holding the game's guard type on his Life, which
-  the game means for the one step after a guarded hit. Held, it kept his AI in its guard move, and he stood still for the
-  whole time the tail was closed (seen in two runs, 2027-01-01). The down opens it for 7 s or its share of his life (6 to 9, `coop_ganon_raid.h`), whichever is first; then it closes and his owner's game asks
+  With the change it is closed until his light-arrow down: a hit on it takes nothing (blades, arrows, bombs, hammer) and
+  a blade bounces off, by the game's own guard type on his Life (the one a shield gives: recoil, spark, clang), in the
+  hitter's own game. The down opens it for 7 s or its share of his life (6 to 9, `coop_ganon_raid.h`), whichever is first; then it closes and his owner's game asks
   one jump attack of his, which also gets him up if he still lies. The game itself keeps him down for 6 s without a hit but
   only 2.2 s after the first one (up to 4.3 s), so in a group fight those times are written as 7 s into his own parameters, in
   every game, and put back after it (`coop_ganon_down_time.h`; log `coop: ganon: a light arrow lays him down for`). 60 s without an opening: it opens by itself once for the same 7 s, so no light
@@ -443,6 +442,7 @@ off: the game's own fight. Not proven in game yet.
   own valid switch. Every game works open or closed out from his animation and life; what a hit takes is the owner's
   answer. Alone, everyone else down, or the option off: the game's own tail. His hands and third eye are weak points in
   stage 2 only and do nothing for the tail; in stage 2 the game itself keeps the tail shut until the end.
+  While closed, a blade also bounces off his legs and body, which take no damage in stage 1 anyway.
   Log: `coop: boss tail:`. Test: `tests/lichii/boss_tail_test.cpp`.
 - **Light arrows of several players (Multiplayer fights on, another player up; stage 1; not yet seen in a game):** his down
   takes a light arrow of half the players who are up, rounded up, at least 2, each from another player
