@@ -3333,6 +3333,97 @@ TEST_CASE("ganon raid: everybody's hits on an arm count together, and the arms h
     CHECK(a.broke == 1);
 }
 
+// NEXT2-483: raised while his intro still ran; as it ended the arm phase's Enter wrote 12 into both arms in every game.
+// The copies sent that as 12 damage for each arm, and both arms broke with nobody near him.
+TEST_CASE("ganon raid: the arm phase's own fill after the raise is no hit, and the arms keep their life") {
+    Arms3 a;
+    a.Run(3);
+    REQUIRE(a.t[0].RaiseArms(kGanonBody, 200));
+    a.Run(kSettle);
+    const auto enter = [&a](int game) {
+        a.g[game].SetS32(kGanonBoard, 1, 12);
+        a.g[game].SetS32(kGanonBoard, 2, 12);
+    };
+    SUBCASE("in every game in one frame") {
+        for (int i = 0; i < 3; ++i) enter(i);
+    }
+    SUBCASE("his owner's first") {
+        enter(0);
+        a.Run(20);
+        enter(1);
+        enter(2);
+    }
+    SUBCASE("the copies' first") {
+        enter(1);
+        enter(2);
+        a.Run(20);
+        enter(0);
+    }
+    a.Run(kSettle + static_cast<int>(kArmFollowFrames));
+    a.All(1, 24);
+    a.All(2, 24);
+    CHECK(a.broke == 0);
+    // Hits count from there, also one that takes both arms to just the game's own life.
+    a.Hit(1, 1, 4);
+    a.Hit(0, 2, 2);
+    a.Run(kSettle + static_cast<int>(kArmFollowFrames));
+    a.All(1, 20);
+    a.All(2, 22);
+    a.Hit(1, 1, 8);
+    a.Hit(1, 2, 10);
+    a.Run(kSettle + static_cast<int>(kArmFollowFrames));
+    a.All(1, 12);
+    a.All(2, 12);
+    a.Hit(2, 1, 12);
+    a.Run(kSettle);
+    a.All(1, 0);
+    a.All(2, 12);
+    CHECK(a.broke == 1);
+}
+
+TEST_CASE("ganon raid: a hit on one arm is a hit, also before the arm phase's own fill was seen") {
+    Arms3 a;
+    a.Run(3);
+    REQUIRE(a.t[0].RaiseArms(kGanonBody, 200));
+    a.Run(kSettle);
+    a.Hit(1, 2, 12);
+    a.Run(kSettle + static_cast<int>(kArmFollowFrames));
+    a.All(1, 24);
+    a.All(2, 12);
+}
+
+TEST_CASE("ganon raid: the arm phase's own fill in the game just made his owner takes nothing from the hits before") {
+    Arms3 a;
+    a.Run(3);
+    REQUIRE(a.t[0].RaiseArms(kGanonBody, 200));
+    a.Run(kSettle);
+    a.Hit(0, 1, 6);
+    a.Hit(0, 2, 16);
+    a.Run(kSettle + static_cast<int>(kArmFollowFrames));
+    a.All(1, 18);
+    a.All(2, 8);
+    Publish(a.t[1], Ours(kGanonBody, kGanon2));
+    for (int i = 0; i < 4; ++i) (void)Frame(a.t[1], a.g[1]);
+    a.g[1].SetS32(kGanonBoard, 1, 12);
+    a.g[1].SetS32(kGanonBoard, 2, 12);
+    for (int i = 0; i < kSettle; ++i) (void)Frame(a.t[1], a.g[1]);
+    CHECK(a.g[1].S32(kGanonBoard, 1) == 18);
+    CHECK(a.g[1].S32(kGanonBoard, 2) == 8);
+}
+
+TEST_CASE("ganon raid: without more life the arm phase's own fill is the game's") {
+    Arms3 a;
+    a.Run(3);
+    a.Hit(0, 1, 3);
+    a.Hit(0, 2, 3);
+    (void)Frame(a.t[0], a.g[0]);
+    a.g[0].SetS32(kGanonBoard, 1, 12);
+    a.g[0].SetS32(kGanonBoard, 2, 12);
+    for (int i = 0; i < kSettle; ++i) (void)Frame(a.t[0], a.g[0]);
+    CHECK(a.g[0].S32(kGanonBoard, 1) == 12);
+    CHECK(a.g[0].S32(kGanonBoard, 2) == 12);
+}
+
 TEST_CASE("ganon raid: without more life the hits count together too") {
     Arms3 a;
     a.Run(3);

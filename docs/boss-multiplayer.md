@@ -474,7 +474,9 @@ off: the game's own fight. Not proven in game yet.
   own game's, only a broken arm is broken for everyone (`Table::SetArmsTogether`). With them on and two players
   up: each arm has 200% of the game's 12 life with 2 players, 330% with 4, 550% with 8, 900% with 16
   (`CoopGanonRaid::kArmPct`), and **both are to be broken within 20 s of each other**: else the first one heals to half of its
-  life. The banner says "Left arm broken! Break the other one!", and when it heals "His left arm healed! Break both arms
+  life. The game itself writes its 12 into both arms as the arm phase begins, which comes after our raise (his intro still
+  runs then): that fall is no hit (a copy does not say it), and his owner's game puts back what the arms had (log: `the game
+  filled both arms anew as his arm phase began: put back to`). The banner says "Left arm broken! Break the other one!", and when it heals "His left arm healed! Break both arms
   together!". The broken and the healed look are the game's own: his AI works both out of the arm's life each frame.
   Only his owner heals (0.5 s later, for a hit still on its way); every game keeps the time, so a new owner goes on with it.
   The other arm broken by another player in the 30 frames after a healing: both count as broken. While only one player is up

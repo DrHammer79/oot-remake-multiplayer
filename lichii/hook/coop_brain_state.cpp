@@ -328,7 +328,9 @@ void StepParts(PartsMemory& m, bool owner, std::uint64_t blackboard, const Brain
         m.back_since = 0;
         m.lost = {};
         m.hurt_at = {};
+        m.refilled = {};
         if (owner) {
+            m.entered = false;  // (a body that only now runs its own brain may run that Enter now)
             for (const std::uint32_t part : P::kParts) {  // (an arm healed before, broken again: never read whole here)
                 while (P::HealedOf(m.healed, part) < P::HealedOf(m.healed_there, part)) {
                     m.healed = P::HealedOnce(m.healed, part);
@@ -366,19 +368,35 @@ void StepParts(PartsMemory& m, bool owner, std::uint64_t blackboard, const Brain
         m.healed = m.heal = m.healed_there = 0;
         m.last = m.put = {};
         m.lost = {};
+        m.entered = false;
+        m.refilled = {};
     }
     m.sequence = mine.sequence;
+    const std::array<std::optional<std::int32_t>, 2> arm{mine.left, mine.right};
+    const bool raised = P::HealedOf(m.healed, P::kLeftHand) != 0 || P::HealedOf(m.healed, P::kRightHand) != 0;
+    bool refill = raised && !m.entered && *mine.sequence == P::kArmSequence;
+    for (std::size_t i = 0; i < arm.size(); ++i) {
+        if (*mine.sequence == P::kArmSequence && !raised && m.own_full[i] == 0) m.own_full[i] = std::max(arm[i].value_or(0), 0);
+        refill = refill && m.last[i] && arm[i] && m.own_full[i] > 0 && *arm[i] == m.own_full[i] &&
+                 m.put[i].value_or(*m.last[i]) != *arm[i];
+    }
+    if (refill) m.entered = true;
     for (std::size_t i = 0; i < m.last.size(); ++i) {  // our own player's hits on the arms (the game's own damage code)
-        const std::optional<std::int32_t> life = i == 0 ? mine.left : mine.right;
+        const std::optional<std::int32_t> life = arm[i];
         const std::optional<std::int32_t> put = std::exchange(m.put[i], std::nullopt);
         if (*mine.sequence != P::kArmSequence || !life) {
             m.last[i].reset();
             continue;
         }
-        if (!owner && m.last[i] && *life < *m.last[i]) {
+        if (refill) {
+            if (owner) m.refilled[i] = std::max(put.value_or(*m.last[i]), 0);
+        } else if (m.last[i] && *life < *m.last[i]) {
             if (const std::int32_t loss = put.value_or(*m.last[i]) - std::max(*life, 0); loss > 0) {
-                m.lost[i] += loss;
-                m.hurt_at[i] = std::max<std::uint64_t>(frame, 1);
+                m.entered = true;
+                if (!owner) {
+                    m.lost[i] += loss;
+                    m.hurt_at[i] = std::max<std::uint64_t>(frame, 1);
+                }
             }
         }
         m.last[i] = life;
@@ -2442,6 +2460,16 @@ void Table::WatchParts(CoopPuppet::Guest& guest, Entry& e) {
     }
     if (e.due || !e.parts.sequence || *e.parts.sequence != CoopGanonParts::kArmSequence) {
         return;
+    }
+    std::string back;
+    for (const std::uint32_t part : {CoopGanonParts::kLeftHand, CoopGanonParts::kRightHand}) {
+        const std::int32_t life = std::exchange(e.parts.refilled[CoopGanonParts::IndexOf(part)], 0);
+        if (life <= 0 || (e.parts.known & part) != 0) continue;  // (a broken one: below)
+        PutWhole(e, part, life);
+        back += (back.empty() ? "" : ", ") + std::string(CoopGanonParts::NameOf(part)) + " " + std::to_string(life);
+    }
+    if (!back.empty()) {
+        Note(e.member.name + ": the game filled both arms anew as his arm phase began: put back to " + back);
     }
     // An arm another game broke, whole again here: our Enter ran after it. (Never one only our own game broke.)
     for (const auto& [part, name] : {std::pair{CoopGanonParts::kLeftHand, "DungeonBossGanon_LeftHandWeakPointLife"},

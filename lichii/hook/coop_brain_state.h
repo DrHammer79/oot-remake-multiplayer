@@ -785,6 +785,11 @@ struct PartsMemory {
     std::array<std::uint64_t, 2> hurt_at{};
     std::uint32_t heal = 0;      // parts to be made whole here now (the table puts it in and clears it)
     std::array<std::int32_t, 3> full{};  // the most life each part was read with, as CoopGanonParts::kParts
+    // Raid: the arm phase's Enter writes the game's own full life into both arms, and it can run after we gave them more
+    // (it runs as his intro ends; the raise comes before that). No hit: both change in one read, to just that life.
+    std::array<std::int32_t, 2> own_full{};  // each arm's first life on this body, before any of ours: the game's own
+    bool entered = false;                    // that Enter ran, or an arm was hit since (so it had run before)
+    std::array<std::int32_t, 2> refilled{};  // an owner: what each arm had before it (the table puts it back; 0: nothing)
 };
 // Not a key of his brain: a value of ours beside them. A build that does not know it leaves it out.
 inline constexpr std::uint32_t kHealedKey = KeyId("Squadala_GanonPartsHealed");
