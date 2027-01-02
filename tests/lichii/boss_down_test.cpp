@@ -7,6 +7,7 @@
 
 #include "../../lichii/hook/coop_boss_fights.h"
 
+#include <map>
 #include <string>
 #include <utility>
 
@@ -268,4 +269,19 @@ TEST_CASE("boss down: solo or the option off, a main boss is the game's own") {
     CHECK(f.budget.Guarded() == 0);
     f.Hit(30);
     CHECK(f.look.life < 1);
+}
+
+TEST_CASE("boss down: who is in the fight goes by place alone") {
+    using coop::protocol::Vec3;
+    const Vec3 boss{0.0f, 100.0f, 0.0f};
+    // Two players on one spot (both Links stand there after Try Again) are two.
+    CHECK(CoopBossDown::UpNear(boss, {{1, {28.2f, 100.0f, -0.8f}}, {2, {28.2f, 100.0f, -0.9f}}}, 0) == 0b11);
+    // Down, away or a Villain: not counted, beside us or not.
+    CHECK(CoopBossDown::UpNear(boss, {{1, {5.0f, 100.0f, 0.0f}}, {2, {5.0f, 100.0f, 0.0f}}}, 1u << 2) == 0b01);
+    // Past his area: not here.
+    CHECK(CoopBossDown::UpNear(boss, {{1, {5.0f, 100.0f, 0.0f}}, {3, {41.0f, 100.0f, 0.0f}}}, 0) == 0b001);
+    CHECK(CoopBossDown::UpNear(boss, {}, 0) == 0);
+    std::map<std::uint8_t, Vec3> all;
+    for (std::uint8_t p = 0; p <= coop::protocol::kMaxPlayers; ++p) all[p] = {1.0f, 100.0f, 1.0f};
+    CHECK(CoopBossDown::UpNear(boss, all, 0) == 0xFFFF);  // (0 is no player)
 }
