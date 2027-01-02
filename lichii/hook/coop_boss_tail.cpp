@@ -36,7 +36,7 @@ std::string Tail::Close(std::string_view why) {
     asks_ = up_asks_ = 0;
     asked_ms_ = 0;
     return "closed (" + std::string(why) + "): life " + std::to_string(open_from_) + " -> " +
-           std::to_string(look_.life) + " in this opening; hits on it take nothing and blades bounce off";
+           std::to_string(look_.life) + " in this opening; hits on it take nothing";
 }
 
 std::string Tail::See(const Look& look, std::uint64_t now_ms) {
@@ -59,7 +59,7 @@ std::string Tail::See(const Look& look, std::uint64_t now_ms) {
     if (state_ == State::game) {
         state_ = State::closed;
         in_state_ms_ = 0;
-        line = "closed: hits on it take nothing and blades bounce off, until his light-arrow down";
+        line = "closed: hits on it take nothing, until his light-arrow down";
     }
     if (state_ == State::open) {
         if (open_from_ - look.life >= look.open_life) return Close("its share of his life is taken");

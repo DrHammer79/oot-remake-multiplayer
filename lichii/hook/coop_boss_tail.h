@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// ganon-tail: Ganon's tail (the first half of his fight) is closed until the front opens it. Closed: nothing hurts it
-// and a blade bounces off as off a rock. His light-arrow down opens it for a short time or a share of his life,
+// ganon-tail: Ganon's tail (the first half of his fight) is closed until the front opens it. Closed: nothing hurts it.
+// His light-arrow down opens it for a short time or a share of his life,
 // whichever is first; then it closes and he attacks. Only with Multiplayer fights on and another player up near him;
 // else the tail is the game's own (it takes every hit at any time). His second half is not touched: there the game
 // itself keeps the tail shut until the end.
 //
 // Every game works it out from what it sees of him (his animation and life); what a hit takes is the owner's answer,
 // as his life is the owner's. Pure: tests/lichii/boss_tail_test.cpp. The game's side: coop_boss_tail_game.cpp (lock-on
-// point, his attack) and the Life step (hits, bounce).
+// point, his attack) and the Life step (hits).
 #ifndef COOP_BOSS_TAIL_H
 #define COOP_BOSS_TAIL_H
 
@@ -43,8 +43,6 @@ inline constexpr std::uint64_t kFreshMs = 1'500;
 
 // A hit's body-part word (CoopHitReplay::kRecPart, low half): his tail's bit (his hands are bits 0 and 1, his head 5).
 inline constexpr std::uint32_t kTailPart = 1u << 4;
-// The Life step's own copy of the guard type (it turns the knock-back with it): 0 while we hold the guard type.
-inline constexpr std::uint64_t kLifeGuardTaken = 0x1cbc;
 
 enum class State : std::uint8_t {
     game,  // the game's own tail: no fight with him, alone, the option off, his second half
