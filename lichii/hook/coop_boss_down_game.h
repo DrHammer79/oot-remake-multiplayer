@@ -16,7 +16,8 @@ namespace CoopBossDown {
 // the boss's owner or not, and a swimmer counts too.
 bool AnotherUpNear(const coop::protocol::Vec3& boss_at);
 // Everyone who is up near him, our Link too and a Villain not: bit n - 1, player n. `sent`: the others by the places
-// they send (Twinrova: she is not steered, so a player whose shield is up or who swings has no body she could aim at).
+// they send (Twinrova: she is not steered, so a player whose shield is up or who swings has no body she could aim at;
+// Koume and Kotake: a player close beside our own Link has none either, and was not waited for).
 std::uint16_t PlayersUpNear(const coop::protocol::Vec3& boss_at, const std::optional<coop::protocol::Vec3>& our_link,
                             const std::map<std::uint8_t, coop::protocol::Vec3>* sent = nullptr);
 // The animation of a hit he takes (a "Damage" one).

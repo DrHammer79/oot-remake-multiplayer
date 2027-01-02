@@ -4607,11 +4607,12 @@ public:
         // fix-527-boss K2: our room (coop_fairy publishes it), stamped on the same clock as the walk's deletes.
         sync_.SetOurRoom(TheOurRoom().load(), server_now_us);
         const auto owned_now = sync_.Owned();
-        // (the others' sent places: read only in the fused Twinrova's fight)
-        const bool fused = std::any_of(seen.begin(), seen.end(),
-                                       [](const Seen& s) { return s.name == CoopBossGroup::kTwinrova; });
+        // (the others' sent places: read only in the fight of Twinrova, the sisters or the one they become)
+        const bool twins = std::any_of(seen.begin(), seen.end(), [](const Seen& s) {
+            return s.name == CoopBossGroup::kTwinrova || CoopBossSistersHold::IndexOf(s.name).has_value();
+        });
         NoteBosses(seen, owned_now, *scene, player_,
-                   fused ? sync_.OtherPlacesHere(server_now_us) : std::map<std::uint8_t, coop::protocol::Vec3>{});
+                   twins ? sync_.OtherPlacesHere(server_now_us) : std::map<std::uint8_t, coop::protocol::Vec3>{});
         {  // design-trial-cool-abilities-0152 P1: published for IsAnothersEnemy (the Runner's area condition, any thread)
             std::set<u64> copies = sync_.Copies(server_now_us);
             AnothersEnemies& ae = TheAnothersEnemies();
@@ -16652,7 +16653,7 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
                 s.name,
                 {s.address, s.life->life, s.life->max,
                  std::find(g_bosses_ours.begin(), g_bosses_ours.end(), s.address) != g_bosses_ours.end(),
-                 CoopBossFights::TheFights().On(s.name), CoopBossDown::PlayersUpNear(s.position, link)},
+                 CoopBossFights::TheFights().On(s.name), CoopBossDown::PlayersUpNear(s.position, link, &others)},
                 CoopEvery::NowUs() / 1000);
         }
         // Every boss body's death as our walk reads it (the LANE1 checks look for this line in each game).

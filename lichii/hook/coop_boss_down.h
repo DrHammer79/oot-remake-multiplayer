@@ -16,7 +16,15 @@
 #include <string_view>
 #include <vector>
 
+#include "coop/protocol/messages.hpp"
+
 namespace CoopBossDown {
+
+// Who is in his fight: the players of `places` (by number, our own Link among them) within CoopBossAim::kAreaM of him, but
+// for those of `out` (bit n: player n is down, away or a Villain). Bit n - 1, player n. By place alone: a player who
+// cannot be aimed at (beside our own Link, a shield up, a swing) fights him all the same.
+std::uint16_t UpNear(const coop::protocol::Vec3& boss_at, const std::map<std::uint8_t, coop::protocol::Vec3>& places,
+                     std::uint32_t out);
 
 struct Limit {
     std::string_view boss;
