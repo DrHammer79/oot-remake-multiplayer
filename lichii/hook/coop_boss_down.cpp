@@ -20,6 +20,14 @@ std::uint16_t UpNear(const coop::protocol::Vec3& boss_at, const std::map<std::ui
     return players;
 }
 
+std::map<std::uint8_t, coop::protocol::Vec3> OtherPlaces(std::map<std::uint8_t, coop::protocol::Vec3> sent,
+                                                         const std::map<std::uint8_t, coop::protocol::Vec3>& bodies,
+                                                         std::uint8_t self) {
+    sent.insert(bodies.begin(), bodies.end());
+    sent.erase(self);
+    return sent;
+}
+
 const Limit* LimitOf(std::string_view boss) {
     for (const Limit* l : {&kPhantomGanon, &kGanondorf}) {
         if (l->boss == boss) {

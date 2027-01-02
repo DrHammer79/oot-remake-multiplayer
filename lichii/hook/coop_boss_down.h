@@ -25,6 +25,11 @@ namespace CoopBossDown {
 // cannot be aimed at (beside our own Link, a shield up, a swing) fights him all the same.
 std::uint16_t UpNear(const coop::protocol::Vec3& boss_at, const std::map<std::uint8_t, coop::protocol::Vec3>& places,
                      std::uint32_t out);
+// Where each other player is: the place they send (`sent`), and the body they have here (`bodies`) only for one whose
+// place is not known.
+std::map<std::uint8_t, coop::protocol::Vec3> OtherPlaces(std::map<std::uint8_t, coop::protocol::Vec3> sent,
+                                                         const std::map<std::uint8_t, coop::protocol::Vec3>& bodies,
+                                                         std::uint8_t self);
 
 struct Limit {
     std::string_view boss;
