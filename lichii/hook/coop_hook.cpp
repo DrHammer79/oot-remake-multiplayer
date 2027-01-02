@@ -6648,6 +6648,7 @@ private:
             if (ganon_hand_.Loading()) shared.moment = {};  // (the old world's last walks begin none)
             look.taken = shared.moment.On(SteadyMs());
         }
+        NoteMasterSwordPouch(memory, reading);
         if (!look.taken && !ganon_hand_.Busy()) return;
         const bool child = reading != nullptr && reading->age == coop::protocol::Age::child;
         if (child && ganon_hand_.Ours()) {  // (another save was loaded meanwhile)
@@ -6680,6 +6681,20 @@ private:
             chat_.Add(std::string(did.line), true);
         }
     }
+    // A line when the count of the Master Sword in the pouch changes: who sets it back at Try Again is not known.
+    void NoteMasterSwordPouch(EmulatorMemory& memory, const coop::host::PlayerReading* reading) {
+        const std::uint64_t now = SteadyMs();
+        if (reading == nullptr || now - ganon_pouch_ms_ < 200) return;
+        ganon_pouch_ms_ = now;
+        const auto count = coop::host::GameFlags(memory).get_int(
+            coop::protocol::flag_hash("PouchData.Weapon_Sword_Master.StockNum"));
+        if (!count || count == ganon_pouch_) return;
+        LOG_INFO(Core, "coop: ganon: sword: the pouch's Master Swords {} -> {} ({}, {} save loads so far, {})",
+                 ganon_pouch_ ? std::to_string(*ganon_pouch_) : std::string("not read"), *count,
+                 reading->event_running.value_or(false) ? "in an event" : "in play", CoopSave::SaveLoadStarts(),
+                 sharing_ ? "in a session" : "alone");
+        ganon_pouch_ = count;
+    }
     // The game's own call that takes the sword (slot 0) off our Link, or nothing: none there, or it is going already.
     std::optional<CoopPuppet::Call> TakeSwordOff(CoopPuppet::Guest& guest) {
         namespace oc = coop::host::ocarina;
@@ -6705,6 +6720,8 @@ private:
         return c;
     }
     CoopGanonSword::Hand ganon_hand_;
+    std::uint64_t ganon_pouch_ms_ = 0;
+    std::optional<std::int32_t> ganon_pouch_;  // the pouch's count last said (NoteMasterSwordPouch)
     std::uint64_t ganon_sword_loads_ = 0;  // CoopSave::SaveLoadStarts, the last one seen
     coop::host::OcarinaEquip raid_sword_equip_{std::vector<std::uint32_t>{coop::host::sword::kEquipSlot}, "sword"};
     CoopGanonIntro::Watch ganon_intro_;
