@@ -285,3 +285,17 @@ TEST_CASE("boss down: who is in the fight goes by place alone") {
     for (std::uint8_t p = 0; p <= coop::protocol::kMaxPlayers; ++p) all[p] = {1.0f, 100.0f, 1.0f};
     CHECK(CoopBossDown::UpNear(boss, all, 0) == 0xFFFF);  // (0 is no player)
 }
+
+TEST_CASE("boss down: a player with no body to aim at is in the fight by the place they send") {
+    using coop::protocol::Vec3;
+    const Vec3 boss{0.0f, 100.0f, 0.0f};
+    const Vec3 spot{28.2f, 100.0f, -0.9f};
+    const auto up = [&](std::map<std::uint8_t, Vec3> sent, const std::map<std::uint8_t, Vec3>& bodies) {
+        return CoopBossDown::UpNear(boss, CoopBossDown::OtherPlaces(std::move(sent), bodies, 1), 0);
+    };
+    CHECK(up({{2, spot}}, {}) == 0b10);             // parked beside our own Link
+    CHECK(up({}, {{2, spot}}) == 0b10);             // no place came yet: their body here
+    CHECK(up({{2, {90.0f, 100.0f, 0.0f}}}, {{2, spot}}) == 0);  // they left: a body that lags behind is not them
+    CHECK(up({{1, spot}}, {{1, spot}}) == 0);       // our own Link is no other player
+    CHECK(up({}, {}) == 0);                         // solo
+}

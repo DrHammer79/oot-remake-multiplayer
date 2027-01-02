@@ -287,8 +287,7 @@
 
 namespace CoopObjects {
 void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, std::string>>& owned,
-                const std::string& scene, const std::optional<coop::protocol::Vec3>& link,
-                const std::map<std::uint8_t, coop::protocol::Vec3>& others);  // issue 109, below
+                const std::string& scene, const std::optional<coop::protocol::Vec3>& link);  // issue 109, below
 void NoteBossDeleted(std::uint64_t address);  // below: the game's delete request (row 114)
 void ForgetBosses();  // below: a new session, the title or a new game run
 void LiftGateStep(CoopPuppet::Guest& guest);  // row 419: our Link's Liftable bit 2 only during a co-op carry
@@ -4607,12 +4606,10 @@ public:
         // fix-527-boss K2: our room (coop_fairy publishes it), stamped on the same clock as the walk's deletes.
         sync_.SetOurRoom(TheOurRoom().load(), server_now_us);
         const auto owned_now = sync_.Owned();
-        // (the others' sent places: read only in the fight of Twinrova, the sisters or the one they become)
-        const bool twins = std::any_of(seen.begin(), seen.end(), [](const Seen& s) {
-            return s.name == CoopBossGroup::kTwinrova || CoopBossSistersHold::IndexOf(s.name).has_value();
-        });
-        NoteBosses(seen, owned_now, *scene, player_,
-                   twins ? sync_.OtherPlacesHere(server_now_us) : std::map<std::uint8_t, coop::protocol::Vec3>{});
+        if (std::any_of(seen.begin(), seen.end(), [](const Seen& s) { return s.name.starts_with("Enemy_DungeonBoss_"); })) {
+            CoopBossDown::NoteSentPlaces(sync_.OtherPlacesHere(server_now_us));
+        }
+        NoteBosses(seen, owned_now, *scene, player_);
         {  // design-trial-cool-abilities-0152 P1: published for IsAnothersEnemy (the Runner's area condition, any thread)
             std::set<u64> copies = sync_.Copies(server_now_us);
             AnothersEnemies& ae = TheAnothersEnemies();
@@ -16561,8 +16558,7 @@ void NoteGanonArms(u64 actor, const CoopBossDown::Budget::Look& look, bool fight
 } // namespace
 
 void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, std::string>>& owned,
-                const std::string& scene, const std::optional<coop::protocol::Vec3>& link,
-                const std::map<std::uint8_t, coop::protocol::Vec3>& others) {
+                const std::string& scene, const std::optional<coop::protocol::Vec3>& link) {
     std::vector<Seen> bosses;
     std::vector<std::uint64_t> ours;
     for (const Seen& s : seen) {
@@ -16607,11 +16603,9 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
             look.down = s.animation && IsStunFor(s.name, s.animation->name);  // (Twinrova's own 'Fall' is no opening)
             look.ours = std::find(g_bosses_ours.begin(), g_bosses_ours.end(), s.address) != g_bosses_ours.end();
             look.reaction = s.animation && CoopBossDown::IsHitReaction(s.animation->name);
-            bool another_up = CoopBossDown::AnotherUpNear(s.position);
+            const bool another_up = CoopBossDown::AnotherUpNear(s.position);
             if (s.name == CoopBossGroup::kTwinrova) {  // (not steered: Steer says nothing of who is up near her)
-                const std::uint16_t up = CoopBossDown::PlayersUpNear(s.position, link, &others);
-                CoopBossGroup::TheCounter().Fit(s.name, up, now_ms);
-                another_up = another_up || CoopBossDown::PlayersUpNear(s.position, std::nullopt, &others) != 0;
+                CoopBossGroup::TheCounter().Fit(s.name, CoopBossDown::PlayersUpNear(s.position, link), now_ms);
             }
             look.too_few = !CoopBossGroup::TheCounter().Enough(s.name, now_ms);
             look.others = changes && another_up;
@@ -16653,7 +16647,7 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
                 s.name,
                 {s.address, s.life->life, s.life->max,
                  std::find(g_bosses_ours.begin(), g_bosses_ours.end(), s.address) != g_bosses_ours.end(),
-                 CoopBossFights::TheFights().On(s.name), CoopBossDown::PlayersUpNear(s.position, link, &others)},
+                 CoopBossFights::TheFights().On(s.name), CoopBossDown::PlayersUpNear(s.position, link)},
                 CoopEvery::NowUs() / 1000);
         }
         // Every boss body's death as our walk reads it (the LANE1 checks look for this line in each game).
