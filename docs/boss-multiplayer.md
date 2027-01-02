@@ -433,7 +433,8 @@ off: the game's own fight. Not proven in game yet.
   (`coop_boss_tail.h`, every number in its `Numbers`). The game itself lets the tail take every hit at any time in stage 1.
   With the change it is closed until his light-arrow down: a hit on it takes nothing (blades, arrows, bombs, hammer) and
   a blade bounces off, by the game's own guard type on his Life (the one a shield gives: recoil, spark, clang), in the
-  hitter's own game. The down opens it for 7 s or its share of his life (6 to 9, `coop_ganon_raid.h`), whichever is first; then it closes and his owner's game asks
+  hitter's own game. The same word makes him start a guard move over and over, which cut his attacks, so that one move
+  is left out while the tail is closed. The down opens it for 7 s or its share of his life (6 to 9, `coop_ganon_raid.h`), whichever is first; then it closes and his owner's game asks
   one jump attack of his, which also gets him up if he still lies. The game itself keeps him down for 6 s without a hit but
   only 2.2 s after the first one (up to 4.3 s), so in a group fight those times are written as 7 s into his own parameters, in
   every game, and put back after it (`coop_ganon_down_time.h`; log `coop: ganon: a light arrow lays him down for`). 60 s without an opening: it opens by itself once for the same 7 s, so no light
