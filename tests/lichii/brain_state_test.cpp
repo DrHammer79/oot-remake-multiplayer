@@ -3271,9 +3271,11 @@ namespace {
 struct Arms3 {
     Table t[3];
     FakeGuest g[3];
-    Arms3() {
+    int games = 3;  // (1: the two copies are not there yet)
+    explicit Arms3(bool late = false) : games(late ? 1 : 3) {
         for (int i = 0; i < 3; ++i) {
-            Ganon2(g[i], 0, 12, 12, 4, false);
+            const std::int32_t life = late && i > 0 ? 0 : 12;
+            Ganon2(g[i], 0, life, life, 4, false);
             Publish(t[i], i == 0 ? Ours(kGanonBody, kGanon2) : Theirs(kGanonBody, kGanon2));
         }
     }
@@ -3282,7 +3284,7 @@ struct Arms3 {
         for (int f = 0; f < frames; ++f) {
             (void)Frame(t[0], g[0]);
             const auto out = t[0].OwnerBoard(kGanonBody);
-            for (int i = 1; i < 3; ++i) {
+            for (int i = 1; i < games; ++i) {
                 if (out) t[i].Receive(kGanonBody, FromKeyed(ToKeyed(*out)));
                 (void)Frame(t[i], g[i]);
                 for (const auto& c : t[i].TakeArmCuts()) {
@@ -3409,6 +3411,47 @@ TEST_CASE("ganon raid: the arm phase's own fill in the game just made his owner 
     for (int i = 0; i < kSettle; ++i) (void)Frame(a.t[1], a.g[1]);
     CHECK(a.g[1].S32(kGanonBoard, 1) == 18);
     CHECK(a.g[1].S32(kGanonBoard, 2) == 8);
+}
+
+// Late joiners: their bodies read 0 before the arm phase's own start, and the owner's arm may stand at just its 12.
+TEST_CASE("ganon raid: the arm phase's own fill in a game that came late is no hit, whatever the arms had") {
+    for (const std::int32_t left : {24, 12, 5}) {
+        for (const bool made_owner : {false, true}) {
+            CAPTURE(left);
+            CAPTURE(made_owner);
+            Arms3 a(true);
+            a.Run(3);
+            REQUIRE(a.t[0].RaiseArms(kGanonBody, 200));
+            a.Run(kSettle);
+            if (left != 24) a.Hit(0, 2, 24 - left);
+            a.games = 3;
+            a.Run(kSettle + static_cast<int>(kArmFollowFrames));
+            a.All(1, 24);
+            a.All(2, left);
+            if (made_owner) {
+                Publish(a.t[1], Ours(kGanonBody, kGanon2));
+                for (int i = 0; i < 4; ++i) (void)Frame(a.t[1], a.g[1]);
+            }
+            for (int i = 1; i < 3; ++i) {
+                a.g[i].SetS32(kGanonBoard, 1, 12);
+                a.g[i].SetS32(kGanonBoard, 2, 12);
+            }
+            if (made_owner) {
+                for (int i = 0; i < kSettle; ++i) (void)Frame(a.t[1], a.g[1]);
+                CHECK(a.g[1].S32(kGanonBoard, 1) == 24);
+                CHECK(a.g[1].S32(kGanonBoard, 2) == left);
+                continue;
+            }
+            a.Run(kSettle + static_cast<int>(kArmFollowFrames));
+            a.All(1, 24);
+            a.All(2, left);
+            CHECK(a.broke == 0);
+            a.Hit(1, 1, 4);  // (a hit counts from there)
+            a.Run(kSettle + static_cast<int>(kArmFollowFrames));
+            a.All(1, 20);
+            a.All(2, left);
+        }
+    }
 }
 
 TEST_CASE("ganon raid: without more life the arm phase's own fill is the game's") {

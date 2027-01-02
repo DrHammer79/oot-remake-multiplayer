@@ -104,6 +104,7 @@ constexpr Cut CutOf(std::string_view actor, const CoopHitReplay::Record& rec) {
 
 // The sequence (CurrentSequenceType) each part can be broken in: the arms in the first, the eye in his last phase.
 inline constexpr std::int32_t kArmSequence = 0;
+inline constexpr std::int32_t kArmLife = 12;  // what the arm phase's own start writes into each arm
 inline constexpr std::int32_t kEyeSequence = 4;
 constexpr std::int32_t SequenceOf(std::uint32_t part) { return part == kThirdEye ? kEyeSequence : kArmSequence; }
 

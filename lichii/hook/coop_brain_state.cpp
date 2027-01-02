@@ -374,12 +374,17 @@ void StepParts(PartsMemory& m, bool owner, std::uint64_t blackboard, const Brain
     m.sequence = mine.sequence;
     const std::array<std::optional<std::int32_t>, 2> arm{mine.left, mine.right};
     const bool raised = P::HealedOf(m.healed, P::kLeftHand) != 0 || P::HealedOf(m.healed, P::kRightHand) != 0;
+    // The arm phase's own start: both arms read its number now, and one of them had another life. An arm may have stood
+    // at just that number before (healed to half), and a body may have read 0 until now. 0 to it alone is not taken for
+    // that start: the body may only be getting its first values.
     bool refill = raised && !m.entered && *mine.sequence == P::kArmSequence;
+    bool other = false;
     for (std::size_t i = 0; i < arm.size(); ++i) {
-        if (*mine.sequence == P::kArmSequence && !raised && m.own_full[i] == 0) m.own_full[i] = std::max(arm[i].value_or(0), 0);
-        refill = refill && m.last[i] && arm[i] && m.own_full[i] > 0 && *arm[i] == m.own_full[i] &&
-                 m.put[i].value_or(*m.last[i]) != *arm[i];
+        refill = refill && m.last[i] && arm[i] == P::kArmLife;
+        const std::int32_t before = m.put[i].value_or(m.last[i].value_or(0));
+        other = other || (before > 0 && before != P::kArmLife);
     }
+    refill = refill && other;
     if (refill) m.entered = true;
     for (std::size_t i = 0; i < m.last.size(); ++i) {  // our own player's hits on the arms (the game's own damage code)
         const std::optional<std::int32_t> life = arm[i];
@@ -2394,6 +2399,8 @@ void Table::PutCuts(Entry& e, const BrainState& now) {
         }
     }
     // The second arm broke in the very moment the first one was to heal: the players have it. Not healed.
+    // (Not on a body that never had life in either arm: one that came late and reads 0 until his arm phase begins.)
+    if ((e.parts.whole & (P::kLeftHand | P::kRightHand)) == 0) return;
     const auto left_to = [&](std::uint32_t part) {
         for (const BrainValue& v : e.after) {
             if (v.key == KeyId(P::LifeKeyOf(part))) return std::min(v.value, of(P::LifeKeyOf(part)));
