@@ -777,18 +777,19 @@ struct PartsMemory {
     // It goes with the owner's values (kHealedKey): a part's life may rise when its count did, and only then.
     std::uint32_t healed = 0;
     // A copy: how often his owner's game says so, also for a part that is broken there now (becoming his owner goes on
-    // from it); each arm's life as last read, what we put in since, and what our own player's hits took off it.
+    // from it); each arm's life as last read, what we put in since, and what our own player's hits took off it. Three places, as
+    // IndexOf has (the eye's stays unused here).
     std::uint32_t healed_there = 0;
-    std::array<std::optional<std::int32_t>, 2> last{};
-    std::array<std::optional<std::int32_t>, 2> put{};
-    std::array<std::int32_t, 2> lost{};
-    std::array<std::uint64_t, 2> hurt_at{};
+    std::array<std::optional<std::int32_t>, 3> last{};
+    std::array<std::optional<std::int32_t>, 3> put{};
+    std::array<std::int32_t, 3> lost{};
+    std::array<std::uint64_t, 3> hurt_at{};
     std::uint32_t heal = 0;      // parts to be made whole here now (the table puts it in and clears it)
     std::array<std::int32_t, 3> full{};  // the most life each part was read with, as CoopGanonParts::kParts
     // Raid: the arm phase's Enter writes the game's own full life into both arms, and it can run after we gave them more
     // (it runs as his intro ends; the raise comes before that). No hit: both read just that life at once.
     bool entered = false;                    // that Enter ran, or an arm was hit since (so it had run before)
-    std::array<std::int32_t, 2> refilled{};  // an owner: what each arm had before it (the table puts it back; 0: nothing)
+    std::array<std::int32_t, 3> refilled{};  // an owner: what each arm had before it (the table puts it back; 0: nothing)
 };
 // Not a key of his brain: a value of ours beside them. A build that does not know it leaves it out.
 inline constexpr std::uint32_t kHealedKey = KeyId("Squadala_GanonPartsHealed");
@@ -1107,8 +1108,8 @@ private:
         std::uint32_t broke = 0;  // fix-ganon-tail-arm-phase-0153: a copy: PartsToSay as last read
         PartsMemory parts;        // ... Ganon's second half only
         std::optional<BrainState> parts_read;  // ... a copy's own values, as WatchParts last read them
-        std::array<std::int32_t, 2> cut{};  // ours: what other players' hits take off each arm at the next Step
-        std::array<std::uint64_t, 2> arm_healed_at{};  // ... the frame each arm was last healed (Heal)
+        std::array<std::int32_t, 3> cut{};  // ours: what other players' hits take off each arm at the next Step
+        std::array<std::uint64_t, 3> arm_healed_at{};  // ... the frame each arm was last healed (Heal)
         std::map<std::uint32_t, std::uint64_t> differ;
         std::vector<BrainValue> left;
         // review-b213-2: our own value of each refused key when the game refused it. A change of it (the game's own
