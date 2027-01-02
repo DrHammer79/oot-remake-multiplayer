@@ -282,6 +282,7 @@ add_executable(coop_tests
   lichii/gohma_brood_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_gohma_brood.cpp
   lichii/ganon_final_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_ganon_final.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_ganon_down_time.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_ganon_endure.cpp
   lichii/ganon_helpers_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../lichii/hook/coop_ganon_helpers.cpp
   lichii/ganon_arms_test.cpp
   lichii/ganon_sword_test.cpp

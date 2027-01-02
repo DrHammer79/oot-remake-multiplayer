@@ -78,9 +78,10 @@ FastGanons& TheFastGanons() {
     return fast;
 }
 
-std::optional<std::uint64_t> FloatAt(const Read& read, std::uint64_t in, std::string_view name) {
+FloatPlace FindFloat(const Read& read, std::uint64_t in, std::string_view name) {
+    using Where = FloatPlace::Where;
     if (in == 0 || name.empty()) {
-        return std::nullopt;
+        return {};
     }
     const std::uint64_t file = Get<std::uint64_t>(read, in + ai::kBoardFile).value_or(0);
     const std::uint64_t names = file ? Get<std::uint64_t>(read, file + ai::kFileNames).value_or(0) : 0;
@@ -89,7 +90,7 @@ std::optional<std::uint64_t> FloatAt(const Read& read, std::uint64_t in, std::st
     const auto count = Get<std::uint16_t>(read, names ? names + board::kNamesF32 : 0);
     const auto first = Get<std::uint16_t>(read, names ? names + board::kNamesF32 + 2 : 0);
     if (!strings || !count || !first) {
-        return std::nullopt;
+        return {};
     }
     const std::uint64_t pool = bytes + static_cast<std::uint64_t>(static_cast<std::int64_t>(*strings));
     std::string text(name.size() + 1, '\1');
@@ -108,17 +109,29 @@ std::optional<std::uint64_t> FloatAt(const Read& read, std::uint64_t in, std::st
     const auto bind_count = Get<std::uint32_t>(read, in + board::kBindCount);
     if (index >= *count || !shared || *shared != 0 || !values || *values == 0 || !held || index >= *held || !binds ||
         !bind_count) {
-        return std::nullopt;
+        return {};
     }
     if (*binds != 0 && index < *bind_count) {
         const std::uint64_t at = *binds + ai::kBoardBindSize * index;
         const auto to_slot = Get<std::int8_t>(read, at);
         const auto to_graph = Get<std::int16_t>(read, at + 2);
-        if (!to_slot || !to_graph || *to_slot >= 0 || *to_graph >= 0) {
-            return std::nullopt;  // (it is the caller's: written there, where it is kept)
+        const auto outside = Get<std::uint64_t>(read, at + kBindPointer);
+        if (!to_slot || !to_graph || !outside) {
+            return {};
+        }
+        if (*to_slot >= 0 || *to_graph >= 0) {
+            return {Where::other_board, 0};  // (it is the caller's: written there, where it is kept)
+        }
+        if (*outside != 0) {
+            return {Where::outside, *outside};
         }
     }
-    return *values + 4ull * index;
+    return {Where::own, *values + 4ull * index};
+}
+
+std::optional<std::uint64_t> FloatAt(const Read& read, std::uint64_t in, std::string_view name) {
+    const FloatPlace place = FindFloat(read, in, name);
+    return place.where == FloatPlace::Where::own ? std::optional(place.at) : std::nullopt;
 }
 
 bool Tuner::Ours(const Entry& e, const Read& read) {

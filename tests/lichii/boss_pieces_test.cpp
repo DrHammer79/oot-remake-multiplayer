@@ -9,7 +9,9 @@
 
 #include "coop_boss_pieces.h"
 #include "coop_difficulty.h"
+#include "coop_ganon_endure.h"
 #include "coop_ganon_raid.h"
+#include "coop_ganon_sword.h"
 #include "coop_enhance.h"
 
 using namespace CoopBossPieces;
@@ -315,4 +317,81 @@ TEST_CASE("ganon pieces: his life counts for more hits with every player up to 1
     }
     CHECK(CoopDifficulty::WithLifeExtra(coop::protocol::kMaxBossHpPct, 400) == CoopDifficulty::kMostBossLifePct);
     CHECK(CoopDifficulty::WithLifeExtra(65535, 400) == CoopDifficulty::kMostBossLifePct);
+}
+
+namespace {
+// Ganon's brain: the time he endures is bound to a number in his parameters, and the board's own (0) is not read.
+struct Endure : Game {
+    static constexpr std::uint64_t kMain = 0x80000000, kParam = 0x20000;
+    static constexpr std::uint64_t kTime = kParam + CoopGanonEndure::kParamTime;
+    Endure() : Game({{"ChargeAttackForbidFrame", 90.0f}, {std::string(CoopGanonSword::kCounter), 0.0f}}) {
+        for (int i = 0; i < 2; ++i) {
+            Zero(kBinds + 16 * i, 16);
+            Put<std::int8_t>(kBinds + 16 * i, -1);
+            Put<std::int16_t>(kBinds + 16 * i + 2, -1);
+        }
+        Put<std::uint64_t>(kBinds + 16 + kBindPointer, kTime);
+        Put<std::uint32_t>(kBoard + board::kBindCount, 2);
+        Put<std::uint64_t>(kBoard + board::kBinds, kBinds);
+        Put<std::uint64_t>(kParam, kMain + CoopGanonEndure::kParamVtable);
+        Put<float>(kTime, 300.0f);
+    }
+    CoopGanonEndure::Keeper keeper;
+    CoopGanonEndure::Keeper::Did Hold(std::uint64_t now) {
+        return keeper.Set(kActor, kMain, CoopGanonSword::kHeld, now, read, write);
+    }
+};
+using Did = CoopGanonEndure::Keeper::Did;
+}  // namespace
+
+TEST_CASE("ganon endure: a number his brain reads through a pointer is written where it is kept") {
+    Endure g;
+    CHECK(FindFloat(g.read, Game::kBoard, CoopGanonSword::kCounter).where == FloatPlace::Where::outside);
+    CHECK_FALSE(FloatAt(g.read, Game::kBoard, CoopGanonSword::kCounter));  // (the board's own is not what the game reads)
+    REQUIRE(g.Hold(1'000) == Did::set);
+    CHECK(g.F(Endure::kTime) == CoopGanonSword::kHeld);
+    CHECK(g.F(Game::kValues + 4) == 0.0f);
+    CHECK(g.keeper.Was() == 300.0f);
+    CHECK(g.keeper.Now() == CoopGanonSword::kHeld);
+    CHECK(g.Hold(1'100) == Did::nothing);
+    CHECK(g.keeper.Restore(g.read, g.write));
+    CHECK(g.F(Endure::kTime) == 300.0f);
+    CHECK_FALSE(g.keeper.Any());
+    CHECK_FALSE(g.keeper.Restore(g.read, g.write));
+}
+
+TEST_CASE("ganon endure: his body gone (Try Again), the game's own number is put back all the same") {
+    Endure g;
+    REQUIRE(g.Hold(1'000) == Did::set);
+    g.Zero(Game::kActor, 0x7000);
+    g.Zero(Game::kBoard, 0x200);
+    CHECK(g.keeper.Restore(g.read, g.write));
+    CHECK(g.F(Endure::kTime) == 300.0f);
+}
+
+TEST_CASE("ganon endure: another body of his with the same parameters keeps what the game had") {
+    Endure g;
+    REQUIRE(g.Hold(1'000) == Did::set);
+    g.Put<std::uint64_t>(Endure::kParam, 0);  // not readable as his for a walk
+    CHECK(g.Hold(2'000) == Did::nothing);
+    g.Put<std::uint64_t>(Endure::kParam, Endure::kMain + CoopGanonEndure::kParamVtable);
+    CHECK(g.Hold(3'000) == Did::nothing);
+    CHECK(g.keeper.Restore(g.read, g.write));
+    CHECK(g.F(Endure::kTime) == 300.0f);
+}
+
+TEST_CASE("ganon endure: an object of another kind, or parameters made anew, are left alone") {
+    Endure g;
+    g.Put<std::uint64_t>(Endure::kParam, Endure::kMain + 0x1000);
+    CHECK(g.Hold(1'000) == Did::nothing);
+    CHECK(g.Hold(1'000 + CoopGanonEndure::Keeper::kSayMs) == Did::not_found);  // said once
+    CHECK(g.keeper.Why() == "it is kept in an object of another kind");
+    CHECK(g.Hold(20'000) == Did::nothing);
+    CHECK(g.F(Endure::kTime) == 300.0f);
+
+    Endure h;
+    REQUIRE(h.Hold(1'000) == Did::set);
+    h.Put<float>(Endure::kTime, 300.0f);  // loaded again
+    CHECK_FALSE(h.keeper.Restore(h.read, h.write));
+    CHECK(h.F(Endure::kTime) == 300.0f);
 }

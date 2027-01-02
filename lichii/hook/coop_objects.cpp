@@ -68,6 +68,7 @@
 #include "coop_ganon_arrows.h"
 #include "coop_ganon_sword.h"
 #include "coop_ganon_down_time.h"
+#include "coop_ganon_endure.h"
 #include "coop_ganon_final.h"
 #include "coop_ganon_helpers.h"
 #include "coop_ganon_raid.h"
@@ -11958,15 +11959,20 @@ private:
             return ReaderGuest(r).Read(at, out, size);
         };
         if (hold) {
-            if (ganon_endure_.Set(l.actor, &S::kCounter, 1, S::kHeld, now, read, PiecesWrite()) != 0) {
-                LOG_INFO(Core, "coop: ganon: sword: how long he endures is ours until the moment is over");
+            using Did = CoopGanonEndure::Keeper::Did;
+            const Did did = ganon_endure_.Set(l.actor, main_, S::kHeld, now, read, PiecesWrite());
+            if (did == Did::set) {
+                LOG_INFO(Core, "coop: ganon: sword: how long he endures is ours until the moment is over (the game: {:.0f} "
+                               "frames, his brain reads {:.0f} now)", ganon_endure_.Was(), ganon_endure_.Now());
+            } else if (did == Did::not_found) {
+                LOG_WARNING(Core, "coop: ganon: sword: how long he endures stays the game's own: {} ({})",
+                            ganon_endure_.Why(), CoopPivot::GraphFiles(CoopPivot::AiGraphsOf(read, l.actor)));
             }
-        }
-        for (const u64 actor : ganon_endure_.Actors()) {
-            if (!hold || actor != l.actor) {
-                const std::size_t n = ganon_endure_.Restore(actor, read, PiecesWrite());
-                LOG_INFO(Core, "coop: ganon: sword: how long he endures is the game's own again ({} put back)", n);
-            }
+        } else if (ganon_endure_.Any()) {
+            const float was = ganon_endure_.Was();
+            const bool put = ganon_endure_.Restore(read, PiecesWrite());
+            LOG_INFO(Core, "coop: ganon: sword: how long he endures is the game's own again ({:.0f} frames, {})", was,
+                     put ? "put back" : "already gone");
         }
         if (said != S::Said::nothing) {
             LOG_INFO(Core, "coop: ganon: sword: {} ({} helpers) [{}]",
@@ -15356,7 +15362,7 @@ private:
     std::set<CoopGanonHelpers::Kind> ganon_wait_said_;
     CoopGohmaBrood::Scaler brood_params_;   // her larvae's speeds and rests, put back after the fight
     CoopBossPieces::OpenFights ganon_fights_;
-    CoopBossPieces::Tuner ganon_endure_;    // how long Ganon endures with both arms broken (coop_ganon_sword.h)
+    CoopGanonEndure::Keeper ganon_endure_;  // how long Ganon endures with both arms broken (coop_ganon_sword.h)
     CoopBossPieces::Tuner like_hold_;       // how long a Like Like keeps its catch, while a friend is near
     CoopDifficulty::Horde horde_;    // difficulty: the night horde we made beside our own rolls
     // Trial of Courage P0 (coop_rogue_spawn.h): only with LICHII_COOP_ROGUE_DEV=1; off, none of these is touched.

@@ -49,6 +49,7 @@ target_sources(core PRIVATE
     "${_coop_hook}/coop_gohma_brood.cpp"
     "${_coop_hook}/coop_bongo_hands.cpp"
     "${_coop_hook}/coop_ganon_down_time.cpp"
+    "${_coop_hook}/coop_ganon_endure.cpp"
     "${_coop_hook}/coop_ganon_final.cpp"
     "${_coop_hook}/coop_ganon_helpers.cpp"
     "${_coop_hook}/coop_ganon_arrows.cpp"

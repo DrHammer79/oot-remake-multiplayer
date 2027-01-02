@@ -137,6 +137,15 @@ inline constexpr std::uint64_t kValues = 0x48;
 inline constexpr std::uint64_t kBindCount = 0xb0;
 inline constexpr std::uint64_t kBinds = 0xb8;
 }  // namespace board
+// Where the game reads board `in`'s float `name`, as its own getter goes (main+0x99fc70): by the name's bind (16 bytes: s8 +0
+// a caller's board, s16 +2 another graph's, +8 a pointer to a number kept elsewhere), else the board's own number.
+struct FloatPlace {
+    enum class Where : std::uint8_t { unknown, other_board, outside, own };
+    Where where = Where::unknown;
+    std::uint64_t at = 0;  // outside, own
+};
+inline constexpr std::uint64_t kBindPointer = 8;
+FloatPlace FindFloat(const Read& read, std::uint64_t in, std::string_view name);
 // Where board `in` keeps its float `name` itself; none when it does not name it, takes it from another board, or a read fails.
 std::optional<std::uint64_t> FloatAt(const Read& read, std::uint64_t in, std::string_view name);
 
