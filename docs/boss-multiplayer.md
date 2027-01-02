@@ -223,6 +223,10 @@ off: the game's own fight. Not proven in game yet.
   is the same opening again, the hits stay counted, and at the last opening the boss stays at 1 life at least.
   Ganondorf's and Ganon's last opening is all in one down: one miss and all go again; the first Ganon has no last
   opening. The banner says "King Dodongo: 1/2".
+- **Who counts as in the fight** (`CoopBossDown::UpNear`, every boss): whoever is up within the boss's area by the place
+  they send; the body they have here counts only while no place of theirs is known. Downed, away and Villain players do
+  not count. Who can be *aimed at* is a smaller list (not within 3 m of our own Link, for one): never count with it.
+  A player who left still counts for up to 5 s (`kSceneStaleUs`).
 - **Who is waited for:** players who are up in the room when the down begins. Down, gone or kicked: not waited for, so
   no boss can become unkillable that way. There is no idle rule: the host kicks. But an opening that came again three
   times with too few waits for nobody any more, so one player's missing hits never keep a boss alive for good: a
