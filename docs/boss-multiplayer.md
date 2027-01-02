@@ -341,8 +341,8 @@ off: the game's own fight. Not proven in game yet.
     has not sent one back, his owner's own Link last (that game sends its own Link's ball back at once, before our code
     sees it). A ball for everyone at once needs a look at whether his Shooter and AI take several.
   - **Who is waited for:** the players in the room who are up, by the place they send (`WaitedFor`), so also one close
-    beside our own Link, whom no ball can go at just then. Down, gone or disconnected: not waited for from that
-    frame; up again, they count again. A miss keeps the count, his down state clears it, a new owner goes on with it
+    beside our own Link, whom no ball can go at just then. Down: not waited for from that frame. Gone or
+    disconnected: within 5 s. Up again, they count again. A miss keeps the count, his down state clears it, a new owner goes on with it
     (component 44 `rally_done`). Alone: nothing is held.
   - **Heroes vs Villains:** a Villain is never waited for and never a ball's target, also when the Villain's game owns
     him. When no Hero is up there, his own AI picks.

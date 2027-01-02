@@ -339,7 +339,8 @@ public:
     // Steer: `boss` is in its down state: the next volley counts anew.
     void Down(std::string_view boss);
     // Steer, each frame: the fit players now (`fit`: a ball can go at them), and who is waited for in the final volley
-    // (`waited`, WaitedFor; none given: the fit ones). Who went down, left or is gone is in neither.
+    // (`waited`, WaitedFor; none given: the fit ones). Who went down is in neither; who left is
+    // out of `waited` within 5 s (their last place is old then).
     void Fit(std::string_view boss, std::vector<std::uint8_t> fit,
              std::optional<std::vector<std::uint8_t>> waited = std::nullopt);
     // `player` (not 0) is fit now: up, in his area, their copy here (Fit).
