@@ -386,7 +386,7 @@ void StepParts(PartsMemory& m, bool owner, std::uint64_t blackboard, const Brain
     }
     refill = refill && other;
     if (refill) m.entered = true;
-    for (std::size_t i = 0; i < m.last.size(); ++i) {  // our own player's hits on the arms (the game's own damage code)
+    for (std::size_t i = 0; i < arm.size(); ++i) {  // our own player's hits on the arms (the game's own damage code)
         const std::optional<std::int32_t> life = arm[i];
         const std::optional<std::int32_t> put = std::exchange(m.put[i], std::nullopt);
         if (*mine.sequence != P::kArmSequence || !life) {
