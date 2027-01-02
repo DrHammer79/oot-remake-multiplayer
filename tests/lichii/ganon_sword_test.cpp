@@ -115,7 +115,7 @@ TEST_CASE("ganon sword: a new try has its own moment") {
 
 TEST_CASE("ganon sword: the hand: the Master Sword goes, and comes back whatever was taken up meanwhile") {
     Hand h;
-    Hand::Look l{true, false, kMaster, kMaster};
+    Hand::Look l{true, false, kMaster, kMaster, std::nullopt};
     CHECK_FALSE(h.Step(l, 1'000).remove);  // (a menu is open)
     l.ready = true;
     auto did = h.Step(l, 1'100);
@@ -151,7 +151,7 @@ TEST_CASE("ganon sword: the hand: the Master Sword goes, and comes back whatever
 
 TEST_CASE("ganon sword: a player with another sword keeps it, and gets none back") {
     Hand h;
-    Hand::Look l{true, true, "Weapon_Sword_Biggoron", "Weapon_Sword_Biggoron"};
+    Hand::Look l{true, true, "Weapon_Sword_Biggoron", "Weapon_Sword_Biggoron", std::nullopt};
     auto did = h.Step(l, 1'000);
     CHECK_FALSE(did.remove);
     CHECK_FALSE(did.flag);
